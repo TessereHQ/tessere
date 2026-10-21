@@ -1,0 +1,31 @@
+{
+  "name": "tessere",
+  "version": "0.1.0",
+  "private": true,
+  "description": "A runtime for microservices",
+  "homepage": "https://github.com/TessereHQ/tessere#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git"
+  },
+  "license": "GPL-3.0-only",
+  "author": "",
+  "workspaces": [
+    "packages/components/*",
+    "packages/framework"
+  ],
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "node scripts/clean.mjs",
+    "typecheck": "tsc -b --noEmit",
+    "test": "npm test --workspaces --if-present"
+  },
+  "devDependencies": {
+    "@types/node": "^20.19.43",
+    "tsx": "^4.23.15",
+    "typescript": "^7.0.2"
+  }
+}

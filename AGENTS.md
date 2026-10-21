@@ -1,0 +1,52 @@
+# Project guidance
+
+## Access boundaries
+
+- Keep all writes inside this project. Do not request unsandboxed execution or add writable directories outside the project.
+- `.codex/config.toml` defines the sandbox permissions. Keep home-directory reads limited to this project and `~/.nvm`, as in `.claude/settings.json`.
+- Treat `.git`, `.agents`, `.codex`, and `.aws` as read-only during normal work. Configuration changes require the client's protected-path approval.
+- Do not install Node versions or global npm packages into `~/.nvm`. Report a missing runtime instead.
+
+## Node and npm
+
+Use the Node version selected by `.nvmrc` before running Node or npm commands. Shell state does not persist between tool calls, so initialize it in each shell that needs Node:
+
+```bash
+source "$HOME/.nvm/nvm.sh" --no-use
+nvm use
+mkdir -p .tmp .cache/npm
+export TMPDIR="$PWD/.tmp"
+export npm_config_cache="$PWD/.cache/npm"
+```
+
+Use `nvm use`, not `nvm install`. `.nvmrc` currently selects Node 24; use the installed matching version without changing the user's default Node version or shell configuration.
+
+## Project commands
+
+Run from the repository root:
+
+- `npm run build`: build every package into its `dist/` with `tsc -b`, in dependency order.
+- `npm run typecheck`: type-check every package without writing output.
+- `npm run clean`: delete every package's `dist/` and `tsconfig.tsbuildinfo`.
+- `npm test`: run each package's `test` script. No package has one yet.
+- `node --import tsx <file>`: run a TypeScript file directly. Prefer this to the `tsx` CLI, which opens an IPC socket that sandboxes may block.
+
+Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.
+
+## Monorepo structure
+
+See `README.md` for the full layout. The rules that matter when changing code:
+
+- Packages live in `packages/components/*` (including `core`, for shared interfaces) and `packages/framework`. The framework depends on components; components may depend on `core`; components never depend on the framework.
+- Packages are ES modules. Relative imports use the `.js` extension (`'./x.js'`), and type-only imports use `import type`, because `verbatimModuleSyntax` is on.
+- A new package must be added to the `references` in the root `tsconfig.json`, then linked with `npm install`.
+- When one package imports another, add both an npm dependency (`npm install @tessere/<dep> -w @tessere/<pkg>`) and a `references` entry in the importing package's `tsconfig.json`. Use `dependencies`, not `devDependencies`, even for type-only imports.
+- Packages import each other through `dist/`, so rebuild before checking a change across packages. Never edit `dist/` by hand.
+- `tsc -b` emits output even when there are type errors and doesn't remove output from deleted source files. After removing or renaming files, or after a failed build, run `npm run clean` before `npm run build`.
+- `node_modules/@tessere/*` are symlinks to the workspace folders, not installed copies.
+
+## Codex setup
+
+Sandbox permissions are configured in `.codex/config.toml`. They limit home-directory reads to the project and `~/.nvm`; writes are limited to the active project workspace, with `.git`, `.agents`, `.codex`, and `.aws` kept read-only. System temporary directories and the nvm installation are not writable; use the project-local temporary and npm cache directories described above. Shell network access is disabled, and commands cannot request unsandboxed approval.
+
+Use a current Codex client that supports named permission profiles. Open this repository as the workspace, trust the project when prompted, and start a new Codex session to load the settings. Project configuration is loaded only for trusted projects. Do not combine this profile with `--sandbox`, `sandbox_mode`, or `[sandbox_workspace_write]` in another configuration layer: those legacy settings override named profiles. Confirm the active permissions in the client before working. These settings constrain commands run by Codex; the Codex application's own state files and external connectors have separate access controls.
