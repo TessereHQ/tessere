@@ -1,8 +1,28 @@
 {
   "name": "@tessere/framework",
   "version": "0.1.0",
+  "description": "The Tessere framework: a runtime for microservices.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "framework",
+    "runtime"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/framework#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/framework"
+  },
   "license": "GPL-3.0-only",
+  "author": "Luke Schreur",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +32,10 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
   ],
   "publishConfig": {
     "access": "public"

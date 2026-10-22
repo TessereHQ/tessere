@@ -1,0 +1,33 @@
+# Runs the same checks as the pre-commit hook (.githooks/pre-commit).
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Cancel superseded runs for the same branch or pull request.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Node releases bundle different npm versions, which can read the lockfile differently.
+      # Use the npm version from package.json's packageManager field, as developers should.
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+      - run: npm run lint
+      - run: npm test

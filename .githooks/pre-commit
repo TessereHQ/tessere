@@ -1,0 +1,13 @@
+#!/bin/sh
+# Runs lint, formatting checks, and unit tests before each commit.
+# Enabled by `npm install` (see scripts/install-hooks.mjs). Skip once with `git commit --no-verify`.
+set -e
+
+# Git GUIs and other non-login shells may not have the project's Node on PATH.
+if [ -s "$HOME/.nvm/nvm.sh" ]; then
+  . "$HOME/.nvm/nvm.sh" --no-use
+  nvm use --silent
+fi
+
+npm run lint
+npm test
