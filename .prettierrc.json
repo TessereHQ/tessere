@@ -1,0 +1,4 @@
+{
+  "singleQuote": true,
+  "overrides": [{ "files": ".madgerc", "options": { "parser": "json" } }]
+}

@@ -1,8 +1,28 @@
 {
   "name": "@tessere/core",
   "version": "0.1.0",
+  "description": "Shared interfaces and types for Tessere components.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "core",
+    "types"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/core#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/core"
+  },
   "license": "GPL-3.0-only",
+  "author": "Luke Schreur",
   "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
   "main": "./dist/index.js",
   "types": "./dist/index.d.ts",
   "exports": {
@@ -12,7 +32,10 @@
     }
   },
   "files": [
-    "dist"
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
   ],
   "publishConfig": {
     "access": "public"

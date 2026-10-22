@@ -1,12 +1,14 @@
-// Removes build output for every project built by `tsc -b`. Unlike `tsc -b --clean`,
+// Removes build output for every package, or only the named packages. Unlike `tsc -b --clean`,
 // this also removes stale output left behind by deleted or renamed source files.
-import { readFileSync, rmSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { join } from 'node:path';
+import { fail, packages, parseArgs, root } from './workspace.mjs';
 
-const { references } = JSON.parse(readFileSync('tsconfig.json', 'utf8'));
+const { selected, rest } = parseArgs();
+if (rest.length) fail(`Unknown package "${rest[0]}".`);
 
-for (const { path } of references) {
+for (const { path } of selected.length ? selected : packages) {
   for (const output of ['dist', 'tsconfig.tsbuildinfo']) {
-    rmSync(join(path, output), { recursive: true, force: true });
+    rmSync(join(root, path, output), { recursive: true, force: true });
   }
 }

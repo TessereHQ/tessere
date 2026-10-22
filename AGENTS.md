@@ -23,15 +23,20 @@ Use `nvm use`, not `nvm install`. `.nvmrc` currently selects Node 24; use the in
 
 ## Project commands
 
-Run from the repository root:
+Run from the repository root. Each of these acts on every package, or only on the packages named after it (by folder name such as `core`, npm name, or path), e.g. `npm run lint core`, `npm test workflow framework`. Flags for the underlying tool go after `--`: `npm test core -- --watch`.
 
-- `npm run build`: build every package into its `dist/` with `tsc -b`, in dependency order.
-- `npm run typecheck`: type-check every package without writing output.
-- `npm run clean`: delete every package's `dist/` and `tsconfig.tsbuildinfo`.
-- `npm test`: run each package's `test` script. No package has one yet.
+- `npm run build`: build packages into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on.
+- `npm run typecheck`: type-check packages without writing output.
+- `npm run clean`: delete packages' `dist/` and `tsconfig.tsbuildinfo`.
+- `npm test`: build (which type-checks the tests), then run Jest on `src/**/*.test.ts`. Jest itself only strips types, so a type error fails the build step, not Jest. Import test functions from `@jest/globals`.
+- `npm run lint`: build, then run ESLint with typescript-eslint's type-checked rules, `prettier --check`, and madge's circular-import check. Name steps to run only those: `npm run lint core eslint`. Lint rules use type information from each package's `tsconfig.json`, which is why it builds first.
+- `npm run circular`: only the madge check (configured in `.madgerc`). Type-only imports are ignored, since they are erased at compile time. Cycles between packages are already rejected by `tsc -b` project references.
+- `npm run format`: format every file with Prettier. Run it after editing, before `npm run lint`.
 - `node --import tsx <file>`: run a TypeScript file directly. Prefer this to the `tsx` CLI, which opens an IPC socket that sandboxes may block.
 
 Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.
+
+A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint` and `npm test`. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
 
 ## Monorepo structure
 
@@ -39,7 +44,7 @@ See `README.md` for the full layout. The rules that matter when changing code:
 
 - Packages live in `packages/components/*` (including `core`, for shared interfaces) and `packages/framework`. The framework depends on components; components may depend on `core`; components never depend on the framework.
 - Packages are ES modules. Relative imports use the `.js` extension (`'./x.js'`), and type-only imports use `import type`, because `verbatimModuleSyntax` is on.
-- A new package must be added to the `references` in the root `tsconfig.json`, then linked with `npm install`.
+- A new package must be added to the `references` in the root `tsconfig.json`, then linked with `npm install`. The root scripts find packages through those `references`; don't add `build`, `lint` or `test` scripts to packages. Change behavior in `scripts/` instead. Give it a `README.md`, a copy of the root `LICENSE`, and the same `package.json` metadata fields (`description`, `repository.directory`, `engines`, `files`, ...) as existing packages.
 - When one package imports another, add both an npm dependency (`npm install @tessere/<dep> -w @tessere/<pkg>`) and a `references` entry in the importing package's `tsconfig.json`. Use `dependencies`, not `devDependencies`, even for type-only imports.
 - Packages import each other through `dist/`, so rebuild before checking a change across packages. Never edit `dist/` by hand.
 - `tsc -b` emits output even when there are type errors and doesn't remove output from deleted source files. After removing or renaming files, or after a failed build, run `npm run clean` before `npm run build`.

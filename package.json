@@ -12,20 +12,37 @@
     "url": "git+https://github.com/TessereHQ/tessere.git"
   },
   "license": "GPL-3.0-only",
-  "author": "",
+  "author": "Luke Schreur",
+  "engines": {
+    "node": ">=24"
+  },
+  "packageManager": "npm@11.6.2",
   "workspaces": [
     "packages/components/*",
     "packages/framework"
   ],
   "scripts": {
-    "build": "tsc -b",
+    "build": "node scripts/build.mjs",
+    "typecheck": "node scripts/build.mjs --noEmit",
     "clean": "node scripts/clean.mjs",
-    "typecheck": "tsc -b --noEmit",
-    "test": "npm test --workspaces --if-present"
+    "lint": "node scripts/lint.mjs",
+    "circular": "node scripts/lint.mjs circular",
+    "format": "prettier --write .",
+    "test": "node scripts/test.mjs",
+    "prepare": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
-    "@types/node": "^20.19.43",
+    "@eslint/js": "^10.0.1",
+    "@jest/globals": "^30.5.2",
+    "@types/node": "^24.19.2",
+    "eslint": "^10.13.0",
+    "globals": "^17.13.0",
+    "jest": "^30.5.2",
+    "madge": "^8.0.0",
+    "prettier": "^3.9.10",
+    "ts-jest": "^29.4.15",
     "tsx": "^4.23.15",
-    "typescript": "^7.0.2"
+    "typescript": "^5.9.3",
+    "typescript-eslint": "^8.72.0"
   }
 }

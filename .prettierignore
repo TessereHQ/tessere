@@ -1,0 +1,20 @@
+package-lock.json
+
+# Agent configuration is protected; change it only through the client.
+.agents/
+.claude/
+.codex/
+
+# Editor and tool configuration that is not ours to format. Some agent sandboxes also mount
+# unreadable placeholders at these paths, which would otherwise make `prettier --check .` fail.
+.idea
+.vscode
+.mcp.json
+.gitconfig
+.gitmodules
+.ripgreprc
+.bashrc
+.bash_profile
+.profile
+.zshrc
+.zprofile
