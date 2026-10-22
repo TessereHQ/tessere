@@ -65,15 +65,14 @@ npx tsc -b --watch
 
 Run these from the repository root. Each one acts on every package, or only on the packages you name after it:
 
-| Command             | What it does                                                                                                     |
-| ------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| `npm run build`     | Builds packages in dependency order with `tsc -b`. Unchanged packages are skipped.                               |
-| `npm run typecheck` | Type-checks packages without writing output.                                                                     |
-| `npm run clean`     | Deletes packages' `dist/` and `tsconfig.tsbuildinfo`.                                                            |
-| `npm test`          | Builds, then runs the `*.test.ts` files under each package's `src/` with Jest.                                   |
-| `npm run lint`      | Builds, then runs ESLint (type-aware), checks formatting with Prettier, and checks for circular imports (madge). |
-| `npm run circular`  | Only the circular-import check. Type-only imports are ignored.                                                   |
-| `npm run format`    | Rewrites every file in Prettier's format.                                                                        |
+| Command            | What it does                                                                                                     |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------- |
+| `npm run build`    | Builds packages in dependency order with `tsc -b`, failing on any type error. Unchanged packages are skipped.    |
+| `npm run clean`    | Deletes packages' `dist/` and `tsconfig.tsbuildinfo`.                                                            |
+| `npm test`         | Builds, then runs the `*.test.ts` files under each package's `src/` with Jest.                                   |
+| `npm run lint`     | Builds, then runs ESLint (type-aware), checks formatting with Prettier, and checks for circular imports (madge). |
+| `npm run circular` | Only the circular-import check. Type-only imports are ignored.                                                   |
+| `npm run format`   | Rewrites every file in Prettier's format.                                                                        |
 
 Name a package by its folder (`core`), npm name (`@tessere/core`), or path:
 

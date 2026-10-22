@@ -23,7 +23,6 @@
   ],
   "scripts": {
     "build": "node scripts/build.mjs",
-    "typecheck": "node scripts/build.mjs --noEmit",
     "clean": "node scripts/clean.mjs",
     "lint": "node scripts/lint.mjs",
     "circular": "node scripts/lint.mjs circular",

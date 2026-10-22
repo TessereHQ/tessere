@@ -27,8 +27,7 @@ Use `nvm use`, not `nvm install`. `.nvmrc` currently selects Node 24; use the in
 
 Run from the repository root. Each of these acts on every package, or only on the packages named after it (by folder name such as `core`, npm name, or path), e.g. `npm run lint core`, `npm test workflow framework`. Flags for the underlying tool go after `--`: `npm test core -- --watch`.
 
-- `npm run build`: build packages into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on.
-- `npm run typecheck`: type-check packages without writing output.
+- `npm run build`: build packages into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on. This is also the type check: it fails on any type error. There is no separate no-output type check, because `tsc -b --noEmit` fails with TS6310 for packages that reference other packages.
 - `npm run clean`: delete packages' `dist/` and `tsconfig.tsbuildinfo`.
 - `npm test`: build (which type-checks the tests), then run Jest on `src/**/*.test.ts`. Jest itself only strips types, so a type error fails the build step, not Jest. Import test functions from `@jest/globals`.
 - `npm run lint`: build, then run ESLint with typescript-eslint's type-checked rules, `prettier --check`, and madge's circular-import check. Name steps to run only those: `npm run lint core eslint`. Lint rules use type information from each package's `tsconfig.json`, which is why it builds first.
