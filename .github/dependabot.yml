@@ -1,4 +1,3 @@
-# Weekly update pull requests for npm packages and GitHub Actions, grouped to keep the noise down.
 version: 2
 updates:
   - package-ecosystem: npm
@@ -11,6 +10,8 @@ updates:
     # typescript-eslint and madge do not support TypeScript 6 or later yet; upgrade it by hand.
     ignore:
       - dependency-name: typescript
+        update-types: ['version-update:semver-major']
+      - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
 
   - package-ecosystem: github-actions
