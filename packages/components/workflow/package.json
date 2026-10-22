@@ -17,7 +17,7 @@
     "directory": "packages/components/workflow"
   },
   "license": "GPL-3.0-only",
-  "author": "Luke Schreur",
+  "author": "Tessere Project",
   "type": "module",
   "engines": {
     "node": ">=24"
