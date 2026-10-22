@@ -12,7 +12,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git"
   },
   "license": "GPL-3.0-only",
-  "author": "Luke Schreur",
+  "author": "Tessere Project",
   "engines": {
     "node": ">=24"
   },
