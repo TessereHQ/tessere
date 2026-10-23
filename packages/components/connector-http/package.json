@@ -1,5 +1,5 @@
 {
-  "name": "@tessere/http-connector",
+  "name": "@tessere/connector-http",
   "version": "0.1.0",
   "description": "HTTP connector component for Tessere.",
   "keywords": [
@@ -8,14 +8,14 @@
     "http",
     "connector"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/http-connector#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/connector-http#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/http-connector"
+    "directory": "packages/components/connector-http"
   },
   "license": "GPL-3.0-only",
   "author": "Tessere Project",

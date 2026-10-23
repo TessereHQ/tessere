@@ -6,7 +6,7 @@
   },
   "include": ["src"],
   "references": [
-    { "path": "../components/http-connector" },
+    { "path": "../components/connector-http" },
     { "path": "../components/workflow" }
   ]
 }

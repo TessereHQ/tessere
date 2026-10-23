@@ -41,7 +41,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@tessere/http-connector": "^0.1.0",
+    "@tessere/connector-http": "^0.1.0",
     "@tessere/workflow": "^0.1.0"
   }
 }

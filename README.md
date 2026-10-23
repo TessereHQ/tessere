@@ -11,7 +11,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | Package                   | Path                                                                     | Purpose                                                   |
 | ------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
 | `@tessere/core`           | [packages/components/core](packages/components/core)                     | Shared interfaces and types used across the project       |
-| `@tessere/http-connector` | [packages/components/http-connector](packages/components/http-connector) | HTTP connector component                                  |
+| `@tessere/connector-http` | [packages/components/connector-http](packages/components/connector-http) | HTTP connector component                                  |
 | `@tessere/workflow`       | [packages/components/workflow](packages/components/workflow)             | Workflow component                                        |
 | `@tessere/framework`      | [packages/framework](packages/framework)                                 | The framework applications use; depends on the components |
 
@@ -28,7 +28,7 @@ tessere/
 └── packages/
     ├── components/
     │   ├── core/
-    │   ├── http-connector/
+    │   ├── connector-http/
     │   └── workflow/
     └── framework/
 ```
