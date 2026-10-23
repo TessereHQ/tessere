@@ -11,3 +11,4 @@ fi
 
 npm run lint
 npm test
+npm run test:packages

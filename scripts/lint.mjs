@@ -1,6 +1,22 @@
-// Builds, then lints every package (and the root files), or only the named packages.
-// Name steps (eslint, prettier, circular) to run only those, e.g. `npm run lint core eslint`.
-// ESLint needs a build first: type-aware rules read other packages' types from their dist/.
+/**
+ * Runs repository lint checks for all packages or selected packages.
+ *
+ * Usage:
+ *   npm run lint [<package> ...] [eslint|prettier|circular ...]
+ *
+ * Package selectors may be folder names, npm names, or repository-relative paths. With no package
+ * selectors, checks cover the whole repository. With no step names, all three steps run:
+ * `eslint` performs type-aware linting, `prettier` checks formatting, and `circular` uses madge to
+ * detect runtime import cycles. Unknown arguments fail the command.
+ *
+ * Examples:
+ *   npm run lint
+ *   npm run lint core
+ *   npm run lint workflow framework eslint prettier
+ *
+ * The script builds before ESLint because type-aware rules need current declarations from package
+ * dependencies. Selecting only `prettier` or `circular` skips the build.
+ */
 import { build, fail, parseArgs, run } from './workspace.mjs';
 
 const { selected, rest } = parseArgs();
