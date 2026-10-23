@@ -1,6 +1,20 @@
-// Builds, then runs Jest for every package, or only the named packages. Other arguments are
-// passed to Jest, e.g. `npm test core -- --watch`. The build also type-checks the tests, which
-// Jest itself does not, and gives packages each other's latest dist/ output.
+/**
+ * Builds packages, then runs their TypeScript tests with Jest.
+ *
+ * Usage:
+ *   npm test [<package> ...] [-- <jest-option> ...]
+ *
+ * Package selectors may be folder names, npm names, or repository-relative paths. With no
+ * selectors, Jest searches every package. Remaining arguments are passed to Jest.
+ *
+ * Examples:
+ *   npm test
+ *   npm test core workflow
+ *   npm test core -- --watch
+ *
+ * Building first type-checks the tests and refreshes declarations imported across packages; Jest's
+ * transform only strips types. Jest runs with Node's VM modules enabled for ES module support.
+ */
 import { resolve } from 'node:path';
 import { build, parseArgs, root, run } from './workspace.mjs';
 

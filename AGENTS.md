@@ -37,7 +37,7 @@ Run from the repository root. Each of these acts on every package, or only on th
 
 Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.
 
-A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint` and `npm test`. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
+A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm test` and `npm run test:packages`. The packaging check exercises the root packaging command and verifies stale-output cleanup, tarball contents, runtime imports and consumer types. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
 
 ## Monorepo structure
 

@@ -27,7 +27,10 @@
     "lint": "node scripts/lint.mjs",
     "circular": "node scripts/lint.mjs circular",
     "format": "prettier --write .",
+    "pack": "node scripts/package.mjs pack",
+    "publish:packages": "node scripts/package.mjs publish",
     "test": "node scripts/test.mjs",
+    "test:packages": "node scripts/test-packages.mjs",
     "prepare": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {

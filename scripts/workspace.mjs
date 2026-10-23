@@ -1,9 +1,21 @@
-// Shared by the scripts in this folder. Each script acts on the whole repository, or on the
-// packages named in its arguments (`npm run lint core framework`). A package can be named by its
-// npm name (@tessere/core), its folder name (core), or its path (packages/components/core).
-// Tools always run from the root, so the root configuration and ignore files apply.
+/**
+ * Provides shared package discovery, argument parsing, process execution, build, and clean helpers
+ * for the executable scripts in this directory.
+ *
+ * Usage:
+ *   import { build, clean, packages, parseArgs, run, runNpm } from './workspace.mjs';
+ *
+ * This is an imported helper module, not a command-line entry point, and accepts no CLI arguments
+ * itself. It discovers packages from the root `tsconfig.json` references. `parseArgs` recognizes a
+ * package by npm name (`@tessere/core`), folder name (`core`), or repository-relative path
+ * (`packages/components/core`) and returns all unrecognized arguments for the caller to interpret.
+ *
+ * `run` executes a dependency's Node entry point, `runNpm` reuses the npm binary that invoked the
+ * root script, `build` runs `tsc -b`, and `clean` removes `dist/` and incremental build state.
+ * Child tools always run from the repository root so root configuration and ignore files apply.
+ */
 import { spawnSync } from 'node:child_process';
-import { readFileSync } from 'node:fs';
+import { readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
@@ -54,6 +66,19 @@ export function run(entry, args, nodeArgs = []) {
   if (status !== 0) process.exit(status ?? 1);
 }
 
+// Runs the npm version that invoked the root script, without relying on PATH.
+export function runNpm(args) {
+  if (!process.env.npm_execpath) {
+    fail('Run this command through an npm script.');
+  }
+  const { status } = spawnSync(
+    process.execPath,
+    [process.env.npm_execpath, ...args],
+    { cwd: root, stdio: 'inherit' },
+  );
+  if (status !== 0) process.exit(status ?? 1);
+}
+
 // Builds the given packages and the packages they depend on, or every package.
 export function build(selected, tscArgs = []) {
   run('typescript/bin/tsc', [
@@ -61,4 +86,13 @@ export function build(selected, tscArgs = []) {
     ...selected.map((pkg) => pkg.path),
     ...tscArgs,
   ]);
+}
+
+// Delete output as well as incremental state, including files whose sources were removed.
+export function clean(selected) {
+  for (const { path } of selected.length ? selected : packages) {
+    for (const output of ['dist', 'tsconfig.tsbuildinfo']) {
+      rmSync(join(root, path, output), { recursive: true, force: true });
+    }
+  }
 }
