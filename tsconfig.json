@@ -2,7 +2,7 @@
   "files": [],
   "references": [
     { "path": "packages/components/core" },
-    { "path": "packages/components/http-connector" },
+    { "path": "packages/components/connector-http" },
     { "path": "packages/components/workflow" },
     { "path": "packages/framework" }
   ]

@@ -1,2 +1,2 @@
-export { HttpConnector } from '@tessere/http-connector';
+export { HttpConnector } from '@tessere/connector-http';
 export { Workflow } from '@tessere/workflow';

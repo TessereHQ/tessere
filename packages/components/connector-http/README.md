@@ -1,4 +1,4 @@
-# @tessere/http-connector
+# @tessere/connector-http
 
 HTTP connector component for Tessere.
 
@@ -9,7 +9,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 ## Installation
 
 ```bash
-npm install @tessere/http-connector
+npm install @tessere/connector-http
 ```
 
 Requires Node.js 24 or later.
