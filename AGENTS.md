@@ -21,7 +21,9 @@ export npm_config_cache="$PWD/.cache/npm"
 
 Change `package-lock.json` only with the npm version in `package.json`'s `packageManager` field, which CI also uses; other npm versions can write a lockfile that `npm ci` rejects. If `npm -v` differs, run npm as `npx -y npm@<version> install ...`.
 
-Use `nvm use`, not `nvm install`. `.nvmrc` currently selects Node 24; use the installed matching version without changing the user's default Node version or shell configuration.
+Use `nvm use`, not `nvm install`, and use the installed matching version without changing the user's default Node version or shell configuration.
+
+`.nvmrc` holds the Node version in use and deliberately pins `major.minor`, because each Node minor release bundles its own npm and the lockfile depends on it. When changing `.nvmrc`, keep it in that form; never reduce it to a bare major version. See "Getting started" in `README.md`.
 
 ## Project commands
 

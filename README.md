@@ -45,7 +45,9 @@ Each package has the same shape:
 
 ## Getting started
 
-Requires Node 24 (see [.nvmrc](.nvmrc)).
+Requires the Node version in [.nvmrc](.nvmrc), with the npm it bundles.
+
+`.nvmrc` is the single source of the Node version in use. It pins a major and minor version on purpose. Each Node minor release bundles its own npm, and npm versions write `package-lock.json` differently, so `npm ci` in CI can reject a lockfile written with another npm. Pinning the minor version keeps developers and CI on the same npm while still picking up patch releases. When upgrading Node, keep the minor version: change `.nvmrc` to the new `major.minor`, never to a bare major version. Then run `nvm install` and `npm install`, and commit `.nvmrc` with the updated `package-lock.json`.
 
 For a new checkout, run these commands in order:
 
@@ -146,7 +148,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 
 ## Adding a component
 
-1. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component. In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
+1. Choose `<name>` following the [component naming conventions](packages/components/README.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component. In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
 2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
 3. Run `npm install` to link the new workspace.
 
