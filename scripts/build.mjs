@@ -6,7 +6,8 @@
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no
  * selectors, every package is built. Selecting a package also builds its dependencies. Arguments
- * that are not package selectors are passed to `tsc -b`.
+ * that are not package selectors are passed to `tsc -b`. Without them, the build prints which
+ * packages it rebuilds and which are already up to date; with them, it shows tsc's own output.
  *
  * Examples:
  *   npm run build

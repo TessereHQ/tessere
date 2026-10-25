@@ -11,14 +11,20 @@
  * (`packages/components/core`) and returns all unrecognized arguments for the caller to interpret.
  *
  * `run` executes a dependency's Node entry point, `runNpm` reuses the npm binary that invoked the
- * root script, `build` runs `tsc -b`, and `clean` removes `dist/` and incremental build state.
+ * root script, `build` runs `tsc -b` and reports which packages it rebuilds, and `clean` removes
+ * `dist/` and incremental build state.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
 import { spawnSync } from 'node:child_process';
+import { Console } from 'node:console';
 import { readFileSync, rmSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 
 export const root = resolve(import.meta.dirname, '..');
+
+// Progress messages go to stderr, like other command-line tools, so callers can parse stdout (e.g.
+// `npm run pack -- --json`). The global console's info() is an alias of log() and writes to stdout.
+const progress = new Console({ stdout: process.stderr });
 
 // Every package, in the order of the `references` in the root tsconfig.json.
 export const packages = JSON.parse(
@@ -79,13 +85,69 @@ export function runNpm(args) {
   if (status !== 0) process.exit(status ?? 1);
 }
 
-// Builds the given packages and the packages they depend on, or every package.
+// Asks `tsc -b --dry` which of the packages in a build it would recompile. Returns the packages in
+// build order, or nothing if tsc's report can't be read.
+function planBuild(targets) {
+  const { stdout } = spawnSync(
+    process.execPath,
+    [
+      resolve(root, 'node_modules/typescript/bin/tsc'),
+      '-b',
+      ...targets,
+      '--dry',
+    ],
+    { cwd: root, encoding: 'utf8' },
+  );
+  const plan = [];
+  for (const [line, project] of stdout.matchAll(/^.*project '(.+)'.*$/gim)) {
+    const pkg = packages.find(
+      (pkg) => resolve(root, pkg.path, 'tsconfig.json') === project,
+    );
+    if (pkg) plan.push({ ...pkg, stale: line.includes('would build') });
+  }
+  return plan;
+}
+
+// Builds the given packages and the packages they depend on, or every package. Prints which
+// packages are rebuilt and which are already up to date, unless tsc options were passed, in which
+// case tsc's own output is shown.
 export function build(selected, tscArgs = []) {
-  run('typescript/bin/tsc', [
-    '-b',
-    ...selected.map((pkg) => pkg.path),
-    ...tscArgs,
-  ]);
+  const targets = selected.map((pkg) => pkg.path);
+  if (tscArgs.length) {
+    run('typescript/bin/tsc', ['-b', ...targets, ...tscArgs]);
+    return;
+  }
+
+  const plan = planBuild(targets);
+  const names = (list) => list.map((pkg) => basename(pkg.path)).join(', ');
+  const stale = plan.filter((pkg) => pkg.stale);
+  const current = plan.filter((pkg) => !pkg.stale);
+  if (!plan.length) progress.info('Building packages...');
+  else if (!stale.length)
+    progress.info(`All ${plan.length} packages are up to date.`);
+  else {
+    progress.info(
+      `Building ${stale.length} of ${plan.length} packages: ${names(stale)}`,
+    );
+    if (current.length) progress.info(`Up to date: ${names(current)}`);
+  }
+
+  // Still run tsc when everything is up to date: it refreshes output timestamps, quickly.
+  const start = performance.now();
+  const result = spawnSync(
+    process.execPath,
+    [resolve(root, 'node_modules/typescript/bin/tsc'), '-b', ...targets],
+    { cwd: root, stdio: 'inherit' },
+  );
+  if (result.status !== 0) {
+    console.error('Build failed.');
+    process.exit(result.status ?? 1);
+  }
+  if (stale.length || !plan.length) {
+    progress.info(
+      `Built in ${((performance.now() - start) / 1000).toFixed(1)}s.`,
+    );
+  }
 }
 
 // Delete output as well as incremental state, including files whose sources were removed.
