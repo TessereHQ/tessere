@@ -11,4 +11,4 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Connector | `connector-<type>` | `connector-http`, `connector-kafka` |
 | Listener  | `listener-<type>`  | `listener-http`, `listener-kafka`   |
 
-Other components use a single descriptive name, such as `workflow`. `core` holds the interfaces and types shared by all components.
+Other components use a single descriptive name, such as `workflow`. The interfaces and types shared by components and the framework live in [`@tessere/core`](../core), outside this folder.

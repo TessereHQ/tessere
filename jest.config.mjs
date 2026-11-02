@@ -8,8 +8,4 @@ export default {
   roots: ['<rootDir>/packages'],
   testMatch: ['**/src/**/*.test.ts'],
   passWithNoTests: true,
-  // Source imports use the emitted '.js' extension; map them back to the '.ts' files.
-  moduleNameMapper: {
-    '^(\\.{1,2}/.*)\\.js$': '$1',
-  },
 };
