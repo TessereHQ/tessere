@@ -8,17 +8,25 @@
  * This is an imported helper module, not a command-line entry point, and accepts no CLI arguments
  * itself. It discovers packages from the root `tsconfig.json` references. `parseArgs` recognizes a
  * package by npm name (`@tessere/core`), folder name (`core`), or repository-relative path
- * (`packages/components/core`) and returns all unrecognized arguments for the caller to interpret.
+ * (`packages/core`) and returns all unrecognized arguments for the caller to interpret.
  *
  * `run` executes a dependency's Node entry point, `runNpm` reuses the npm binary that invoked the
- * root script, `build` runs `tsc -b` and reports which packages it rebuilds, and `clean` removes
+ * root script, `build` runs `tsc -b`, reports which packages it rebuilds and adds `.js` extensions
+ * to the relative imports in the emitted `dist/` files, and `clean` removes
  * `dist/` and incremental build state.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
 import { spawnSync } from 'node:child_process';
 import { Console } from 'node:console';
-import { readFileSync, rmSync } from 'node:fs';
-import { basename, join, resolve } from 'node:path';
+import {
+  existsSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
+import { basename, dirname, extname, join, resolve } from 'node:path';
+import ts from 'typescript';
 
 export const root = resolve(import.meta.dirname, '..');
 
@@ -115,6 +123,7 @@ export function build(selected, tscArgs = []) {
   const targets = selected.map((pkg) => pkg.path);
   if (tscArgs.length) {
     run('typescript/bin/tsc', ['-b', ...targets, ...tscArgs]);
+    addImportExtensions();
     return;
   }
 
@@ -143,10 +152,46 @@ export function build(selected, tscArgs = []) {
     console.error('Build failed.');
     process.exit(result.status ?? 1);
   }
+  addImportExtensions();
   if (stale.length || !plan.length) {
     progress.info(
       `Built in ${((performance.now() - start) / 1000).toFixed(1)}s.`,
     );
+  }
+}
+
+// Sources write relative imports without an extension (`moduleResolution: bundler`), and tsc emits
+// them unchanged. Node, and consumers type-checking with `nodenext`, need the file named, so point
+// each relative import in `dist/` at the emitted `x.js` or `x/index.js`. Imports that already name
+// an existing file are left alone, which makes this safe to repeat on unchanged output.
+function addImportExtensions() {
+  for (const { path } of packages) {
+    const dist = join(root, path, 'dist');
+    if (!existsSync(dist)) continue;
+    for (const entry of readdirSync(dist, { recursive: true })) {
+      const file = join(dist, entry);
+      const ext = file.endsWith('.d.ts') ? '.d.ts' : extname(file);
+      if (ext !== '.js' && ext !== '.d.ts') continue;
+
+      const text = readFileSync(file, 'utf8');
+      let output = '';
+      let last = 0;
+      for (const { fileName, pos } of ts.preProcessFile(text, true, true)
+        .importedFiles) {
+        if (!/^\.\.?(\/|$)/.test(fileName)) continue;
+        // `pos` is at the opening quote, so find the specifier itself from there.
+        const start = text.indexOf(fileName, pos);
+        const target = resolve(dirname(file), fileName);
+        let specifier;
+        if (existsSync(`${target}${ext}`)) specifier = `${fileName}.js`;
+        else if (existsSync(join(target, `index${ext}`))) {
+          specifier = `${fileName.replace(/\/$/, '')}/index.js`;
+        } else continue;
+        output += text.slice(last, start) + specifier;
+        last = start + fileName.length;
+      }
+      if (last) writeFileSync(file, output + text.slice(last));
+    }
   }
 }
 

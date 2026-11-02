@@ -10,12 +10,12 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 | Package                   | Path                                                                     | Purpose                                                   |
 | ------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `@tessere/core`           | [packages/components/core](packages/components/core)                     | Shared interfaces and types used across the project       |
+| `@tessere/core`           | [packages/core](packages/core)                                           | Shared interfaces and types used across the project       |
 | `@tessere/connector-http` | [packages/components/connector-http](packages/components/connector-http) | HTTP connector component                                  |
 | `@tessere/workflow`       | [packages/components/workflow](packages/components/workflow)             | Workflow component                                        |
 | `@tessere/framework`      | [packages/framework](packages/framework)                                 | The framework applications use; depends on the components |
 
-Dependencies flow one way: the framework depends on components, and components may depend on `core`. Components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
+Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, and the framework depends on components. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
 
 ## Repository layout
 
@@ -26,8 +26,8 @@ tessere/
 ├── tsconfig.json           Solution file: lists every package for `tsc -b`
 ├── scripts/clean.mjs       Removes all build output
 └── packages/
+    ├── core/
     ├── components/
-    │   ├── core/
     │   ├── connector-http/
     │   └── workflow/
     └── framework/
@@ -141,9 +141,9 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 
 ## TypeScript setup
 
-- **Shared options** live in [tsconfig.base.json](tsconfig.base.json): strict mode, `module: nodenext`, declaration files and source maps. Every package is a `composite` project, so `tsc -b` can build them separately and in order.
+- **Shared options** live in [tsconfig.base.json](tsconfig.base.json): strict mode, `module: esnext` with `moduleResolution: bundler`, declaration files and source maps. Every package is a `composite` project, so `tsc -b` can build them separately and in order.
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
-- **Packages are ES modules** (`"type": "module"`). Relative imports need the `.js` extension, even in `.ts` files: `import { x } from './x.js'`.
+- **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
 
 ## Adding a component
@@ -155,7 +155,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 To make one package depend on another, for example `workflow` on `core`:
 
 1. Add the dependency: `npm install @tessere/core -w @tessere/workflow`.
-2. Add `{ "path": "../core" }` to the `references` in `packages/components/workflow/tsconfig.json`.
+2. Add `{ "path": "../../core" }` to the `references` in `packages/components/workflow/tsconfig.json`.
 
 Use `dependencies`, not `devDependencies`, for other `@tessere` packages, including ones imported only for types. The published `.d.ts` files import from them, so consumers need them installed.
 

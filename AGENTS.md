@@ -45,8 +45,8 @@ A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm test` and `
 
 See `README.md` for the full layout. The rules that matter when changing code:
 
-- Packages live in `packages/components/*` (including `core`, for shared interfaces) and `packages/framework`. The framework depends on components; components may depend on `core`; components never depend on the framework.
-- Packages are ES modules. Relative imports use the `.js` extension (`'./x.js'`), and type-only imports use `import type`, because `verbatimModuleSyntax` is on.
+- Packages live in `packages/core` (shared interfaces), `packages/components/*` and `packages/framework`. Components and the framework may depend on `core`; the framework depends on components; `core` depends on no other package; components never depend on the framework.
+- Packages are ES modules. Relative imports omit the extension (`'./x'`); the build adds `.js` to them in `dist/`. Type-only imports use `import type`, because `verbatimModuleSyntax` is on.
 - A new package must be added to the `references` in the root `tsconfig.json`, then linked with `npm install`. The root scripts find packages through those `references`; don't add `build`, `lint` or `test` scripts to packages. Change behavior in `scripts/` instead. Give it a `README.md`, a copy of the root `LICENSE`, and the same `package.json` metadata fields (`description`, `repository.directory`, `engines`, `files`, ...) as existing packages.
 - When one package imports another, add both an npm dependency (`npm install @tessere/<dep> -w @tessere/<pkg>`) and a `references` entry in the importing package's `tsconfig.json`. Use `dependencies`, not `devDependencies`, even for type-only imports.
 - Packages import each other through `dist/`, so rebuild before checking a change across packages. Never edit `dist/` by hand.

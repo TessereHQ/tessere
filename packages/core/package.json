@@ -8,14 +8,14 @@
     "core",
     "types"
   ],
-  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/core#readme",
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/core#readme",
   "bugs": {
     "url": "https://github.com/TessereHQ/tessere/issues"
   },
   "repository": {
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git",
-    "directory": "packages/components/core"
+    "directory": "packages/core"
   },
   "license": "GPL-3.0-only",
   "author": "Tessere Project",

@@ -17,6 +17,7 @@
     "node": ">=24"
   },
   "workspaces": [
+    "packages/core",
     "packages/components/*",
     "packages/framework"
   ],
