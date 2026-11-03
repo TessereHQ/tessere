@@ -1,0 +1,66 @@
+# @tessere/workflow specification
+
+This document specifies the workflow component in detail. It is part of the Tessere specification: read [section 3.2 of the top-level SPEC.md](../../../SPEC.md#32-workflow) first, which explains what the workflow component is, which implementations exist, and the requirements other layers rely on. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+
+The requirements here apply to every workflow implementation, such as `Workflow` and a future `TemporalWorkflow`, unless they name one.
+
+## 1. Execution
+
+- **WF-003** (MUST) Steps MUST run in the order they are defined, except where a step type defines otherwise (branches, loops, parallel blocks).
+- **WF-004** (MUST) Each execution MUST have a unique execution id and its own state, isolated from other executions.
+- **WF-005** (MUST) A workflow MUST be able to call another workflow as a step (a sub-workflow), passing it parameters and receiving its result.
+- **WF-006** (MUST) A workflow MUST support an overall timeout, after which the execution is cancelled.
+- **WF-007** (SHOULD) A workflow SHOULD support cancellation from outside, for example when a caller disconnects or an operator cancels a durable execution.
+- **NFR-005** (MUST) A failure in one execution MUST NOT affect other executions in the same process.
+- **NFR-006** (SHOULD) The engine's overhead per step SHOULD be small compared with typical connector latency. Concrete targets for overhead, throughput and start-up time are TBD and will be set once the engine has a baseline.
+
+## 2. Step types
+
+Step types are components (WF-012). These are the step types the workflow component provides:
+
+- **WF-010** (MUST) The engine MUST provide these step types:
+  - **Connector**: calls a connector with a request built from the state, and stores the response.
+  - **Assign / Transform**: computes values from the state with expressions and stores them.
+  - **Condition / Branch**: chooses one of several step lists based on an expression.
+  - **For each**: runs a step list once for each item in a collection.
+  - **Sub-workflow**: runs another workflow (WF-005).
+  - **Respond**: produces the workflow result early while the workflow continues (RSP-003).
+  - **Try / Catch**: runs a step list and, if it fails, a handler step list (WF-030).
+- **WF-011** (SHOULD) The engine SHOULD also provide:
+  - **Parallel**: runs several step lists concurrently and waits for all, or the first, to finish.
+  - **Wait / Delay**: pauses for a duration or until a time. Long waits require a durable workflow (DUR-007).
+
+## 3. State
+
+- **WF-020** (MUST) The state MUST be a tree (`IState`) where each step's output is addressable by the step's id.
+- **WF-021** (MUST) A step inside a nested structure (branch, loop, sub-workflow) MUST be able to read the state of the enclosing workflow up to that point, through the `RootStateResolver`.
+- **WF-022** (MUST) Step ids MUST be unique within a workflow, and the DSL validator MUST reject duplicates.
+- **WF-023** (MUST) An execution's state MUST be serializable to a snapshot and restorable from one, so that durability and debugging replay (DBG-009) can use it.
+- **WF-024** (SHOULD) Values that hold secrets SHOULD be marked so they are redacted in logs, snapshots shown to users, and the debugger.
+
+## 4. Errors
+
+- **WF-030** (MUST) When a step fails, the workflow MUST stop and report the error, unless the step is inside a Try / Catch, in which case the handler runs with the error available in the state.
+- **WF-031** (MUST) An error reported by a workflow MUST identify the workflow, the execution, the step and the source location of the step in the script.
+- **WF-032** (SHOULD) Steps SHOULD support a per-step retry policy (attempts, backoff, which errors to retry).
+- **WF-033** (SHOULD) Steps SHOULD support a per-step timeout.
+
+## 5. Durability
+
+The top-level specification sets which implementations offer durability and how it is enabled (DUR-001, DUR-009 to DUR-012). These requirements define how a durable execution behaves.
+
+- **DUR-002** (MUST) For a durable workflow, the implementation MUST persist the execution's state as a snapshot after each step completes, before the next step starts.
+- **DUR-003** (MUST) After a crash or restart, unfinished durable executions MUST resume from their last persisted snapshot.
+- **DUR-004** (MUST) A step interrupted by a crash MUST be re-run on resume, so durable executions give at-least-once execution of steps. The documentation MUST tell authors which connector operations are safe to repeat, and connectors SHOULD support idempotency keys where the target system allows it.
+- **DUR-005** (MUST) The behavior of a durable workflow MUST depend only on its parameters, its state and the results of its steps, so that resuming produces the same path. Sources of non-determinism, such as the current time or random values, MUST be recorded in the state when first used.
+- **DUR-006** (MUST) Operators MUST be able to list durable executions and see each one's status, current step and history, and to cancel or retry them.
+- **DUR-007** (SHOULD) Durable workflows SHOULD support long waits that do not hold resources: timers (WF-011) and waiting for an external signal or event, such as an approval.
+- **DUR-008** (MUST) The implementation MUST define what happens to in-flight executions when a new version of a script is deployed. At minimum, an execution MUST continue on the workflow version it started with or fail with a clear error; it MUST NOT silently continue on changed steps.
+
+## 6. Debugging
+
+To be specified: how the workflow implements the debug points of the Core workflow interface (CORE-011, WF-040, DBG-011), including stepping into nested steps and sub-workflows.
+
+## Status
+
+`src/` contains a placeholder `Workflow` class only. The engine, step types, state handling, error handling, durability and debugging support do not exist yet.

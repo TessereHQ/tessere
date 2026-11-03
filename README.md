@@ -148,7 +148,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 
 ## Adding a component
 
-1. Choose `<name>` following the [component naming conventions](packages/components/README.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component. In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
+1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, and a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
 2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
 3. Run `npm install` to link the new workspace.
 
@@ -184,7 +184,7 @@ The planned release workflow will eventually automate versioning and the final p
 
 Not needed yet, but worth doing as the project grows:
 
-- **Release workflow:** use [Changesets](https://github.com/changesets/changesets) to version the packages independently, write changelogs, and publish from CI.
+- **Release workflow:** use [Changesets](https://github.com/changesets/changesets) to version the packages, keeping all of them on the same major version (see Versioning in [SPEC.md](SPEC.md#17-versioning)), write changelogs, and publish from CI.
 - **A `check` script:** one command that runs lint and tests, used by both the pre-commit hook and CI so they can't drift apart. A single command script (`scripts/tessere.mjs <command>`) could replace the per-command scripts at the same time.
 - **Editor setup:** commit `.vscode/extensions.json` recommending the ESLint and Prettier extensions, and `.vscode/settings.json` turning on format-on-save.
 - **Dependency advisories:** `npm audit` reports moderate advisories in Jest's coverage tooling (dev-only). Recheck occasionally for an upstream fix.
