@@ -1,0 +1,32 @@
+# Manifest of @tessere/connector-http: the types it provides to scripts (CORE-016).
+types:
+  HttpConnector:
+    kind: connector
+    export: HttpConnector
+    description: Calls HTTP APIs.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # A data child: written as Config { ... } in a script.
+        Config:
+          type: object
+          properties:
+            baseUrl:
+              {
+                type: string,
+                format: uri,
+                x-tessere: { expression: instantiation },
+              }
+            timeout: { type: integer, minimum: 1, default: 30 }
+            headers:
+              type: object
+              additionalProperties:
+                { type: string, x-tessere: { expression: instantiation } }
+          required: [baseUrl]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

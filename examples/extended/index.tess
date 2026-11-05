@@ -1,0 +1,250 @@
+// The root block. Its type, Project, is the root type named in the distribution's
+// service definition (services.yaml). What it may contain is declared in the
+// Project manifest (packages/components/project/manifest.yaml).
+Project {
+  // Project attributes. String literals are always quoted, with single or double
+  // quotes, as in JavaScript.
+  title = "Title of this project"
+  description = "A brief description of the project."
+  version = "1.0.0"
+  authors = [
+    {
+      name = "Your Name"
+      email = "yourname@example.com"
+    },
+    {
+      name = "Your Name"
+      email = "yourname@example.com"
+    }
+  ]
+  license = "MIT"
+
+  // Project global config, a component of kind "config" provided by
+  // @tessere/config (packages/components/config/manifest.yaml). Only here are
+  // placeholders such as %env(...)% and %secret(...)% allowed, because only the
+  // Config manifest permits them. If a component, such as a listener, requires
+  // an environment variable, it reads it through the global config. The keys
+  // are the project's own: the Config manifest lets it hold any keys.
+  Config {
+    key_a = %secret(SECRET)%
+    key_b = "a literal string value"
+    key_c = {{ config.key_a === 'FOO' ? 'FOO' : 'BAR' }}
+  }
+
+  // Globally defined list of connectors. Connectors accepts any type of kind
+  // "connector" in the distribution.
+  Connectors [
+    /*
+    HttpConnector resolves to the type declared in the manifest of the
+    connector-http component (packages/components/connector-http/manifest.yaml).
+    The value between the parentheses is always the instance's id. The manifest
+    declares everything else: that the id is required, that description is
+    optional, and that Config is a required data child whose schema requires
+    baseUrl. Whether an
+    attribute is required is never marked in the script.
+
+    The manifest also declares how the instance is constructed: its id,
+    description and Config are passed to the HttpConnector constructor in that
+    order (construct.args).
+    */
+    HttpConnector(my-http-api-connector) {
+      description = "A connector for HTTP APIs"
+
+      Config {
+        baseUrl = "https://api.example.com"
+        timeout = 30
+        headers = {
+          // Evaluated once, when the connector is instantiated: the manifest
+          // marks these values as "instantiation" expressions.
+          x-custom = {{ config.key_b }}
+          Authorization = "Bearer {{ config.key_a }}"
+        }
+      }
+    }
+  ]
+
+  // Everything that applies to connectors also applies to listeners.
+  Listeners [
+    HttpListener(my-http-listener) {
+      description = "A listener for HTTP requests"
+
+      Config {
+        port = 8080
+      }
+
+      Routes [
+        // Route is a nested type of HttpListener, so it resolves to
+        // HttpListener/Route, not to the Route of OpenApiListener.
+        Route(my-http-route) {
+          method = "POST"
+          path = "/api/v1/resource"
+
+          Validators [
+            // JsonSchemaValidator is not a nested type of Route or
+            // HttpListener, so it resolves to the top-level type from the
+            // validator-jsonschema component.
+            JsonSchemaValidator(my-json-validator) {
+              schema = {
+                type = "object"
+                properties = {
+                  firstname = { type = "string" }
+                  lastname = { type = "string" }
+                  email = { type = "string", format = "email" }
+                }
+                required = ["firstname", "lastname", "email"]
+              }
+            }
+          ]
+
+          // The Handler manifest requires workflow, a reference to a workflow.
+          // The keys of params are checked against that workflow's Params.
+          // Route declares that "request" is in scope inside its Handler.
+          Handler {
+            workflow = @my-workflow
+            params = {
+              firstname = {{ request.body.firstname }}
+              lastname = {{ request.body.lastname }}
+              email = {{ request.body.email }}
+            }
+          }
+
+          // Route declares that "result", the workflow result, is in scope
+          // inside its Responders. The first responder whose condition holds
+          // replies; a responder without a condition always matches.
+          Responders [
+            HttpResponder(my-http-responder) {
+              condition = {{ result.status === 'success' }}
+              statusCode = 200
+              body = {
+                message = {{ result.message }}
+              }
+            }
+
+            // An import is replaced by the blocks in the imported file, at
+            // this position, and they are validated as if written here. Each
+            // import inserts its own copy, so routes can share a responder.
+            import "./server-error.responder.tess"
+          ]
+        }
+      ]
+    }
+
+    // An example of a different type of listener.
+    GrpcListener(my-grpc-listener) {
+      description = "A listener for gRPC requests"
+
+      Config {
+        port = 50051
+        service_name = "my_service"
+      }
+    }
+
+    // An example of a different type of listener. Its Route is the nested
+    // type OpenApiListener/Route, which selects an operation by its id instead
+    // of a method and path.
+    OpenApiListener(my-openapi-listener) {
+      description = "A listener for OpenAPI requests"
+
+      Config {
+        port = 8082
+        openapi_spec = "/path/to/openapi.yaml"
+      }
+
+      Routes [
+        Route(createResource) {
+          Handler {
+            workflow = @my-workflow
+            params = {
+              firstname = {{ request.body.firstname }}
+              lastname = {{ request.body.lastname }}
+              email = {{ request.body.email }}
+            }
+          }
+
+          Responders [
+            HttpResponder(my-http-responder) {
+              condition = {{ result.status === 'success' }}
+              statusCode = 200
+              body = {
+                message = {{ result.message }}
+              }
+            }
+
+            import "./server-error.responder.tess"
+          ]
+        }
+      ]
+    }
+  ]
+
+  // The same rules that apply to connectors and listeners also apply to
+  // workflows.
+  Workflows [
+    Workflow(my-workflow) {
+      description = "A simple workflow"
+
+      // Field is a nested type of Workflow.
+      Params [
+        Field(firstname) {
+          type = "string"
+          description = "A parameter for the workflow"
+        }
+
+        Field(lastname) {
+          type = "string"
+          description = "Another parameter for the workflow"
+        }
+
+        Field(email) {
+          type = "email"
+          description = "An email parameter for the workflow"
+        }
+      ]
+
+      Result [
+        Field(status) {
+          type = "string"
+          description = "The status of the workflow"
+        }
+
+        Field(message) {
+          type = "string"
+          description = "A message from the workflow"
+        }
+      ]
+
+      // Steps accepts any type of kind "step". Step ids use "_" rather than
+      // "-" because expressions refer to them (OQ-2).
+      Steps [
+        ConnectorStep(resource_data) {
+          connector = @my-http-api-connector
+          options = {
+            method = "GET"
+            path = "/test"
+          }
+        }
+
+        HaltStep(check) {
+          condition = {{ steps.resource_data.status_code !== 200 }}
+          handler = {{
+            result.status = 'error'
+            result.message = 'Failed to fetch resource data'
+          }}
+        }
+
+        DataStep(new_data) {
+          source = {{ steps.resource_data.response.key }}
+        }
+
+        ConnectorStep(update_data) {
+          connector = @my-http-api-connector
+          options = {
+            method = "POST"
+            path = "/submit"
+            body = {{ steps.new_data }}
+          }
+        }
+      ]
+    }
+  ]
+}

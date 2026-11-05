@@ -1,0 +1,45 @@
+# Manifest of @tessere/listener-postgres: the types it provides to scripts (CORE-016).
+types:
+  PostgresListener:
+    kind: listener
+    export: PostgresListener
+    description: Starts workflows for PostgreSQL notifications (LISTEN/NOTIFY).
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            connectionString:
+              { type: string, x-tessere: { expression: instantiation } }
+          required: [connectionString]
+          additionalProperties: false
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config, Routes]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside a PostgresListener, "Route" means this type.
+      Route:
+        kind: route
+        export: PostgresRoute
+        id: required
+        schema:
+          type: object
+          properties:
+            channel: { type: string }
+            Handler:
+              x-tessere: { component: { kind: handler }, scope: [notification] }
+          required: [channel, Handler]
+          additionalProperties: false
+        construct:
+          args: [$id, channel, Handler]

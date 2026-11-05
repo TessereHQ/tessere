@@ -8,14 +8,34 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 ## Packages
 
-| Package                   | Path                                                                     | Purpose                                                   |
-| ------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `@tessere/core`           | [packages/core](packages/core)                                           | Shared interfaces and types used across the project       |
-| `@tessere/connector-http` | [packages/components/connector-http](packages/components/connector-http) | HTTP connector component                                  |
-| `@tessere/workflow`       | [packages/components/workflow](packages/components/workflow)             | Workflow component                                        |
-| `@tessere/framework`      | [packages/framework](packages/framework)                                 | The framework applications use; depends on the components |
+| Package                         | Path                                                                                 | Purpose                                                            |
+| ------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
+| `@tessere/core`                 | [packages/core](packages/core)                                                       | Shared interfaces and types used across the project                |
+| `@tessere/cli`                  | [packages/components/cli](packages/components/cli)                                   | General-purpose command-line component                             |
+| `@tessere/config`               | [packages/components/config](packages/components/config)                             | The project's global configuration                                 |
+| `@tessere/connector-amqp`       | [packages/components/connector-amqp](packages/components/connector-amqp)             | AMQP connector                                                     |
+| `@tessere/connector-graphql`    | [packages/components/connector-graphql](packages/components/connector-graphql)       | GraphQL connector                                                  |
+| `@tessere/connector-grpc`       | [packages/components/connector-grpc](packages/components/connector-grpc)             | gRPC connector                                                     |
+| `@tessere/connector-http`       | [packages/components/connector-http](packages/components/connector-http)             | HTTP connector                                                     |
+| `@tessere/connector-kafka`      | [packages/components/connector-kafka](packages/components/connector-kafka)           | Kafka connector                                                    |
+| `@tessere/connector-mongodb`    | [packages/components/connector-mongodb](packages/components/connector-mongodb)       | MongoDB connector                                                  |
+| `@tessere/connector-postgres`   | [packages/components/connector-postgres](packages/components/connector-postgres)     | PostgreSQL connector                                               |
+| `@tessere/connector-redis`      | [packages/components/connector-redis](packages/components/connector-redis)           | Redis connector                                                    |
+| `@tessere/dsl`                  | [packages/components/dsl](packages/components/dsl)                                   | Parses and validates Tessere scripts                               |
+| `@tessere/listener-graphql`     | [packages/components/listener-graphql](packages/components/listener-graphql)         | GraphQL listener                                                   |
+| `@tessere/listener-grpc`        | [packages/components/listener-grpc](packages/components/listener-grpc)               | gRPC listener                                                      |
+| `@tessere/listener-http`        | [packages/components/listener-http](packages/components/listener-http)               | HTTP listener                                                      |
+| `@tessere/listener-kafka`       | [packages/components/listener-kafka](packages/components/listener-kafka)             | Kafka listener                                                     |
+| `@tessere/listener-mongodb`     | [packages/components/listener-mongodb](packages/components/listener-mongodb)         | MongoDB listener                                                   |
+| `@tessere/listener-openapi`     | [packages/components/listener-openapi](packages/components/listener-openapi)         | OpenAPI listener                                                   |
+| `@tessere/listener-postgres`    | [packages/components/listener-postgres](packages/components/listener-postgres)       | PostgreSQL listener                                                |
+| `@tessere/project`              | [packages/components/project](packages/components/project)                           | The root of a script; instantiates and starts its components       |
+| `@tessere/validator-jsonschema` | [packages/components/validator-jsonschema](packages/components/validator-jsonschema) | JSON Schema validator                                              |
+| `@tessere/workflow`             | [packages/components/workflow](packages/components/workflow)                         | Workflow component                                                 |
+| `@tessere/framework`            | [packages/framework](packages/framework)                                             | The framework: use Tessere from TypeScript                         |
+| `@tessere/runtime`              | [packages/runtime](packages/runtime)                                                 | The runtime and Standard Distribution: runs scripts with `tessere` |
 
-Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, and the framework depends on components. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
+Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and the runtime depends on the framework and the components it includes. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
 
 ## Repository layout
 
@@ -27,10 +47,9 @@ tessere/
 ├── scripts/clean.mjs       Removes all build output
 └── packages/
     ├── core/
-    ├── components/
-    │   ├── connector-http/
-    │   └── workflow/
-    └── framework/
+    ├── components/         One folder per component, such as listener-http/
+    ├── framework/
+    └── runtime/            The runtime and Standard Distribution
 ```
 
 Each package has the same shape:
@@ -39,6 +58,9 @@ Each package has the same shape:
 <package>/
 ├── package.json            Name, exports, dependencies
 ├── tsconfig.json           Extends tsconfig.base.json; compiles src/ to dist/
+├── README.md               Usage, for people who use the package
+├── SPEC.md                 Specification, for people who build it
+├── manifest.yaml           Components only: the types the package provides to scripts
 ├── src/                    TypeScript source
 └── dist/                   Build output (git-ignored, published)
 ```
@@ -148,7 +170,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 
 ## Adding a component
 
-1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, and a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
+1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)), and a `manifest.yaml` declaring the types it provides to scripts (see [Component manifests](packages/core/SPEC.md#7-component-manifests)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`, and keep `"tessere": { "manifest": "manifest.yaml" }` and `manifest.yaml` in `files`.
 2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
 3. Run `npm install` to link the new workspace.
 

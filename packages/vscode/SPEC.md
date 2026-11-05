@@ -10,11 +10,11 @@ To be specified: how the extension connects to a service's debug session (DBG-01
 
 ## 2. Editing
 
-To be specified: diagnostics from the distribution's catalog (DBG-010, DIST-005), the language server, syntax highlighting and formatting (EXT-001), and commands and launch configurations (EXT-002).
+To be specified: diagnostics from the distribution's exported service wiring (DBG-010, DIST-005), the language server, syntax highlighting and formatting (EXT-001), and commands and launch configurations (EXT-002).
 
 ## 3. Packaging and dependencies
 
-To be specified: which Tessere packages the extension builds on, for example to reuse the framework's script validation, and how it is published.
+To be specified: which Tessere packages the extension builds on, for example to reuse the DSL component's script validation, and how it is published.
 
 ## Status
 

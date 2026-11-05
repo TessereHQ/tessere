@@ -1,0 +1,87 @@
+# Manifest of @tessere/listener-grpc: the types it provides to scripts (CORE-016).
+types:
+  GrpcListener:
+    kind: listener
+    export: GrpcListener
+    description: Receives gRPC calls and routes them to workflows.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            port: { type: integer, minimum: 1, maximum: 65535 }
+            service_name: { type: string }
+            proto:
+              { type: string, description: Path to the service's .proto file. }
+          required: [port, service_name]
+          additionalProperties: false
+        Routes:
+          type: array
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside a GrpcListener, "Route" means this type.
+      Route:
+        kind: route
+        export: GrpcRoute
+        id: required
+        schema:
+          type: object
+          properties:
+            # The name of the RPC method this route serves.
+            method: { type: string }
+            Handler:
+              x-tessere:
+                { component: { kind: handler }, scope: [request, metadata] }
+            Responders:
+              type: array
+              minItems: 1
+              items: { x-tessere: { component: { kind: responder } } }
+              x-tessere: { scope: [request, metadata, result] }
+          required: [method, Handler, Responders]
+          additionalProperties: false
+        construct:
+          args: [$id, method, Handler, Responders]
+
+  # Turns a workflow result into a gRPC response.
+  GrpcResponder:
+    kind: responder
+    export: GrpcResponder
+    description: Turns a workflow result into a gRPC response.
+    id: required
+    schema:
+      type: object
+      properties:
+        # Without a condition, the responder always matches.
+        condition: { x-tessere: { expression: runtime } }
+        code:
+          enum:
+            [
+              OK,
+              CANCELLED,
+              INVALID_ARGUMENT,
+              NOT_FOUND,
+              ALREADY_EXISTS,
+              PERMISSION_DENIED,
+              UNAUTHENTICATED,
+              INTERNAL,
+              UNAVAILABLE,
+            ]
+          default: OK
+        message: { x-tessere: { expression: runtime } }
+        metadata:
+          type: object
+          additionalProperties:
+            { type: string, x-tessere: { expression: runtime } }
+      additionalProperties: false
+    construct:
+      args: [$id, condition, code, message, metadata]

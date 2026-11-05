@@ -1,0 +1,19 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    { "path": "../components/cli" },
+    { "path": "../components/config" },
+    { "path": "../components/connector-http" },
+    { "path": "../components/dsl" },
+    { "path": "../components/listener-http" },
+    { "path": "../components/project" },
+    { "path": "../components/validator-jsonschema" },
+    { "path": "../components/workflow" },
+    { "path": "../framework" }
+  ]
+}

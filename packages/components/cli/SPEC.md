@@ -1,0 +1,27 @@
+# @tessere/cli specification
+
+This document specifies the CLI component in detail. It is part of the Tessere specification: read [section 3.5 of the top-level SPEC.md](../../../SPEC.md#35-dsl-and-cli) first, which explains the CLI's role, and [section 5.3](../../../SPEC.md#53-the-tessere-command) for the `tessere` command built with it. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+
+> This document is a skeleton. The CLI will be specified here as it is designed.
+
+The CLI is a general-purpose component (CLI-010). It knows how to parse a command line and run commands, but not which commands exist or what they do: those come from a **CLI definition** that its user provides. In Tessere, the runtime holds the CLI definition for the `tessere` command (RT-014).
+
+## 1. CLI definition
+
+To be specified: how a definition declares its commands, their arguments and options, and the TypeScript code that runs each command; and how the CLI is started with a definition.
+
+## 2. Parsing and running commands
+
+To be specified: command-line parsing, help and usage output, how errors in the command line are reported, and exit codes.
+
+## 3. Output
+
+To be specified: what the CLI offers commands for writing results and logs, so that commands can keep stdout for results and write logs and progress to stderr (CLI-008).
+
+## 4. Dependencies
+
+The CLI does not depend on any other Tessere package (CLI-010), so that it can be used outside Tessere. Whether it implements any Core interface, such as using `ILogger` for logs, is to be specified.
+
+## Status
+
+`src/` contains a placeholder `Cli` class only.

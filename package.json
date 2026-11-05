@@ -19,7 +19,8 @@
   "workspaces": [
     "packages/core",
     "packages/components/*",
-    "packages/framework"
+    "packages/framework",
+    "packages/runtime"
   ],
   "scripts": {
     "build": "node scripts/build.mjs",

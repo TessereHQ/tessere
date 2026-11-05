@@ -1,0 +1,35 @@
+# Manifest of @tessere/connector-redis: the types it provides to scripts (CORE-016).
+types:
+  RedisConnector:
+    kind: connector
+    export: RedisConnector
+    description: Reads and writes Redis keys.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            url:
+              {
+                type: string,
+                format: uri,
+                x-tessere: { expression: instantiation },
+              }
+            database: { type: integer, minimum: 0, default: 0 }
+            keyPrefix: { type: string }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [url]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

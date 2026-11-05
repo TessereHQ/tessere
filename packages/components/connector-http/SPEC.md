@@ -6,7 +6,7 @@ This document specifies the HTTP connector in detail. It is part of the Tessere 
 
 ## 1. Operations
 
-To be specified: the requests the connector can make, its request and response types (CORE-007), and its configuration.
+To be specified: the requests the connector can make, its request and response types (CORE-007), and its configuration. The type it provides to scripts, `HttpConnector`, is declared in its draft [manifest.yaml](manifest.yaml) (CORE-016).
 
 ## 2. Debugging
 

@@ -16,7 +16,7 @@ The requirements here apply to every workflow implementation, such as `Workflow`
 
 ## 2. Step types
 
-Step types are components (WF-012). These are the step types the workflow component provides:
+Step types are components (WF-012). The types the workflow component provides to scripts, `Workflow` with its nested `Field` and the step types implemented so far, are declared in its draft [manifest.yaml](manifest.yaml) (CORE-016). These are the step types the workflow component provides:
 
 - **WF-010** (MUST) The engine MUST provide these step types:
   - **Connector**: calls a connector with a request built from the state, and stores the response.

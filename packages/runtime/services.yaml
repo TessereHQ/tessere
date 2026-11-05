@@ -1,0 +1,19 @@
+# The service definition of the Standard Distribution (DIST-003, DIST-007): the
+# component packages whose manifests define the types a script can use, and
+# the shared services injected into their components (CORE-022 to CORE-024).
+
+# The type of a script's root block.
+root: Project
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/connector-http'
+  - '@tessere/validator-jsonschema'
+
+services:
+  Logger:
+    class: '@tessere/framework#JsonLogger'
+    args: ['%env(LOG_LEVEL)%']

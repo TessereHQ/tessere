@@ -1,0 +1,94 @@
+# Manifest of @tessere/workflow: the types it provides to scripts (CORE-016).
+types:
+  Workflow:
+    kind: workflow
+    export: Workflow
+    description: A workflow with parameters, a result and steps.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Params:
+          type: array
+          items: { x-tessere: { component: { type: Field } } }
+        Result:
+          type: array
+          items: { x-tessere: { component: { type: Field } } }
+        Steps:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { kind: step } } }
+          # Names in scope for run-time expressions anywhere inside the steps.
+          x-tessere: { scope: [params, steps, result] }
+      required: [Steps]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Params, Result, Steps, '@Logger']
+    types:
+      # A declared parameter or result field (WF-002, WF-008).
+      Field:
+        kind: field
+        export: Field
+        id: required
+        schema:
+          type: object
+          properties:
+            type:
+              { enum: [string, number, integer, boolean, object, array, email] }
+            description: { type: string }
+            required: { type: boolean, default: true }
+            default: {}
+          required: [type]
+          additionalProperties: false
+        construct:
+          args: [$id, type, description, required, default]
+
+  ConnectorStep:
+    kind: step
+    export: ConnectorStep
+    description: Calls a connector and stores its response.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        connector: { x-tessere: { reference: connector } }
+        # The connector's request. Its shape depends on the connector type
+        # (CORE-007).
+        options:
+          type: object
+          additionalProperties: { x-tessere: { expression: runtime } }
+      required: [connector]
+      additionalProperties: false
+    construct:
+      args: [$id, description, connector, options]
+
+  HaltStep:
+    kind: step
+    export: HaltStep
+    description: Ends the workflow early when a condition holds.
+    id: required
+    schema:
+      type: object
+      properties:
+        condition: { x-tessere: { expression: runtime } }
+        handler: { x-tessere: { expression: runtime } }
+      required: [condition]
+      additionalProperties: false
+    construct:
+      args: [$id, condition, handler]
+
+  DataStep:
+    kind: step
+    export: DataStep
+    description: Computes a value and stores it under the step's id.
+    id: required
+    schema:
+      type: object
+      properties:
+        source: { x-tessere: { expression: runtime } }
+      required: [source]
+      additionalProperties: false
+    construct:
+      args: [$id, source]

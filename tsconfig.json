@@ -2,8 +2,28 @@
   "files": [],
   "references": [
     { "path": "packages/core" },
+    { "path": "packages/components/cli" },
+    { "path": "packages/components/config" },
+    { "path": "packages/components/connector-amqp" },
+    { "path": "packages/components/connector-graphql" },
+    { "path": "packages/components/connector-grpc" },
     { "path": "packages/components/connector-http" },
+    { "path": "packages/components/connector-kafka" },
+    { "path": "packages/components/connector-mongodb" },
+    { "path": "packages/components/connector-postgres" },
+    { "path": "packages/components/connector-redis" },
+    { "path": "packages/components/dsl" },
+    { "path": "packages/components/listener-graphql" },
+    { "path": "packages/components/listener-grpc" },
+    { "path": "packages/components/listener-http" },
+    { "path": "packages/components/listener-kafka" },
+    { "path": "packages/components/listener-mongodb" },
+    { "path": "packages/components/listener-openapi" },
+    { "path": "packages/components/listener-postgres" },
+    { "path": "packages/components/project" },
+    { "path": "packages/components/validator-jsonschema" },
     { "path": "packages/components/workflow" },
-    { "path": "packages/framework" }
+    { "path": "packages/framework" },
+    { "path": "packages/runtime" }
   ]
 }

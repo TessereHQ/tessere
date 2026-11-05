@@ -1,0 +1,16 @@
+# Manifest of @tessere/config: the types it provides to scripts (CORE-016).
+types:
+  # The project's global configuration. Its keys are the project's own, and it
+  # is the only place where placeholders are allowed.
+  Config:
+    kind: config
+    export: Config
+    description: The project's global configuration.
+    id: none
+    schema:
+      type: object
+      additionalProperties:
+        x-tessere: { placeholders: true, expression: instantiation }
+    construct:
+      # All of the block's attribute values, as one object (CORE-020).
+      args: [$attributes]

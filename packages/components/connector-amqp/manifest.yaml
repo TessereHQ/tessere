@@ -1,0 +1,34 @@
+# Manifest of @tessere/connector-amqp: the types it provides to scripts (CORE-016).
+types:
+  AmqpConnector:
+    kind: connector
+    export: AmqpConnector
+    description: Publishes messages to an AMQP broker, such as RabbitMQ.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            url:
+              {
+                type: string,
+                format: uri,
+                x-tessere: { expression: instantiation },
+              }
+            exchange: { type: string, default: '' }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [url]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
