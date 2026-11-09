@@ -127,6 +127,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-postgres`    | `packages/components/connector-postgres`    | Components        |
 | `@tessere/connector-mongodb`     | `packages/components/connector-mongodb`     | Components        |
 | `@tessere/connector-redis`       | `packages/components/connector-redis`       | Components        |
+| `@tessere/console`               | `packages/components/console`               | Components        |
 | `@tessere/workflow`              | `packages/components/workflow`              | Components        |
 | `@tessere/validator-jsonschema`  | `packages/components/validator-jsonschema`  | Components        |
 | `@tessere/dsl`                   | `packages/components/dsl`                   | Components        |
@@ -387,7 +388,7 @@ The DSL and the CLI are components too, but they are tools rather than parts of 
 Both are wired in by the runtime ([section 5](#5-runtime)), or by a custom distribution, not by the framework. A developer who uses the framework as a library defines services in code and needs neither (FW-009). Which Core interfaces the DSL component implements is open ([OQ-16](#oq-16-dsl-and-cli-as-components)).
 
 - **DSL-017** (MUST) The DSL MUST be implemented as a component, `@tessere/dsl`, that produces service models (CORE-015). The framework MUST NOT depend on it.
-- **CLI-010** (MUST) The CLI MUST be implemented as a general-purpose component, `@tessere/cli`, that runs the commands of a CLI definition it is given. It MUST NOT define any commands itself, and SHOULD NOT depend on any other Tessere package, so that it can be used outside Tessere.
+- **CLI-010** (MUST) The CLI MUST be implemented as a general-purpose component, `@tessere/cli`, that runs the commands of a CLI definition it is given. It MUST NOT define any commands itself, and SHOULD NOT depend on any other Tessere package except `@tessere/console`, which it uses for its output and which is general-purpose too, so that it can be used outside Tessere.
 
 ### 3.6 Standard components
 

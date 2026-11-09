@@ -12,6 +12,7 @@
     { "path": "packages/components/connector-mongodb" },
     { "path": "packages/components/connector-postgres" },
     { "path": "packages/components/connector-redis" },
+    { "path": "packages/components/console" },
     { "path": "packages/components/dsl" },
     { "path": "packages/components/expression-javascript" },
     { "path": "packages/components/expression-mustache" },

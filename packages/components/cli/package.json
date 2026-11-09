@@ -39,5 +39,8 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/console": "^0"
   }
 }

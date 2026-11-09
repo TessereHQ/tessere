@@ -16,12 +16,14 @@ To be specified: command-line parsing, help and usage output, how errors in the 
 
 ## 3. Output
 
-To be specified: what the CLI offers commands for writing results and logs, so that commands can keep stdout for results and write logs and progress to stderr (CLI-008).
+The CLI writes all of its output through [`@tessere/console`](../console/SPEC.md), so that it keeps stdout for results and writes logs and progress to stderr (CLI-008). Help that was asked for is the result of the command, on stdout. An unknown command or invalid arguments are errors, on stderr, along with the usage shown after them.
+
+To be specified: what the CLI offers commands for writing results and logs.
 
 ## 4. Dependencies
 
-The CLI does not depend on any other Tessere package (CLI-010), so that it can be used outside Tessere. Whether it implements any Core interface, such as using `ILogger` for logs, is to be specified.
+The CLI depends on no Tessere package other than [`@tessere/console`](../console/SPEC.md), which is general-purpose too, so that it can be used outside Tessere (CLI-010). Whether it implements any Core interface, such as using `ILogger` for logs, is to be specified.
 
 ## Status
 
-`src/` contains a placeholder `Cli` class only.
+`src/` contains the `Interpreter`, which parses a command line against a program definition and displays help. Running a definition's commands, exit codes and the rest of [sections 1 and 2](#1-cli-definition) are to be specified.
