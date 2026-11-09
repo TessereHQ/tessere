@@ -26,9 +26,40 @@ Project {
   // an environment variable, it reads it through the global config. The keys
   // are the project's own: the Config manifest lets it hold any keys.
   Config {
+    env = %env(MODE)%
     key_a = %secret(SECRET)%
     key_b = "a literal string value"
-    key_c = {{ config.key_a === 'FOO' ? 'FOO' : 'BAR' }}
+    key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}
+    log_level = %env(APP_LOG_LEVEL)%
+    splunk_token = %secret(SPLUNK_TOKEN)%
+  }
+
+  // This is where we define our sinks. We do this as a top-level primitive rather than
+  // within the context of the Logger defintion because sinks can be contributed as
+  // 3rd party components. This is e.g. different than a Route for HttpListener where
+  // Route is an integral part of the HttpListener, i.e. it is defined as part of the
+  // HttpListener.
+  Sinks [
+    ConsoleSink(console) {
+      enabled = {{ config.env !== 'PROD' }}
+    }
+
+    SplunkSink(splunk) {
+      enabled = {{ config.env == 'PROD' }}
+      Config {
+        baseUrl = "https://location.of.my.splunk.hec:8181"
+        token = {{ config.splunk_token }}
+      }
+    }
+  ]
+
+  // This is where an end-user can configure the application logger.
+  Logger {
+    sinks = [@console, @splunk]
+    level = {{ config.log_level }}
+
+    // Somehow here we need to be able to define what our logging structure looks
+    // like...
   }
 
   // Globally defined list of connectors. Connectors accepts any type of kind
@@ -89,7 +120,10 @@ Project {
                 properties = {
                   firstname = { type = "string" }
                   lastname = { type = "string" }
-                  email = { type = "string", format = "email" }
+                  email = {
+                    type = "string"
+                    format = "email"
+                  }
                 }
                 required = ["firstname", "lastname", "email"]
               }
@@ -113,7 +147,7 @@ Project {
           // replies; a responder without a condition always matches.
           Responders [
             HttpResponder(my-http-responder) {
-              condition = {{ result.status === 'success' }}
+              condition = {{ result.status == 'success' }}
               statusCode = 200
               body = {
                 message = {{ result.message }}
@@ -163,7 +197,7 @@ Project {
 
           Responders [
             HttpResponder(my-http-responder) {
-              condition = {{ result.status === 'success' }}
+              condition = {{ result.status == 'success' }}
               statusCode = 200
               body = {
                 message = {{ result.message }}
@@ -225,15 +259,17 @@ Project {
         }
 
         HaltStep(check) {
-          condition = {{ steps.resource_data.status_code !== 200 }}
+          condition = {{ state.resource_data.status_code !== 200 }}
           handler = {{
-            result.status = 'error'
-            result.message = 'Failed to fetch resource data'
+            return {
+              status: 'error',
+              message: 'Failed to fetch resource data'
+            }
           }}
         }
 
         DataStep(new_data) {
-          source = {{ steps.resource_data.response.key }}
+          source = {{ state.resource_data.response.key }}
         }
 
         ConnectorStep(update_data) {
@@ -241,7 +277,7 @@ Project {
           options = {
             method = "POST"
             path = "/submit"
-            body = {{ steps.new_data }}
+            body = {{ state.new_data }}
           }
         }
       ]

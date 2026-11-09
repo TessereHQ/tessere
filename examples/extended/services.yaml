@@ -6,8 +6,8 @@
 # and how it is constructed, is declared in the manifest.yaml of the component's
 # own package, such as packages/components/listener-http/manifest.yaml.
 #
-# This distribution adds the gRPC and OpenAPI listeners to the components of
-# the Standard Distribution (packages/runtime/services.yaml).
+# This distribution adds the gRPC and OpenAPI listeners and the Splunk sink to
+# the components of the Standard Distribution (packages/runtime/services.yaml).
 
 # The type of a script's root block.
 root: Project
@@ -23,10 +23,34 @@ components:
   - '@tessere/listener-grpc'
   - '@tessere/listener-openapi'
   - '@tessere/validator-jsonschema'
+  - '@tessere/sink-console'
+  - '@tessere/sink-splunk'
 
 # Shared services: created once and injected wherever a manifest names them,
 # such as "@Logger" in construct.args.
 services:
+  # The system log (LOG-013): the logger, the store of its log context, and the
+  # sinks the system stream is delivered to.
+  LogContext:
+    class: '@tessere/logger#LogContextStore'
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args:
+      ['system-console', 'Writes the system log to stdout.', 'stdout', 'json']
   Logger:
-    class: '@tessere/framework#JsonLogger'
-    args: ['%env(LOG_LEVEL)%']
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+
+  # The expression engines scripts can use.
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#JavaScriptExpressionEngine'
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#MustacheExpressionEngine'
+
+# The indicator that selects each engine, as in (mus){{ ... }}, and the engine
+# used by an expression that names none.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'

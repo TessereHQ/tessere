@@ -1,8 +1,9 @@
 /**
- * A RootStateResolver is a function that returns the root state of the workflow.
- * When traversing a nested workflow, a step inside such a workflow needs to have
- * access to the state up until that point. The RootStateResolver allows any step
- * to retrieve the calculated state up until that point.
+ * A RootStateResolver is a function that returns the computed value of the root
+ * state of the workflow: an object with one entry per step that has run so far,
+ * under the step's id. When traversing a nested workflow, a step inside such a
+ * workflow needs to have access to the state up until that point. The
+ * RootStateResolver allows any step to retrieve it.
  */
 export type RootStateResolver = () => unknown;
 
@@ -19,7 +20,7 @@ export type WorkflowRequest =
  * Snapshot can be used to restore a workflow to a specific state. E.g. a workflow
  * might crash. In such a scenario a workflow can continue where it left off.
  */
-export type Snapshot =
+export type WorkflowSnapshot =
   Record<string, unknown> | string | number | boolean | null;
 
 /**
@@ -30,20 +31,20 @@ export type Snapshot =
 export type WorkflowResolver = (
   workflowId: string,
   request: WorkflowRequest,
-) => Promise<IState>;
+) => Promise<IWorkflowState>;
 
 /**
  * An IState represents the state of a workflow step. It can have a value and child
  * states.
  */
-export interface IState {
+export interface IWorkflowState {
   getId(): string;
   getValue(): unknown;
   setValue(value: unknown): void;
-  addState(state: IState): void;
-  getState(id: string): IState;
-  getStates(): Map<string, IState>;
-  hydrate(snapshot: Snapshot): void;
+  addState(state: IWorkflowState): void;
+  getState(id: string): IWorkflowState;
+  getStates(): Map<string, IWorkflowState>;
+  hydrate(snapshot: WorkflowSnapshot): void;
   reset(): void;
 }
 
@@ -51,11 +52,11 @@ export interface IState {
  * An IStep represents a step in a workflow. It has an identifier, description, type,
  * and state.
  */
-export interface IStep {
+export interface IWorkflowStep {
   getId(): string;
   getDescription(): string;
   getType(): string;
-  getState(rootStateResolver: RootStateResolver): Promise<IState>;
+  getState(rootStateResolver: RootStateResolver): Promise<IWorkflowState>;
 }
 
 /**
@@ -64,12 +65,12 @@ export interface IStep {
 export interface IWorkflow {
   getId(): string;
   getDescription(): string;
-  getSteps(): IStep[];
-  getStep(id: string): IStep;
-  addStep(step: IStep): void;
+  getSteps(): IWorkflowStep[];
+  getStep(id: string): IWorkflowStep;
+  addStep(step: IWorkflowStep): void;
   getState(
     request: WorkflowRequest,
-    snapshot?: Snapshot,
+    snapshot?: WorkflowSnapshot,
     rootStateResolver?: RootStateResolver,
-  ): Promise<IState>;
+  ): Promise<IWorkflowState>;
 }

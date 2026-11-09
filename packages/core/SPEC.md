@@ -32,6 +32,7 @@ Requirements:
 
 - **CORE-004** (MUST) Errors raised by components for expected failure cases MUST extend `DomainError`, carry a stable machine-readable code, and be distinguishable from programming errors so that workflows can handle them (WF-030).
 - **CORE-005** (MUST) Components MUST log through `ILogger`, never directly to the console. Expensive log events SHOULD be passed as a `LogFactory` so they are built only when the level is enabled.
+- **CORE-034** (MUST) Core MUST define the logging contracts that the logger and log sinks share ([logger SPEC](../components/logger/SPEC.md)): the log record (`LogRecord`), with its level (`LogLevel`), its stream (`LogStream`: `system` or `app`) and its log context (`LogContext`: trace, correlation, execution, workflow and step ids, and the component that wrote it); the store that holds the log context across asynchronous calls (`ILogContextStore`); and the sink interface (`ILogSink`). These contracts MUST NOT depend on OpenTelemetry (LOG-018).
 
 ## 5. Debugging
 
@@ -203,7 +204,7 @@ Requirements:
 
   JSON Schema keywords MUST carry their usual meaning, so that `required`, `default`, `minItems`, `maxItems` and `additionalProperties` apply to children and collections as they do to attributes.
 
-- **CORE-019** (MUST) Core MUST define the set of kinds, and each kind MUST correspond to a Core interface that the type's export implements. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field` and `step`.
+- **CORE-019** (MUST) Core MUST define the set of kinds, and each kind MUST correspond to a Core interface that the type's export implements. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field`, `step` and `sink`.
 - **CORE-020** (MUST) `construct.args` MUST list the constructor arguments in order. Each entry MUST be one of:
   - A property of the type's schema, by its name, such as `description` or `Config`.
   - A special value, whose name starts with `$`: `$id`, the instance's id, or `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`.
@@ -216,7 +217,7 @@ Requirements:
   - Structure: `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems` and `maxItems`.
   - Values: `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength` and `maxLength`.
   - Documentation: `title`, `description` and `examples`.
-  - Reuse: `$defs`, and `$ref` to a definition in the same manifest.
+  - Reuse: `$defs`, at the top level of the manifest, and `$ref` to one of its definitions, as `#/$defs/<name>`.
 
   Combinators and conditionals, such as `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `patternProperties` and `dependentSchemas`, MUST NOT be used. The DSL component interprets manifest schemas itself (DSL-024), and this profile keeps every rule something it can check at a precise location in a script, explain in a diagnostic, and offer as completion. Keywords are added to the profile only when the DSL component supports them.
 
@@ -251,14 +252,35 @@ components:
     exclude: [SapLegacyConnector]
 
 services:
+  # The system log (LOG-013): the logger, the store of its log context, and the
+  # sinks the system stream is delivered to.
+  LogContext:
+    class: '@tessere/logger#LogContextStore'
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args:
+      ['system-console', 'Writes the system log to stdout.', 'stdout', 'json']
   Logger:
-    class: '@tessere/framework#JsonLogger'
-    args: ['%env(LOG_LEVEL)%']
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#JavaScriptExpressionEngine'
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#MustacheExpressionEngine'
+
+# The expression engines scripts can use, by the indicator that selects them.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'
 ```
 
 - **CORE-022** (MUST) A service definition MUST list the component packages it includes. The distribution's top-level types MUST be the union of the top-level types in their manifests. An entry MAY `exclude` types or `rename` them. Two packages that provide the same top-level type name MUST be an error unless one of them is excluded or renamed.
 - **CORE-023** (MUST) A service definition MUST name its root type: the type of a script's root block (DSL-072).
-- **CORE-024** (MUST) A service definition MAY declare shared services. Each MUST have a name, a `class` written as `<package>#<export>`, and constructor `args`, in which `@Name` refers to another shared service and `%env(NAME)%` to an environment variable. Shared services MUST be created once and injected wherever a manifest names them (CORE-020). A manifest that names a shared service the service definition does not declare MUST be an error when the service definition is loaded.
+- **CORE-024** (MUST) A service definition MAY declare shared services. Each MUST have a name, a `class` written as `<package>#<export>`, and constructor `args`, in which `@Name` refers to another shared service and `%env(NAME)%` to an environment variable. An argument MAY be a list, whose items follow the same rules. Shared services MUST be created once and injected wherever a manifest names them (CORE-020). A manifest that names a shared service the service definition does not declare MUST be an error when the service definition is loaded.
+
+- **CORE-035** (MUST) A service definition MUST name the shared services that are its expression engines, each under an indicator, and which indicator is the default (DSL-098). Core MUST define the contract of an engine, `IExpressionEngine`: `check` reports problems with an expression, what it reads and whether its result can differ between runs, without evaluating it, and `compile` returns an `IResolver` that evaluates it against an `ExpressionContext`. An engine MUST declare how the end of its expressions is found (DSL-090). The DSL component and the runtime engine MUST use the same engines, so that a script that validates also compiles.
 
 The same structure MUST be constructible in TypeScript for library use (FW-009, FW-011).
 
@@ -280,18 +302,18 @@ interface ServiceModelNode {
 ```
 
 - **CORE-025** (MUST) The service model MUST be a tree of nodes, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order.
-- **CORE-026** (MUST) An attribute value MUST be one of: a JSON value; a reference, to the node it resolves to; a placeholder, with its source (`env` or `secret`) and name; an expression, with its source text; or a template, as a list of strings and expressions. Values from secrets MUST be marked as secret.
+- **CORE-026** (MUST) An attribute value MUST be one of: a JSON value; a reference, to the node it resolves to; a placeholder, with its source (`env` or `secret`) and name; an expression, with its source text and the indicator of its engine; or a template, as a list of strings and expressions. Values from secrets MUST be marked as secret.
 - **CORE-027** (MUST) Nodes produced by the DSL component MUST carry their source location (DSL-014). Nodes built by hand MAY omit it.
 
 ## Status
 
-The interfaces in `src/` are drafts: `IConnector`, `IListener`, `IWorkflow`, `IStep`, `IState`, `IResolver`, `IResponder`, `ILogger`, `LogLevel`, `DomainError`, `Snapshot`, `RootStateResolver` and `WorkflowResolver`. Gaps and inconsistencies against the specification:
+The interfaces in `src/` are drafts: `IConnector`, `IListener`, `IWorkflow`, `IStep`, `IState`, `IResolver`, `IResponder`, `ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `LogContext`, `ILogContextStore`, `ILogSink`, `DomainError`, `Snapshot`, `RootStateResolver` and `WorkflowResolver`. Gaps and inconsistencies against the specification:
 
 - A workflow's input is an untyped `WorkflowRequest`, and `WorkflowResolver` and `IWorkflow.getState` return the execution's `IState`. There is no declaration of workflow parameters or a workflow result (CORE-009, CORE-010).
 - `Snapshot` and `IState.hydrate` are durability concepts, which CORE-012 places in the workflow component rather than Core.
 - `ResponderType.HTTP` is a protocol-specific enum in Core (CORE-012). `IResponder` also uses properties (`id`, `description`, `type`) while the other contracts use getters (CORE-001).
 - `IListener.getDescription()` returns `string | undefined`, while `IConnector` and `IStep` return `string`.
 - `ConnectorRequest` and `ConnectorResponse` are `unknown` (CORE-007).
-- `IResolver.resolve(context, util)` takes untyped arguments; its role will depend on the expression language ([OQ-2](../../SPEC.md#oq-2-expression-language)).
+- `IResolver.resolve` receives an `ExpressionContext`, and the workflow component supplies only `state` so far: no `params` or `config` (DSL-092).
 - Every component package has a draft `manifest.yaml`, and the packaging check requires it to be packed, but nothing verifies manifests yet: there is no meta-schema (CORE-030) and no verification step (CORE-031, CORE-032).
 - There are no types yet for component manifests (CORE-016), service definitions (CORE-022) or the service model (CORE-015, CORE-025), and no interfaces for routes, handlers, validators, fields or projects or configuration (CORE-019), configuration schemas (CORE-006), step types as components (WF-012), debug points (CORE-011) or shared abstractions and base classes (CORE-013, CORE-014).

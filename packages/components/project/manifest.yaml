@@ -26,6 +26,20 @@ types:
         # @tessere/config.
         Config:
           x-tessere: { component: { kind: config } }
+        # Where the app log can be delivered. They are defined here, rather
+        # than in Logger, because sinks can come from third-party components.
+        Sinks:
+          type: array
+          items: { x-tessere: { component: { kind: sink } } }
+        # The app log: which of the sinks it uses, and its minimum level.
+        Logger:
+          type: object
+          properties:
+            sinks:
+              type: array
+              items: { x-tessere: { reference: sink } }
+            level: { x-tessere: { expression: instantiation } }
+          additionalProperties: false
         # Collections: arrays of components.
         Connectors:
           type: array
@@ -42,6 +56,10 @@ types:
     construct:
       args: [title, description, version, authors, license, Config, '@Logger']
       calls:
+        - method: setSinks
+          args: [Sinks]
+        - method: setLogger
+          args: [Logger]
         - method: setConnectors
           args: [Connectors]
         - method: setWorkflows

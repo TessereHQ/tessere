@@ -1,0 +1,157 @@
+export enum NodeKind {
+  Instance = 'Instance',
+  Collection = 'Collection',
+  Import = 'Import',
+}
+
+/** The file a piece of syntax came from. */
+export interface SourceOrigin {
+  file: string | null;
+  /** The files that led to `file`, nearest importer first. */
+  importChain: readonly string[];
+}
+
+/** Where a piece of syntax starts. `line` and `column` are zero-based. */
+export interface SourceLocation extends SourceOrigin {
+  line: number;
+  column: number;
+}
+
+/**
+ * A `{{ ... }}` or `(engine){{ ... }}` value. `source` is the text between the
+ * delimiters. `engine` is null when the expression uses the default engine.
+ */
+export class Expression {
+  constructor(
+    public source: string,
+    public engine: string | null = null,
+    public location: SourceLocation | null = null,
+  ) {}
+
+  toString(): string {
+    const selector = this.engine === null ? '' : `(${this.engine})`;
+    return `${selector}{{ ${this.source} }}`;
+  }
+}
+
+/**
+ * A string containing `{{ ... }}`. Its text parts are as written in the script,
+ * escapes included, as every string in the AST is.
+ */
+export class Template {
+  constructor(
+    public raw: string,
+    public parts: (string | Expression)[],
+  ) {}
+
+  toString(): string {
+    return this.raw;
+  }
+}
+
+/** A `%env(NAME)%` value. */
+export class EnvPlaceholder {
+  constructor(public name: string) {}
+
+  toString(): string {
+    return `%env(${this.name})%`;
+  }
+}
+
+/** A `%secret(NAME)%` value. */
+export class SecretPlaceholder {
+  constructor(public name: string) {}
+
+  toString(): string {
+    return `%secret(${this.name})%`;
+  }
+}
+
+/** An `@id` value: refers to the id of a `Type(id)` block elsewhere. */
+export class IdReference {
+  constructor(
+    public id: string,
+    public location: SourceLocation | null = null,
+  ) {}
+
+  toString(): string {
+    return `@${this.id}`;
+  }
+}
+
+/** A `[ ... ]` value. */
+export class ListValue {
+  constructor(public items: AttributeValue[]) {}
+
+  toString(): string {
+    return `[${this.items.map((item) => item.toString()).join(', ')}]`;
+  }
+}
+
+/** A `{ key = value }` value. */
+export class ObjectValue {
+  constructor(public entries: Attribute[]) {}
+
+  toString(): string {
+    const entries = this.entries.map(
+      ({ name, value }) => `${name} = ${value.toString()}`,
+    );
+    return `{ ${entries.join(', ')} }`;
+  }
+}
+
+export type AttributeValue =
+  | string
+  | Expression
+  | Template
+  | EnvPlaceholder
+  | SecretPlaceholder
+  | IdReference
+  | ListValue
+  | ObjectValue;
+
+export class Attribute {
+  constructor(
+    public name: string,
+    public value: AttributeValue,
+    public location: SourceLocation | null = null,
+  ) {}
+}
+
+export class Node {
+  public name = '';
+  public id: string | null = null;
+  public path: string | null = null;
+  public location: SourceLocation | null = null;
+  public attributes: Attribute[] = [];
+  public children: Node[] = [];
+
+  constructor(public kind: NodeKind) {}
+
+  static createInstance(typeName: string, id: string | null = null): Node {
+    const node = new Node(NodeKind.Instance);
+    node.name = typeName;
+    node.id = id;
+    return node;
+  }
+
+  static createCollection(name: string): Node {
+    const node = new Node(NodeKind.Collection);
+    node.name = name;
+    return node;
+  }
+
+  static createImport(path: string): Node {
+    const node = new Node(NodeKind.Import);
+    node.path = path;
+    return node;
+  }
+
+  addAttribute(attribute: Attribute): void {
+    this.attributes.push(attribute);
+  }
+
+  addChild(child: Node): void {
+    this.children.push(child);
+  }
+}

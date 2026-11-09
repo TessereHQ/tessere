@@ -8,32 +8,37 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 ## Packages
 
-| Package                         | Path                                                                                 | Purpose                                                            |
-| ------------------------------- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------ |
-| `@tessere/core`                 | [packages/core](packages/core)                                                       | Shared interfaces and types used across the project                |
-| `@tessere/cli`                  | [packages/components/cli](packages/components/cli)                                   | General-purpose command-line component                             |
-| `@tessere/config`               | [packages/components/config](packages/components/config)                             | The project's global configuration                                 |
-| `@tessere/connector-amqp`       | [packages/components/connector-amqp](packages/components/connector-amqp)             | AMQP connector                                                     |
-| `@tessere/connector-graphql`    | [packages/components/connector-graphql](packages/components/connector-graphql)       | GraphQL connector                                                  |
-| `@tessere/connector-grpc`       | [packages/components/connector-grpc](packages/components/connector-grpc)             | gRPC connector                                                     |
-| `@tessere/connector-http`       | [packages/components/connector-http](packages/components/connector-http)             | HTTP connector                                                     |
-| `@tessere/connector-kafka`      | [packages/components/connector-kafka](packages/components/connector-kafka)           | Kafka connector                                                    |
-| `@tessere/connector-mongodb`    | [packages/components/connector-mongodb](packages/components/connector-mongodb)       | MongoDB connector                                                  |
-| `@tessere/connector-postgres`   | [packages/components/connector-postgres](packages/components/connector-postgres)     | PostgreSQL connector                                               |
-| `@tessere/connector-redis`      | [packages/components/connector-redis](packages/components/connector-redis)           | Redis connector                                                    |
-| `@tessere/dsl`                  | [packages/components/dsl](packages/components/dsl)                                   | Parses and validates Tessere scripts                               |
-| `@tessere/listener-graphql`     | [packages/components/listener-graphql](packages/components/listener-graphql)         | GraphQL listener                                                   |
-| `@tessere/listener-grpc`        | [packages/components/listener-grpc](packages/components/listener-grpc)               | gRPC listener                                                      |
-| `@tessere/listener-http`        | [packages/components/listener-http](packages/components/listener-http)               | HTTP listener                                                      |
-| `@tessere/listener-kafka`       | [packages/components/listener-kafka](packages/components/listener-kafka)             | Kafka listener                                                     |
-| `@tessere/listener-mongodb`     | [packages/components/listener-mongodb](packages/components/listener-mongodb)         | MongoDB listener                                                   |
-| `@tessere/listener-openapi`     | [packages/components/listener-openapi](packages/components/listener-openapi)         | OpenAPI listener                                                   |
-| `@tessere/listener-postgres`    | [packages/components/listener-postgres](packages/components/listener-postgres)       | PostgreSQL listener                                                |
-| `@tessere/project`              | [packages/components/project](packages/components/project)                           | The root of a script; instantiates and starts its components       |
-| `@tessere/validator-jsonschema` | [packages/components/validator-jsonschema](packages/components/validator-jsonschema) | JSON Schema validator                                              |
-| `@tessere/workflow`             | [packages/components/workflow](packages/components/workflow)                         | Workflow component                                                 |
-| `@tessere/framework`            | [packages/framework](packages/framework)                                             | The framework: use Tessere from TypeScript                         |
-| `@tessere/runtime`              | [packages/runtime](packages/runtime)                                                 | The runtime and Standard Distribution: runs scripts with `tessere` |
+| Package                          | Path                                                                                   | Purpose                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `@tessere/core`                  | [packages/core](packages/core)                                                         | Shared interfaces and types used across the project                |
+| `@tessere/cli`                   | [packages/components/cli](packages/components/cli)                                     | General-purpose command-line component                             |
+| `@tessere/config`                | [packages/components/config](packages/components/config)                               | The project's global configuration                                 |
+| `@tessere/connector-amqp`        | [packages/components/connector-amqp](packages/components/connector-amqp)               | AMQP connector                                                     |
+| `@tessere/connector-graphql`     | [packages/components/connector-graphql](packages/components/connector-graphql)         | GraphQL connector                                                  |
+| `@tessere/connector-grpc`        | [packages/components/connector-grpc](packages/components/connector-grpc)               | gRPC connector                                                     |
+| `@tessere/connector-http`        | [packages/components/connector-http](packages/components/connector-http)               | HTTP connector                                                     |
+| `@tessere/connector-kafka`       | [packages/components/connector-kafka](packages/components/connector-kafka)             | Kafka connector                                                    |
+| `@tessere/connector-mongodb`     | [packages/components/connector-mongodb](packages/components/connector-mongodb)         | MongoDB connector                                                  |
+| `@tessere/connector-postgres`    | [packages/components/connector-postgres](packages/components/connector-postgres)       | PostgreSQL connector                                               |
+| `@tessere/connector-redis`       | [packages/components/connector-redis](packages/components/connector-redis)             | Redis connector                                                    |
+| `@tessere/dsl`                   | [packages/components/dsl](packages/components/dsl)                                     | Parses and validates Tessere scripts                               |
+| `@tessere/expression-javascript` | [packages/components/expression-javascript](packages/components/expression-javascript) | JavaScript expression engine                                       |
+| `@tessere/expression-mustache`   | [packages/components/expression-mustache](packages/components/expression-mustache)     | Mustache expression engine                                         |
+| `@tessere/listener-graphql`      | [packages/components/listener-graphql](packages/components/listener-graphql)           | GraphQL listener                                                   |
+| `@tessere/listener-grpc`         | [packages/components/listener-grpc](packages/components/listener-grpc)                 | gRPC listener                                                      |
+| `@tessere/listener-http`         | [packages/components/listener-http](packages/components/listener-http)                 | HTTP listener                                                      |
+| `@tessere/listener-kafka`        | [packages/components/listener-kafka](packages/components/listener-kafka)               | Kafka listener                                                     |
+| `@tessere/listener-mongodb`      | [packages/components/listener-mongodb](packages/components/listener-mongodb)           | MongoDB listener                                                   |
+| `@tessere/listener-openapi`      | [packages/components/listener-openapi](packages/components/listener-openapi)           | OpenAPI listener                                                   |
+| `@tessere/listener-postgres`     | [packages/components/listener-postgres](packages/components/listener-postgres)         | PostgreSQL listener                                                |
+| `@tessere/logger`                | [packages/components/logger](packages/components/logger)                               | The logger: system and app logging, delivered to log sinks         |
+| `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |
+| `@tessere/sink-console`          | [packages/components/sink-console](packages/components/sink-console)                   | Console log sink                                                   |
+| `@tessere/sink-splunk`           | [packages/components/sink-splunk](packages/components/sink-splunk)                     | Splunk log sink                                                    |
+| `@tessere/validator-jsonschema`  | [packages/components/validator-jsonschema](packages/components/validator-jsonschema)   | JSON Schema validator                                              |
+| `@tessere/workflow`              | [packages/components/workflow](packages/components/workflow)                           | Workflow component                                                 |
+| `@tessere/framework`             | [packages/framework](packages/framework)                                               | The framework: use Tessere from TypeScript                         |
+| `@tessere/runtime`               | [packages/runtime](packages/runtime)                                                   | The runtime and Standard Distribution: runs scripts with `tessere` |
 
 Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and the runtime depends on the framework and the components it includes. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
 
@@ -167,6 +172,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
 - **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
+- **Jest test functions are globals**, but ES module tests that use `jest.fn()` or other `jest` APIs must import `jest` from `@jest/globals`. The `jest` object is not injected globally in ES modules.
 
 ## Adding a component
 

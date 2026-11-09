@@ -28,3 +28,7 @@ export interface ILogger {
   error(message: string, event?: LogInput): void;
   fatal(message: string, event?: LogInput): void;
 }
+
+export interface ILoggerSink {
+  log(logLevel: LogLevel, event: unknown, context?: string): void;
+}

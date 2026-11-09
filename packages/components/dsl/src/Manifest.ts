@@ -1,0 +1,119 @@
+/** When an expression is evaluated (DSL-092). */
+export type ExpressionTiming = 'instantiation' | 'runtime';
+
+export interface ComponentSelector {
+  kind?: string;
+  type?: string;
+}
+
+/** The value of the `x-tessere` keyword (CORE-018). */
+export interface SchemaOptions {
+  component?: ComponentSelector | ComponentSelector[];
+  reference?: string;
+  expression?: ExpressionTiming;
+  scope?: string[];
+  placeholders?: boolean;
+  keysOf?: { reference: string; collection: string };
+}
+
+/** The parts of a manifest's JSON Schema that the DSL component reads. */
+export interface ManifestSchema {
+  type?: string | string[];
+  properties?: Record<string, ManifestSchema>;
+  required?: string[];
+  additionalProperties?: ManifestSchema | boolean;
+  items?: ManifestSchema;
+  minItems?: number;
+  maxItems?: number;
+  enum?: unknown[];
+  const?: unknown;
+  minimum?: number;
+  maximum?: number;
+  minLength?: number;
+  maxLength?: number;
+  pattern?: string;
+  format?: string;
+  default?: unknown;
+  $ref?: string;
+  'x-tessere'?: SchemaOptions;
+}
+
+export type IdRule = 'required' | 'optional' | 'none';
+
+export interface ManifestType {
+  kind: string;
+  id: IdRule;
+  schema: ManifestSchema;
+  types?: Record<string, ManifestType>;
+}
+
+/** A component's `manifest.yaml`, as data (CORE-016). */
+export interface Manifest {
+  $defs?: Record<string, ManifestSchema>;
+  types: Record<string, ManifestType>;
+}
+
+const REF_PREFIX = '#/$defs/';
+
+function target(
+  schema: ManifestSchema,
+  defs: Readonly<Record<string, ManifestSchema>>,
+): ManifestSchema {
+  const { $ref: ref, ...siblings } = schema;
+  if (ref === undefined) return schema;
+  const name = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : '';
+  const definition = Object.hasOwn(defs, name) ? defs[name] : undefined;
+  if (definition === undefined) {
+    throw new Error(`Cannot resolve $ref '${ref}'`);
+  }
+  const resolved = target(definition, defs);
+  return Object.keys(siblings).length === 0
+    ? resolved
+    : { ...resolved, ...siblings };
+}
+
+function linkSchema(
+  schema: ManifestSchema,
+  defs: Readonly<Record<string, ManifestSchema>>,
+  linked: Set<ManifestSchema>,
+): void {
+  if (linked.has(schema)) return;
+  linked.add(schema);
+  const link = (child: ManifestSchema): ManifestSchema => {
+    const resolved = target(child, defs);
+    linkSchema(resolved, defs, linked);
+    return resolved;
+  };
+  const { properties = {} } = schema;
+  for (const [name, property] of Object.entries(properties)) {
+    properties[name] = link(property);
+  }
+  if (schema.items !== undefined) schema.items = link(schema.items);
+  if (typeof schema.additionalProperties === 'object') {
+    schema.additionalProperties = link(schema.additionalProperties);
+  }
+}
+
+function linkTypes(
+  types: Record<string, ManifestType>,
+  defs: Readonly<Record<string, ManifestSchema>>,
+  linked: Set<ManifestSchema>,
+): void {
+  for (const type of Object.values(types)) {
+    type.schema = target(type.schema, defs);
+    linkSchema(type.schema, defs, linked);
+    if (type.types !== undefined) linkTypes(type.types, defs, linked);
+  }
+}
+
+/**
+ * A copy of a manifest in which each `$ref` is replaced by the definition it
+ * names, in the manifest's `$defs` (CORE-029). A definition can refer to itself.
+ *
+ * @throws Error if a `$ref` names no definition (CORE-031 rules this out).
+ */
+export function linkManifest(manifest: Manifest): Manifest {
+  const copy = structuredClone(manifest);
+  linkTypes(copy.types, copy.$defs ?? {}, new Set());
+  return copy;
+}

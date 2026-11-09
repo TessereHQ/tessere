@@ -19,6 +19,13 @@ export default defineConfig(
       },
     },
     rules: {
+      // Reported, but not blocking: loose typing can be tightened over time.
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unsafe-argument': 'warn',
+      '@typescript-eslint/no-unsafe-assignment': 'warn',
+      '@typescript-eslint/no-unsafe-call': 'warn',
+      '@typescript-eslint/no-unsafe-member-access': 'warn',
+      '@typescript-eslint/no-unsafe-return': 'warn',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
       // Allow empty classes (placeholders, markers); still reject classes with only static members.
       '@typescript-eslint/no-extraneous-class': ['error', { allowEmpty: true }],

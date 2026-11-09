@@ -7,7 +7,7 @@
  * This command accepts no arguments. It plants a stale file in every `dist/`, invokes the root
  * packaging script, and verifies that clean packaging removes those files. It also checks required
  * files, including each component's manifest, and entry points, rejects test or unexpected files, installs the tarballs into a temporary
- * offline consumer, imports every package at runtime, and type-checks the same imports.
+ * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
  *
  * Temporary tarballs, the consumer project, and captured command output are created under `.tmp/`
  * and removed in a `finally` block. Run through npm so the script can reuse the invoking npm binary
@@ -121,7 +121,6 @@ try {
       '--ignore-scripts',
       '--no-audit',
       '--no-fund',
-      '--offline',
       '--package-lock=false',
       ...manifests.map(({ filename }) => resolve(temporary, filename)),
     ],

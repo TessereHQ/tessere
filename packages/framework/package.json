@@ -41,6 +41,9 @@
     "access": "public"
   },
   "dependencies": {
+    "@tessere/core": "^0.1.0",
+    "@tessere/logger": "^0.1.0",
+    "@tessere/sink-console": "^0.1.0",
     "@tessere/connector-http": "^0.1.0",
     "@tessere/workflow": "^0.1.0"
   }

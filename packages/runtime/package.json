@@ -43,13 +43,12 @@
   },
   "dependencies": {
     "@tessere/cli": "^0.1.0",
-    "@tessere/config": "^0.1.0",
-    "@tessere/connector-http": "^0.1.0",
     "@tessere/dsl": "^0.1.0",
-    "@tessere/framework": "^0.1.0",
-    "@tessere/listener-http": "^0.1.0",
-    "@tessere/project": "^0.1.0",
-    "@tessere/validator-jsonschema": "^0.1.0",
-    "@tessere/workflow": "^0.1.0"
+    "@tessere/expression-javascript": "^0.1.0",
+    "@tessere/expression-mustache": "^0.1.0",
+    "@tessere/framework": "^0.1.0"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
   }
 }

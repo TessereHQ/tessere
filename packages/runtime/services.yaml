@@ -12,8 +12,31 @@ components:
   - '@tessere/listener-http'
   - '@tessere/connector-http'
   - '@tessere/validator-jsonschema'
+  - '@tessere/sink-console'
 
 services:
+  # The system log (LOG-013): the logger, the store of its log context, and the
+  # sinks the system stream is delivered to.
+  LogContext:
+    class: '@tessere/logger#LogContextStore'
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args:
+      ['system-console', 'Writes the system log to stdout.', 'stdout', 'json']
   Logger:
-    class: '@tessere/framework#JsonLogger'
-    args: ['%env(LOG_LEVEL)%']
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+
+  # The expression engines scripts can use.
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#JavaScriptExpressionEngine'
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#MustacheExpressionEngine'
+
+# The indicator that selects each engine, as in (mus){{ ... }}, and the engine
+# used by an expression that names none.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'

@@ -20,7 +20,7 @@ types:
           minItems: 1
           items: { x-tessere: { component: { kind: step } } }
           # Names in scope for run-time expressions anywhere inside the steps.
-          x-tessere: { scope: [params, steps, result] }
+          x-tessere: { scope: [params, state] }
       required: [Steps]
       additionalProperties: false
     construct:

@@ -1,0 +1,628 @@
+import { describe, expect, it } from '@jest/globals';
+import type {
+  ExpressionCheck,
+  ExpressionEngines,
+  IExpressionEngine,
+  IResolver,
+} from '@tessere/core';
+import type { Manifest } from './Manifest';
+import type { Node } from './Node';
+import { Parser } from './Parser';
+import { ParserLoader } from './ParserLoader';
+import { Diagnostic, Validator } from './Validator';
+
+// Reads the whitespace-separated paths in its source. "?" makes the source
+// invalid, "~" adds a warning and "$" makes it non-deterministic.
+class FakeEngine implements IExpressionEngine {
+  readonly scan = 'code';
+
+  check(source: string): ExpressionCheck {
+    if (source.includes('?')) {
+      const errors = [{ message: 'bad', line: 0, column: 0 }];
+      return {
+        errors,
+        warnings: [],
+        reads: [],
+        readsComplete: false,
+        deterministic: true,
+      };
+    }
+    const paths = source.split(/\s+/).filter((part) => part !== '');
+    return {
+      errors: [],
+      warnings: source.includes('~')
+        ? [{ message: 'careful', line: 0, column: 0 }]
+        : [],
+      reads: paths.filter((part) => part !== '~' && part !== '$'),
+      readsComplete: true,
+      deterministic: !source.includes('$'),
+    };
+  }
+
+  compile(): IResolver {
+    throw new Error('not used');
+  }
+}
+
+const engines: ExpressionEngines = {
+  default: 'js',
+  engines: { js: new FakeEngine(), mus: new FakeEngine() },
+};
+
+const runtime = { 'x-tessere': { expression: 'runtime' } } as const;
+const connectorRef = { 'x-tessere': { reference: 'connector' } } as const;
+
+const manifests: Manifest[] = [
+  {
+    types: {
+      Project: {
+        kind: 'project',
+        id: 'none',
+        schema: {
+          additionalProperties: false,
+          properties: {
+            Config: { 'x-tessere': { component: { kind: 'config' } } },
+            Connectors: {
+              items: { 'x-tessere': { component: { kind: 'connector' } } },
+            },
+            Workflows: {
+              items: { 'x-tessere': { component: { kind: 'workflow' } } },
+            },
+          },
+        },
+      },
+      Config: {
+        kind: 'config',
+        id: 'none',
+        schema: {
+          additionalProperties: {
+            'x-tessere': { expression: 'instantiation' },
+          },
+        },
+      },
+      Connector: {
+        kind: 'connector',
+        id: 'required',
+        schema: {
+          additionalProperties: false,
+          properties: {
+            v: runtime,
+            other: connectorRef,
+            r: connectorRef,
+            // A data child that shares its name with the Config type.
+            Config: {
+              properties: {
+                url: { 'x-tessere': { expression: 'instantiation' } },
+                b: { 'x-tessere': { expression: 'instantiation' } },
+              },
+            },
+            A: { 'x-tessere': { component: { type: 'A' } } },
+            B: { 'x-tessere': { component: { type: 'B' } } },
+          },
+        },
+      },
+      A: { kind: 'part', id: 'required', schema: {} },
+      B: { kind: 'part', id: 'required', schema: {} },
+      Workflow: {
+        kind: 'workflow',
+        id: 'required',
+        schema: {
+          additionalProperties: false,
+          properties: {
+            Steps: {
+              items: { 'x-tessere': { component: { kind: 'step' } } },
+              'x-tessere': { scope: ['steps'] },
+            },
+            Others: {
+              items: { 'x-tessere': { component: { kind: 'step' } } },
+            },
+            Hook: {
+              'x-tessere': { component: { type: 'Hook' }, scope: ['hooked'] },
+            },
+          },
+        },
+        types: {
+          Hook: {
+            kind: 'hook',
+            id: 'none',
+            schema: { properties: { run: runtime } },
+          },
+        },
+      },
+      Step: {
+        kind: 'step',
+        id: 'required',
+        schema: {
+          additionalProperties: false,
+          properties: {
+            connector: connectorRef,
+            targets: { items: connectorRef },
+            map: { additionalProperties: connectorRef },
+            inputs: {
+              items: {
+                'x-tessere': { expression: 'runtime', scope: ['item'] },
+              },
+            },
+            value: runtime,
+            x: runtime,
+            y: runtime,
+            fixed: { 'x-tessere': { expression: 'instantiation' } },
+            own: { 'x-tessere': { expression: 'runtime', scope: ['local'] } },
+          },
+        },
+      },
+    },
+  },
+];
+
+function validate(root: Node): Diagnostic[] {
+  return new Validator(manifests, engines, 'Project').validate(root);
+}
+
+function rootOf([root]: Node[]): Node {
+  if (root === undefined) throw new Error('Expected a root block');
+  return root;
+}
+
+function parse(source: string): Node {
+  return rootOf(new Parser(source, engines).parse());
+}
+
+function codes(source: string): string[] {
+  return validate(parse(source)).map(({ code }) => code);
+}
+
+function messages(source: string): string[] {
+  return validate(parse(source)).map(({ message }) => message);
+}
+
+// A project with one step whose body is `body`.
+function step(body: string, extra = ''): string {
+  return `Project {
+    Config {
+      a = 1
+    }
+    Connectors [
+      Connector(http) {}
+    ]
+    Workflows [
+      Workflow(flow) {
+        Steps [
+          Step(one) {
+            ${body}
+          }
+        ]
+      }
+    ]
+    ${extra}
+  }`;
+}
+
+describe('references', () => {
+  it('accepts a reference to a definition of the expected kind', () => {
+    expect(codes(step('connector = @http'))).toEqual([]);
+  });
+
+  it('accepts a reference to a definition written later', () => {
+    const source = `Project {
+      Connectors [
+        Connector(a) { other = @b }
+        Connector(b) {}
+      ]
+    }`;
+    expect(codes(source)).toEqual([]);
+  });
+
+  it('rejects an id that is not defined, listing candidates of the kind', () => {
+    expect(messages(step('connector = @missing'))).toEqual([
+      "Nothing is defined with the id 'missing'. Available: http",
+    ]);
+  });
+
+  it('rejects a reference to a definition of another kind', () => {
+    expect(messages(step('connector = @flow'))).toEqual([
+      "'@flow' is a workflow, but a connector is expected here",
+    ]);
+  });
+
+  it('does not resolve to nested definitions', () => {
+    expect(codes(step('connector = @one'))).toEqual([
+      'DSL_UNRESOLVED_REFERENCE',
+    ]);
+  });
+
+  it('checks references inside lists and objects', () => {
+    expect(
+      codes(step('targets = [@http, @nope]\nmap = { k = @gone }')),
+    ).toEqual(['DSL_UNRESOLVED_REFERENCE', 'DSL_UNRESOLVED_REFERENCE']);
+  });
+
+  it('reports the second definition of a repeated id', () => {
+    const source = `Project {
+      Connectors [
+        Connector(a) {}
+      ]
+      Workflows [
+        Workflow(a) {}
+      ]
+    }`;
+    const [diagnostic, ...rest] = validate(parse(source));
+    expect(rest).toEqual([]);
+    expect(diagnostic).toMatchObject({
+      code: 'DSL_DUPLICATE_ID',
+      location: { line: 5, column: 8 },
+    });
+  });
+
+  it('allows the same id in different parents below the root', () => {
+    const source = `Project {
+      Workflows [
+        Workflow(a) {
+          Steps [
+            Step(s) {}
+          ]
+        }
+        Workflow(b) {
+          Steps [
+            Step(s) {}
+          ]
+        }
+      ]
+    }`;
+    expect(codes(source)).toEqual([]);
+  });
+});
+
+describe('ids below the root', () => {
+  function steps(...ids: string[]): string {
+    const blocks = ids.map((id) => `Step(${id}) {}`).join('\n');
+    return `Project {\n Workflows [\n Workflow(w) {\n Steps [\n${blocks}\n]\n}\n]\n}`;
+  }
+
+  it('reports the second of two ids in one collection', () => {
+    const [diagnostic, ...rest] = validate(parse(steps('a', 'b', 'a')));
+    expect(rest).toEqual([]);
+    expect(diagnostic).toMatchObject({
+      code: 'DSL_DUPLICATE_ID',
+      message: "The id 'a' is already used by another definition",
+      location: { line: 6 },
+    });
+  });
+
+  it('reports every repeat of an id', () => {
+    expect(codes(steps('a', 'a', 'a'))).toEqual([
+      'DSL_DUPLICATE_ID',
+      'DSL_DUPLICATE_ID',
+    ]);
+  });
+
+  it('allows one id in two collections of a block', () => {
+    const source = `Project {
+      Workflows [
+        Workflow(w) {
+          Steps [
+            Step(s) {}
+          ]
+          Others [
+            Step(s) {}
+          ]
+        }
+      ]
+    }`;
+    expect(codes(source)).toEqual([]);
+  });
+
+  it('reports the same id on two child blocks of one block', () => {
+    const source = `Project {
+      Connectors [
+        Connector(c) {
+          A(x) {}
+          B(x) {}
+        }
+      ]
+    }`;
+    expect(codes(source)).toEqual(['DSL_DUPLICATE_ID']);
+  });
+
+  it('reports a repeat from an imported file', async () => {
+    const files: Record<string, string> = {
+      'main.tess':
+        'Project {\n  Workflows [\n    Workflow(w) {\n      Steps [\n        Step(a) {}\n        import "./a.tess"\n      ]\n    }\n  ]\n}',
+      'a.tess': 'Step(a) {}',
+    };
+    const nodes = await new ParserLoader((path) =>
+      Promise.resolve(files[path] ?? ''),
+    ).load('main.tess');
+    expect(validate(rootOf(nodes))).toMatchObject([
+      { code: 'DSL_DUPLICATE_ID', location: { file: 'a.tess', line: 0 } },
+    ]);
+  });
+});
+
+describe('values that differ between runs', () => {
+  it('allows them where an expression runs once', () => {
+    expect(codes(step('fixed = {{ $ }}'))).toEqual([]);
+  });
+
+  it('refuses them in a run-time expression', () => {
+    expect(codes(step('value = {{ $ }}'))).toEqual(['DSL_NOT_ALLOWED']);
+  });
+
+  it('allows them in the project Config', () => {
+    expect(codes('Project {\n  Config {\n    a = {{ $ }}\n  }\n}')).toEqual([]);
+  });
+});
+
+describe('names in scope', () => {
+  it('always allows config', () => {
+    expect(codes(step('value = {{ config.a }}'))).toEqual([]);
+  });
+
+  it('allows names from enclosing properties', () => {
+    expect(codes(step('value = {{ steps.x }}'))).toEqual([]);
+  });
+
+  it('allows names declared on the attribute itself', () => {
+    expect(codes(step('own = {{ local steps.x }}'))).toEqual([]);
+  });
+
+  it('allows names declared on nested values only inside them', () => {
+    expect(codes(step('inputs = [{{ item }}]'))).toEqual([]);
+    expect(messages(step('value = {{ item }}'))).toEqual([
+      "The name 'item' is not available here. Available: config, steps",
+    ]);
+  });
+
+  it('reports a name once per expression', () => {
+    expect(codes(step('value = {{ nope.a nope.b }}'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+    ]);
+  });
+
+  it('limits an instantiation expression to config', () => {
+    expect(messages(step('fixed = {{ steps.x }}'))).toEqual([
+      "The name 'steps' is not available here. Available: config",
+    ]);
+  });
+
+  it('does not leak scope to a sibling', () => {
+    const source = `Project {
+      Workflows [
+        Workflow(w) {
+          Steps [
+            Step(s) { value = {{ steps }} }
+          ]
+          Hook { run = {{ steps }} }
+        }
+      ]
+    }`;
+    expect(messages(source)).toEqual([
+      "The name 'steps' is not available here. Available: config, hooked",
+    ]);
+  });
+
+  it('resolves nested types from the enclosing type', () => {
+    const source = `Project {
+      Workflows [
+        Workflow(w) {
+          Hook { run = {{ hooked }} }
+        }
+      ]
+    }`;
+    expect(codes(source)).toEqual([]);
+  });
+
+  it('reports a block the manifests do not describe, not what it reads', () => {
+    const source = `Project {
+      Unknown [
+        Mystery(m) { v = {{ request }} }
+      ]
+    }`;
+    expect(codes(source)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
+  });
+
+  it('checks expressions inside lists and objects', () => {
+    expect(codes(step('x = [{{ no1 }}]\ny = { k = {{ no2 }} }'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+      'DSL_UNKNOWN_NAME',
+    ]);
+  });
+});
+
+describe('config keys', () => {
+  function config(...entries: string[]): string {
+    return `Project {\n  Config {\n${entries.join('\n')}\n  }\n}`;
+  }
+
+  it('allows reading a key defined above', () => {
+    expect(codes(config('a = 1', 'b = {{ config.a }}'))).toEqual([]);
+  });
+
+  it('rejects reading a key defined below', () => {
+    expect(messages(config('b = {{ config.a }}', 'a = 1'))).toEqual([
+      "'config.a' is read before it is defined: move it above this entry in Config",
+    ]);
+  });
+
+  it('rejects a key reading itself', () => {
+    expect(codes(config('a = {{ config.a }}'))).toEqual([
+      'DSL_UNKNOWN_CONFIG_KEY',
+    ]);
+  });
+
+  it('applies the order inside objects and lists in Config', () => {
+    expect(
+      codes(config('a = { k = {{ config.b }} }', 'b = [{{ config.a }}]')),
+    ).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+  });
+
+  it('allows any defined key outside Config', () => {
+    expect(codes(step('value = {{ config.a }}'))).toEqual([]);
+  });
+
+  it('rejects a key that is never defined, listing the defined ones', () => {
+    expect(messages(step('value = {{ config.nope }}'))).toEqual([
+      "'config.nope' is not defined in Config. Defined: a",
+    ]);
+  });
+
+  it('reports a key once per expression', () => {
+    expect(codes(step('value = {{ config.n.x config.n.y }}'))).toEqual([
+      'DSL_UNKNOWN_CONFIG_KEY',
+    ]);
+  });
+
+  it('allows reading config as a whole', () => {
+    expect(codes(step('value = {{ config }}'))).toEqual([]);
+  });
+
+  it('reports keys when the project has no Config', () => {
+    const source = `Project {
+      Connectors [
+        Connector(c) { v = {{ config.a }} }
+      ]
+    }`;
+    expect(messages(source)).toEqual([
+      "'config.a' is not defined in Config. Defined: none",
+    ]);
+  });
+
+  it('does not treat a data child named Config as the project Config', () => {
+    const source = `Project {
+      Config {
+        a = 1
+      }
+      Connectors [
+        Connector(c) {
+          Config {
+            url = {{ config.a }}
+            b = {{ config.url }}
+          }
+        }
+      ]
+    }`;
+    expect(messages(source)).toEqual([
+      "'config.url' is not defined in Config. Defined: a",
+    ]);
+  });
+});
+
+describe('template strings', () => {
+  it('accepts names and keys that exist', () => {
+    expect(codes(step('value = "a {{ steps.x }} b {{ config.a }}"'))).toEqual(
+      [],
+    );
+  });
+
+  it('checks every expression in a string', () => {
+    expect(codes(step('value = "{{ nope }} {{ config.typo }}"'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+      'DSL_UNKNOWN_CONFIG_KEY',
+    ]);
+  });
+
+  it('applies the scope of where the string is written', () => {
+    expect(codes(step('fixed = "{{ steps.x }}"'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+    ]);
+  });
+
+  it('applies the order of Config', () => {
+    expect(
+      codes(
+        'Project {\n  Config {\n    a = "{{ config.b }}"\n    b = 1\n  }\n}',
+      ),
+    ).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+  });
+
+  it('refuses values that differ between runs in a run-time string', () => {
+    expect(codes(step('value = "{{ $ }}"'))).toEqual(['DSL_NOT_ALLOWED']);
+  });
+
+  it('points at the expression inside the string', () => {
+    const source =
+      'Project {\n  Connectors [\n    Connector(c) {\n      v = "a {{ nope }}"\n    }\n  ]\n}';
+    expect(validate(parse(source))[0]?.location).toMatchObject({
+      line: 3,
+      column: 13,
+    });
+  });
+
+  it('checks templates inside lists and objects', () => {
+    expect(codes(step('x = ["{{ no1 }}"]\ny = { k = "{{ no2 }}" }'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+      'DSL_UNKNOWN_NAME',
+    ]);
+  });
+});
+
+describe('engine results', () => {
+  it('uses the engine an expression selects', () => {
+    expect(codes(step('value = (mus){{ nope }}'))).toEqual([
+      'DSL_UNKNOWN_NAME',
+    ]);
+  });
+
+  it('reports warnings without failing the script', () => {
+    const [diagnostic, ...rest] = validate(parse(step('value = {{ ~ }}')));
+    expect(rest).toEqual([]);
+    expect(diagnostic).toMatchObject({
+      severity: 'warning',
+      code: 'DSL_EXPRESSION_WARNING',
+      message: 'careful',
+    });
+  });
+
+  it('reports an invalid expression in an AST parsed without engines', () => {
+    const root = rootOf(new Parser(step('value = {{ ? }}')).parse());
+    expect(
+      new Validator(manifests, engines, 'Project')
+        .validate(root)
+        .map(({ code }) => code),
+    ).toEqual(['DSL_INVALID_EXPRESSION']);
+  });
+
+  it('reports an unknown engine in an AST parsed without engines', () => {
+    const root = rootOf(new Parser(step('value = (nope){{ a }}')).parse());
+    expect(
+      new Validator(manifests, engines, 'Project')
+        .validate(root)
+        .map(({ message }) => message),
+    ).toEqual(["Unknown expression engine 'nope'. Available: js, mus"]);
+  });
+});
+
+describe('source locations', () => {
+  it('names the line and column of an expression', () => {
+    const source =
+      'Project {\n  Connectors [\n    Connector(c) {\n      v = {{ nope }}\n    }\n  ]\n}';
+    const [diagnostic] = validate(parse(source));
+    expect(diagnostic?.location).toMatchObject({ line: 3, column: 10 });
+  });
+
+  it('names the file an imported definition came from', async () => {
+    const files: Record<string, string> = {
+      'main.tess': 'Project {\n  Connectors [\n    import "./a.tess"\n  ]\n}',
+      'a.tess': 'Connector(c) {\n  r = @missing\n}',
+    };
+    const nodes = await new ParserLoader((path) =>
+      Promise.resolve(files[path] ?? ''),
+    ).load('main.tess');
+    const [diagnostic] = validate(rootOf(nodes));
+    expect(diagnostic?.location).toEqual({
+      file: 'a.tess',
+      importChain: ['main.tess'],
+      line: 1,
+      column: 6,
+    });
+    expect(diagnostic?.toString()).toBe(
+      "a.tess:2:7: error DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'missing'. Available: c\n  imported from main.tess",
+    );
+  });
+
+  it('prints a diagnostic without a location', () => {
+    expect(
+      new Diagnostic('error', 'DSL_UNKNOWN_NAME', 'nope', null).toString(),
+    ).toBe('error DSL_UNKNOWN_NAME: nope');
+  });
+});
