@@ -1,3 +1,7 @@
+import type { SourceLocation } from '@tessere/core';
+
+export type { SourceLocation };
+
 export enum NodeKind {
   Instance = 'Instance',
   Collection = 'Collection',
@@ -5,17 +9,7 @@ export enum NodeKind {
 }
 
 /** The file a piece of syntax came from. */
-export interface SourceOrigin {
-  file: string | null;
-  /** The files that led to `file`, nearest importer first. */
-  importChain: readonly string[];
-}
-
-/** Where a piece of syntax starts. `line` and `column` are zero-based. */
-export interface SourceLocation extends SourceOrigin {
-  line: number;
-  column: number;
-}
+export type SourceOrigin = Pick<SourceLocation, 'file' | 'importChain'>;
 
 /**
  * A `{{ ... }}` or `(engine){{ ... }}` value. `source` is the text between the

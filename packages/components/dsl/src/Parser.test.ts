@@ -283,6 +283,41 @@ describe('Parser values', () => {
     );
   });
 
+  it('parses quoted keys as the text they stand for', () => {
+    const value = parseValue(
+      `{
+  "$ref" = 1
+  'application/json' = 2
+  "200" = 3
+  "null" = 4
+  "a\\u0062" = 5
+  "a \\{{ b }}" = 6
+  Content-Type = 7
+}`,
+    );
+    expect((value as ObjectValue).entries.map(({ name }) => name)).toEqual([
+      '$ref',
+      'application/json',
+      '200',
+      'null',
+      'ab',
+      'a {{ b }}',
+      'Content-Type',
+    ]);
+  });
+
+  it('rejects an expression in a quoted key', () => {
+    expect(() => parseValue('{\n  "a {{ b }}" = 1\n}')).toThrow(
+      'A key cannot contain an expression: write \\{{ for a literal {{ at line 3, position 6',
+    );
+  });
+
+  it('rejects $ in an unquoted key', () => {
+    expect(() => parseValue('{\n  $ref = 1\n}')).toThrow(
+      UnexpectedTokenException,
+    );
+  });
+
   it('tells the author to use a new line instead of a comma', () => {
     expect(() => parseValue('{ a = 1, b = 2 }')).toThrow(
       "Unexpected ',': put each entry on its own line",

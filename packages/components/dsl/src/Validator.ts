@@ -1,11 +1,13 @@
+import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines } from '@tessere/core';
-import { linkManifest } from './Manifest';
+import { linkManifests, propertyOf, selectorsOf } from './Manifest';
 import type {
   ComponentSelector,
   ExpressionTiming,
   Manifest,
   ManifestSchema,
   ManifestType,
+  TypeTable,
 } from './Manifest';
 import {
   EnvPlaceholder,
@@ -23,6 +25,8 @@ import { valueProblem } from './Values';
 export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
 
 export type DiagnosticCode =
+  | 'DSL_SYNTAX'
+  | 'DSL_IMPORT'
   | 'DSL_UNKNOWN_TYPE'
   | 'DSL_TYPE_NOT_ACCEPTED'
   | 'DSL_ID_REQUIRED'
@@ -57,8 +61,6 @@ export class Diagnostic {
   }
 }
 
-type TypeTable = Readonly<Record<string, ManifestType>>;
-
 // How an entry of a block is written (DSL-043).
 type Form = 'attribute' | 'block' | 'collection';
 
@@ -90,34 +92,11 @@ interface Definition {
   kind: string | undefined;
 }
 
-function propertyOf(
-  schema: ManifestSchema | undefined,
-  name: string,
-): ManifestSchema | undefined {
-  if (schema === undefined) return undefined;
-  if (
-    schema.properties !== undefined &&
-    Object.hasOwn(schema.properties, name)
-  ) {
-    return schema.properties[name];
-  }
-  return typeof schema.additionalProperties === 'object'
-    ? schema.additionalProperties
-    : undefined;
-}
-
 function isDeclared(schema: ManifestSchema, name: string): boolean {
   return (
     schema.additionalProperties !== false ||
     (schema.properties !== undefined && Object.hasOwn(schema.properties, name))
   );
-}
-
-function selectorsOf(
-  schema: ManifestSchema | undefined,
-): ComponentSelector[] | undefined {
-  const component = schema?.['x-tessere']?.component;
-  return component === undefined ? undefined : [component].flat();
 }
 
 function isAccepted(
@@ -187,10 +166,7 @@ export class Validator {
     private readonly engines: ExpressionEngines,
     private readonly rootType: string,
   ) {
-    this.topLevel = Object.assign(
-      {},
-      ...manifests.map((manifest) => linkManifest(manifest).types),
-    ) as TypeTable;
+    this.topLevel = linkManifests(manifests);
   }
 
   /** @param root The root block, with its imports already spliced in. */
@@ -711,6 +687,7 @@ class Validation {
       });
     } else if (value instanceof ObjectValue) {
       this.checkDuplicates(value.entries, `'${path}'`);
+      this.checkReservedKey(value, location);
       if (!place.unresolved && schema !== undefined) {
         this.checkObjectKeys(value, schema, path, location);
       }
@@ -725,6 +702,22 @@ class Validation {
           entry.location ?? location,
         );
       }
+    }
+  }
+
+  // The service model marks values with this key, so data cannot use it
+  // (DSL-036).
+  private checkReservedKey(
+    value: ObjectValue,
+    location: SourceLocation | null,
+  ): void {
+    for (const entry of value.entries) {
+      if (entry.name !== SERVICE_MODEL_VALUE_KEY) continue;
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `'${SERVICE_MODEL_VALUE_KEY}' is reserved by Tessere and cannot be used as a key`,
+        entry.location ?? location,
+      );
     }
   }
 
@@ -744,6 +737,7 @@ class Validation {
       );
     }
     for (const entry of value.entries) {
+      if (entry.name === SERVICE_MODEL_VALUE_KEY) continue;
       if (isDeclared(schema, entry.name)) continue;
       const available = Object.keys(schema.properties ?? {});
       this.report(

@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import { ExpressionError } from '@tessere/core';
-import { MustacheExpressionEngine } from './MustacheExpressionEngine';
+import { ExpressionEngine } from './ExpressionEngine';
 
-const engine = new MustacheExpressionEngine();
+const engine = new ExpressionEngine();
 
 const context = {
   config: { env: 'PROD' },

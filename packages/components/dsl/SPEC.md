@@ -159,15 +159,16 @@ The names used inside expressions, such as `config`, `request`, `result` and `pa
 - **DSL-032** (MUST) Entries in a file, a block, a collection or an object MUST be separated by one or more newlines, and MUST NOT be separated by commas. Items in a list MUST be separated by commas, and newlines inside a list MUST NOT be significant. A comma MUST be followed by another item, so a trailing comma MUST be an error. Newlines MAY also follow `=` or an opening `{` or `[`, and precede a closing `}` or `]`. Other whitespace MUST NOT be significant.
 - **DSL-033** (MUST) Names MUST follow these forms:
 
-  | Name                  | Form                                           | Examples                                      |
-  | --------------------- | ---------------------------------------------- | --------------------------------------------- |
-  | Type and child names  | `[A-Z][A-Za-z0-9]*`                            | `HttpListener`, `Routes`, `Config`            |
-  | Attribute names       | `[a-z_][A-Za-z0-9_]*`                          | `baseUrl`, `status_code`                      |
-  | Ids                   | `[A-Za-z_][A-Za-z0-9_-]*`                      | `customer-api`, `create`                      |
-  | Keys in object values | `[A-Za-z_][A-Za-z0-9_-]*`, or a string literal | `x-custom`, `Authorization`, `"Content-Type"` |
+  | Name                  | Form                                           | Examples                                  |
+  | --------------------- | ---------------------------------------------- | ----------------------------------------- |
+  | Type and child names  | `[A-Z][A-Za-z0-9]*`                            | `HttpListener`, `Routes`, `Config`        |
+  | Attribute names       | `[a-z_][A-Za-z0-9_]*`                          | `baseUrl`, `status_code`                  |
+  | Ids                   | `[A-Za-z_][A-Za-z0-9_-]*`                      | `customer-api`, `create`                  |
+  | Keys in object values | `[A-Za-z_][A-Za-z0-9_-]*`, or a string literal | `Content-Type`, `Authorization`, `"$ref"` |
 
 - **DSL-034** (MUST) In a block's body, a name that starts with an upper-case letter MUST denote a child or a collection, and a name that starts with a lower-case letter or `_` MUST denote an attribute. Inside an object value (`{ ... }` after `=`), keys are data and this rule does not apply.
 - **DSL-035** (MUST) `import`, `true`, `false` and `null` MUST be reserved words.
+- **DSL-036** (MUST) A key in an object value MAY be a string literal (DSL-053), so that a key can hold any text, such as `"$ref"`, `"application/json"`, `"200"` or `"null"`. The key MUST be the text the literal stands for, so `x-id` and `"x-id"` are the same key (DSL-044). A quoted key MUST NOT contain an expression: an unescaped `{{` MUST be an error, and `\{{` stands for a literal `{{`. The key `$__value__` is reserved by Tessere (CORE-036) and MUST be an error.
 
 ## 4. Blocks, attributes and children
 
@@ -332,4 +333,4 @@ The first error codes:
 
 ## Status
 
-`src/` contains the tokenizer, the parser, `ParserLoader` and `Validator`, which together cover [sections 3 to 9](#3-lexical-structure). `format` is treated as an annotation and not enforced, as JSON Schema does by default. An expression's result is not yet checked against its attribute's schema (DSL-094), except that a template is a string. Defaults (DSL-042) and the service model (section 10) are not implemented, so processing a script does not yet return one (DSL-022). The parser stops at the first syntax error (DSL-101), and diagnostics give where a problem starts, at the start of the expression for those about expressions, rather than a full range (DSL-100). The formatter (DSL-096) is not implemented. This document is a first draft; the grammar, the manifest keywords it relies on (CORE-018) and the service model (CORE-015) will be refined together.
+`src/` contains the tokenizer, the parser, `ParserLoader`, `Validator`, `ServiceModelBuilder` and `Dsl`, which runs them in order and together they cover [sections 3 to 11](#3-lexical-structure). Defaults are applied to attributes and to the keys of objects, not to children or collections, which no manifest gives a default. `format` is treated as an annotation and not enforced, as JSON Schema does by default. An expression's result is not yet checked against its attribute's schema (DSL-094), except that a template is a string. The parser stops at the first syntax error (DSL-101), and diagnostics give where a problem starts, at the start of the expression for those about expressions, rather than a full range (DSL-100). The formatter (DSL-096) is not implemented. This document is a first draft; the grammar, the manifest keywords it relies on (CORE-018) and the service model (CORE-015) will be refined together.

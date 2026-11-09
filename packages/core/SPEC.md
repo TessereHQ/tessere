@@ -232,6 +232,7 @@ Manifests are written by component authors, and they are checked when a componen
   - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`), or a shared service (CORE-020).
   - Every type named in `x-tessere.component` exists among the type's nested types or the package's top-level types, and every kind is defined by Core (CORE-019).
   - Every `$ref` resolves within the manifest (CORE-029).
+  - No `default` contains the reserved key `$__value__` (CORE-036).
 - **CORE-032** (MUST) Tessere's own component packages MUST pass manifest verification in the packaging check (`npm run test:packages`), so that CI and the pre-commit hook reject an invalid manifest.
 - **CORE-033** (SHOULD) When a service definition is loaded (CORE-022), the framework SHOULD check each manifest against the meta-schema and reject an invalid one with an error that names the package, so that an unverified custom component fails clearly rather than inside the DSL component.
 
@@ -288,7 +289,7 @@ The same structure MUST be constructible in TypeScript for library use (FW-009, 
 
 The service model (CORE-015) is the parsed form of a script: a tree of nodes, one for each block. The DSL component produces it ([DSL SPEC, section 10](../components/dsl/SPEC.md#10-output)), and the runtime engine instantiates components from it with the manifests. It does not depend on the DSL's syntax (DSL-095).
 
-The shape of a node, to be specified as TypeScript types in `src/`:
+Its types are in [`src/ServiceModel.ts`](src/ServiceModel.ts). A node looks like this:
 
 ```ts
 interface ServiceModelNode {
@@ -297,12 +298,15 @@ interface ServiceModelNode {
   id?: string;
   attributes: Record<string, ServiceModelValue>;
   children: Record<string, ServiceModelNode | ServiceModelNode[]>;
-  source?: SourceLocation; // file, line, column and range
+  source?: SourceLocation; // file, import chain, line and column
 }
 ```
 
-- **CORE-025** (MUST) The service model MUST be a tree of nodes, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order.
+The root node is the model. A value that is not plain data is an object with a `$__value__` property naming what it is (`reference`, `placeholder`, `expression` or `template`). A reference holds the node it resolves to, so a model is a graph in memory, and references need handling to serialize one.
+
+- **CORE-025** (MUST) The service model MUST be a tree of nodes, one for each component block, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order. A data child (CORE-028) has no type or kind of its own, and MUST be recorded as an attribute holding an object.
 - **CORE-026** (MUST) An attribute value MUST be one of: a JSON value; a reference, to the node it resolves to; a placeholder, with its source (`env` or `secret`) and name; an expression, with its source text and the indicator of its engine; or a template, as a list of strings and expressions. Values from secrets MUST be marked as secret.
+- **CORE-036** (MUST) A value that is not plain JSON MUST be marked by the key `$__value__` (exported as `SERVICE_MODEL_VALUE_KEY`), naming what it is. Tessere reserves that key, so that plain data is never mistaken for a marked value: an object in a script MUST NOT use it (DSL-036), and nor MUST a manifest's `default` (CORE-031).
 - **CORE-027** (MUST) Nodes produced by the DSL component MUST carry their source location (DSL-014). Nodes built by hand MAY omit it.
 
 ## Status
@@ -316,4 +320,4 @@ The interfaces in `src/` are drafts: `IConnector`, `IListener`, `IWorkflow`, `IS
 - `ConnectorRequest` and `ConnectorResponse` are `unknown` (CORE-007).
 - `IResolver.resolve` receives an `ExpressionContext`, and the workflow component supplies only `state` so far: no `params` or `config` (DSL-092).
 - Every component package has a draft `manifest.yaml`, and the packaging check requires it to be packed, but nothing verifies manifests yet: there is no meta-schema (CORE-030) and no verification step (CORE-031, CORE-032).
-- There are no types yet for component manifests (CORE-016), service definitions (CORE-022) or the service model (CORE-015, CORE-025), and no interfaces for routes, handlers, validators, fields or projects or configuration (CORE-019), configuration schemas (CORE-006), step types as components (WF-012), debug points (CORE-011) or shared abstractions and base classes (CORE-013, CORE-014).
+- There are no types yet for component manifests (CORE-016) or service definitions (CORE-022), and no interfaces for routes, handlers, validators, fields or projects or configuration (CORE-019), configuration schemas (CORE-006), step types as components (WF-012), debug points (CORE-011) or shared abstractions and base classes (CORE-013, CORE-014).

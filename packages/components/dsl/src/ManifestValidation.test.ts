@@ -386,6 +386,26 @@ describe('entries', () => {
     ]);
   });
 
+  it('treats a quoted key and the same key unquoted as one key', () => {
+    expect(check('free = {\n a = 1\n "a" = 2\n}')).toEqual([
+      "DSL_DUPLICATE_NAME: 'a' appears more than once in 'free'",
+    ]);
+  });
+
+  it('accepts quoted keys that start with $', () => {
+    expect(check('free = {\n "$value" = 1\n "$ref" = 2\n}')).toEqual([]);
+  });
+
+  it.each([
+    ['free = {\n "$__value__" = "expression"\n}'],
+    ['free = [{\n "$__value__" = 1\n}]'],
+    ['free = {\n a = {\n  "$__value__" = 1\n }\n}'],
+  ])('rejects the reserved key: %j', (source) => {
+    expect(check(source)).toEqual([
+      "DSL_NOT_ALLOWED: '$__value__' is reserved by Tessere and cannot be used as a key",
+    ]);
+  });
+
   it('rejects too few entries in a collection', () => {
     expect(check('Items [\n]')).toEqual([
       "DSL_INVALID_VALUE: 'Items' needs at least 1 entry",

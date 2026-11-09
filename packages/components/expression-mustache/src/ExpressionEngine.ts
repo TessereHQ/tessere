@@ -69,7 +69,7 @@ function findRefused(
   return null;
 }
 
-class MustacheResolver implements IResolver {
+class Resolver implements IResolver {
   constructor(
     private readonly source: string,
     private readonly scope: readonly string[],
@@ -95,7 +95,7 @@ class MustacheResolver implements IResolver {
  * Renders Mustache templates. A template always produces a string, and has no
  * logic of its own, so it cannot change its context.
  */
-export class MustacheExpressionEngine implements IExpressionEngine {
+export class ExpressionEngine implements IExpressionEngine {
   readonly scan: ExpressionScan = 'text';
 
   check(source: string): ExpressionCheck {
@@ -149,6 +149,6 @@ export class MustacheExpressionEngine implements IExpressionEngine {
         );
       }
     }
-    return new MustacheResolver(source, scope);
+    return new Resolver(source, scope);
   }
 }

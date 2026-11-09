@@ -15,9 +15,9 @@ Requires Node.js 24 or later.
 ## Usage
 
 ```ts
-import { JavaScriptExpressionEngine } from '@tessere/expression-javascript';
+import { ExpressionEngine } from '@tessere/expression-javascript';
 
-const engine = new JavaScriptExpressionEngine();
+const engine = new ExpressionEngine();
 const resolver = engine.compile('config.env == "PROD"', ['config']);
 await resolver.resolve({ config: { env: 'PROD' } }); // true
 ```

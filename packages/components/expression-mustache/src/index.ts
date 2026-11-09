@@ -1,1 +1,1 @@
-export { MustacheExpressionEngine } from './MustacheExpressionEngine';
+export { ExpressionEngine } from './ExpressionEngine';

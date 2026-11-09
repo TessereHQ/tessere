@@ -12,11 +12,23 @@ import {
 } from './Node';
 import type { AttributeValue, SourceLocation, SourceOrigin } from './Node';
 import {
+  InvalidExpressionException,
   Token,
   Tokenizer,
   TokenType,
   UnexpectedTokenException,
 } from './Tokenizer';
+import { unquote } from './Values';
+
+// The offset of the first `{{` in a quoted string that is not written `\{{`,
+// or -1 if there is none.
+function unescapedExpressionStart(raw: string): number {
+  for (let i = 1; i < raw.length - 1; i++) {
+    if (raw.charAt(i) === '\\') i++;
+    else if (raw.startsWith('{{', i)) return i;
+  }
+  return -1;
+}
 
 export const Keywords = {
   IMPORT: 'import',
@@ -159,6 +171,23 @@ export class Parser {
     const id = this.value();
     this.advance();
     return id;
+  }
+
+  // An object key: a name in the form of an id, or any text quoted (DSL-036).
+  private parseKey(): string {
+    if (!this.is(TokenType.LITERAL_STRING)) return this.parseId();
+    const raw = this.value();
+    const offset = unescapedExpressionStart(raw);
+    if (offset !== -1) {
+      const { line, column } = this.positionAt(raw, offset);
+      throw new UnexpectedTokenException(
+        new Token(TokenType.LITERAL_STRING, raw, line, column),
+        this.source,
+        'A key cannot contain an expression: write \\{{ for a literal {{',
+      );
+    }
+    this.advance();
+    return unquote(raw);
   }
 
   private parseInstance(typeName: string, start: SourceLocation): Node {
@@ -359,7 +388,7 @@ export class Parser {
     const engine = this.engines.engines[name];
     if (engine === undefined) {
       const available = Object.keys(this.engines.engines).join(', ');
-      throw new UnexpectedTokenException(
+      throw new InvalidExpressionException(
         this.currentToken,
         this.source,
         `Unknown expression engine '${name}'. Available: ${available}`,
@@ -370,7 +399,7 @@ export class Parser {
 
     // The engine's position is relative to the expression's source.
     const { line, column } = this.positionAt(raw, offset);
-    throw new UnexpectedTokenException(
+    throw new InvalidExpressionException(
       new Token(
         TokenType.LITERAL_EXPRESSION,
         raw,
@@ -402,7 +431,7 @@ export class Parser {
     const entries: Attribute[] = [];
     this.parseEntries(TokenType.BLOCK_CLOSE, 'newline', () => {
       const start = this.location();
-      const key = this.parseId();
+      const key = this.parseKey();
       this.expect(TokenType.OPERATOR_ASSIGN);
       this.advance();
       this.skipNewlines();

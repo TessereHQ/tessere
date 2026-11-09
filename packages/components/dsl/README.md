@@ -4,10 +4,6 @@ The Tessere DSL. It reads a Tessere script, checks it against the components you
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime`, which runs your scripts with the `tessere` command.
 
-> The parser implements the grammar below, and the validator checks a script
-> against the component manifests. Building the service model is not implemented
-> yet.
-
 ## Installation
 
 ```bash
@@ -15,6 +11,29 @@ npm install @tessere/dsl
 ```
 
 Requires Node.js 24 or later.
+
+## Processing a script
+
+`Dsl` reads a script and its imports, checks it against your distribution's components, and returns a service model for the runtime to start:
+
+```ts
+import { readFile } from 'node:fs/promises';
+import { Dsl } from '@tessere/dsl';
+
+const dsl = new Dsl({
+  read: (path) => readFile(path, 'utf8'),
+  manifests,
+  engines,
+  rootType: 'Project',
+});
+
+const { diagnostics, model } = await dsl.process('index.tess');
+diagnostics.forEach((diagnostic) => console.error(String(diagnostic)));
+```
+
+You get a list of `diagnostics` every time, and a `model` only if none of them is an error. Warnings don't stop a model from being built. Syntax errors and files that can't be read are reported as diagnostics too.
+
+In the model, each component is a node with its `type`, `kind`, `id`, `attributes` and `children`, with defaults from the manifests already applied. Environment variables, secrets, expressions and templates stay as they are, marked with a `$__value__` property, because they are only known when the service runs. A reference such as `@my-workflow` holds the node it points to.
 
 ## Parser API
 
@@ -131,7 +150,7 @@ value      = String | Number | Boolean | Null | list | object | Reference
            | EnvPlaceholder | SecretPlaceholder | Expression ;
 list       = "[" [ value { "," value } ] "]" ;
 object     = "{" [ pair { NL pair } ] "}" ;
-pair       = Key "=" value ;
+pair       = ( Key | String ) "=" value ;
 ```
 
 | Terminal            | Form                                                                            |
@@ -154,6 +173,11 @@ closing `}` or `]`. Commas are used only in lists, where they alone separate
 items and newlines are just whitespace. A comma must always be followed by
 another item, so trailing commas are not valid. `true`, `false` and `null` are
 reserved and cannot be used as names, ids or keys.
+
+A key in an object can be quoted to hold any other text, such as `"$ref"`,
+`"application/json"` or `"null"`. `Content-Type` needs no quotes. A quoted key
+cannot contain an expression; write `\{{` for a literal `{{`. The key
+`"$__value__"` is reserved by Tessere.
 
 ## Syntax
 

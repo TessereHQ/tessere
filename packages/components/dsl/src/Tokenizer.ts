@@ -46,6 +46,8 @@ export class Token {
 }
 
 export class UnexpectedTokenException extends Error {
+  /** What is wrong, without the position or the script's text. */
+  public readonly reason: string;
   private readonly snippet: string;
 
   constructor(
@@ -53,6 +55,7 @@ export class UnexpectedTokenException extends Error {
     source?: string,
     customMessage?: string,
   ) {
+    const reason = customMessage ?? `Unexpected token: '${token.value}'`;
     let snippet = '';
     if (source !== undefined && token.line >= 0) {
       const lines = source.replace(/\r\n|\r/g, '\n').split('\n');
@@ -62,9 +65,10 @@ export class UnexpectedTokenException extends Error {
       snippet = `\n${errorLine}\n${pointer}`;
     }
     super(
-      `${customMessage ?? `Unexpected token: '${token.value}'`} at line ${token.line + 1}, position ${token.cursor + 1}${snippet}`,
+      `${reason} at line ${token.line + 1}, position ${token.cursor + 1}${snippet}`,
     );
     this.name = 'UnexpectedTokenException';
+    this.reason = reason;
     this.snippet = snippet;
   }
 
@@ -76,6 +80,9 @@ export class UnexpectedTokenException extends Error {
     return this.snippet;
   }
 }
+
+/** An expression that its engine rejects, or that names no engine. */
+export class InvalidExpressionException extends UnexpectedTokenException {}
 
 export class SpecRule {
   constructor(

@@ -1,1 +1,1 @@
-export { JavaScriptExpressionEngine } from './JavaScriptExpressionEngine';
+export { ExpressionEngine } from './ExpressionEngine';

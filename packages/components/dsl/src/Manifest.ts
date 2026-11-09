@@ -117,3 +117,38 @@ export function linkManifest(manifest: Manifest): Manifest {
   linkTypes(copy.types, copy.$defs ?? {}, new Set());
   return copy;
 }
+
+export type TypeTable = Readonly<Record<string, ManifestType>>;
+
+/** The top-level types of a set of manifests, with each `$ref` resolved. */
+export function linkManifests(manifests: readonly Manifest[]): TypeTable {
+  return Object.assign(
+    {},
+    ...manifests.map((manifest) => linkManifest(manifest).types),
+  ) as TypeTable;
+}
+
+/** The schema of a named entry, including one allowed by additionalProperties. */
+export function propertyOf(
+  schema: ManifestSchema | undefined,
+  name: string,
+): ManifestSchema | undefined {
+  if (schema === undefined) return undefined;
+  if (
+    schema.properties !== undefined &&
+    Object.hasOwn(schema.properties, name)
+  ) {
+    return schema.properties[name];
+  }
+  return typeof schema.additionalProperties === 'object'
+    ? schema.additionalProperties
+    : undefined;
+}
+
+/** The component types a schema accepts, or undefined if it is not a component. */
+export function selectorsOf(
+  schema: ManifestSchema | undefined,
+): ComponentSelector[] | undefined {
+  const component = schema?.['x-tessere']?.component;
+  return component === undefined ? undefined : [component].flat();
+}

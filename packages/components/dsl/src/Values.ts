@@ -25,19 +25,23 @@ function cookEscape(match: string, escape: string): string {
   return SIMPLE_ESCAPES[escape] ?? escape;
 }
 
+/** The text that written text stands for, escapes applied (DSL-053). */
+export function cook(text: string): string {
+  return text.replace(
+    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g,
+    cookEscape,
+  );
+}
+
 /** The text a quoted string literal stands for, as in JavaScript (DSL-053). */
 export function unquote(raw: string): string {
-  return raw
-    .slice(1, -1)
-    .replace(
-      /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g,
-      cookEscape,
-    );
+  return cook(raw.slice(1, -1));
 }
 
 type Literal = string | number | boolean | null;
 
-function literalValue(raw: string): Literal {
+/** The JSON value of a string, number, boolean or null as written. */
+export function literalValue(raw: string): Literal {
   if (raw === 'true') return true;
   if (raw === 'false') return false;
   if (raw === 'null') return null;

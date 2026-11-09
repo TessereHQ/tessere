@@ -1,6 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
 import {
-  Dsl,
   Keywords,
   NodeKind,
   Parser,
@@ -123,8 +122,7 @@ describe('Parser', () => {
     expect(result).toContain('IMPORT: ./a.tess');
   });
 
-  it('retains the placeholder export and keyword helpers', () => {
-    expect(new Dsl()).toBeInstanceOf(Dsl);
+  it('retains the keyword helpers', () => {
     expect(Keywords.isKeyword('import')).toBe(true);
     expect(Keywords.isKeyword('Import')).toBe(false);
     expect(Keywords.fromString('import')).toBe(Keywords.IMPORT);

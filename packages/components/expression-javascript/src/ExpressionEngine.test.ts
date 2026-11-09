@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import { ExpressionError } from '@tessere/core';
-import { JavaScriptExpressionEngine } from './JavaScriptExpressionEngine';
+import { ExpressionEngine } from './ExpressionEngine';
 
-const engine = new JavaScriptExpressionEngine();
+const engine = new ExpressionEngine();
 
 function createContext(): Record<string, unknown> {
   return {

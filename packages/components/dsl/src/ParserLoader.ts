@@ -13,7 +13,7 @@ export class ParserLoaderException extends Error {
    * @param importChain The files that led to `file`, nearest importer first.
    */
   constructor(
-    reason: string,
+    public readonly reason: string,
     public readonly file: string,
     public readonly importChain: readonly string[] = [],
     options?: ErrorOptions,

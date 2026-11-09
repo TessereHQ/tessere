@@ -24,14 +24,16 @@ export { Keywords, Parser } from './Parser';
 export { ParserLoader, ParserLoaderException } from './ParserLoader';
 export type { SourceReader } from './ParserLoader';
 export {
+  InvalidExpressionException,
   SpecRule,
   Token,
   Tokenizer,
   TokenType,
   UnexpectedTokenException,
 } from './Tokenizer';
+export { Dsl } from './Dsl';
+export type { DslOptions, DslResult } from './Dsl';
+export { ServiceModelBuilder } from './ServiceModelBuilder';
 export { Diagnostic, Validator } from './Validator';
 export type { DiagnosticCode, DiagnosticSeverity } from './Validator';
 export { visualize } from './visualize';
-
-export class Dsl {}

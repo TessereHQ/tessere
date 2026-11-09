@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
-import { ParserLoader, Validator } from '@tessere/dsl';
+import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
+import { Dsl, ParserLoader, Validator } from '@tessere/dsl';
 import type { Manifest } from '@tessere/dsl';
-import { JavaScriptExpressionEngine } from '@tessere/expression-javascript';
-import { MustacheExpressionEngine } from '@tessere/expression-mustache';
+import { ExpressionEngine as JavaScriptExpressionEngine } from '@tessere/expression-javascript';
+import { ExpressionEngine as MustacheExpressionEngine } from '@tessere/expression-mustache';
 import { parse } from 'yaml';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -108,5 +109,88 @@ describe('examples/extended', () => {
     await expect(
       validate(replacing('path = "/api/v1/resource"\n', '\n')),
     ).resolves.toEqual(['DSL_MISSING_REQUIRED']);
+  });
+
+  describe('service model', () => {
+    async function buildModel(): Promise<ServiceModelNode> {
+      const definition = await readYaml<ServiceDefinition>(
+        'examples/extended/services.yaml',
+      );
+      const { model, diagnostics } = await new Dsl({
+        read: (path) => readFile(path, 'utf8'),
+        manifests: await loadManifests(definition),
+        engines,
+        rootType: definition.root,
+      }).process(script);
+      if (model === null) throw new Error(diagnostics.map(String).join('\n'));
+      return model;
+    }
+
+    function collection(
+      node: ServiceModelNode | undefined,
+      name: string,
+    ): ServiceModelNode[] {
+      return node?.children[name] as ServiceModelNode[];
+    }
+
+    it('builds the whole project', async () => {
+      const model = await buildModel();
+      expect(model).toMatchObject({ type: 'Project', kind: 'project' });
+      expect(Object.keys(model.children).sort()).toEqual([
+        'Config',
+        'Connectors',
+        'Listeners',
+        'Sinks',
+        'Workflows',
+      ]);
+    });
+
+    it('qualifies nested types and splices imports', async () => {
+      const [listener] = collection(await buildModel(), 'Listeners');
+      const [route] = collection(listener, 'Routes');
+      expect(route?.type).toBe('HttpListener/Route');
+      const responders = collection(route, 'Responders');
+      expect(responders.map(({ id }) => id)).toEqual([
+        'my-http-responder',
+        'my-error-responder',
+      ]);
+      expect(responders[1]?.source?.file).toMatch(
+        /server-error\.responder\.tess$/,
+      );
+    });
+
+    it('points references at their definitions', async () => {
+      const model = await buildModel();
+      const [listener] = collection(model, 'Listeners');
+      const [route] = collection(listener, 'Routes');
+      const handler = route?.children.Handler as ServiceModelNode;
+      const reference = handler.attributes.workflow as ServiceModelReference;
+      expect(reference.target).toBe(collection(model, 'Workflows')[0]);
+    });
+
+    it('marks secrets and keeps placeholders unresolved', async () => {
+      const config = (await buildModel()).children.Config as ServiceModelNode;
+      expect(config.attributes.key_a).toEqual({
+        $__value__: 'placeholder',
+        source: 'secret',
+        name: 'SECRET',
+        secret: true,
+      });
+    });
+
+    it('applies defaults and records templates', async () => {
+      const model = await buildModel();
+      const [connector] = collection(model, 'Connectors');
+      const [listener] = collection(model, 'Listeners');
+      expect(listener?.attributes.Config).toMatchObject({ host: '0.0.0.0' });
+      expect(connector?.attributes.Config).toMatchObject({
+        headers: {
+          Authorization: {
+            $__value__: 'template',
+            parts: ['Bearer ', { source: 'config.key_a', engine: 'js' }],
+          },
+        },
+      });
+    });
   });
 });

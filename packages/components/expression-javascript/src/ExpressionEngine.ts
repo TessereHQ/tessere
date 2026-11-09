@@ -39,7 +39,7 @@ function freezeDeep(value: unknown): void {
   for (const child of Object.values(value)) freezeDeep(child);
 }
 
-class JavaScriptResolver implements IResolver {
+class Resolver implements IResolver {
   constructor(
     private readonly compiled: CompiledExpression,
     private readonly scope: readonly string[],
@@ -82,7 +82,7 @@ function functionBody(analysis: Analysis): string {
     : `"use strict";${code}`;
 }
 
-export class JavaScriptExpressionEngine implements IExpressionEngine {
+export class ExpressionEngine implements IExpressionEngine {
   readonly scan: ExpressionScan = 'code';
 
   check(source: string): ExpressionCheck {
@@ -156,6 +156,6 @@ export class JavaScriptExpressionEngine implements IExpressionEngine {
       ...BUILTIN_NAMES,
       functionBody(analysis),
     ) as CompiledExpression;
-    return new JavaScriptResolver(compiled, scope);
+    return new Resolver(compiled, scope);
   }
 }
