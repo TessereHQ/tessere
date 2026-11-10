@@ -1,142 +1,162 @@
 import type {
-  IEventDispatcher,
-  WorkflowSnapshot,
-  WorkflowRequest,
-  RootStateResolver,
+  Config,
+  ILogger,
   IWorkflow,
-  IWorkflowStep,
-  IWorkflowState,
+  WorkflowRequest,
+  WorkflowResult,
 } from '@tessere/core';
+import { DomainError, WorkflowParamsError } from '@tessere/core';
+import type { IStep, StepContext } from './Context';
+import type { Field } from './Field';
 import { State } from './State';
-import { LogLevel, DomainError, AbstractEventEmitter } from '@tessere/core';
 
-export abstract class WorkflowError extends DomainError {}
+export type { IStep, StepContext, StepOutcome } from './Context';
+export { Field } from './Field';
+export type { FieldType } from './Field';
+export {
+  State,
+  StateError,
+  StateDuplicateError,
+  StateNotFoundError,
+} from './State';
+export type { IWorkflowState, WorkflowSnapshot } from './State';
+export { AbstractStep } from './Step/AbstractStep';
+export { ConnectorStep } from './Step/ConnectorStep';
+export { DataStep } from './Step/DataStep';
+export { HaltStep } from './Step/HaltStep';
+export { WorkflowStep } from './Step/WorkflowStep';
 
-export class WorkflowStepNotFoundError extends WorkflowError {
-  constructor(id: string) {
-    super(`Workflow step with id '${id}' not found`);
-  }
-}
-
-export class WorkflowStepDuplicateError extends WorkflowError {
-  constructor(id: string) {
-    super(`Workflow step with id '${id}' already exists`);
-  }
-}
-
-export class Workflow extends AbstractEventEmitter implements IWorkflow {
-  protected id: string;
-  protected description: string;
-  protected steps: Map<string, IWorkflowStep>;
+/** A workflow produced a result that does not match its `Result` (WF-008). */
+export class WorkflowResultError extends DomainError {
+  readonly code = 'WORKFLOW_INVALID_RESULT';
 
   constructor(
-    eventDispatcher: IEventDispatcher,
-    id: string,
-    description?: string,
+    workflowId: string,
+    readonly problems: readonly string[],
   ) {
-    super(eventDispatcher);
+    super(
+      `The result of workflow '${workflowId}' is not valid: ${problems.join('; ')}`,
+    );
+    this.name = 'WorkflowResultError';
+  }
+}
 
-    this.id = id;
-    this.description = description ?? '';
-    this.steps = new Map();
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Checks an object against fields, and gives the object with defaults applied,
+// or the problems found.
+function checkFields(
+  value: unknown,
+  fields: readonly Field[],
+  what: string,
+): { value: Record<string, unknown>; problems: string[] } {
+  if (!isRecord(value)) {
+    return { value: {}, problems: [`${what} must be an object`] };
+  }
+  const known = new Set(fields.map((field) => field.getId()));
+  const problems = Object.keys(value)
+    .filter((key) => !known.has(key))
+    .map((key) => `'${key}' is not declared`);
+  const checked: Record<string, unknown> = {};
+  for (const field of fields) {
+    const outcome = field.check(value[field.getId()]);
+    if (!outcome.ok) problems.push(outcome.problem);
+    else if (outcome.value !== undefined)
+      checked[field.getId()] = outcome.value;
+  }
+  return { value: checked, problems };
+}
+
+/**
+ * The standard workflow (WF-001): runs its steps in order, each with
+ * `config`, `params` and `state` in its context, and returns the value of the
+ * last step that ran as its result.
+ */
+export class Workflow implements IWorkflow {
+  private readonly params: readonly Field[];
+  private readonly result: readonly Field[] | undefined;
+
+  /**
+   * @param params Undefined for a workflow without parameters.
+   * @param result Undefined to leave the result unchecked.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string | undefined,
+    params: readonly Field[] | undefined,
+    result: readonly Field[] | undefined,
+    private readonly steps: readonly IStep[],
+    private readonly logger: ILogger,
+  ) {
+    this.params = params ?? [];
+    this.result = result;
   }
 
   getId(): string {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 
-  getSteps(): IWorkflowStep[] {
-    return Array.from(this.steps.values());
+  getSteps(): readonly IStep[] {
+    return this.steps;
   }
 
-  getStep(id: string): IWorkflowStep {
-    const eventScope = 'workflow.step.get';
-
-    const step: IWorkflowStep | undefined = this.steps.get(id);
-
-    if (!step) {
-      this.appEmit(`${eventScope}.not_found`, LogLevel.DEBUG, { stepId: id });
-
-      throw new WorkflowStepNotFoundError(id);
+  async run(request: WorkflowRequest, config: Config): Promise<WorkflowResult> {
+    // Check the parameters against `Params`. The caller turns the error into
+    // its own response, such as a 400 from an HTTP listener.
+    const { value: params, problems } = checkFields(
+      request,
+      this.params,
+      'The parameters',
+    );
+    if (problems.length > 0) {
+      throw new WorkflowParamsError(this.id, problems);
     }
 
-    this.appEmit(`${eventScope}.found`, LogLevel.DEBUG, { stepId: id });
-
-    return step;
-  }
-
-  addStep(step: IWorkflowStep): void {
-    const eventScope = 'workflow.step.add';
-
-    if (this.steps.has(step.getId())) {
-      this.appEmit(`${eventScope}.duplicate`, LogLevel.DEBUG, {
-        stepId: step.getId(),
+    // Run the steps in order. Each step's value is stored in the state under
+    // the step's id, so that later steps can read it as `state.<id>`. A halt
+    // step ends the workflow with its own result.
+    const state = new State(this.id);
+    let result: unknown = null;
+    for (const step of this.steps) {
+      const context: StepContext = {
+        config,
+        params,
+        state: state.getValue() as Record<string, unknown>,
+      };
+      this.logger.debug('The step started', {
+        workflow: this.id,
+        step: step.getId(),
       });
-
-      throw new WorkflowStepDuplicateError(step.getId());
-    }
-
-    this.appEmit(`${eventScope}.success`, LogLevel.DEBUG, {
-      stepId: step.getId(),
-    });
-
-    this.steps.set(step.getId(), step);
-  }
-
-  // This method resolves the workflow by executing all its steps and returning a response.
-  async getState(
-    request: WorkflowRequest,
-    snapshot?: WorkflowSnapshot,
-    rootStateResolver?: RootStateResolver,
-  ): Promise<IWorkflowState> {
-    // TODO: Validate the workflow request.
-
-    // Create a root state node for this workflow.
-    const rootState = new State(this.getId());
-
-    // If a starting state was defined, then hydrate the root state with it.
-    if (snapshot !== undefined) {
-      rootState.hydrate(snapshot);
-    }
-
-    // If no resolver was provided then we create one. Typically a resolver is only
-    // provided when workflows are nested. The "root" (top-level) workflow does not
-    // typically provide a resolver and we create one here.
-    rootStateResolver ??= () => rootState.getValue();
-
-    // Loop over the the steps in this workflow and collect the state of each step.
-    // Each step state is added to the root state to construct a complete state graph.
-    for (const step of this.getSteps()) {
-      // If the step has an existing state then we skip it as it means the state was
-      // hydrated from a previous snapshot.
-      const existingState = rootState.getStates().get(step.getId());
-
-      if (existingState) {
-        this.appEmit('workflow.step.execute.skip', LogLevel.DEBUG, {
-          stepId: step.getId(),
-          state: existingState.getValue(),
+      const outcome = await step.run(context);
+      if (outcome.kind === 'halt') {
+        this.logger.debug('The step ended the workflow', {
+          workflow: this.id,
+          step: step.getId(),
         });
-        continue;
+        result = outcome.result;
+        break;
       }
-
-      // Resolve the state for this step.
-      this.appEmit('workflow.step.execute.start', LogLevel.DEBUG, {
-        stepId: step.getId(),
-      });
-      const stepState = await step.getState(rootStateResolver);
-      this.appEmit('workflow.step.execute.end', LogLevel.DEBUG, {
-        stepId: step.getId(),
-        state: stepState.getValue(),
-      });
-
-      // And add the resolved state to the root state.
-      rootState.addState(stepState);
+      const stepState = new State(step.getId());
+      stepState.setValue(outcome.value);
+      state.addState(stepState);
+      result = outcome.value;
     }
 
-    return rootState;
+    // The result is the last value, checked against `Result` if the workflow
+    // declares one.
+    if (this.result !== undefined) {
+      const checked = checkFields(result, this.result, 'The result');
+      if (checked.problems.length > 0) {
+        throw new WorkflowResultError(this.id, checked.problems);
+      }
+      return checked.value;
+    }
+    return result;
   }
 }

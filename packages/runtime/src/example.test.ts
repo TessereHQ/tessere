@@ -12,10 +12,10 @@ import { parse } from 'yaml';
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const script = join(root, 'examples/extended/index.tess');
 
-interface ServiceDefinition {
+type ServiceDefinition = {
   root: string;
   components: (string | { package: string })[];
-}
+};
 
 async function readYaml<T>(path: string): Promise<T> {
   return parse(await readFile(join(root, path), 'utf8')) as T;

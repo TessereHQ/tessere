@@ -1,11 +1,11 @@
 /** Where a piece of a script starts. `line` and `column` are zero-based. */
-export interface SourceLocation {
+export type SourceLocation = {
   file: string | null;
   /** The files that led to `file`, nearest importer first. */
   importChain: readonly string[];
   line: number;
   column: number;
-}
+};
 
 /**
  * The key that marks a value as something other than plain data (CORE-026).
@@ -13,40 +13,48 @@ export interface SourceLocation {
  */
 export const SERVICE_MODEL_VALUE_KEY = '$__value__';
 
-/** A value only known when the service starts: `%env(NAME)%` or `%secret(NAME)%`. */
-export interface ServiceModelPlaceholder {
+/**
+ * A value only known when the service starts: `%env(NAME)%`,
+ * `%env(NAME, "default")%` or `%secret(NAME)%` (DSL-052).
+ */
+export type ServiceModelPlaceholder = {
   $__value__: 'placeholder';
   source: 'env' | 'secret';
   name: string;
+  /**
+   * The value if the variable is not set. Absent if it must be set. Only an
+   * env placeholder can have one.
+   */
+  default?: string;
   /** True for a value from a secret, which must not be logged (NFR-002). */
   secret: boolean;
-}
+};
 
-export interface ServiceModelExpression {
+export type ServiceModelExpression = {
   $__value__: 'expression';
   /** The text of the expression. */
   source: string;
   /** The indicator of the expression's engine (DSL-098). */
   engine: string;
   location?: SourceLocation;
-}
+};
 
 /** A string made of text and expressions, which produces a string (DSL-091). */
-export interface ServiceModelTemplate {
+export type ServiceModelTemplate = {
   $__value__: 'template';
   parts: (string | ServiceModelExpression)[];
-}
+};
 
 /** A reference to another definition, by the node it resolves to. */
-export interface ServiceModelReference {
+export type ServiceModelReference = {
   $__value__: 'reference';
   id: string;
   target: ServiceModelNode;
-}
+};
 
-export interface ServiceModelObject {
+export type ServiceModelObject = {
   [key: string]: ServiceModelValue;
-}
+};
 
 /**
  * An attribute's value (CORE-026). Plain data is plain JSON, and may contain the
@@ -65,7 +73,7 @@ export type ServiceModelValue =
   | ServiceModelReference;
 
 /** A component the script configures (CORE-025). The root node is the model. */
-export interface ServiceModelNode {
+export type ServiceModelNode = {
   /** The qualified type name, such as `HttpListener/Route` (DSL-073). */
   type: string;
   /** The kind of the type (CORE-019). */
@@ -75,4 +83,4 @@ export interface ServiceModelNode {
   /** Component children and collections by name, with collections in order. */
   children: Record<string, ServiceModelNode | ServiceModelNode[]>;
   source?: SourceLocation;
-}
+};

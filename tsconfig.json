@@ -24,6 +24,7 @@
     { "path": "packages/components/listener-openapi" },
     { "path": "packages/components/listener-postgres" },
     { "path": "packages/components/logger" },
+    { "path": "packages/components/manifest" },
     { "path": "packages/components/project" },
     { "path": "packages/components/sink-console" },
     { "path": "packages/components/sink-splunk" },

@@ -11,7 +11,7 @@ A script has two aspects:
 - **Structure:** blocks that configure components, set their attributes and group them. This document specifies it.
 - **Logic:** expressions between `{{ }}` for conditions, mappings and transformations, written in the language of an expression engine.
 
-The structural DSL is generic. Every block in a script names a component type, and every rule about what that block may contain comes from the component's manifest ([Core SPEC, section 7](../../core/SPEC.md#7-component-manifests)). The DSL component knows nothing about HTTP, Kafka or any other component. A distribution's own components are therefore validated in the same way as standard ones (DSL-013).
+The structural DSL is generic. Every block in a script names a component type, and every rule about what that block may contain comes from the component's manifest ([manifest SPEC](../manifest/SPEC.md)). The DSL component knows nothing about HTTP, Kafka or any other component. A distribution's own components are therefore validated in the same way as standard ones (DSL-013).
 
 The DSL component processes a script in this order:
 
@@ -212,14 +212,14 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 | List          | `["firstname", "email"]`                                           |                                                        |
 | Object        | `{ type = "string" }`                                              | Keys as in DSL-033. One entry per line (DSL-032).      |
 | Reference     | `@customer-api`                                                    | Section 6.                                             |
-| Placeholder   | `%env(NAME)%`, `%secret(NAME)%`                                    | DSL-052.                                               |
+| Placeholder   | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%`          | DSL-052.                                               |
 | Expression    | `{{ result.status == "success" }}`, `(mus){{ <p>{{ name }}</p> }}` | Section 9.                                             |
 | Template      | `"Bearer {{ config.api_token }}"`                                  | A string containing expressions. Section 9.            |
 
 - **DSL-050** (MUST) Values MUST map to JSON types, so that they can be validated with JSON Schema (CORE-018).
 - **DSL-051** _Withdrawn._ Previously allowed strings without quotes (words such as `MIT` or `POST`). String literals are always quoted (DSL-053).
 - **DSL-053** (MUST) A string literal MUST be quoted, with single or double quotes, and MUST follow the rules of JavaScript string literals ([ECMAScript, String Literals](https://tc39.es/ecma262/#sec-literals-string-literals)), including their escape sequences and line continuations. Backtick template literals MUST NOT be used outside expressions. Inside a string literal, `\{{` MUST stand for a literal `{{`, so that it does not start an expression (DSL-091). Enum values are strings too, so they are quoted: `method = "POST"`.
-- **DSL-052** (MUST) A placeholder MUST be the whole value, and MUST be allowed only where the manifest permits it (`x-tessere.placeholders`, CORE-018). `%env(NAME)%` reads an environment variable, and `%secret(NAME)%` reads a secret through the configured secrets provider (FW-007). The DSL component MUST NOT resolve placeholders: it keeps them in the service model, and the runtime engine resolves them when it starts the service, so a script can be validated without its environment. A value from `%secret(...)%` MUST be marked as secret in the service model (NFR-002, WF-024).
+- **DSL-052** (MUST) A placeholder MUST be the whole value, and MUST be allowed only where the manifest permits it (`x-tessere.placeholders`, CORE-018). `%env(NAME)%` reads an environment variable, and `%secret(NAME)%` reads a secret through the configured secrets provider (FW-007). A value that is not set MUST fail the start of the service, naming it, unless the placeholder gives a default: `%env(NAME, "default")%` gives the default when the variable is not set. A variable that is set but empty is a value, and does not take the default. The default MUST be a string literal, since environment variables are strings, and MUST NOT contain an expression. `%secret(...)%` MUST NOT have a default, since the default would put the secret in the script. The DSL component MUST NOT resolve placeholders: it keeps them in the service model, and the runtime engine resolves them when it starts the service, so a script can be validated without its environment. A value from `%secret(...)%` MUST be marked as secret in the service model (NFR-002, WF-024).
 
 In the standard distribution, only the project's `Config` permits placeholders. Components read configuration through expressions such as `{{ config.api_url }}`, so a script's dependencies on its environment are listed in one place.
 

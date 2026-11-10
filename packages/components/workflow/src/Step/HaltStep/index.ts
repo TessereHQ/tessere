@@ -1,26 +1,29 @@
-import type {
-  IEventDispatcher,
-  IWorkflowStep,
-  IWorkflowState,
-  RootStateResolver,
-} from '@tessere/core';
-import { State } from '../../State';
+import type { IResolver } from '@tessere/core';
+import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
-export const TYPE = 'HALT';
+export const TYPE = 'HaltStep';
 
-export class HaltStep extends AbstractStep implements IWorkflowStep {
+/**
+ * Ends the workflow early when its condition holds. The workflow's result is
+ * then what `handler` produces. Otherwise the step stores `false`.
+ */
+export class HaltStep extends AbstractStep {
+  /** @param handler Undefined for a result of `null`. */
   constructor(
-    eventDispatcher: IEventDispatcher,
     id: string,
-    description: string,
+    private readonly condition: IResolver,
+    private readonly handler: IResolver | undefined,
   ) {
-    super(eventDispatcher, id, TYPE, description);
+    super(id, TYPE, undefined);
   }
 
-  getState(_rootStateResolver: RootStateResolver): Promise<IWorkflowState> {
-    const state = new State(this.getId());
-
-    return Promise.resolve(state);
+  async run(context: StepContext): Promise<StepOutcome> {
+    if (!(await this.condition.resolve(context))) {
+      return { kind: 'value', value: false };
+    }
+    const result =
+      this.handler === undefined ? null : await this.handler.resolve(context);
+    return { kind: 'halt', result };
   }
 }

@@ -1,178 +1,193 @@
-import { jest } from '@jest/globals';
-import type { IEventDispatcher, IResolver } from '@tessere/core';
-import { Workflow } from '.';
-import { DataStep } from './Step/DataStep';
-import { DataResolver } from '@tessere/core';
+import { describe, expect, it } from '@jest/globals';
+import type { ExpressionContext, ILogger, IResolver } from '@tessere/core';
+import { WorkflowParamsError } from '@tessere/core';
+import type { FieldType } from '.';
+import { DataStep, Field, HaltStep, Workflow, WorkflowResultError } from '.';
 
-const mockEventDispatcher: IEventDispatcher = {
-  dispatch: jest.fn(),
-  addListener: jest.fn(),
+const quiet: ILogger = {
+  trace: () => undefined,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  fatal: () => undefined,
 };
 
-const greeting: IResolver = {
-  resolve: (context) => {
-    const state = context.state as Record<string, string>;
-    return Promise.resolve(`${state.step1} ${state.step2}`);
-  },
-};
+function resolver(read: (context: ExpressionContext) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(read(context)) };
+}
+
+function field(
+  id: string,
+  type: FieldType,
+  options: { required?: boolean; default?: unknown } = {},
+): Field {
+  return new Field(id, type, undefined, options.required, options.default);
+}
+
+function workflow(
+  steps: (DataStep | HaltStep)[],
+  options: { params?: Field[]; result?: Field[] } = {},
+): Workflow {
+  return new Workflow(
+    'greet',
+    undefined,
+    options.params,
+    options.result,
+    steps,
+    quiet,
+  );
+}
 
 describe('Workflow', () => {
-  it('should execute steps and return the final state', async () => {
-    const workflow = new Workflow(
-      mockEventDispatcher,
-      'test-workflow',
-      'A test workflow',
+  it('returns the value of the last step', async () => {
+    const greet = workflow(
+      [
+        new DataStep(
+          'greeting',
+          resolver(({ config }) => (config as { word: string }).word),
+        ),
+        new DataStep(
+          'message',
+          resolver(({ params, state }) => ({
+            message: `${(state as { greeting: string }).greeting}, ${(params as { name: string }).name}!`,
+          })),
+        ),
+      ],
+      { params: [field('name', 'string')] },
     );
-
-    const step1 = new DataStep(
-      mockEventDispatcher,
-      'step1',
-      'First step',
-      new DataResolver('Hello'),
-    );
-    const step2 = new DataStep(
-      mockEventDispatcher,
-      'step2',
-      'Second step',
-      new DataResolver('World'),
-    );
-    const step3 = new DataStep(
-      mockEventDispatcher,
-      'step3',
-      'Third step',
-      greeting,
-    );
-
-    workflow.addStep(step1);
-    workflow.addStep(step2);
-    workflow.addStep(step3);
-
-    const request = {};
-
-    const state = await workflow.getState(request);
-    // console.log('state:', state);
-
-    const value = state.getValue();
-
-    expect(value).toEqual({
-      step1: 'Hello',
-      step2: 'World',
-      step3: 'Hello World',
+    expect(await greet.run({ name: 'Ada' }, { word: 'Hello' })).toEqual({
+      message: 'Hello, Ada!',
     });
   });
 
-  it('should give each step the state of the steps before it', async () => {
-    const workflow = new Workflow(mockEventDispatcher, 'test-workflow');
-    const seen = (id: string): DataStep =>
-      new DataStep(mockEventDispatcher, id, id, {
-        resolve: ({ state }) =>
-          Promise.resolve(Object.keys(state as Record<string, unknown>)),
-      });
+  it('gives each step config, params and state, and nothing else', async () => {
+    const seen: unknown[] = [];
+    const record = (id: string) =>
+      new DataStep(
+        id,
+        resolver((context) => {
+          seen.push(structuredClone(context));
+          return id;
+        }),
+      );
+    await workflow([record('a'), record('b')]).run({}, { c: 1 });
+    expect(seen).toEqual([
+      { config: { c: 1 }, params: {}, state: {} },
+      { config: { c: 1 }, params: {}, state: { a: 'a' } },
+    ]);
+  });
 
-    workflow.addStep(seen('first_step'));
-    workflow.addStep(seen('second_step'));
-    workflow.addStep(seen('third_step'));
-
-    const state = await workflow.getState({});
-
-    expect(state.getValue()).toEqual({
-      first_step: [],
-      second_step: ['first_step'],
-      third_step: ['first_step', 'second_step'],
+  it('applies defaults to parameters', async () => {
+    const echo = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(({ params }) => params),
+        ),
+      ],
+      {
+        params: [
+          field('name', 'string'),
+          field('tone', 'string', { default: 'friendly' }),
+          field('note', 'string', { required: false }),
+        ],
+      },
+    );
+    expect(await echo.run({ name: 'Ada' }, {})).toEqual({
+      name: 'Ada',
+      tone: 'friendly',
     });
   });
 
-  it('should resume from a partial state', async () => {
-    const workflow = new Workflow(
-      mockEventDispatcher,
-      'test-workflow',
-      'A test workflow',
+  it('rejects invalid parameters with every problem', async () => {
+    const greet = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(() => 1),
+        ),
+      ],
+      {
+        params: [
+          field('name', 'string'),
+          field('age', 'integer'),
+          field('email', 'email'),
+        ],
+      },
     );
-
-    const step1 = new DataStep(
-      mockEventDispatcher,
-      'step1',
-      'First step',
-      new DataResolver('Hello'),
-    );
-    const step2 = new DataStep(
-      mockEventDispatcher,
-      'step2',
-      'Second step',
-      new DataResolver('World'),
-    );
-    const step3 = new DataStep(
-      mockEventDispatcher,
-      'step3',
-      'Third step',
-      greeting,
-    );
-
-    workflow.addStep(step1);
-    workflow.addStep(step2);
-    workflow.addStep(step3);
-
-    const request = {};
-
-    const partialState = {
-      step1: 'Hello',
-    };
-
-    const resumedState = await workflow.getState(request, partialState);
-
-    expect(resumedState.getValue()).toEqual({
-      step1: 'Hello',
-      step2: 'World',
-      step3: 'Hello World',
+    const run = greet.run({ age: 1.5, email: 'nope', extra: true }, {});
+    await expect(run).rejects.toBeInstanceOf(WorkflowParamsError);
+    await expect(run).rejects.toMatchObject({
+      problems: [
+        "'extra' is not declared",
+        "'name' is required",
+        "'age' must be an integer",
+        "'email' must be an email",
+      ],
     });
   });
 
-  it('should resume from a full state', async () => {
-    const workflow = new Workflow(
-      mockEventDispatcher,
-      'test-workflow',
-      'A test workflow',
+  it('rejects parameters that are not an object', async () => {
+    await expect(
+      workflow([
+        new DataStep(
+          'out',
+          resolver(() => 1),
+        ),
+      ]).run('x', {}),
+    ).rejects.toThrow(
+      "The parameters of workflow 'greet' are not valid: The parameters must be an object",
     );
+  });
 
-    const step1 = new DataStep(
-      mockEventDispatcher,
-      'step1',
-      'First step',
-      new DataResolver('Hello'),
+  it('ends early with the result of a halt step whose condition holds', async () => {
+    const later: string[] = [];
+    const halted = workflow([
+      new HaltStep(
+        'check',
+        resolver(() => true),
+        resolver(() => ({ status: 'error' })),
+      ),
+      new DataStep(
+        'never',
+        resolver(() => {
+          later.push('ran');
+          return 1;
+        }),
+      ),
+    ]);
+    expect(await halted.run({}, {})).toEqual({ status: 'error' });
+    expect(later).toEqual([]);
+  });
+
+  it('goes on after a halt step whose condition does not hold', async () => {
+    const steps = workflow([
+      new HaltStep(
+        'check',
+        resolver(() => false),
+        undefined,
+      ),
+      new DataStep(
+        'next',
+        resolver(({ state }) => state),
+      ),
+    ]);
+    expect(await steps.run({}, {})).toEqual({ check: false });
+  });
+
+  it('checks the result against its declared fields', async () => {
+    const bad = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(() => ({ message: 1 })),
+        ),
+      ],
+      {
+        result: [field('message', 'string')],
+      },
     );
-    const step2 = new DataStep(
-      mockEventDispatcher,
-      'step2',
-      'Second step',
-      new DataResolver('World'),
-    );
-    const step3 = new DataStep(
-      mockEventDispatcher,
-      'step3',
-      'Third step',
-      greeting,
-    );
-
-    workflow.addStep(step1);
-    workflow.addStep(step2);
-    workflow.addStep(step3);
-
-    const request = {};
-
-    const fullState = {
-      step1: 'Hello',
-      step2: 'World',
-      step3: 'Hello World',
-    };
-
-    const finalState = await workflow.getState(request, fullState);
-
-    const finalValue = finalState.getValue();
-
-    expect(finalValue).toEqual({
-      step1: 'Hello',
-      step2: 'World',
-      step3: 'Hello World',
-    });
+    await expect(bad.run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
   });
 });

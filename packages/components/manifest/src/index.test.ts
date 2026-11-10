@@ -1,0 +1,258 @@
+import { fileURLToPath } from 'node:url';
+import { describe, expect, it } from '@jest/globals';
+import type { Manifest, ManifestSchema, ManifestType } from './index';
+import {
+  coerce,
+  instanceSchema,
+  InvalidValuesError,
+  linkManifest,
+  linkManifests,
+  propertyOf,
+  readManifest,
+  selectorsOf,
+  ValuesChecker,
+} from './index';
+
+// Packages are found from this file, as from a distribution's services.yaml.
+const here = fileURLToPath(import.meta.url);
+
+describe('readManifest', () => {
+  it("reads the manifest a package's package.json names", async () => {
+    const manifest = await readManifest('@tessere/listener-http', here);
+    expect(manifest.types.HttpListener?.kind).toBe('listener');
+  });
+
+  it('names a package that has no component manifest', async () => {
+    await expect(readManifest('@tessere/logger', here)).rejects.toThrow(
+      "The package '@tessere/logger' has no component manifest",
+    );
+  });
+
+  it('fails for a package that is not installed', async () => {
+    await expect(readManifest('@tessere/nope', here)).rejects.toThrow(
+      "Cannot find module '@tessere/nope'",
+    );
+  });
+});
+
+describe('linkManifest', () => {
+  const manifest: Manifest = {
+    $defs: {
+      port: { type: 'integer', minimum: 1 },
+      node: {
+        type: 'object',
+        properties: { next: { $ref: '#/$defs/node' } },
+      },
+    },
+    types: {
+      Server: {
+        kind: 'listener',
+        id: 'required',
+        schema: {
+          type: 'object',
+          properties: {
+            port: { $ref: '#/$defs/port', description: 'The port' },
+            list: { $ref: '#/$defs/node' },
+          },
+        },
+      },
+    },
+  };
+
+  it('replaces each $ref with its definition, keeping sibling keywords', () => {
+    const linked = linkManifest(manifest);
+    expect(linked.types.Server?.schema.properties?.port).toEqual({
+      type: 'integer',
+      minimum: 1,
+      description: 'The port',
+    });
+  });
+
+  it('links a definition that refers to itself, without copying the input', () => {
+    const list = linkManifest(manifest).types.Server?.schema.properties?.list;
+    expect(list?.properties?.next).toBe(list);
+    expect(manifest.types.Server?.schema.properties?.port).toHaveProperty(
+      '$ref',
+    );
+  });
+
+  it('names a $ref that resolves to nothing', () => {
+    expect(() =>
+      linkManifest({
+        types: {
+          A: { kind: 'x', id: 'none', schema: { $ref: '#/$defs/missing' } },
+        },
+      }),
+    ).toThrow("Cannot resolve $ref '#/$defs/missing'");
+  });
+
+  it('gathers the top-level types of several manifests', () => {
+    expect(
+      Object.keys(linkManifests([manifest, { types: { Other: types.Item } }])),
+    ).toEqual(['Server', 'Other']);
+  });
+});
+
+const types = {
+  Item: {
+    kind: 'item',
+    id: 'none',
+    schema: {
+      type: 'object',
+      properties: {
+        count: { type: 'integer', minimum: 0 },
+        enabled: { type: 'boolean' },
+        name: { type: 'string' },
+        mode: { enum: ['fast', 'safe'] },
+        url: { type: 'string', format: 'uri' },
+        Child: { 'x-tessere': { component: { kind: 'item' } } },
+        mapping: { type: 'object', 'x-tessere': { expression: 'runtime' } },
+        Items: {
+          type: 'array',
+          items: { 'x-tessere': { component: { kind: 'item' } } },
+        },
+      },
+      required: ['count'],
+      additionalProperties: false,
+    },
+  },
+} satisfies Record<string, ManifestType>;
+
+describe('propertyOf and selectorsOf', () => {
+  const schema: ManifestSchema = {
+    properties: { a: { type: 'string' } },
+    additionalProperties: { type: 'number' },
+  };
+
+  it('finds a property, or the schema of additional properties', () => {
+    expect(propertyOf(schema, 'a')).toEqual({ type: 'string' });
+    expect(propertyOf(schema, 'other')).toEqual({ type: 'number' });
+    expect(propertyOf(undefined, 'a')).toBeUndefined();
+  });
+
+  it('lists the component types a schema accepts', () => {
+    expect(
+      selectorsOf({ 'x-tessere': { component: { kind: 'step' } } }),
+    ).toEqual([{ kind: 'step' }]);
+    expect(selectorsOf({ type: 'string' })).toBeUndefined();
+  });
+});
+
+describe('instanceSchema', () => {
+  it('accepts anything for child blocks, references and run-time values', () => {
+    const schema = instanceSchema(types.Item.schema) as {
+      properties: Record<string, unknown>;
+    };
+    expect(schema.properties.Child).toBe(true);
+    expect(schema.properties.mapping).toBe(true);
+    expect(schema.properties.Items).toEqual({ type: 'array', items: true });
+    expect(JSON.stringify(schema)).not.toContain('x-tessere');
+  });
+
+  it('stops at a schema that refers back to one it is inside', () => {
+    const properties: Record<string, ManifestSchema> = {};
+    const node: ManifestSchema = { type: 'object', properties };
+    properties.next = node;
+    expect(instanceSchema(node)).toEqual({
+      type: 'object',
+      properties: { next: true },
+    });
+  });
+});
+
+describe('coerce', () => {
+  const schema = {
+    type: 'object',
+    properties: {
+      n: { type: 'integer' },
+      b: { type: 'boolean' },
+      s: { type: 'string' },
+      list: { type: 'array', items: { type: 'number' } },
+    },
+    additionalProperties: { type: 'number' },
+  };
+
+  it('converts strings written exactly as numbers or booleans', () => {
+    expect(
+      coerce(schema, {
+        n: '8080',
+        b: 'true',
+        s: '42',
+        list: ['1.5', '-2e3'],
+        extra: '7',
+      }),
+    ).toEqual({ n: 8080, b: true, s: '42', list: [1.5, -2000], extra: 7 });
+  });
+
+  it.each([' 8080', '', '0x1F', '+1', '01', '1,000', 'yes'])(
+    'leaves %j as it is',
+    (value) => {
+      expect(coerce(schema, { n: value, b: value })).toEqual({
+        n: value,
+        b: value,
+      });
+    },
+  );
+
+  it('leaves values that are not plain data alone', () => {
+    class Instance {
+      n = '1';
+    }
+    const instance = new Instance();
+    expect(coerce(schema, instance)).toBe(instance);
+  });
+});
+
+describe('ValuesChecker', () => {
+  const checker = new ValuesChecker();
+  const type = types.Item;
+  const check = (values: Record<string, unknown>) =>
+    checker.check(type, values);
+
+  it('gives the converted values, without those that are undefined', () => {
+    expect(check({ count: '3', enabled: 'false', name: undefined })).toEqual({
+      count: 3,
+      enabled: false,
+    });
+  });
+
+  it.each([
+    [{ count: 'abc' }, "count must be an integer, not 'abc'"],
+    [{ count: -1 }, 'count must be >= 0, not -1'],
+    [{ count: 1, enabled: 'yes' }, "enabled must be a boolean, not 'yes'"],
+    [
+      { count: 1, mode: 'slow' },
+      "mode must be one of 'fast', 'safe', not 'slow'",
+    ],
+    [{ count: 1, url: 'not a url' }, 'url must match format "uri"'],
+    [{ count: 1, other: 1 }, 'other is not a known property'],
+    [{}, 'count is required'],
+  ])('rejects %j', (values, message) => {
+    expect(() => check(values)).toThrow(message);
+  });
+
+  it('reports every problem, in an InvalidValuesError', () => {
+    let error: unknown;
+    try {
+      check({ count: 'abc', enabled: 'yes' });
+    } catch (caught) {
+      error = caught;
+    }
+    expect(error).toBeInstanceOf(InvalidValuesError);
+    expect((error as InvalidValuesError).problems).toEqual([
+      "count must be an integer, not 'abc'",
+      "enabled must be a boolean, not 'yes'",
+    ]);
+  });
+
+  it('accepts instances and resolvers where the schema expects them', () => {
+    expect(() =>
+      check({
+        count: 1,
+        Child: new Map(),
+        mapping: { resolve: () => null },
+        Items: [new Map()],
+      }),
+    ).not.toThrow();
+  });
+});

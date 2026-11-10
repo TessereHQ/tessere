@@ -6,18 +6,50 @@
   },
   "include": ["src"],
   "references": [
-    { "path": "../components/cli" },
-    { "path": "../components/config" },
-    { "path": "../components/connector-http" },
-    { "path": "../components/dsl" },
-    { "path": "../components/expression-javascript" },
-    { "path": "../components/expression-mustache" },
-    { "path": "../components/listener-http" },
-    { "path": "../components/logger" },
-    { "path": "../components/project" },
-    { "path": "../components/sink-console" },
-    { "path": "../components/validator-jsonschema" },
-    { "path": "../components/workflow" },
-    { "path": "../framework" }
+    {
+      "path": "../components/cli"
+    },
+    {
+      "path": "../components/config"
+    },
+    {
+      "path": "../components/connector-http"
+    },
+    {
+      "path": "../components/console"
+    },
+    {
+      "path": "../components/dsl"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/listener-http"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/project"
+    },
+    {
+      "path": "../components/sink-console"
+    },
+    {
+      "path": "../components/validator-jsonschema"
+    },
+    {
+      "path": "../components/workflow"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../framework"
+    }
   ]
 }

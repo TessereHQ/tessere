@@ -49,7 +49,7 @@ export function literalValue(raw: string): Literal {
   return raw.startsWith('-') ? -Number(raw.slice(1)) : Number(raw);
 }
 
-/** The JSON form of a value, or undefined if part of it is only known later. */
+// The JSON form of a value, or undefined if part of it is only known later.
 function plainValue(value: AttributeValue): unknown {
   if (typeof value === 'string') return literalValue(value);
   if (value instanceof ListValue) {
@@ -67,7 +67,7 @@ function plainValue(value: AttributeValue): unknown {
   return undefined;
 }
 
-/** The JSON type of a value, or undefined if that is only known later. */
+// The JSON type of a value, or undefined if that is only known later.
 function typeOf(value: AttributeValue): string | undefined {
   if (value instanceof Template) return 'string';
   if (value instanceof ListValue) return 'array';

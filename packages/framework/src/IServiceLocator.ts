@@ -1,0 +1,64 @@
+import type { ExpressionEngines } from '@tessere/core';
+import type { Manifest, ManifestType } from '@tessere/manifest';
+
+/** A class that implements a type, or a shared service. */
+export type Implementation = new (...args: unknown[]) => unknown;
+
+/** Environment variables by name, such as `process.env`. */
+export type Environment = Readonly<Record<string, string | undefined>>;
+
+/**
+ * The service wiring (FW-004): which types a distribution provides and how
+ * they are built, as the DSL component and editor tooling read it.
+ */
+export type ServiceWiring = {
+  /** The type of a script's root block, such as `Project`. */
+  readonly rootType: string;
+  /** The component manifests, which define the types (CORE-016). */
+  readonly manifests: readonly Manifest[];
+  /** The expression engines, by the indicator that selects them (DSL-098). */
+  readonly engines: ExpressionEngines;
+};
+
+/** The values an instance is built from. */
+export type InstanceValues = {
+  /** The block's id. Undefined for a block without one. */
+  id?: string | undefined;
+  /**
+   * The values of the type's properties, by name: attributes as data, child
+   * blocks as instances, and run-time values as resolvers (CORE-037). A
+   * property that is not given is absent or undefined.
+   */
+  properties: Readonly<Record<string, unknown>>;
+};
+
+/**
+ * The service locator (FW-001): instantiates the types of a distribution by
+ * name, with their dependencies injected. `ServiceLocator` implements it.
+ */
+export interface IServiceLocator {
+  /** The service wiring the locator is configured with (FW-004, FW-011). */
+  readonly wiring: ServiceWiring;
+
+  /**
+   * A type as its manifest declares it, with each `$ref` resolved.
+   *
+   * @param name A qualified type name, such as `HttpListener/Route` (DSL-073).
+   * @throws Error if the distribution has no such type.
+   */
+  getType(name: string): ManifestType;
+
+  /** @throws Error if the distribution declares no such shared service. */
+  getService(name: string): unknown;
+
+  /**
+   * Instantiates a type (FW-001). The values are checked against the type's
+   * schema first (FW-003), then passed to the class as the type's
+   * `construct` says (CORE-020), with shared services injected.
+   *
+   * @param name A qualified type name, such as `HttpListener/Route`.
+   * @throws Error naming each problem with the values, or the error the
+   *   class throws.
+   */
+  instantiate(name: string, values: InstanceValues): Promise<unknown>;
+}

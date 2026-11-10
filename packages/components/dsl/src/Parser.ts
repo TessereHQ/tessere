@@ -255,10 +255,11 @@ export class Parser {
     if (this.is(TokenType.LITERAL_EXPRESSION)) return this.parseExpression();
     if (this.is(TokenType.LITERAL_STRING)) return this.parseString();
     if (this.is(TokenType.PLACEHOLDER_ENV)) {
-      return new EnvPlaceholder(this.parsePlaceholderName());
+      const { name, defaultValue } = this.parsePlaceholder();
+      return new EnvPlaceholder(name, defaultValue);
     }
     if (this.is(TokenType.PLACEHOLDER_SECRET)) {
-      return new SecretPlaceholder(this.parsePlaceholderName());
+      return new SecretPlaceholder(this.parsePlaceholder().name);
     }
     if (this.is(TokenType.ID_REFERENCE)) {
       const reference = new IdReference(this.value().slice(1), this.location());
@@ -411,10 +412,43 @@ export class Parser {
     );
   }
 
-  private parsePlaceholderName(): string {
-    const value = this.value();
+  // A placeholder's name and, for `%env(...)%`, its default (DSL-052). The
+  // default is literal text: it cannot hold an expression, and a secret
+  // cannot have one, since the default would put the secret in the script.
+  private parsePlaceholder(): { name: string; defaultValue?: string } {
+    const raw = this.value();
+    const match = /^%[a-z]+\(([^\s,)]+)\s*(?:,\s*([\s\S]*?))?\s*\)%$/.exec(raw);
+    const name = match?.[1] ?? '';
+    const quoted = match?.[2];
+    if (quoted === undefined) {
+      this.advance();
+      return { name };
+    }
+
+    const offset = raw.indexOf(quoted, name.length);
+    const fail = (at: number, message: string) => {
+      const { line, column } = this.positionAt(raw, at);
+      return new UnexpectedTokenException(
+        new Token(this.currentToken.type, raw, line, column),
+        this.source,
+        message,
+      );
+    };
+    if (this.is(TokenType.PLACEHOLDER_SECRET)) {
+      throw fail(
+        offset,
+        'A secret cannot have a default: the default would put the secret in the script',
+      );
+    }
+    const expression = unescapedExpressionStart(quoted);
+    if (expression !== -1) {
+      throw fail(
+        offset + expression,
+        'A default cannot contain an expression: write \\{{ for a literal {{',
+      );
+    }
     this.advance();
-    return value.slice(value.indexOf('(') + 1, -2);
+    return { name, defaultValue: unquote(quoted) };
   }
 
   private parseList(): ListValue {

@@ -9,13 +9,13 @@ import type { IResolver } from './Resolver';
 export type ExpressionScan = 'code' | 'text';
 
 /** A position is zero-based and relative to the expression's source. */
-export interface ExpressionDiagnostic {
+export type ExpressionDiagnostic = {
   message: string;
   line: number;
   column: number;
-}
+};
 
-export interface ExpressionCheck {
+export type ExpressionCheck = {
   errors: ExpressionDiagnostic[];
   warnings: ExpressionDiagnostic[];
   /**
@@ -27,7 +27,7 @@ export interface ExpressionCheck {
   readsComplete: boolean;
   /** False when the same context can give a different result on each run. */
   deterministic: boolean;
-}
+};
 
 /** An expression language. */
 export interface IExpressionEngine {
@@ -46,11 +46,11 @@ export interface IExpressionEngine {
 }
 
 /** The engines of a distribution, by the indicator that selects them. */
-export interface ExpressionEngines {
+export type ExpressionEngines = {
   /** The indicator of the engine used when an expression names none. */
   default: string;
   engines: Readonly<Record<string, IExpressionEngine>>;
-}
+};
 
 export class ExpressionError extends DomainError {
   constructor(

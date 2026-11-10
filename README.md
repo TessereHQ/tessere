@@ -2,7 +2,7 @@
 
 A runtime for microservices.
 
-Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. Applications depend on `@tessere/framework`, which pulls in the components it is built on.
+Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
 
 > The packages are scaffolding for now: they contain placeholder exports only.
 
@@ -33,6 +33,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/listener-openapi`      | [packages/components/listener-openapi](packages/components/listener-openapi)           | OpenAPI listener                                                   |
 | `@tessere/listener-postgres`     | [packages/components/listener-postgres](packages/components/listener-postgres)         | PostgreSQL listener                                                |
 | `@tessere/logger`                | [packages/components/logger](packages/components/logger)                               | The logger: system and app logging, delivered to log sinks         |
+| `@tessere/manifest`              | [packages/components/manifest](packages/components/manifest)                           | Reads component manifests and checks values against them           |
 | `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |
 | `@tessere/sink-console`          | [packages/components/sink-console](packages/components/sink-console)                   | Console log sink                                                   |
 | `@tessere/sink-splunk`           | [packages/components/sink-splunk](packages/components/sink-splunk)                     | Splunk log sink                                                    |
@@ -177,7 +178,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 
 ## Adding a component
 
-1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)), and a `manifest.yaml` declaring the types it provides to scripts (see [Component manifests](packages/core/SPEC.md#7-component-manifests)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`, and keep `"tessere": { "manifest": "manifest.yaml" }` and `manifest.yaml` in `files`.
+1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)), and a `manifest.yaml` declaring the types it provides to scripts (see [Component manifests](packages/components/manifest/SPEC.md)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`, and keep `"tessere": { "manifest": "manifest.yaml" }` and `manifest.yaml` in `files`.
 2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
 3. Run `npm install` to link the new workspace.
 
@@ -190,7 +191,7 @@ Use `dependencies`, not `devDependencies`, for other `@tessere` packages, includ
 
 ## Publishing
 
-Every package is published to npm separately. Installing `@tessere/framework` installs the components it depends on.
+Every package is published to npm separately. Installing `@tessere/runtime` installs the framework and the standard components.
 
 Publishing is the final step, after the normal development workflow has passed. For a manual release, use this order:
 

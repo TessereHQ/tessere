@@ -1,0 +1,156 @@
+#!/usr/bin/env node
+import { existsSync, readFileSync } from 'node:fs';
+import { fileURLToPath } from 'node:url';
+import { Interpreter, ParameterType } from '@tessere/cli';
+import type { Argument, ICommand, Parameters, Program } from '@tessere/cli';
+import Console from '@tessere/console';
+import { Processor } from '@tessere/framework';
+import type { Diagnostic } from '@tessere/dsl';
+import { Runtime } from './Runtime';
+
+const { version } = JSON.parse(
+  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
+) as { version: string };
+
+// The Standard Distribution's service definition (DIST-007), which ships with
+// this package. It lists the component packages a script can use and the
+// shared services, such as the logger.
+const STANDARD_SERVICES = fileURLToPath(
+  new URL('../services.yaml', import.meta.url),
+);
+
+const script: Argument = {
+  name: 'script',
+  description: 'The .tess file to use',
+  type: ParameterType.VALUE,
+  directives: ['-s', '--script'],
+  example: '--script ./index.tess',
+};
+
+const program: Program = {
+  title: 'Tessere',
+  version,
+  name: 'tessere',
+  options: [
+    {
+      name: 'quiet',
+      description: 'Only show errors',
+      type: ParameterType.SWITCH,
+      directives: ['-q', '--quiet'],
+      example: '--quiet',
+      default: false,
+    },
+    {
+      name: 'nocolor',
+      description: 'Do not use colors',
+      type: ParameterType.SWITCH,
+      directives: ['-c', '--nocolor'],
+      example: '--nocolor',
+      default: false,
+    },
+  ],
+  commands: [
+    {
+      name: 'validate',
+      description: 'Checks a script and reports its problems',
+      arguments: [script],
+      options: [],
+    },
+    {
+      name: 'run',
+      description: 'Starts the service a script describes',
+      arguments: [script],
+      options: [],
+    },
+  ],
+};
+
+// A command of the `tessere` command, which resolves to its exit code.
+interface IExitCommand extends ICommand {
+  run(parameters: Parameters): Promise<number>;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function report(output: Console, diagnostics: readonly Diagnostic[]): void {
+  for (const diagnostic of diagnostics) {
+    if (diagnostic.severity === 'error') output.writeError(String(diagnostic));
+    else output.writeLog(String(diagnostic));
+  }
+}
+
+// `tessere validate` (CLI-001): exits non-zero if the script has errors.
+class ValidateCommand implements IExitCommand {
+  constructor(private readonly output: Console) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const runtime = await Runtime.create(STANDARD_SERVICES);
+    const { diagnostics } = await runtime.validate(String(parameters.script));
+    await runtime.close();
+    report(this.output, diagnostics);
+    const errors = diagnostics.filter(({ severity }) => severity === 'error');
+    if (errors.length > 0) return 1;
+    this.output.write(`${String(parameters.script)} is valid`);
+    return 0;
+  }
+}
+
+// `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM.
+class RunCommand implements IExitCommand {
+  constructor(private readonly output: Console) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const runtime = await Runtime.create(STANDARD_SERVICES);
+    const { diagnostics, service } = await runtime.start(
+      String(parameters.script),
+    );
+    report(this.output, diagnostics);
+    if (service === null) {
+      await runtime.close();
+      return 1;
+    }
+    const signal = await Processor.waitForSignal();
+    this.output.writeLog(`Received ${signal}, stopping`);
+    await service.stop();
+    return 0;
+  }
+}
+
+async function main(): Promise<number> {
+  const interpreter = new Interpreter(program);
+  if (!interpreter.init()) return 0;
+
+  const command = interpreter.getCommand();
+  if (command === null) {
+    interpreter.displayHelp(process.argv[2]);
+    return 1;
+  }
+  const options = interpreter.getGlobalOptions();
+  const parameters = interpreter.getParameters(command);
+  if (options === null || parameters === null) {
+    interpreter.displayCommandHelp(command);
+    return 1;
+  }
+
+  const output = new Console(options.quiet === true, options.nocolor !== true);
+  interpreter.setConsole(output);
+
+  // A .env file in the working folder sets environment variables for local
+  // development, without overriding those already set.
+  if (existsSync('.env')) process.loadEnvFile('.env');
+
+  const commands: Record<string, IExitCommand | undefined> = {
+    validate: new ValidateCommand(output),
+    run: new RunCommand(output),
+  };
+  try {
+    return (await commands[command.name]?.run(parameters)) ?? 1;
+  } catch (error) {
+    output.writeError(messageOf(error));
+    return 1;
+  }
+}
+
+process.exitCode = await main();

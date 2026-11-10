@@ -63,4 +63,4 @@ To be specified: how the workflow implements the debug points of the Core workfl
 
 ## Status
 
-`src/` contains a placeholder `Workflow` class only. The engine, step types, state handling, error handling, durability and debugging support do not exist yet.
+`Workflow` runs its steps in order, each with `config`, `params` and `state` in its context (DSL-092), and builds its state with `State`, one entry per step under the step's id. It checks the parameters against its `Params` fields, applying defaults, and rejects invalid ones with a `WorkflowParamsError` that names each (WF-002). Its result is the value of the last step that ran, checked against its `Result` fields when it declares them (WF-008); this rule is provisional. `DataStep` and `HaltStep` work; `HaltStep` ends the workflow with what its `handler` produces. `ConnectorStep` calls its connector with the request its `options` produce, and `WorkflowStep` runs another workflow, but scripts cannot use it yet. Error handling, durability, step logging and debugging support do not exist yet.

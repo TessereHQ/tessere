@@ -29,6 +29,43 @@ export interface ILogger {
   fatal(message: string, event?: LogInput): void;
 }
 
-export interface ILoggerSink {
-  log(logLevel: LogLevel, event: unknown, context?: string): void;
+/** The two streams of the log (LOG-001). */
+export type LogStream = 'system' | 'app';
+
+/** The ids of the code that wrote a record (LOG-006, OBS-002). */
+export type LogContext = {
+  traceId?: string;
+  correlationId?: string;
+  executionId?: string;
+  workflowId?: string;
+  stepId?: string;
+  /** The id of the component that wrote the record. */
+  component?: string;
+};
+
+/** One log record (LOG-003). */
+export type LogRecord = {
+  /** ISO 8601, in UTC. */
+  timestamp: string;
+  level: keyof typeof LogLevel;
+  stream: LogStream;
+  message: string;
+  event?: unknown;
+  context: LogContext;
+};
+
+/** Holds the log context across asynchronous calls (LOG-006, LOG-007). */
+export interface ILogContextStore {
+  /** The context of the code running now. */
+  get(): LogContext;
+  /** Runs `fn` with `context` added to the current context. */
+  run<T>(context: LogContext, fn: () => T): T;
+}
+
+/** Delivers log records to a destination (LOG-017). */
+export interface ILogSink {
+  /** Delivers a batch. Rejects if the delivery failed (LOG-019). */
+  write(records: readonly LogRecord[]): Promise<void>;
+  /** Delivers anything still held, before the process exits (LOG-012). */
+  flush(): Promise<void>;
 }

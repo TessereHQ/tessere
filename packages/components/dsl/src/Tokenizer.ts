@@ -123,12 +123,10 @@ const spec: SpecRule[] = [
     TokenType.LITERAL_EXPRESSION,
   ),
 
-  // Placeholders
-  new SpecRule(new RegExp(`^%env\\(${ID}\\)%`), TokenType.PLACEHOLDER_ENV),
-  new SpecRule(
-    new RegExp(`^%secret\\(${ID}\\)%`),
-    TokenType.PLACEHOLDER_SECRET,
-  ),
+  // Placeholders, such as %env(NAME)% and %env(NAME, "default")%. The rule
+  // matches up to the name; the tokenizer reads the rest (DSL-052).
+  new SpecRule(new RegExp(`^%env\\(${ID}`), TokenType.PLACEHOLDER_ENV),
+  new SpecRule(new RegExp(`^%secret\\(${ID}`), TokenType.PLACEHOLDER_SECRET),
 
   // Reference to an id
   new SpecRule(new RegExp(`^@${ID}`), TokenType.ID_REFERENCE),
@@ -227,6 +225,11 @@ export class Tokenizer {
           value = this.extractString(source, source.charAt(0));
         } else if (rule.type === TokenType.LITERAL_EXPRESSION) {
           value = this.extractExpression(source, match[0].length);
+        } else if (
+          rule.type === TokenType.PLACEHOLDER_ENV ||
+          rule.type === TokenType.PLACEHOLDER_SECRET
+        ) {
+          value = this.extractPlaceholder(source, match[0].length, rule.type);
         }
 
         const token = new Token(rule.type, value, this.line, this.cursor);
@@ -308,6 +311,46 @@ export class Tokenizer {
       this.cursor = cursor;
       this.line = line;
     }
+  }
+
+  // The rest of a placeholder after its name: an optional default, which is a
+  // string literal after a comma, and the closing `)%`. The whole placeholder
+  // stays on one line.
+  private extractPlaceholder(
+    source: string,
+    start: number,
+    type: TokenType,
+  ): string {
+    let i = start;
+    const skipSpaces = () => {
+      while (source.charAt(i) === ' ' || source.charAt(i) === '\t') i++;
+    };
+    const fail = (message: string) =>
+      new UnexpectedTokenException(
+        new Token(type, source.slice(0, i + 1), this.line, this.cursor + i),
+        this.source,
+        message,
+      );
+
+    skipSpaces();
+    if (source.charAt(i) === ',') {
+      i++;
+      skipSpaces();
+      const quote = source.charAt(i);
+      if (quote !== '"' && quote !== "'") {
+        throw fail(
+          'The default of a placeholder must be a string, as in %env(PORT, "8080")%',
+        );
+      }
+      i += this.extractString(source.slice(i), quote).length;
+      skipSpaces();
+    }
+    if (!source.startsWith(')%', i)) {
+      throw fail(
+        'Expected )% to close the placeholder, as in %env(NAME)% or %env(NAME, "default")%',
+      );
+    }
+    return source.slice(0, i + 2);
   }
 
   private extractString(source: string, delimiter: string): string {

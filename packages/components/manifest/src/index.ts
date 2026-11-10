@@ -1,0 +1,27 @@
+export {
+  linkManifest,
+  linkManifests,
+  propertyOf,
+  selectorsOf,
+} from './Manifest';
+export type {
+  ComponentSelector,
+  ExpressionTiming,
+  IdRule,
+  Manifest,
+  ManifestCall,
+  ManifestConstruct,
+  ManifestSchema,
+  ManifestType,
+  SchemaOptions,
+  TypeTable,
+} from './Manifest';
+export { readManifest } from './Read';
+export {
+  coerce,
+  describeError,
+  instanceSchema,
+  InvalidValuesError,
+  ValuesChecker,
+} from './Schema';
+export type { InstanceSchema } from './Schema';

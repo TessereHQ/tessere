@@ -1,0 +1,335 @@
+import { describe, expect, it } from '@jest/globals';
+import type {
+  ExpressionEngines,
+  IResolver,
+  ServiceModelNode,
+  ServiceModelValue,
+} from '@tessere/core';
+import type { ManifestType } from '@tessere/manifest';
+import { Builder, BuildError } from './Builder';
+import { ServiceLocator } from './ServiceLocator';
+
+// An engine that evaluates JavaScript, and records the names it compiled with.
+const compiled: string[][] = [];
+const engines: ExpressionEngines = {
+  default: 'js',
+  engines: {
+    js: {
+      scan: 'code',
+      check: () => ({
+        errors: [],
+        warnings: [],
+        reads: [],
+        readsComplete: true,
+        deterministic: true,
+      }),
+      compile(source: string, scope: readonly string[]): IResolver {
+        compiled.push([...scope]);
+        // eslint-disable-next-line @typescript-eslint/no-implied-eval
+        const fn = new Function(...scope, `return (${source});`) as (
+          ...args: unknown[]
+        ) => unknown;
+        return {
+          resolve: (context) =>
+            Promise.resolve(fn(...scope.map((name) => context[name]))),
+        };
+      },
+    },
+  },
+};
+
+class Thing {
+  readonly calls: unknown[][] = [];
+  readonly args: unknown[];
+  constructor(...args: unknown[]) {
+    this.args = args;
+  }
+  setItems(...args: unknown[]): void {
+    this.calls.push(args);
+  }
+}
+
+class Settings {
+  constructor(readonly values: unknown) {}
+}
+
+const types: Record<string, ManifestType> = {
+  Root: {
+    kind: 'project',
+    export: 'Thing',
+    id: 'none',
+    schema: {
+      properties: {
+        title: {},
+        later: { 'x-tessere': { expression: 'instantiation' } },
+        Config: { 'x-tessere': { component: { kind: 'config' } } },
+        Child: {
+          'x-tessere': { component: { kind: 'thing' }, scope: ['request'] },
+        },
+        Items: {
+          type: 'array',
+          items: { 'x-tessere': { component: { kind: 'thing' } } },
+        },
+      },
+    },
+    construct: {
+      args: ['title', 'later', 'Config', 'Child', 'missing', '@Service'],
+      calls: [{ method: 'setItems', args: ['Items'] }],
+    },
+  },
+  Config: {
+    kind: 'config',
+    export: 'Settings',
+    id: 'none',
+    schema: { additionalProperties: { 'x-tessere': { placeholders: true } } },
+    construct: { args: ['$attributes'] },
+  },
+  Thing: {
+    kind: 'thing',
+    export: 'Thing',
+    id: 'optional',
+    schema: {
+      properties: {
+        mapping: {
+          'x-tessere': { expression: 'runtime', scope: ['result'] },
+        },
+        to: { 'x-tessere': { reference: 'thing' } },
+      },
+    },
+    construct: { args: ['$id', 'mapping', 'to'] },
+  },
+};
+
+const locator = new ServiceLocator({
+  root: 'Root',
+  components: [
+    { name: 'test', manifest: { types }, module: { Thing, Settings } },
+  ],
+  services: { Service: 'the service' },
+  engines,
+});
+
+function node(
+  type: string,
+  options: Partial<Omit<ServiceModelNode, 'type'>> = {},
+): ServiceModelNode {
+  return {
+    type,
+    kind: types[type]?.kind ?? 'thing',
+    attributes: {},
+    children: {},
+    ...options,
+  };
+}
+
+const expression = (source: string): ServiceModelValue => ({
+  $__value__: 'expression',
+  source,
+  engine: 'js',
+});
+
+async function build(
+  root: ServiceModelNode,
+  env: NodeJS.ProcessEnv = {},
+): Promise<Thing> {
+  return (await new Builder(locator, env).build(root)) as Thing;
+}
+
+describe('Builder', () => {
+  it('passes construct.args in order, and calls methods after', async () => {
+    const child = node('Thing', { id: 'child' });
+    const items = [node('Thing', { id: 'a' }), node('Thing', { id: 'b' })];
+    const root = await build(
+      node('Root', {
+        attributes: { title: 'T' },
+        children: { Child: child, Items: items },
+      }),
+    );
+    const [title, later, config, childThing, missing, service] = root.args;
+    expect([title, later, config, missing, service]).toEqual([
+      'T',
+      undefined,
+      undefined,
+      undefined,
+      'the service',
+    ]);
+    expect((childThing as Thing).args[0]).toBe('child');
+    const [[built]] = root.calls as [[Thing[]]];
+    expect(built.map((thing) => thing.args[0])).toEqual(['a', 'b']);
+  });
+
+  it('evaluates the config first, top to bottom, for every other value', async () => {
+    const root = await build(
+      node('Root', {
+        attributes: { later: expression('config.b + "!"') },
+        children: {
+          Config: node('Config', {
+            attributes: {
+              a: {
+                $__value__: 'placeholder',
+                source: 'env',
+                name: 'A',
+                secret: false,
+              },
+              b: expression('config.a + "-b"'),
+            },
+          }),
+        },
+      }),
+      { A: 'from-env' },
+    );
+    expect(root.args[1]).toBe('from-env-b!');
+    expect((root.args[2] as Settings).values).toEqual({
+      a: 'from-env',
+      b: 'from-env-b',
+    });
+  });
+
+  it('passes a run-time value as one resolver, with the names in scope', async () => {
+    compiled.length = 0;
+    const root = await build(
+      node('Root', {
+        children: {
+          Child: node('Thing', {
+            attributes: {
+              mapping: {
+                fixed: 'text',
+                computed: expression('request.n + result.n + config.c'),
+                list: [expression('result.n')],
+              },
+            },
+          }),
+          Config: node('Config', { attributes: { c: 100 } }),
+        },
+      }),
+    );
+    const mapping = (root.args[3] as Thing).args[1] as IResolver;
+    expect(
+      await mapping.resolve({
+        config: { c: 100 },
+        request: { n: 1 },
+        result: { n: 2 },
+      }),
+    ).toEqual({ fixed: 'text', computed: 103, list: [2] });
+    // `request` from the Child property, `result` from the attribute.
+    expect(compiled).toContainEqual(['config', 'request', 'result']);
+  });
+
+  it('passes a run-time value without expressions as a resolver too', async () => {
+    const root = await build(
+      node('Root', {
+        children: {
+          Child: node('Thing', { attributes: { mapping: { a: 1 } } }),
+        },
+      }),
+    );
+    const mapping = (root.args[3] as Thing).args[1] as IResolver;
+    expect(await mapping.resolve({})).toEqual({ a: 1 });
+  });
+
+  it('gives every reference to a definition the same instance', async () => {
+    const target = node('Thing', { id: 'target' });
+    const root = await build(
+      node('Root', {
+        children: {
+          Items: [
+            node('Thing', {
+              id: 'first',
+              attributes: {
+                to: { $__value__: 'reference', id: 'target', target },
+              },
+            }),
+            target,
+          ],
+        },
+      }),
+    );
+    const [[[first, second]]] = root.calls as [[Thing[]]];
+    expect(first?.args[2]).toBe(second);
+  });
+
+  it('reports a definition that depends on itself', async () => {
+    const loop = node('Thing', { id: 'loop' });
+    loop.attributes.to = { $__value__: 'reference', id: 'loop', target: loop };
+    await expect(
+      build(node('Root', { children: { Items: [loop] } })),
+    ).rejects.toThrow("Thing 'loop' depends on itself");
+  });
+
+  it('names the node it cannot build, and where it is', async () => {
+    const broken = node('Unknown', {
+      id: 'x',
+      source: { file: 'main.tess', importChain: [], line: 4, column: 2 },
+    });
+    const run = build(node('Root', { children: { Child: broken } }));
+    await expect(run).rejects.toBeInstanceOf(BuildError);
+    await expect(run).rejects.toThrow(
+      "Cannot build Unknown 'x' at main.tess:5:3: The distribution has no type 'Unknown'",
+    );
+  });
+
+  it('names a placeholder that is not set', async () => {
+    await expect(
+      build(
+        node('Root', {
+          children: {
+            Config: node('Config', {
+              attributes: {
+                key: {
+                  $__value__: 'placeholder',
+                  source: 'secret',
+                  name: 'TOKEN',
+                  secret: true,
+                },
+              },
+            }),
+          },
+        }),
+      ),
+    ).rejects.toThrow("The secret 'TOKEN' is not set");
+  });
+
+  it('uses the default of a variable that is not set, and only then', async () => {
+    const config = (env: Record<string, string>) =>
+      build(
+        node('Root', {
+          children: {
+            Config: node('Config', {
+              attributes: {
+                greeting: {
+                  $__value__: 'placeholder',
+                  source: 'env',
+                  name: 'GREETING',
+                  default: 'Hello',
+                  secret: false,
+                },
+              },
+            }),
+          },
+        }),
+        env,
+      ).then((root) => (root.args[2] as Settings).values);
+    expect(await config({})).toEqual({ greeting: 'Hello' });
+    expect(await config({ GREETING: 'Hi' })).toEqual({ greeting: 'Hi' });
+    // A variable that is set but empty is a value.
+    expect(await config({ GREETING: '' })).toEqual({ greeting: '' });
+  });
+
+  it('evaluates a template at instantiation', async () => {
+    const root = await build(
+      node('Root', {
+        attributes: {
+          later: {
+            $__value__: 'template',
+            parts: [
+              'Bearer ',
+              { $__value__: 'expression', source: 'config.t', engine: 'js' },
+            ],
+          },
+        },
+        children: { Config: node('Config', { attributes: { t: 'abc' } }) },
+      }),
+    );
+    expect(root.args[1]).toBe('Bearer abc');
+  });
+});

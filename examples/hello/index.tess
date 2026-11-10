@@ -1,0 +1,73 @@
+// The smallest service that does something: an HTTP route that starts a
+// workflow and turns its result into a response.
+//
+// Run it with:   tessere run --script examples/hello/index.tess
+// Then call it:  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+Project {
+  title = "Hello"
+
+  // Every expression can read these as config.
+  Config {
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+  }
+
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = {{ config.port }}
+      }
+
+      Routes [
+        Route(hello) {
+          method = "POST"
+          path = "/hello"
+
+          // Maps the request to the workflow's parameters.
+          Handler {
+            workflow = @greet
+            params = {
+              name = {{ request.body.name }}
+            }
+          }
+
+          // Turns the workflow's result into the response.
+          Responders [
+            HttpResponder(greeting) {
+              body = {
+                message = {{ result.message }}
+              }
+            }
+          ]
+        }
+      ]
+    }
+  ]
+
+  Workflows [
+    Workflow(greet) {
+      Params [
+        Field(name) {
+          type = "string"
+        }
+      ]
+
+      Result [
+        Field(message) {
+          type = "string"
+        }
+      ]
+
+      // The result is the value of the last step.
+      Steps [
+        DataStep(message) {
+          source = {{
+            return {
+              message: `${config.greeting}, ${params.name}!`
+            }
+          }}
+        }
+      ]
+    }
+  ]
+}

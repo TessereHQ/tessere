@@ -109,4 +109,4 @@ Whether, in debug mode, log records go to the VS Code extension instead of, or a
 
 ## Status
 
-`src/` contains placeholder classes: `Logger` and `LogContextStore`. Core has draft types for `LogRecord`, `LogStream`, `LogContext`, `ILogContextStore` and `ILogSink`. Nothing else exists yet.
+`Logger` builds each record when it is called, with the context from `LogContextStore` (LOG-006, LOG-007), and delivers the records in one batch per turn of the event loop (LOG-008, LOG-009). A failing sink does not affect the others (LOG-010), and `flush` delivers what is pending (LOG-012). It writes the system stream only: the app stream (LOG-014 to LOG-016), per-stream configuration (LOG-002) and event names (LOG-005) do not exist yet.

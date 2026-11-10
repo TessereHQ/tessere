@@ -24,15 +24,15 @@ import type { Attribute, AttributeValue, Node } from './Node';
 import { cook, literalValue } from './Values';
 
 // A table of types, with the qualified name of the type that declares them.
-interface TypeScope {
+type TypeScope = {
   table: TypeTable;
   qualifier: string;
-}
+};
 
-interface ResolvedType {
+type ResolvedType = {
   name: string;
   type: ManifestType;
-}
+};
 
 type Entry<T> = [string, T];
 
@@ -251,6 +251,9 @@ class Build {
         $__value__: 'placeholder',
         source: 'env',
         name: value.name,
+        ...(value.defaultValue === undefined
+          ? {}
+          : { default: value.defaultValue }),
         secret: false,
       };
     }

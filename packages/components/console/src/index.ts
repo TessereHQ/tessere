@@ -15,11 +15,11 @@ function colorsFrom(colors: chalk.Chalk): ColorMap {
   };
 }
 
-interface Stream {
+type Stream = {
   /** Says whether the stream can show color. */
   chalk: chalk.Chalk;
   defaultColors: ColorMap;
-}
+};
 
 // Each stream can be a terminal or not independently of the other, so each has
 // its own colors: redirecting stderr to a file must not put color codes in it.

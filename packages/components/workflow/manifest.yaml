@@ -58,7 +58,7 @@ types:
         # (CORE-007).
         options:
           type: object
-          additionalProperties: { x-tessere: { expression: runtime } }
+          x-tessere: { expression: runtime }
       required: [connector]
       additionalProperties: false
     construct:

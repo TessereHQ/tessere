@@ -67,7 +67,7 @@ type Form = 'attribute' | 'block' | 'collection';
 const CONFIG = 'config';
 
 // What applies at one position in the script, from the properties enclosing it.
-interface Place {
+type Place = {
   /** Tables of types a name can resolve to, nearest first (DSL-070). */
   types: readonly TypeTable[];
   /** Names run-time expressions can read, besides `config`. */
@@ -84,13 +84,13 @@ interface Place {
    * manifests is checked, rather than reporting the same mistake many times.
    */
   unresolved: boolean;
-}
+};
 
-interface Definition {
+type Definition = {
   node: Node;
   /** Undefined when the manifests do not describe the definition. */
   kind: string | undefined;
-}
+};
 
 function isDeclared(schema: ManifestSchema, name: string): boolean {
   return (

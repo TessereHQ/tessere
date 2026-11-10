@@ -18,4 +18,4 @@ To be specified: how the component implements the debug points of the Core inter
 
 ## Status
 
-`src/` contains placeholder classes for the types in the manifest: `ConsoleSink`.
+`ConsoleSink` implements `ILogSink`: it writes each record to stdout or stderr, as one JSON object per line or in a format for reading in a terminal, and writes nothing when it is not enabled.

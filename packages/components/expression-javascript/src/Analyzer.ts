@@ -79,10 +79,10 @@ const PARSER_OPTIONS: ParserOptions = {
   allowReturnOutsideFunction: true,
 };
 
-interface Position {
+type Position = {
   line: number;
   column: number;
-}
+};
 
 /** An expression that is invalid or not allowed. */
 export class Rejection extends Error {
@@ -94,7 +94,7 @@ export class Rejection extends Error {
   }
 }
 
-export interface Analysis {
+export type Analysis = {
   /** The expression, with dynamic property keys rewritten to be checked. */
   file: t.File;
   /** True for a single expression, false for a body of statements. */
@@ -105,7 +105,7 @@ export interface Analysis {
   reads: Set<string>;
   /** False when the expression may use a helper that differs between runs. */
   deterministic: boolean;
-}
+};
 
 function reject(message: string, node: t.Node): never {
   const start = node.loc?.start ?? { line: 1, column: 0 };

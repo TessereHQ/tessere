@@ -54,6 +54,7 @@ The parser returns an array of AST nodes, of kind `Instance`, `Collection` or
 | `{{ ... }}`                   | `Expression`, with its text left unparsed                     |
 | `"Bearer {{ ... }}"`          | `Template`: its text and `Expression` parts, in order         |
 | `%env(NAME)%`                 | `EnvPlaceholder`                                              |
+| `%env(NAME, "default")%`      | `EnvPlaceholder` with a default for a variable that isn't set |
 | `%secret(NAME)%`              | `SecretPlaceholder`                                           |
 | `@id`                         | `IdReference`                                                 |
 
@@ -163,7 +164,7 @@ pair       = ( Key | String ) "=" value ;
 | `Boolean`           | `true` or `false`                                                               |
 | `Null`              | `null`                                                                          |
 | `Reference`         | `@` followed by an `Id`                                                         |
-| `EnvPlaceholder`    | `%env(` `Id` `)%`                                                               |
+| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
 | `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
 | `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
 
@@ -210,7 +211,7 @@ Project {
   // an environment variable, it reads it through the global config. The keys
   // are the project's own: the Config manifest lets it hold any keys.
   Config {
-    env = %env(MODE)%
+    env = %env(MODE, "DEV")%
     key_a = %secret(SECRET)%
     key_b = "a literal string value"
     key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}

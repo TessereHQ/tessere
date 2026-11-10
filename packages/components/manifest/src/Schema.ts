@@ -1,0 +1,249 @@
+import { Ajv2020 } from 'ajv/dist/2020.js';
+import type { ErrorObject, ValidateFunction } from 'ajv';
+import formats from 'ajv-formats';
+import type { ManifestSchema, ManifestType } from './Manifest';
+
+/** A JSON Schema, as Ajv takes it. */
+export type InstanceSchema = boolean | Readonly<Record<string, unknown>>;
+
+// ajv-formats is a CommonJS module whose function is its default export.
+const addFormats =
+  (formats as unknown as { default?: typeof formats }).default ?? formats;
+
+// A number as JSON writes it: no spaces, no leading zeros, no `+`, no hex.
+const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) return false;
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
+
+function typesOf(schema: Readonly<Record<string, unknown>>): string[] {
+  const type = schema.type;
+  if (typeof type === 'string') return [type];
+  return Array.isArray(type) ? type.filter((t) => typeof t === 'string') : [];
+}
+
+/**
+ * The JSON Schema an instance's values must match (FW-003): the type's
+ * schema, in which a child block, a reference or a run-time value accepts
+ * anything, since by then it is an instance or a resolver. The `x-tessere`
+ * keywords are left out. A schema that refers back to one it is inside, which
+ * a `$defs` definition can (CORE-029), accepts anything from there on, so the
+ * result has no cycles.
+ */
+export function instanceSchema(
+  schema: ManifestSchema,
+  enclosing: ReadonlySet<ManifestSchema> = new Set(),
+): InstanceSchema {
+  const options = schema['x-tessere'];
+  if (
+    enclosing.has(schema) ||
+    options?.component !== undefined ||
+    options?.reference !== undefined ||
+    options?.expression === 'runtime'
+  ) {
+    return true;
+  }
+  const inner = new Set(enclosing).add(schema);
+  const {
+    'x-tessere': _options,
+    properties,
+    additionalProperties,
+    items,
+    ...rest
+  } = schema;
+  const result: Record<string, unknown> = { ...rest };
+  if (properties !== undefined) {
+    result.properties = Object.fromEntries(
+      Object.entries(properties).map(([name, property]) => [
+        name,
+        instanceSchema(property, inner),
+      ]),
+    );
+  }
+  if (additionalProperties !== undefined) {
+    result.additionalProperties =
+      typeof additionalProperties === 'boolean'
+        ? additionalProperties
+        : instanceSchema(additionalProperties, inner);
+  }
+  if (items !== undefined) result.items = instanceSchema(items, inner);
+  return result;
+}
+
+/**
+ * The values with each string converted where the schema expects a number,
+ * an integer or a boolean, such as one read from an environment variable. A
+ * string converts only if it is written exactly as JSON writes the value:
+ * `"8080"` and `"true"` convert, `" 8080"`, `"0x1F"` and `"yes"` do not, so
+ * that the check then rejects them. Nothing else is converted.
+ */
+export function coerce(schema: InstanceSchema, value: unknown): unknown {
+  if (typeof schema === 'boolean') return value;
+  if (typeof value === 'string') {
+    const types = typesOf(schema);
+    if (types.length === 0 || types.includes('string')) return value;
+    if (
+      (types.includes('integer') || types.includes('number')) &&
+      NUMBER.test(value)
+    ) {
+      return Number(value);
+    }
+    if (types.includes('boolean') && (value === 'true' || value === 'false')) {
+      return value === 'true';
+    }
+    return value;
+  }
+  if (Array.isArray(value)) {
+    const items = schema.items as InstanceSchema | undefined;
+    return items === undefined
+      ? value
+      : value.map((item) => coerce(items, item));
+  }
+  if (isPlainObject(value)) {
+    const properties = (schema.properties ?? {}) as Record<
+      string,
+      InstanceSchema
+    >;
+    const additional = schema.additionalProperties as
+      InstanceSchema | undefined;
+    return Object.fromEntries(
+      Object.entries(value).map(([key, item]) => [
+        key,
+        coerce(
+          Object.hasOwn(properties, key)
+            ? (properties[key] ?? true)
+            : (additional ?? true),
+          item,
+        ),
+      ]),
+    );
+  }
+  return value;
+}
+
+// A value as an error message shows it.
+function show(value: unknown): string {
+  if (typeof value === 'string') return `'${value}'`;
+  if (value === undefined) return 'nothing';
+  try {
+    return JSON.stringify(value);
+  } catch {
+    // A circular structure, or a bigint.
+    return 'a value that cannot be shown';
+  }
+}
+
+// `/Config/port` as `Config.port`, and `/Routes/0` as `Routes[0]`.
+function pathOf(pointer: string, name?: string): string {
+  const segments = pointer
+    .split('/')
+    .slice(1)
+    .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
+  if (name !== undefined) segments.push(name);
+  return segments.reduce(
+    (path, segment) =>
+      /^\d+$/.test(segment)
+        ? `${path}[${segment}]`
+        : path === ''
+          ? segment
+          : `${path}.${segment}`,
+    '',
+  );
+}
+
+function valueAt(data: unknown, pointer: string): unknown {
+  let value = data;
+  for (const segment of pointer.split('/').slice(1)) {
+    if (typeof value !== 'object' || value === null) return undefined;
+    value = (value as Record<string, unknown>)[
+      segment.replace(/~1/g, '/').replace(/~0/g, '~')
+    ];
+  }
+  return value;
+}
+
+function withArticle(type: string): string {
+  return /^[aeiou]/.test(type) ? `an ${type}` : `a ${type}`;
+}
+
+/** An error Ajv reports, as a sentence that names the property and value. */
+export function describeError(error: ErrorObject, data: unknown): string {
+  const path = pathOf(error.instancePath);
+  const subject = path === '' ? 'The value' : path;
+  const value = valueAt(data, error.instancePath);
+  const params = error.params as Record<string, unknown>;
+  switch (error.keyword) {
+    case 'type': {
+      const types = [params.type].flat().map(String).map(withArticle);
+      return `${subject} must be ${types.join(' or ')}, not ${show(value)}`;
+    }
+    case 'enum': {
+      const allowed = (params.allowedValues as unknown[]).map(show);
+      return `${subject} must be one of ${allowed.join(', ')}, not ${show(value)}`;
+    }
+    case 'required':
+      return `${pathOf(error.instancePath, String(params.missingProperty))} is required`;
+    case 'additionalProperties':
+      return `${pathOf(error.instancePath, String(params.additionalProperty))} is not a known property`;
+    default:
+      return `${subject} ${error.message ?? 'is not valid'}, not ${show(value)}`;
+  }
+}
+
+/** The values of an instance do not match its type's schema (FW-003). */
+export class InvalidValuesError extends Error {
+  constructor(readonly problems: readonly string[]) {
+    super(problems.join('; '));
+    this.name = 'InvalidValuesError';
+  }
+}
+
+/**
+ * Checks the values an instance of a type is built from against the type's
+ * schema (FW-003), after converting strings where the schema expects numbers
+ * or booleans (`coerce`). Each type's schema is compiled once.
+ */
+export class ValuesChecker {
+  private readonly ajv = addFormats(
+    new Ajv2020({ allErrors: true, strict: false }),
+  );
+  private readonly compiled = new WeakMap<
+    ManifestType,
+    { schema: InstanceSchema; validate: ValidateFunction }
+  >();
+
+  /**
+   * @param type The type, as its manifest declares it, with each `$ref`
+   *   resolved (`linkManifest`).
+   * @param values The values by property name. An undefined value counts as
+   *   not given.
+   * @returns The values as converted.
+   * @throws InvalidValuesError naming every problem.
+   */
+  check(
+    type: ManifestType,
+    values: Readonly<Record<string, unknown>>,
+  ): Record<string, unknown> {
+    let compiled = this.compiled.get(type);
+    if (compiled === undefined) {
+      const schema = instanceSchema(type.schema);
+      compiled = { schema, validate: this.ajv.compile(schema) };
+      this.compiled.set(type, compiled);
+    }
+    const { schema, validate } = compiled;
+    const given = Object.fromEntries(
+      Object.entries(values).filter(([, value]) => value !== undefined),
+    );
+    const converted = coerce(schema, given) as Record<string, unknown>;
+    if (!validate(converted)) {
+      const problems = (validate.errors ?? []).map((error) =>
+        describeError(error, converted),
+      );
+      throw new InvalidValuesError([...new Set(problems)]);
+    }
+    return converted;
+  }
+}

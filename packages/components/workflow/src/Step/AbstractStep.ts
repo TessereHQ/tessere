@@ -1,33 +1,23 @@
-import type { IEventDispatcher } from '@tessere/core';
-import { AbstractEventEmitter } from '@tessere/core';
+import type { IStep, StepContext, StepOutcome } from '../Context';
 
-export abstract class AbstractStep extends AbstractEventEmitter {
-  protected id: string;
-  protected type: string;
-  protected description: string;
-
+export abstract class AbstractStep implements IStep {
   constructor(
-    eventDispatcher: IEventDispatcher,
-    id: string,
-    type: string,
-    description: string,
-  ) {
-    super(eventDispatcher);
+    protected readonly id: string,
+    protected readonly type: string,
+    protected readonly description: string | undefined,
+  ) {}
 
-    this.id = id;
-    this.type = type;
-    this.description = description;
-  }
-
-  public getId(): string {
+  getId(): string {
     return this.id;
   }
 
-  public getDescription(): string {
+  getType(): string {
+    return this.type;
+  }
+
+  getDescription(): string | undefined {
     return this.description;
   }
 
-  public getType(): string {
-    return this.type;
-  }
+  abstract run(context: StepContext): Promise<StepOutcome>;
 }

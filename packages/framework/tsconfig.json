@@ -5,8 +5,5 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [
-    { "path": "../components/connector-http" },
-    { "path": "../components/workflow" }
-  ]
+  "references": [{ "path": "../components/manifest" }, { "path": "../core" }]
 }

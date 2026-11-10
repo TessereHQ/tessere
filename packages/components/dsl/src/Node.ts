@@ -43,12 +43,18 @@ export class Template {
   }
 }
 
-/** A `%env(NAME)%` value. */
+/** A `%env(NAME)%` or `%env(NAME, "default")%` value. */
 export class EnvPlaceholder {
-  constructor(public name: string) {}
+  /** @param defaultValue Undefined if the variable must be set. */
+  constructor(
+    public name: string,
+    public defaultValue?: string,
+  ) {}
 
   toString(): string {
-    return `%env(${this.name})%`;
+    return this.defaultValue === undefined
+      ? `%env(${this.name})%`
+      : `%env(${this.name}, ${JSON.stringify(this.defaultValue)})%`;
   }
 }
 

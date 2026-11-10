@@ -1,5 +1,26 @@
-import type { IWorkflowState, WorkflowSnapshot } from '@tessere/core';
 import { DomainError } from '@tessere/core';
+
+/**
+ * The serialized state of an execution at a point in time, from which it can
+ * be restored, for example to continue a durable workflow after a crash.
+ */
+export type WorkflowSnapshot =
+  Record<string, unknown> | string | number | boolean | null;
+
+/**
+ * A node of an execution's state: a value of its own, or one built from its
+ * child states, by their ids.
+ */
+export interface IWorkflowState {
+  getId(): string;
+  getValue(): unknown;
+  setValue(value: unknown): void;
+  addState(state: IWorkflowState): void;
+  getState(id: string): IWorkflowState;
+  getStates(): Map<string, IWorkflowState>;
+  hydrate(snapshot: WorkflowSnapshot): void;
+  reset(): void;
+}
 
 export abstract class StateError extends DomainError {}
 

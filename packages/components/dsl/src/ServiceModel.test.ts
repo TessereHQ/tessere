@@ -330,6 +330,18 @@ describe('values', () => {
     });
   });
 
+  it("records an environment placeholder's default", async () => {
+    expect(
+      (await build('secret = %env(A, "fallback")%')).attributes.secret,
+    ).toEqual({
+      $__value__: 'placeholder',
+      source: 'env',
+      name: 'A',
+      default: 'fallback',
+      secret: false,
+    });
+  });
+
   it('marks a secret placeholder as secret', async () => {
     expect((await build('secret = %secret(A)%')).attributes.secret).toEqual({
       $__value__: 'placeholder',

@@ -22,16 +22,22 @@ services:
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args:
-      ['system-console', 'Writes the system log to stdout.', 'stdout', 'json']
+      [
+        'system-console',
+        'Writes the system log to stdout.',
+        true,
+        'stdout',
+        'json',
+      ]
   Logger:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
 
   # The expression engines scripts can use.
   JavaScriptExpressions:
-    class: '@tessere/expression-javascript#JavaScriptExpressionEngine'
+    class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
-    class: '@tessere/expression-mustache#MustacheExpressionEngine'
+    class: '@tessere/expression-mustache#ExpressionEngine'
 
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.

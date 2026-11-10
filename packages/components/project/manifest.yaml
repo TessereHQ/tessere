@@ -54,7 +54,7 @@ types:
       required: [title, Listeners]
       additionalProperties: false
     construct:
-      args: [title, description, version, authors, license, Config, '@Logger']
+      args: [title, description, version, authors, license, Config]
       calls:
         - method: setSinks
           args: [Sinks]
@@ -84,8 +84,9 @@ types:
         # scope, such as request.
         params:
           type: object
-          additionalProperties: { x-tessere: { expression: runtime } }
-          x-tessere: { keysOf: { reference: workflow, collection: Params } }
+          x-tessere:
+            expression: runtime
+            keysOf: { reference: workflow, collection: Params }
       required: [workflow]
       additionalProperties: false
     construct:

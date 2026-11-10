@@ -1,76 +1,59 @@
-/**
- * A RootStateResolver is a function that returns the computed value of the root
- * state of the workflow: an object with one entry per step that has run so far,
- * under the step's id. When traversing a nested workflow, a step inside such a
- * workflow needs to have access to the state up until that point. The
- * RootStateResolver allows any step to retrieve it.
- */
-export type RootStateResolver = () => unknown;
+import type { Config } from '.';
+import { DomainError } from './Error';
 
 /**
- * A WorkflowRequest represents the input to a workflow. It can be a complex object,
- * a primitive value, or null.
+ * The parameters a workflow is started with (WF-002): its only input, by the
+ * id of each declared parameter.
  */
 export type WorkflowRequest =
   Record<string, unknown> | string | number | boolean | null;
 
-/**
- * A Snapshot represents the serialized state of the workflow at a specific point
- * in time. To make a workflow durable, it can be serialized into a Snapshot. A
- * Snapshot can be used to restore a workflow to a specific state. E.g. a workflow
- * might crash. In such a scenario a workflow can continue where it left off.
- */
-export type WorkflowSnapshot =
-  Record<string, unknown> | string | number | boolean | null;
+/** What a workflow returns when it finishes, as its result declares (WF-008). */
+export type WorkflowResult = unknown;
 
 /**
- * A WorkflowResolver is a function that takes a workflow ID and a workflow request,
- * and returns a promise that resolves to the state of the workflow. This is primarily
- * used by listeners to invoke a workflow.
+ * A WorkflowResolver runs a workflow, given its id and parameters, and returns
+ * its result (CORE-009). Listeners use it to start workflows.
+ *
+ * @throws WorkflowParamsError if the parameters are not valid.
  */
 export type WorkflowResolver = (
   workflowId: string,
   request: WorkflowRequest,
-) => Promise<IWorkflowState>;
+) => Promise<WorkflowResult>;
 
 /**
- * An IState represents the state of a workflow step. It can have a value and child
- * states.
- */
-export interface IWorkflowState {
-  getId(): string;
-  getValue(): unknown;
-  setValue(value: unknown): void;
-  addState(state: IWorkflowState): void;
-  getState(id: string): IWorkflowState;
-  getStates(): Map<string, IWorkflowState>;
-  hydrate(snapshot: WorkflowSnapshot): void;
-  reset(): void;
-}
-
-/**
- * An IStep represents a step in a workflow. It has an identifier, description, type,
- * and state.
- */
-export interface IWorkflowStep {
-  getId(): string;
-  getDescription(): string;
-  getType(): string;
-  getState(rootStateResolver: RootStateResolver): Promise<IWorkflowState>;
-}
-
-/**
- * An IWorkflow represents a workflow. It has an identifier, description, and steps.
+ * A workflow (WF-001). How it runs its steps is up to the workflow component;
+ * Core defines only how it is started and what it returns.
  */
 export interface IWorkflow {
   getId(): string;
-  getDescription(): string;
-  getSteps(): IWorkflowStep[];
-  getStep(id: string): IWorkflowStep;
-  addStep(step: IWorkflowStep): void;
-  getState(
-    request: WorkflowRequest,
-    snapshot?: WorkflowSnapshot,
-    rootStateResolver?: RootStateResolver,
-  ): Promise<IWorkflowState>;
+  getDescription(): string | undefined;
+  /**
+   * Runs the workflow once.
+   *
+   * @param config The project's global config, which every expression in the
+   *   workflow reads as `config` (DSL-103).
+   * @throws WorkflowParamsError if the parameters are not valid (WF-002).
+   */
+  run(params: WorkflowRequest, config: Config): Promise<WorkflowResult>;
+}
+
+/**
+ * The parameters a workflow was started with are not valid (WF-002). A listener
+ * rejects the event that produced them, as LSN-009 requires.
+ */
+export class WorkflowParamsError extends DomainError {
+  readonly code = 'WORKFLOW_INVALID_PARAMS';
+
+  /** @param problems One message for each invalid parameter. */
+  constructor(
+    workflowId: string,
+    readonly problems: readonly string[],
+  ) {
+    super(
+      `The parameters of workflow '${workflowId}' are not valid: ${problems.join('; ')}`,
+    );
+    this.name = 'WorkflowParamsError';
+  }
 }

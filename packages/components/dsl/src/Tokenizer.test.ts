@@ -288,7 +288,11 @@ describe('Tokenizer original tests', () => {
 
   it.each([
     ['%env(MODE)%', TokenType.PLACEHOLDER_ENV],
+    ['%env(PORT, "8080")%', TokenType.PLACEHOLDER_ENV],
+    ["%env(A , 'a)%b' )%", TokenType.PLACEHOLDER_ENV],
     ['%secret(MY-SECRET)%', TokenType.PLACEHOLDER_SECRET],
+    // The parser rejects a secret's default, with a clearer message.
+    ['%secret(A, "x")%', TokenType.PLACEHOLDER_SECRET],
     ['@my_id-2', TokenType.ID_REFERENCE],
     ['my-http-connector', TokenType.IDENTIFIER_HYPHENATED],
     ['true-x', TokenType.IDENTIFIER_HYPHENATED],

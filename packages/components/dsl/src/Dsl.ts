@@ -9,7 +9,7 @@ import {
 } from './Tokenizer';
 import { Diagnostic, Validator } from './Validator';
 
-export interface DslOptions {
+export type DslOptions = {
   /** Reads a script file, so a script can also come from memory (DSL-083). */
   read: SourceReader;
   /** The manifests of the distribution's components (DSL-021). */
@@ -17,13 +17,13 @@ export interface DslOptions {
   engines: ExpressionEngines;
   /** The type of a script's root block (DSL-072). */
   rootType: string;
-}
+};
 
-export interface DslResult {
+export type DslResult = {
   diagnostics: Diagnostic[];
   /** The service model, or null if there are any errors (DSL-022). */
   model: ServiceModelNode | null;
-}
+};
 
 function toDiagnostic(error: ParserLoaderException): Diagnostic {
   const { cause, reason, file, importChain } = error;

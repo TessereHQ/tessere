@@ -32,20 +32,20 @@ export enum HttpConnectorMethod {
   POST = 'POST',
 }
 
-export interface HttpConnectorRequest {
+export type HttpConnectorRequest = {
   headers?: HttpConnectorHeaders;
   method: HttpConnectorMethod;
   path: string;
   query?: Record<string, string>;
   body?: unknown;
-}
+};
 
-export interface HttpConnectorResponse {
+export type HttpConnectorResponse = {
   status: number;
   statusText: string;
   headers: HttpConnectorHeaders;
   data: unknown;
-}
+};
 
 export type HttpConnectorConfig = Config & {
   baseUrl: string;

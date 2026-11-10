@@ -4,3 +4,6 @@ dist/
 .tmp/
 .cache/
 coverage/
+
+# Local environment variables, which `tessere` loads for development.
+.env

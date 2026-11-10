@@ -218,6 +218,34 @@ describe('Parser values', () => {
     expect(secret).toMatchObject({ name: 'SECRET' });
   });
 
+  it.each([
+    ['%env(PORT, "8080")%', 'PORT', '8080'],
+    ["%env(A,'x')%", 'A', 'x'],
+    ['%env(A , "a)%b" )%', 'A', 'a)%b'],
+    ['%env(A, "a\\"b")%', 'A', 'a"b'],
+    ['%env(A, "")%', 'A', ''],
+    ['%env(A, "\\{{ x }}")%', 'A', '{{ x }}'],
+  ])('parses the default of %s', (source, name, defaultValue) => {
+    const value = parseValue(source);
+    expect(value).toBeInstanceOf(EnvPlaceholder);
+    expect(value).toMatchObject({ name, defaultValue });
+  });
+
+  it('writes a placeholder with its default as it reads it', () => {
+    expect(String(parseValue('%env(A, "x")%'))).toBe('%env(A, "x")%');
+    expect(String(parseValue('%env(A)%'))).toBe('%env(A)%');
+  });
+
+  it.each([
+    ['%secret(A, "x")%', 'A secret cannot have a default'],
+    ['%env(A, "{{ x }}")%', 'A default cannot contain an expression'],
+    ['%env(A, 8080)%', 'The default of a placeholder must be a string'],
+    ['%env(A, "x"', 'Expected )% to close the placeholder'],
+    ['%env(A)', 'Expected )% to close the placeholder'],
+  ])('rejects the placeholder %s', (source, message) => {
+    expect(() => parseValue(source)).toThrow(message);
+  });
+
   it('parses an id reference', () => {
     const value = parseValue('@my-workflow_2');
     expect(value).toBeInstanceOf(IdReference);

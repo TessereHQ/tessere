@@ -17,10 +17,8 @@ export enum ParameterType {
   ENUM = 'enum',
 }
 
-/**
- * Base type for CLI parameters (arguments and options)
- */
-interface BaseParameter {
+// Base type for CLI parameters (arguments and options)
+type BaseParameter = {
   /** Internal name used as key in parameters object */
   name: string;
   /** Human-readable description shown in help */
@@ -35,7 +33,7 @@ interface BaseParameter {
   values?: string[];
   /** Internal value holder */
   value?: unknown;
-}
+};
 
 /**
  * Represents a required command argument
@@ -53,7 +51,7 @@ export type Option = BaseParameter & {
 /**
  * Represents a CLI command with its arguments and options
  */
-export interface Command {
+export type Command = {
   /** Command name (e.g., 'server') */
   name: string;
   /** Human-readable description */
@@ -62,12 +60,12 @@ export interface Command {
   arguments?: Argument[];
   /** Optional parameters */
   options?: Option[];
-}
+};
 
 /**
  * Represents the entire CLI program configuration
  */
-export interface Program {
+export type Program = {
   /** Application title */
   title: string;
   /** Version string */
@@ -78,7 +76,7 @@ export interface Program {
   options: Option[];
   /** Available commands */
   commands: Command[];
-}
+};
 
 /**
  * Parsed parameter values
@@ -282,10 +280,8 @@ export class Interpreter {
     this.displayOptions(this.program.options, 'Global options:', write);
   }
 
-  /**
-   * Returns the function that writes help text
-   * @param afterMistake Whether the help is shown because of a mistake
-   */
+  // The function that writes help text: as a log message when the help is
+  // shown because of a mistake, as normal output otherwise.
   private writerFor(afterMistake: boolean): OutputFunction {
     return afterMistake
       ? (...args) => {
@@ -296,11 +292,7 @@ export class Interpreter {
         };
   }
 
-  /**
-   * Helper method to display a single parameter (argument or option)
-   * @param param The parameter to display
-   * @param write Where to write it
-   */
+  // Writes the help line of one parameter, an argument or an option.
   private displayParameter(
     param: Argument | Option,
     write: OutputFunction,
@@ -312,12 +304,7 @@ export class Interpreter {
     write(`  <command>${directives}</command> ${param.description}${values}`);
   }
 
-  /**
-   * Helper method to display a list of options
-   * @param options Options to display
-   * @param title Section title
-   * @param write Where to write it
-   */
+  // Writes a list of options under a section title.
   private displayOptions(
     options: Option[],
     title: string,
@@ -386,13 +373,9 @@ export class Interpreter {
     }
   }
 
-  /**
-   * Parses a single parameter (argument or option) from command line
-   * @param param Parameter definition
-   * @param parameters Object to populate with parsed values
-   * @param required Whether this parameter is required
-   * @throws ParameterError if validation fails
-   */
+  // Parses one parameter, an argument or an option, from the command line
+  // into `parameters`. Throws ParameterError if a required parameter is
+  // missing or its value is not valid.
   private parseParameter(
     param: Argument | Option,
     parameters: Parameters,
@@ -415,11 +398,8 @@ export class Interpreter {
     parameters[param.name] = value;
   }
 
-  /**
-   * Finds the first occurrence of any directive in the argument list
-   * @param directives List of possible directives
-   * @returns Object containing the found directive and its index, or null values if not found
-   */
+  // The first of the directives that appears in the argument list, and its
+  // index, or nulls if none appears.
   private findDirective(
     directives: string[],
     args: string[],
@@ -441,14 +421,9 @@ export class Interpreter {
     return { directive: null, index: -1 };
   }
 
-  /**
-   * Parses a parameter value based on its type
-   * @param param The parameter definition (Argument or Option)
-   * @param directive The directive that was found
-   * @param index The index of the directive in args
-   * @returns The parsed value
-   * @throws ParameterError if validation fails
-   */
+  // The value of a parameter whose directive was found at `index` in the
+  // arguments, parsed according to the parameter's type. Throws
+  // ParameterError if the value is not valid.
   private parseParameterValue(
     param: Argument | Option,
     directive: string,
@@ -508,10 +483,8 @@ export class Interpreter {
     }
   }
 
-  /**
-   * Returns the argument list used for global-option parsing.
-   * If the first token is a command, it is excluded so globals are independent from command resolution.
-   */
+  // Returns the argument list used for global-option parsing.
+  // If the first token is a command, it is excluded so globals are independent from command resolution.
   private getGlobalParsingArgs(): string[] {
     const command = this.getCommand();
     if (!command) {
@@ -526,10 +499,8 @@ export class Interpreter {
     return this.args;
   }
 
-  /**
-   * Returns the argument list used for command parsing.
-   * If the first token is the command name, it is excluded from command parameter parsing.
-   */
+  // Returns the argument list used for command parsing.
+  // If the first token is the command name, it is excluded from command parameter parsing.
   private getCommandParsingArgs(command: Command): string[] {
     const firstArg = this.args[0]?.trim().toLowerCase();
     if (firstArg === command.name.trim().toLowerCase()) {

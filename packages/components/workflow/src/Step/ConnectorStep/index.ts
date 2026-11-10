@@ -1,38 +1,27 @@
-import type {
-  IEventDispatcher,
-  IWorkflowStep,
-  IWorkflowState,
-  RootStateResolver,
-  IConnector,
-  ConnectorRequest,
-} from '@tessere/core';
-import { State } from '../../State';
+import type { IConnector, IResolver } from '@tessere/core';
+import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
-export const TYPE = 'CONNECTOR';
+export const TYPE = 'ConnectorStep';
 
-export class ConnectorStep extends AbstractStep implements IWorkflowStep {
-  protected connector: IConnector;
-  protected options: ConnectorRequest;
-
+/** Calls a connector and stores its response under the step's id. */
+export class ConnectorStep extends AbstractStep {
+  /**
+   * @param options Produces the connector's request, whose shape depends on
+   *   the connector (CORE-007). Undefined for an empty request.
+   */
   constructor(
-    eventDispatcher: IEventDispatcher,
     id: string,
-    description: string,
-    connector: IConnector,
-    options?: ConnectorRequest,
+    description: string | undefined,
+    private readonly connector: IConnector,
+    private readonly options: IResolver | undefined,
   ) {
-    super(eventDispatcher, id, TYPE, description);
-    this.connector = connector;
-    this.options = options;
+    super(id, TYPE, description);
   }
 
-  getState(_rootStateResolver: RootStateResolver): Promise<IWorkflowState> {
-    const data = {}; // await this.connector.do()
-
-    const state = new State(this.getId());
-    state.setValue(data);
-
-    return Promise.resolve(state);
+  async run(context: StepContext): Promise<StepOutcome> {
+    const request =
+      this.options === undefined ? {} : await this.options.resolve(context);
+    return { kind: 'value', value: await this.connector.do(request) };
   }
 }
