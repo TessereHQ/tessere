@@ -1,9 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type {
-  ExpressionCheck,
-  ExpressionEngines,
-  IResolver,
-} from '@tessere/core';
+import type { ExpressionCheck, ExpressionEngines, IResolver } from '@tessere/core';
 import type { Manifest, ManifestSchema } from './Manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
@@ -178,9 +174,7 @@ const validator = new Validator([manifest], engines, 'Project');
 function diagnostics(source: string): string[] {
   const [root] = new Parser(source, engines).parse();
   if (root === undefined) throw new Error('Expected a root block');
-  return validator
-    .validate(root)
-    .map(({ code, message }) => `${code}: ${message}`);
+  return validator.validate(root).map(({ code, message }) => `${code}: ${message}`);
 }
 
 function rootOf(root: Node | undefined): Node {
@@ -204,9 +198,7 @@ describe('types', () => {
   });
 
   it('rejects a root block of another type', () => {
-    expect(diagnostics('Comp {}')).toEqual([
-      'DSL_UNKNOWN_TYPE: The root block must be Project, not Comp',
-    ]);
+    expect(diagnostics('Comp {}')).toEqual(['DSL_UNKNOWN_TYPE: The root block must be Project, not Comp']);
   });
 
   it('rejects an unknown type and lists what is accepted', () => {
@@ -222,11 +214,7 @@ describe('types', () => {
   });
 
   it('finds nested types of the enclosing block first', () => {
-    expect(
-      check(
-        'Flows [\n Flow(f) {\n Params [\n Field(a) {}\n]\n}\n]\nHandlers []',
-      ),
-    ).toEqual([]);
+    expect(check('Flows [\n Flow(f) {\n Params [\n Field(a) {}\n]\n}\n]\nHandlers []')).toEqual([]);
   });
 
   it('does not find a nested type outside its parent', () => {
@@ -250,30 +238,22 @@ describe('types', () => {
         Top: { kind: 'top', id: 'none', schema: {} },
       },
     };
-    const [root] = new Parser(
-      'Project {\n A [\n Holder {\n B [\n Top {}\n]\n}\n]\n}',
-    ).parse();
+    const [root] = new Parser('Project {\n A [\n Holder {\n B [\n Top {}\n]\n}\n]\n}').parse();
     expect(
       new Validator([shadow], engines, 'Project')
         .validate(rootOf(root))
         .map(({ code, message }) => `${code}: ${message}`),
-    ).toEqual([
-      'DSL_TYPE_NOT_ACCEPTED: Top is not accepted here. Accepted here: none',
-    ]);
+    ).toEqual(['DSL_TYPE_NOT_ACCEPTED: Top is not accepted here. Accepted here: none']);
   });
 
   it('reports only the unknown type, not what is inside it', () => {
-    expect(
-      check('Items [\n Nope(a) {\n v = {{ anything }}\n x = %env(A)%\n}\n]'),
-    ).toEqual([
+    expect(check('Items [\n Nope(a) {\n v = {{ anything }}\n x = %env(A)%\n}\n]')).toEqual([
       "DSL_UNKNOWN_TYPE: Unknown type 'Nope'. Accepted here: Item, Maybe",
     ]);
   });
 
   it('still checks references and config keys inside an unknown type', () => {
-    expect(
-      check('Items [\n Nope(a) {\n v = {{ config.x }}\n t = @z\n}\n]'),
-    ).toEqual([
+    expect(check('Items [\n Nope(a) {\n v = {{ config.x }}\n t = @z\n}\n]')).toEqual([
       "DSL_UNKNOWN_TYPE: Unknown type 'Nope'. Accepted here: Item, Maybe",
       "DSL_UNKNOWN_CONFIG_KEY: 'config.x' is not defined in Config. Defined: none",
       "DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'z'. Available: a",
@@ -283,21 +263,15 @@ describe('types', () => {
 
 describe('ids', () => {
   it('rejects a block that needs an id and has none', () => {
-    expect(check('Items [\n Item {}\n]')).toEqual([
-      'DSL_ID_REQUIRED: Item needs an id, as in Item(my-id) { ... }',
-    ]);
+    expect(check('Items [\n Item {}\n]')).toEqual(['DSL_ID_REQUIRED: Item needs an id, as in Item(my-id) { ... }']);
   });
 
   it('rejects an id on a type that takes none', () => {
-    expect(check('Others [\n Other(a) {}\n]')).toEqual([
-      'DSL_ID_REQUIRED: Other does not take an id',
-    ]);
+    expect(check('Others [\n Other(a) {}\n]')).toEqual(['DSL_ID_REQUIRED: Other does not take an id']);
   });
 
   it('rejects an id on the root block', () => {
-    expect(diagnostics('Project(a) {\n title = "t"\n}')).toEqual([
-      'DSL_ID_REQUIRED: Project does not take an id',
-    ]);
+    expect(diagnostics('Project(a) {\n title = "t"\n}')).toEqual(['DSL_ID_REQUIRED: Project does not take an id']);
   });
 
   it.each(['Maybe {}', 'Maybe(a) {}'])('allows %s when optional', (block) => {
@@ -305,17 +279,13 @@ describe('ids', () => {
   });
 
   it('rejects an id on a data child', () => {
-    expect(check('Data(a) {\n port = 1\n}')).toEqual([
-      'DSL_ID_REQUIRED: Data does not take an id',
-    ]);
+    expect(check('Data(a) {\n port = 1\n}')).toEqual(['DSL_ID_REQUIRED: Data does not take an id']);
   });
 });
 
 describe('entries', () => {
   it('rejects an attribute that is not declared', () => {
-    expect(check('nope = 1')[0]).toMatch(
-      /^DSL_UNKNOWN_ATTRIBUTE: Project has no 'nope'\. Available: title, count/,
-    );
+    expect(check('nope = 1')[0]).toMatch(/^DSL_UNKNOWN_ATTRIBUTE: Project has no 'nope'\. Available: title, count/);
   });
 
   it('rejects a child that is not declared, and nothing inside it', () => {
@@ -327,15 +297,11 @@ describe('entries', () => {
   });
 
   it('rejects a missing required attribute', () => {
-    expect(diagnostics('Project {}')).toEqual([
-      "DSL_MISSING_REQUIRED: Project is missing 'title'",
-    ]);
+    expect(diagnostics('Project {}')).toEqual(["DSL_MISSING_REQUIRED: Project is missing 'title'"]);
   });
 
   it('rejects a missing required entry of a data child', () => {
-    expect(check('Data {}')).toEqual([
-      "DSL_MISSING_REQUIRED: Data is missing 'port'",
-    ]);
+    expect(check('Data {}')).toEqual(["DSL_MISSING_REQUIRED: Data is missing 'port'"]);
   });
 
   it('allows undeclared entries when the schema allows them', () => {
@@ -370,20 +336,17 @@ describe('entries', () => {
     ]);
   });
 
-  it.each([
-    ['count = 1\ncount = 2'],
-    ['Comp {\n}\nComp {\n}'],
-    ['Items [\n Item(a) {}\n]\nItems [\n Item(b) {}\n]'],
-  ])('rejects a name used twice in a block: %j', (source) => {
-    expect(check(source)).toContain(
-      `DSL_DUPLICATE_NAME: '${source.split(/[ \n]/)[0] ?? ''}' appears more than once in Project`,
-    );
-  });
+  it.each([['count = 1\ncount = 2'], ['Comp {\n}\nComp {\n}'], ['Items [\n Item(a) {}\n]\nItems [\n Item(b) {}\n]']])(
+    'rejects a name used twice in a block: %j',
+    (source) => {
+      expect(check(source)).toContain(
+        `DSL_DUPLICATE_NAME: '${source.split(/[ \n]/)[0] ?? ''}' appears more than once in Project`,
+      );
+    },
+  );
 
   it('rejects a key used twice in an object', () => {
-    expect(check('free = {\n a = 1\n a = 2\n}')).toEqual([
-      "DSL_DUPLICATE_NAME: 'a' appears more than once in 'free'",
-    ]);
+    expect(check('free = {\n a = 1\n a = 2\n}')).toEqual(["DSL_DUPLICATE_NAME: 'a' appears more than once in 'free'"]);
   });
 
   it('treats a quoted key and the same key unquoted as one key', () => {
@@ -401,15 +364,11 @@ describe('entries', () => {
     ['free = [{\n "$__value__" = 1\n}]'],
     ['free = {\n a = {\n  "$__value__" = 1\n }\n}'],
   ])('rejects the reserved key: %j', (source) => {
-    expect(check(source)).toEqual([
-      "DSL_NOT_ALLOWED: '$__value__' is reserved by Tessere and cannot be used as a key",
-    ]);
+    expect(check(source)).toEqual(["DSL_NOT_ALLOWED: '$__value__' is reserved by Tessere and cannot be used as a key"]);
   });
 
   it('rejects too few entries in a collection', () => {
-    expect(check('Items [\n]')).toEqual([
-      "DSL_INVALID_VALUE: 'Items' needs at least 1 entry",
-    ]);
+    expect(check('Items [\n]')).toEqual(["DSL_INVALID_VALUE: 'Items' needs at least 1 entry"]);
   });
 
   it('rejects too many entries in a collection', () => {
@@ -423,12 +382,8 @@ describe('entries', () => {
       'main.tess': project('Items [\n import "./a.tess"\n]'),
       'a.tess': 'Item(a) {}\nItem(b) {}\nItem(c) {}',
     };
-    const [root] = await new ParserLoader((path) =>
-      Promise.resolve(files[path] ?? ''),
-    ).load('main.tess');
-    expect(validator.validate(rootOf(root)).map(({ code }) => code)).toEqual([
-      'DSL_INVALID_VALUE',
-    ]);
+    const [root] = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
+    expect(validator.validate(rootOf(root)).map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
   });
 });
 
@@ -515,10 +470,7 @@ describe('values', () => {
   });
 
   it('points at the key of a nested value', () => {
-    const [root] = new Parser(
-      project('info = {\n    name = 1\n  }'),
-      engines,
-    ).parse();
+    const [root] = new Parser(project('info = {\n    name = 1\n  }'), engines).parse();
     expect(validator.validate(rootOf(root))[0]?.location).toMatchObject({
       line: 3,
       column: 4,
@@ -555,15 +507,11 @@ describe('values', () => {
 
 describe('where expressions, placeholders and references are allowed', () => {
   it('rejects an expression where the schema does not permit one', () => {
-    expect(check('title = {{ config }}')).toEqual([
-      "DSL_NOT_ALLOWED: An expression is not allowed in 'title'",
-    ]);
+    expect(check('title = {{ config }}')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'title'"]);
   });
 
   it('rejects a template where the schema does not permit one', () => {
-    expect(check('title = "a {{ config }}"')).toEqual([
-      "DSL_NOT_ALLOWED: An expression is not allowed in 'title'",
-    ]);
+    expect(check('title = "a {{ config }}"')).toEqual(["DSL_NOT_ALLOWED: An expression is not allowed in 'title'"]);
   });
 
   it('allows a literal {{ in a string where expressions are not permitted', () => {
@@ -585,25 +533,18 @@ describe('where expressions, placeholders and references are allowed', () => {
     expect(check('secret = %secret(A)%')).toEqual([]);
   });
 
-  it.each(['%env(A)%', '%secret(A)%'])(
-    'rejects %s where the schema does not permit one',
-    (source) => {
-      expect(check(`title = ${source}`)).toEqual([
-        "DSL_NOT_ALLOWED: A placeholder is not allowed in 'title'. Set it in Config and read it with {{ config.name }}",
-      ]);
-    },
-  );
-
-  it('rejects a reference where the schema does not declare one', () => {
-    expect(check('title = @a')).toEqual([
-      "DSL_NOT_ALLOWED: A reference is not allowed in 'title'",
+  it.each(['%env(A)%', '%secret(A)%'])('rejects %s where the schema does not permit one', (source) => {
+    expect(check(`title = ${source}`)).toEqual([
+      "DSL_NOT_ALLOWED: A placeholder is not allowed in 'title'. Set it in Config and read it with {{ config.name }}",
     ]);
   });
 
+  it('rejects a reference where the schema does not declare one', () => {
+    expect(check('title = @a')).toEqual(["DSL_NOT_ALLOWED: A reference is not allowed in 'title'"]);
+  });
+
   it('rejects anything but a reference where one is declared', () => {
-    expect(check('target = "a"')).toEqual([
-      "DSL_INVALID_VALUE: 'target' must be a reference, as in @my-id",
-    ]);
+    expect(check('target = "a"')).toEqual(["DSL_INVALID_VALUE: 'target' must be a reference, as in @my-id"]);
   });
 
   it('accepts a reference where one is declared', () => {
@@ -641,25 +582,18 @@ describe('keysOf', () => {
   });
 
   it('rejects a missing required key', () => {
-    expect(
-      diagnostics(handler('params = {\n a = 1\n}', `${one}\nField(c) {}`)),
-    ).toEqual(["DSL_MISSING_REQUIRED: 'c' is required by the Params of @f"]);
-  });
-
-  it('rejects missing keys when the object is left out altogether', () => {
-    expect(diagnostics(handler('', one))).toEqual([
-      "DSL_MISSING_REQUIRED: 'a' is required by the Params of @f",
+    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nField(c) {}`))).toEqual([
+      "DSL_MISSING_REQUIRED: 'c' is required by the Params of @f",
     ]);
   });
 
-  it.each(['Field(c) { required = false }', 'Field(c) { default = 1 }'])(
-    'does not require a key for %s',
-    (field) => {
-      expect(
-        diagnostics(handler('params = {\n a = 1\n}', `${one}\n${field}`)),
-      ).toEqual([]);
-    },
-  );
+  it('rejects missing keys when the object is left out altogether', () => {
+    expect(diagnostics(handler('', one))).toEqual(["DSL_MISSING_REQUIRED: 'a' is required by the Params of @f"]);
+  });
+
+  it.each(['Field(c) { required = false }', 'Field(c) { default = 1 }'])('does not require a key for %s', (field) => {
+    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\n${field}`))).toEqual([]);
+  });
 
   it('does not compare keys when the reference did not resolve', () => {
     const source = project(`Handlers [
@@ -679,16 +613,12 @@ describe('keysOf', () => {
 describe('$ref', () => {
   it('follows a reference, through another', () => {
     expect(check('linked = 3')).toEqual([]);
-    expect(check('linked = 4')).toEqual([
-      "DSL_INVALID_VALUE: 'linked' must be at most 3",
-    ]);
+    expect(check('linked = 4')).toEqual(["DSL_INVALID_VALUE: 'linked' must be at most 3"]);
   });
 
   it('keeps the keywords written next to it', () => {
     expect(check('overridden = {{ config }}')).toEqual([]);
-    expect(check('overridden = 4')).toEqual([
-      "DSL_INVALID_VALUE: 'overridden' must be at most 3",
-    ]);
+    expect(check('overridden = 4')).toEqual(["DSL_INVALID_VALUE: 'overridden' must be at most 3"]);
   });
 
   it('follows a schema that refers to itself', () => {

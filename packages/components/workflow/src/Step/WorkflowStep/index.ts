@@ -20,10 +20,7 @@ export class WorkflowStep extends AbstractStep {
   }
 
   async run(context: StepContext): Promise<StepOutcome> {
-    const params =
-      this.params === undefined
-        ? {}
-        : ((await this.params.resolve(context)) as WorkflowRequest);
+    const params = this.params === undefined ? {} : ((await this.params.resolve(context)) as WorkflowRequest);
     return {
       kind: 'value',
       value: await this.workflow.run(params, context.config),

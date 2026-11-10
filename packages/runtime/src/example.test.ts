@@ -21,13 +21,10 @@ async function readYaml<T>(path: string): Promise<T> {
   return parse(await readFile(join(root, path), 'utf8')) as T;
 }
 
-async function loadManifests(
-  definition: ServiceDefinition,
-): Promise<Manifest[]> {
+async function loadManifests(definition: ServiceDefinition): Promise<Manifest[]> {
   return Promise.all(
     definition.components.map((component) => {
-      const name =
-        typeof component === 'string' ? component : component.package;
+      const name = typeof component === 'string' ? component : component.package;
       const folder = name.replace('@tessere/', '');
       return readYaml<Manifest>(`packages/components/${folder}/manifest.yaml`);
     }),
@@ -44,14 +41,8 @@ const engines = {
 
 // Validates the example, with `edit` applied to its main file.
 async function validate(edit: (source: string) => string): Promise<string[]> {
-  const definition = await readYaml<ServiceDefinition>(
-    'examples/extended/services.yaml',
-  );
-  const validator = new Validator(
-    await loadManifests(definition),
-    engines,
-    definition.root,
-  );
+  const definition = await readYaml<ServiceDefinition>('examples/extended/services.yaml');
+  const validator = new Validator(await loadManifests(definition), engines, definition.root);
   const read = async (path: string): Promise<string> => {
     const source = await readFile(path, 'utf8');
     return path === script ? edit(source) : source;
@@ -74,30 +65,14 @@ describe('examples/extended', () => {
   });
 
   it.each([
-    [
-      'HttpListener(my-http-listener)',
-      'HttpLisener(my-http-listener)',
-      'DSL_UNKNOWN_TYPE',
-    ],
-    [
-      'HttpConnector(my-http-api-connector)',
-      'HttpConnector',
-      'DSL_ID_REQUIRED',
-    ],
+    ['HttpListener(my-http-listener)', 'HttpLisener(my-http-listener)', 'DSL_UNKNOWN_TYPE'],
+    ['HttpConnector(my-http-api-connector)', 'HttpConnector', 'DSL_ID_REQUIRED'],
     ['timeout = 30', 'timeut = 30', 'DSL_UNKNOWN_ATTRIBUTE'],
     ['timeout = 30', 'timeout = "soon"', 'DSL_INVALID_VALUE'],
     ['method = "POST"', 'method = "FETCH"', 'DSL_INVALID_VALUE'],
-    [
-      'title = "Title of this project"',
-      'title = %env(TITLE)%',
-      'DSL_NOT_ALLOWED',
-    ],
+    ['title = "Title of this project"', 'title = %env(TITLE)%', 'DSL_NOT_ALLOWED'],
     ['license = "MIT"', 'license = {{ config.env }}', 'DSL_NOT_ALLOWED'],
-    [
-      'firstname = {{ request.body.firstname }}',
-      'surname = {{ request.body.firstname }}',
-      'DSL_INVALID_VALUE',
-    ],
+    ['firstname = {{ request.body.firstname }}', 'surname = {{ request.body.firstname }}', 'DSL_INVALID_VALUE'],
     ['workflow = @my-workflow', 'workflow = @nope', 'DSL_UNRESOLVED_REFERENCE'],
     ['{{ state.new_data }}', '{{ request.body }}', 'DSL_UNKNOWN_NAME'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
@@ -106,16 +81,12 @@ describe('examples/extended', () => {
   });
 
   it('rejects a missing required attribute', async () => {
-    await expect(
-      validate(replacing('path = "/api/v1/resource"\n', '\n')),
-    ).resolves.toEqual(['DSL_MISSING_REQUIRED']);
+    await expect(validate(replacing('path = "/api/v1/resource"\n', '\n'))).resolves.toEqual(['DSL_MISSING_REQUIRED']);
   });
 
   describe('service model', () => {
     async function buildModel(): Promise<ServiceModelNode> {
-      const definition = await readYaml<ServiceDefinition>(
-        'examples/extended/services.yaml',
-      );
+      const definition = await readYaml<ServiceDefinition>('examples/extended/services.yaml');
       const { model, diagnostics } = await new Dsl({
         read: (path) => readFile(path, 'utf8'),
         manifests: await loadManifests(definition),
@@ -126,23 +97,14 @@ describe('examples/extended', () => {
       return model;
     }
 
-    function collection(
-      node: ServiceModelNode | undefined,
-      name: string,
-    ): ServiceModelNode[] {
+    function collection(node: ServiceModelNode | undefined, name: string): ServiceModelNode[] {
       return node?.children[name] as ServiceModelNode[];
     }
 
     it('builds the whole project', async () => {
       const model = await buildModel();
       expect(model).toMatchObject({ type: 'Project', kind: 'project' });
-      expect(Object.keys(model.children).sort()).toEqual([
-        'Config',
-        'Connectors',
-        'Listeners',
-        'Sinks',
-        'Workflows',
-      ]);
+      expect(Object.keys(model.children).sort()).toEqual(['Config', 'Connectors', 'Listeners', 'Sinks', 'Workflows']);
     });
 
     it('qualifies nested types and splices imports', async () => {
@@ -150,13 +112,8 @@ describe('examples/extended', () => {
       const [route] = collection(listener, 'Routes');
       expect(route?.type).toBe('HttpListener/Route');
       const responders = collection(route, 'Responders');
-      expect(responders.map(({ id }) => id)).toEqual([
-        'my-http-responder',
-        'my-error-responder',
-      ]);
-      expect(responders[1]?.source?.file).toMatch(
-        /server-error\.responder\.tess$/,
-      );
+      expect(responders.map(({ id }) => id)).toEqual(['my-http-responder', 'my-error-responder']);
+      expect(responders[1]?.source?.file).toMatch(/server-error\.responder\.tess$/);
     });
 
     it('points references at their definitions', async () => {

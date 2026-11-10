@@ -3,13 +3,7 @@ import type { ILogSink, LogRecord } from '@tessere/core';
 export type ConsoleSinkOutput = 'stdout' | 'stderr';
 export type ConsoleSinkFormat = 'json' | 'pretty';
 
-function pretty({
-  timestamp,
-  level,
-  message,
-  event,
-  context,
-}: LogRecord): string {
+function pretty({ timestamp, level, message, event, context }: LogRecord): string {
   const ids = Object.entries(context)
     .map(([name, value]) => `${name}=${value}`)
     .join(' ');
@@ -50,11 +44,7 @@ export class ConsoleSink implements ILogSink {
 
   write(records: readonly LogRecord[]): Promise<void> {
     if (!this.enabled || records.length === 0) return Promise.resolve();
-    const text = records
-      .map((record) =>
-        this.format === 'json' ? JSON.stringify(record) : pretty(record),
-      )
-      .join('\n');
+    const text = records.map((record) => (this.format === 'json' ? JSON.stringify(record) : pretty(record))).join('\n');
     const stream = this.output === 'stdout' ? process.stdout : process.stderr;
     return new Promise((resolve, reject) => {
       stream.write(`${text}\n`, (error) => {

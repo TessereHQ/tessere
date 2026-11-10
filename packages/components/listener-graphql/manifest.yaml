@@ -14,11 +14,7 @@ types:
           properties:
             port: { type: integer, minimum: 1, maximum: 65535 }
             path: { type: string, default: /graphql }
-            schema:
-              {
-                type: string,
-                description: Path to the GraphQL schema (SDL) file.,
-              }
+            schema: { type: string, description: Path to the GraphQL schema (SDL) file. }
           required: [port, schema]
           additionalProperties: false
         Routes:
@@ -45,8 +41,7 @@ types:
             operation: { enum: [query, mutation, subscription] }
             field: { type: string }
             Handler:
-              x-tessere:
-                { component: { kind: handler }, scope: [args, context] }
+              x-tessere: { component: { kind: handler }, scope: [args, context] }
             # The value the field resolves to. Without it, the workflow result.
             data:
               x-tessere: { expression: runtime, scope: [args, context, result] }

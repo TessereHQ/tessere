@@ -22,8 +22,7 @@ export class HaltStep extends AbstractStep {
     if (!(await this.condition.resolve(context))) {
       return { kind: 'value', value: false };
     }
-    const result =
-      this.handler === undefined ? null : await this.handler.resolve(context);
+    const result = this.handler === undefined ? null : await this.handler.resolve(context);
     return { kind: 'halt', result };
   }
 }

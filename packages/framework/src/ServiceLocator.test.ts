@@ -87,9 +87,7 @@ const types: Record<string, ManifestType> = {
 };
 
 function locator(
-  components: ComponentPackage[] = [
-    { name: 'test', manifest: { types }, module: { Thing } },
-  ],
+  components: ComponentPackage[] = [{ name: 'test', manifest: { types }, module: { Thing } }],
 ): ServiceLocator {
   return new ServiceLocator({
     root: 'Server',
@@ -109,13 +107,7 @@ describe('ServiceLocator.instantiate', () => {
       id: 'api',
       properties: { Config: config, mapping: resolver, Items: items },
     })) as Thing;
-    expect(server.args).toEqual([
-      'api',
-      undefined,
-      config,
-      resolver,
-      'the service',
-    ]);
+    expect(server.args).toEqual(['api', undefined, config, resolver, 'the service']);
     expect(server.calls).toEqual([[items]]);
   });
 
@@ -135,18 +127,18 @@ describe('ServiceLocator.instantiate', () => {
   });
 
   it('applies the id rule', async () => {
-    await expect(
-      locator().instantiate('Server', { properties: { Config: config } }),
-    ).rejects.toThrow("The type 'Server' needs an id");
-    await expect(
-      locator().instantiate('Settings', { id: 'x', properties: {} }),
-    ).rejects.toThrow("The type 'Settings' cannot have an id");
+    await expect(locator().instantiate('Server', { properties: { Config: config } })).rejects.toThrow(
+      "The type 'Server' needs an id",
+    );
+    await expect(locator().instantiate('Settings', { id: 'x', properties: {} })).rejects.toThrow(
+      "The type 'Settings' cannot have an id",
+    );
   });
 
   it('names a type the distribution does not have', async () => {
-    await expect(
-      locator().instantiate('Nope', { properties: {} }),
-    ).rejects.toThrow("The distribution has no type 'Nope'");
+    await expect(locator().instantiate('Nope', { properties: {} })).rejects.toThrow(
+      "The distribution has no type 'Nope'",
+    );
   });
 });
 
@@ -165,12 +157,9 @@ describe('ServiceLocator.instantiate checks values (FW-003)', () => {
     ],
     [{ secure: 'false' }, { port: 8080, secure: false }],
     [{ name: '42' }, { port: 8080, name: '42' }],
-  ])(
-    'converts strings where numbers or booleans are expected: %j',
-    async (values, expected) => {
-      expect((await server(values)).args[2]).toEqual(expected);
-    },
-  );
+  ])('converts strings where numbers or booleans are expected: %j', async (values, expected) => {
+    expect((await server(values)).args[2]).toEqual(expected);
+  });
 
   it.each([
     [{ port: 'abc' }, "Config.port must be an integer, not 'abc'"],
@@ -192,9 +181,7 @@ describe('ServiceLocator.instantiate checks values (FW-003)', () => {
         id: 'api',
         properties: { Config: { secure: 'yes' } },
       }),
-    ).rejects.toThrow(
-      "Config.port is required; Config.secure must be a boolean, not 'yes'",
-    );
+    ).rejects.toThrow("Config.port is required; Config.secure must be a boolean, not 'yes'");
   });
 
   it('treats an undefined property as not given', async () => {
@@ -229,9 +216,9 @@ describe('new ServiceLocator', () => {
   });
 
   it('rejects a type whose class is not exported', () => {
-    expect(() =>
-      locator([{ name: 'a', manifest: { types }, module: {} }]),
-    ).toThrow("The package 'a' does not export 'Thing' for the type 'Server'");
+    expect(() => locator([{ name: 'a', manifest: { types }, module: {} }])).toThrow(
+      "The package 'a' does not export 'Thing' for the type 'Server'",
+    );
   });
 
   it('rejects a type that needs a shared service the distribution lacks', () => {

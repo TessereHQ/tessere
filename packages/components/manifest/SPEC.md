@@ -36,17 +36,11 @@ types:
         Config:
           type: object
           properties:
-            baseUrl:
-              {
-                type: string,
-                format: uri,
-                x-tessere: { expression: instantiation },
-              }
+            baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
             timeout: { type: integer, minimum: 1, default: 30 }
             headers:
               type: object
-              additionalProperties:
-                { type: string, x-tessere: { expression: instantiation } }
+              additionalProperties: { type: string, x-tessere: { expression: instantiation } }
           required: [baseUrl]
           additionalProperties: false
       required: [Config]

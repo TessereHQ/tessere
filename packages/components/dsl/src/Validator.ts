@@ -94,26 +94,17 @@ type Definition = {
 
 function isDeclared(schema: ManifestSchema, name: string): boolean {
   return (
-    schema.additionalProperties !== false ||
-    (schema.properties !== undefined && Object.hasOwn(schema.properties, name))
+    schema.additionalProperties !== false || (schema.properties !== undefined && Object.hasOwn(schema.properties, name))
   );
 }
 
-function isAccepted(
-  selectors: readonly ComponentSelector[],
-  name: string,
-  type: ManifestType,
-): boolean {
-  return selectors.some(
-    (selector) => selector.kind === type.kind || selector.type === name,
-  );
+function isAccepted(selectors: readonly ComponentSelector[], name: string, type: ManifestType): boolean {
+  return selectors.some((selector) => selector.kind === type.kind || selector.type === name);
 }
 
 function formOf(name: string, property: ManifestSchema | undefined): Form {
   if (!/^[A-Z]/.test(name)) return 'attribute';
-  return property?.type === 'array' || property?.items !== undefined
-    ? 'collection'
-    : 'block';
+  return property?.type === 'array' || property?.items !== undefined ? 'collection' : 'block';
 }
 
 function written(form: Form, name: string): string {
@@ -138,10 +129,7 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
   };
 }
 
-function findType(
-  tables: readonly TypeTable[],
-  name: string,
-): ManifestType | undefined {
+function findType(tables: readonly TypeTable[], name: string): ManifestType | undefined {
   for (const table of tables) {
     if (Object.hasOwn(table, name)) return table[name];
   }
@@ -171,12 +159,7 @@ export class Validator {
 
   /** @param root The root block, with its imports already spliced in. */
   validate(root: Node): Diagnostic[] {
-    return new Validation(
-      this.topLevel,
-      this.engines,
-      this.rootType,
-      root,
-    ).run();
+    return new Validation(this.topLevel, this.engines, this.rootType, root).run();
   }
 }
 
@@ -195,8 +178,7 @@ class Validation {
     private readonly rootType: string,
     private readonly root: Node,
   ) {
-    const type =
-      root.name === rootType ? findType([topLevel], root.name) : undefined;
+    const type = root.name === rootType ? findType([topLevel], root.name) : undefined;
     this.rootTypeFound = type;
     this.rootPlace = {
       types: [type?.types ?? {}, topLevel],
@@ -253,9 +235,7 @@ class Validation {
           this.reportDuplicateId(member.id, member.location);
           continue;
         }
-        const type = selectorsOf(items)
-          ? findType(this.rootPlace.types, member.name)
-          : undefined;
+        const type = selectorsOf(items) ? findType(this.rootPlace.types, member.name) : undefined;
         this.definitions.set(member.id, { node: member, kind: type?.kind });
       }
     }
@@ -273,11 +253,7 @@ class Validation {
     this.configKeys = this.config?.attributes.map(({ name }) => name) ?? [];
   }
 
-  private visitBlock(
-    node: Node,
-    schema: ManifestSchema | undefined,
-    place: Place,
-  ): void {
+  private visitBlock(node: Node, schema: ManifestSchema | undefined, place: Place): void {
     this.checkNames(node);
     // Ids directly in the root's collections are checked project-wide instead.
     if (node !== this.root) this.checkSiblingIds(node.children);
@@ -287,21 +263,12 @@ class Validation {
     }
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
-      const { property, inner } = this.enterEntry(
-        name,
-        'attribute',
-        node.name,
-        location,
-        schema,
-        place,
-      );
+      const { property, inner } = this.enterEntry(name, 'attribute', node.name, location, schema, place);
       // Config is evaluated top to bottom: only keys above this one exist yet.
       this.visitValue(
         value,
         property,
-        node === this.config
-          ? { ...inner, configKeys: this.configKeys.slice(0, index) }
-          : inner,
+        node === this.config ? { ...inner, configKeys: this.configKeys.slice(0, index) } : inner,
         name,
         location,
       );
@@ -311,12 +278,7 @@ class Validation {
     }
   }
 
-  private visitEntry(
-    child: Node,
-    parent: Node,
-    schema: ManifestSchema | undefined,
-    place: Place,
-  ): void {
+  private visitEntry(child: Node, parent: Node, schema: ManifestSchema | undefined, place: Place): void {
     const isCollection = child.kind === NodeKind.Collection;
     const { property, inner } = this.enterEntry(
       child.name,
@@ -367,11 +329,7 @@ class Validation {
     }
     if (!isDeclared(schema, name)) {
       const available = Object.keys(schema.properties ?? {});
-      this.report(
-        'DSL_UNKNOWN_ATTRIBUTE',
-        `${owner} has no '${name}'. Available: ${listOf(available)}`,
-        location,
-      );
+      this.report('DSL_UNKNOWN_ATTRIBUTE', `${owner} has no '${name}'. Available: ${listOf(available)}`, location);
       return { property: undefined, inner: unresolved };
     }
     const property = propertyOf(schema, name);
@@ -383,11 +341,7 @@ class Validation {
     }
     const expected = formOf(name, property);
     if (expected !== form) {
-      this.report(
-        'DSL_UNKNOWN_ATTRIBUTE',
-        `'${name}' must be written as ${written(expected, name)}`,
-        location,
-      );
+      this.report('DSL_UNKNOWN_ATTRIBUTE', `'${name}' must be written as ${written(expected, name)}`, location);
       return { property: undefined, inner: unresolved };
     }
     return { property, inner: enter(place, property) };
@@ -395,11 +349,7 @@ class Validation {
 
   // A component block is described by its own type; a data child, by the
   // schema of the property it fills.
-  private visitChild(
-    node: Node,
-    property: ManifestSchema | undefined,
-    place: Place,
-  ): void {
+  private visitChild(node: Node, property: ManifestSchema | undefined, place: Place): void {
     if (place.unresolved) {
       this.visitBlock(node, undefined, place);
       return;
@@ -407,11 +357,7 @@ class Validation {
     const selectors = selectorsOf(property);
     if (selectors === undefined) {
       if (node.id !== null) {
-        this.report(
-          'DSL_ID_REQUIRED',
-          `${node.name} does not take an id`,
-          node.location,
-        );
+        this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
       }
       this.visitBlock(node, property, { ...place, data: true });
       return;
@@ -429,22 +375,14 @@ class Validation {
     });
   }
 
-  private resolveType(
-    node: Node,
-    selectors: readonly ComponentSelector[],
-    place: Place,
-  ): ManifestType | undefined {
+  private resolveType(node: Node, selectors: readonly ComponentSelector[], place: Place): ManifestType | undefined {
     const type = findType(place.types, node.name);
     if (type !== undefined && isAccepted(selectors, node.name, type)) {
       return type;
     }
     const accepted = listOf(this.acceptedTypes(selectors, place));
     if (type === undefined) {
-      this.report(
-        'DSL_UNKNOWN_TYPE',
-        `Unknown type '${node.name}'. Accepted here: ${accepted}`,
-        node.location,
-      );
+      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${node.name}'. Accepted here: ${accepted}`, node.location);
     } else {
       this.report(
         'DSL_TYPE_NOT_ACCEPTED',
@@ -456,10 +394,7 @@ class Validation {
   }
 
   // The names a block could use here, without those hidden by a nearer type.
-  private acceptedTypes(
-    selectors: readonly ComponentSelector[],
-    place: Place,
-  ): Set<string> {
+  private acceptedTypes(selectors: readonly ComponentSelector[], place: Place): Set<string> {
     const seen = new Set<string>();
     const accepted = new Set<string>();
     for (const table of place.types) {
@@ -474,17 +409,9 @@ class Validation {
 
   private checkId(node: Node, type: ManifestType): void {
     if (type.id === 'required' && node.id === null) {
-      this.report(
-        'DSL_ID_REQUIRED',
-        `${node.name} needs an id, as in ${node.name}(my-id) { ... }`,
-        node.location,
-      );
+      this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id) { ... }`, node.location);
     } else if (type.id === 'none' && node.id !== null) {
-      this.report(
-        'DSL_ID_REQUIRED',
-        `${node.name} does not take an id`,
-        node.location,
-      );
+      this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
     }
   }
 
@@ -493,41 +420,25 @@ class Validation {
     this.checkDuplicates(entries, node.name);
   }
 
-  private checkDuplicates(
-    entries: readonly (Attribute | Node)[],
-    owner: string,
-  ): void {
+  private checkDuplicates(entries: readonly (Attribute | Node)[], owner: string): void {
     const seen = new Set<string>();
     for (const { name, location } of entries) {
       if (seen.has(name)) {
-        this.report(
-          'DSL_DUPLICATE_NAME',
-          `'${name}' appears more than once in ${owner}`,
-          location,
-        );
+        this.report('DSL_DUPLICATE_NAME', `'${name}' appears more than once in ${owner}`, location);
       }
       seen.add(name);
     }
   }
 
   private checkRequired(node: Node, schema: ManifestSchema): void {
-    const present = new Set(
-      [...node.attributes, ...node.children].map(({ name }) => name),
-    );
+    const present = new Set([...node.attributes, ...node.children].map(({ name }) => name));
     for (const name of schema.required ?? []) {
       if (present.has(name)) continue;
-      this.report(
-        'DSL_MISSING_REQUIRED',
-        `${node.name} is missing '${name}'`,
-        node.location,
-      );
+      this.report('DSL_MISSING_REQUIRED', `${node.name} is missing '${name}'`, node.location);
     }
   }
 
-  private checkItemCount(
-    collection: Node,
-    property: ManifestSchema | undefined,
-  ): void {
+  private checkItemCount(collection: Node, property: ManifestSchema | undefined): void {
     const { name, location, children } = collection;
     const { minItems, maxItems } = property ?? {};
     if (minItems !== undefined && children.length < minItems) {
@@ -552,28 +463,19 @@ class Validation {
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const keysOf = property['x-tessere']?.keysOf;
       if (keysOf === undefined) continue;
-      const attributes = new Map(
-        node.attributes.map((attribute) => [attribute.name, attribute]),
-      );
+      const attributes = new Map(node.attributes.map((attribute) => [attribute.name, attribute]));
       const reference = attributes.get(keysOf.reference)?.value;
       if (!(reference instanceof IdReference)) continue;
       const definition = this.definitions.get(reference.id);
       if (definition === undefined) continue;
       const attribute = attributes.get(name);
-      if (
-        attribute !== undefined &&
-        !(attribute.value instanceof ObjectValue)
-      ) {
+      if (attribute !== undefined && !(attribute.value instanceof ObjectValue)) {
         continue;
       }
-      const given =
-        attribute?.value instanceof ObjectValue ? attribute.value.entries : [];
+      const given = attribute?.value instanceof ObjectValue ? attribute.value.entries : [];
       const members =
-        definition.node.children.find(
-          (child) =>
-            child.kind === NodeKind.Collection &&
-            child.name === keysOf.collection,
-        )?.children ?? [];
+        definition.node.children.find((child) => child.kind === NodeKind.Collection && child.name === keysOf.collection)
+          ?.children ?? [];
       this.compareKeys(
         given,
         members,
@@ -601,17 +503,11 @@ class Validation {
     const keys = new Set(given.map(({ name }) => name));
     for (const member of members) {
       if (member.id === null || keys.has(member.id)) continue;
-      const attributes = new Map(
-        member.attributes.map(({ name, value }) => [name, value]),
-      );
+      const attributes = new Map(member.attributes.map(({ name, value }) => [name, value]));
       if (attributes.get('required') === 'false' || attributes.has('default')) {
         continue;
       }
-      this.report(
-        'DSL_MISSING_REQUIRED',
-        `'${member.id}' is required by the ${source}`,
-        location,
-      );
+      this.report('DSL_MISSING_REQUIRED', `'${member.id}' is required by the ${source}`, location);
     }
   }
 
@@ -625,11 +521,7 @@ class Validation {
   }
 
   private reportDuplicateId(id: string, location: SourceLocation | null): void {
-    this.report(
-      'DSL_DUPLICATE_ID',
-      `The id '${id}' is already used by another definition`,
-      location,
-    );
+    this.report('DSL_DUPLICATE_ID', `The id '${id}' is already used by another definition`, location);
   }
 
   private visitValue(
@@ -652,20 +544,10 @@ class Validation {
       }
     } else if (value instanceof IdReference) {
       this.checkReference(value, schema, place, path);
-    } else if (
-      value instanceof EnvPlaceholder ||
-      value instanceof SecretPlaceholder
-    ) {
+    } else if (value instanceof EnvPlaceholder || value instanceof SecretPlaceholder) {
       this.checkPlaceholder(place, path, location);
-    } else if (
-      !place.unresolved &&
-      schema?.['x-tessere']?.reference !== undefined
-    ) {
-      this.report(
-        'DSL_INVALID_VALUE',
-        `'${path}' must be a reference, as in @my-id`,
-        location,
-      );
+    } else if (!place.unresolved && schema?.['x-tessere']?.reference !== undefined) {
+      this.report('DSL_INVALID_VALUE', `'${path}' must be a reference, as in @my-id`, location);
     } else {
       this.checkSchema(value, schema, place, path, location);
       this.visitNested(value, schema, place, path, location);
@@ -694,23 +576,14 @@ class Validation {
       for (const entry of value.entries) {
         const property = propertyOf(schema, entry.name);
         const inner = enter(place, property);
-        this.visitValue(
-          entry.value,
-          property,
-          inner,
-          `${path}.${entry.name}`,
-          entry.location ?? location,
-        );
+        this.visitValue(entry.value, property, inner, `${path}.${entry.name}`, entry.location ?? location);
       }
     }
   }
 
   // The service model marks values with this key, so data cannot use it
   // (DSL-036).
-  private checkReservedKey(
-    value: ObjectValue,
-    location: SourceLocation | null,
-  ): void {
+  private checkReservedKey(value: ObjectValue, location: SourceLocation | null): void {
     for (const entry of value.entries) {
       if (entry.name !== SERVICE_MODEL_VALUE_KEY) continue;
       this.report(
@@ -730,11 +603,7 @@ class Validation {
     const keys = new Set(value.entries.map(({ name }) => name));
     for (const required of schema.required ?? []) {
       if (keys.has(required)) continue;
-      this.report(
-        'DSL_MISSING_REQUIRED',
-        `'${path}' is missing '${required}'`,
-        location,
-      );
+      this.report('DSL_MISSING_REQUIRED', `'${path}' is missing '${required}'`, location);
     }
     for (const entry of value.entries) {
       if (entry.name === SERVICE_MODEL_VALUE_KEY) continue;
@@ -762,25 +631,13 @@ class Validation {
     }
   }
 
-  private isExpressionAllowed(
-    place: Place,
-    path: string,
-    location: SourceLocation | null,
-  ): boolean {
+  private isExpressionAllowed(place: Place, path: string, location: SourceLocation | null): boolean {
     if (place.unresolved || place.timing !== undefined) return true;
-    this.report(
-      'DSL_NOT_ALLOWED',
-      `An expression is not allowed in '${path}'`,
-      location,
-    );
+    this.report('DSL_NOT_ALLOWED', `An expression is not allowed in '${path}'`, location);
     return false;
   }
 
-  private checkPlaceholder(
-    place: Place,
-    path: string,
-    location: SourceLocation | null,
-  ): void {
+  private checkPlaceholder(place: Place, path: string, location: SourceLocation | null): void {
     if (place.unresolved || place.placeholders) return;
     this.report(
       'DSL_NOT_ALLOWED',
@@ -789,19 +646,10 @@ class Validation {
     );
   }
 
-  private checkReference(
-    reference: IdReference,
-    schema: ManifestSchema | undefined,
-    place: Place,
-    path: string,
-  ): void {
+  private checkReference(reference: IdReference, schema: ManifestSchema | undefined, place: Place, path: string): void {
     const expected = schema?.['x-tessere']?.reference;
     if (!place.unresolved && expected === undefined) {
-      this.report(
-        'DSL_NOT_ALLOWED',
-        `A reference is not allowed in '${path}'`,
-        reference.location,
-      );
+      this.report('DSL_NOT_ALLOWED', `A reference is not allowed in '${path}'`, reference.location);
       return;
     }
     const definition = this.definitions.get(reference.id);
@@ -814,11 +662,7 @@ class Validation {
         `Nothing is defined with the id '${reference.id}'. Available: ${listOf(candidates)}`,
         reference.location,
       );
-    } else if (
-      expected !== undefined &&
-      definition.kind !== undefined &&
-      definition.kind !== expected
-    ) {
+    } else if (expected !== undefined && definition.kind !== undefined && definition.kind !== expected) {
       this.report(
         'DSL_UNRESOLVED_REFERENCE',
         `'@${reference.id}' is a ${definition.kind}, but a ${expected} is expected here`,
@@ -830,38 +674,22 @@ class Validation {
   private checkExpression(expression: Expression, place: Place): void {
     const { location } = expression;
     const name = expression.engine ?? this.engines.default;
-    const engine = Object.hasOwn(this.engines.engines, name)
-      ? this.engines.engines[name]
-      : undefined;
+    const engine = Object.hasOwn(this.engines.engines, name) ? this.engines.engines[name] : undefined;
     if (engine === undefined) {
       const available = listOf(Object.keys(this.engines.engines));
-      this.report(
-        'DSL_INVALID_EXPRESSION',
-        `Unknown expression engine '${name}'. Available: ${available}`,
-        location,
-      );
+      this.report('DSL_INVALID_EXPRESSION', `Unknown expression engine '${name}'. Available: ${available}`, location);
       return;
     }
 
-    const { errors, warnings, reads, deterministic } = engine.check(
-      expression.source,
-    );
+    const { errors, warnings, reads, deterministic } = engine.check(expression.source);
     for (const { message } of errors) {
-      this.report(
-        'DSL_INVALID_EXPRESSION',
-        `Invalid expression: ${message}`,
-        location,
-      );
+      this.report('DSL_INVALID_EXPRESSION', `Invalid expression: ${message}`, location);
     }
     for (const { message } of warnings) {
       this.report('DSL_EXPRESSION_WARNING', message, location, 'warning');
     }
 
-    if (
-      !place.unresolved &&
-      !deterministic &&
-      place.timing !== 'instantiation'
-    ) {
+    if (!place.unresolved && !deterministic && place.timing !== 'instantiation') {
       this.report(
         'DSL_NOT_ALLOWED',
         'This expression can give a different value on every run, as util.uuid() does. It can only be used where an expression runs once, such as in Config',
@@ -882,15 +710,10 @@ class Validation {
     }
   }
 
-  private checkNamesInScope(
-    names: ReadonlySet<string>,
-    place: Place,
-    location: SourceLocation | null,
-  ): void {
+  private checkNamesInScope(names: ReadonlySet<string>, place: Place, location: SourceLocation | null): void {
     // Expressions evaluated at instantiation run before any event exists, so
     // only `config` is available to them (DSL-092).
-    const scope =
-      place.timing === 'instantiation' ? [] : [...new Set(place.scope)];
+    const scope = place.timing === 'instantiation' ? [] : [...new Set(place.scope)];
     for (const unknown of names) {
       if (scope.includes(unknown)) continue;
       this.report(
@@ -901,11 +724,7 @@ class Validation {
     }
   }
 
-  private checkConfigKey(
-    key: string,
-    place: Place,
-    location: SourceLocation | null,
-  ): void {
+  private checkConfigKey(key: string, place: Place, location: SourceLocation | null): void {
     if (place.configKeys.includes(key)) return;
     this.report(
       'DSL_UNKNOWN_CONFIG_KEY',

@@ -9,11 +9,7 @@ import lodash from 'lodash';
 dayjs.extend(utc);
 
 // Names of the language itself, always available.
-export const LANGUAGE_NAMES: ReadonlySet<string> = new Set([
-  'undefined',
-  'NaN',
-  'Infinity',
-]);
+export const LANGUAGE_NAMES: ReadonlySet<string> = new Set(['undefined', 'NaN', 'Infinity']);
 
 // Not offered to expressions: these compile strings to code, reach lodash's
 // internals, run later, or give a different result on every run, which durable
@@ -37,10 +33,7 @@ const OMITTED_FROM_LODASH: ReadonlySet<string> = new Set([
   'defer',
 ]);
 
-function pick(
-  source: object,
-  names: readonly string[],
-): Readonly<Record<string, unknown>> {
+function pick(source: object, names: readonly string[]): Readonly<Record<string, unknown>> {
   const copy: Record<string, unknown> = {};
   for (const name of names) {
     copy[name] = (source as Record<string, unknown>)[name];
@@ -49,18 +42,12 @@ function pick(
 }
 
 function curatedLodash(): Readonly<Record<string, unknown>> {
-  return Object.freeze(
-    Object.fromEntries(
-      Object.entries(lodash).filter(([name]) => !OMITTED_FROM_LODASH.has(name)),
-    ),
-  );
+  return Object.freeze(Object.fromEntries(Object.entries(lodash).filter(([name]) => !OMITTED_FROM_LODASH.has(name))));
 }
 
 function date(value: ConfigType): dayjs.Dayjs {
   if (value === undefined || value === null) {
-    throw new ExpressionError(
-      'util.date needs a value: the current time would differ on every run',
-    );
+    throw new ExpressionError('util.date needs a value: the current time would differ on every run');
   }
   return dayjs.utc(value);
 }
@@ -77,10 +64,8 @@ function text(helper: string, value: unknown): string {
 }
 
 const base64 = Object.freeze({
-  encode: (value: unknown) =>
-    Buffer.from(text('util.base64.encode', value)).toString('base64'),
-  decode: (value: unknown) =>
-    Buffer.from(text('util.base64.decode', value), 'base64').toString(),
+  encode: (value: unknown) => Buffer.from(text('util.base64.encode', value)).toString('base64'),
+  decode: (value: unknown) => Buffer.from(text('util.base64.decode', value), 'base64').toString(),
 });
 
 // Copies, so that an expression can never change the real objects.

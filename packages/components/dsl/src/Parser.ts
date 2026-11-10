@@ -11,13 +11,7 @@ import {
   Template,
 } from './Node';
 import type { AttributeValue, SourceLocation, SourceOrigin } from './Node';
-import {
-  InvalidExpressionException,
-  Token,
-  Tokenizer,
-  TokenType,
-  UnexpectedTokenException,
-} from './Tokenizer';
+import { InvalidExpressionException, Token, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
 import { unquote } from './Values';
 
 // The offset of the first `{{` in a quoted string that is not written `\{{`,
@@ -113,11 +107,7 @@ export class Parser {
   }
 
   // Parses entries up to and including `close`.
-  private parseEntries(
-    close: TokenType,
-    separator: Separator,
-    parseEntry: () => void,
-  ): void {
+  private parseEntries(close: TokenType, separator: Separator, parseEntry: () => void): void {
     this.skipNewlines();
     while (!this.is(close) && !this.is(TokenType.NULL)) {
       parseEntry();
@@ -162,10 +152,7 @@ export class Parser {
 
   // Ids and object keys share a form: unlike other names, they may be hyphenated.
   private parseId(): string {
-    if (
-      !this.is(TokenType.IDENTIFIER) &&
-      !this.is(TokenType.IDENTIFIER_HYPHENATED)
-    ) {
+    if (!this.is(TokenType.IDENTIFIER) && !this.is(TokenType.IDENTIFIER_HYPHENATED)) {
       throw new UnexpectedTokenException(this.currentToken, this.source);
     }
     const id = this.value();
@@ -235,11 +222,7 @@ export class Parser {
       const start = this.location();
       const entry = this.value();
       this.advance();
-      node.addChild(
-        entry === Keywords.IMPORT
-          ? this.parseImport()
-          : this.parseInstance(entry, start),
-      );
+      node.addChild(entry === Keywords.IMPORT ? this.parseImport() : this.parseInstance(entry, start));
     });
     return node;
   }
@@ -298,13 +281,7 @@ export class Parser {
 
   // `start` is where the expression begins, including any selector, `open`
   // where its `{{` is, and `end` where its `}}` ends.
-  private buildExpression(
-    raw: string,
-    engine: string | null,
-    start: number,
-    open: number,
-    end: number,
-  ): Expression {
+  private buildExpression(raw: string, engine: string | null, start: number, open: number, end: number): Expression {
     const inner = raw.slice(open + 2, end - 2);
     const source = inner.trim();
     const offset = open + 2 + inner.length - inner.trimStart().length;
@@ -351,10 +328,7 @@ export class Parser {
     return parts;
   }
 
-  private unterminatedTemplate(
-    raw: string,
-    offset: number,
-  ): UnexpectedTokenException {
+  private unterminatedTemplate(raw: string, offset: number): UnexpectedTokenException {
     const { line, column } = this.positionAt(raw, offset);
     return new UnexpectedTokenException(
       new Token(TokenType.LITERAL_STRING, raw, line, column),
@@ -364,26 +338,15 @@ export class Parser {
   }
 
   // Where `offset` in the current token's text falls in the script.
-  private positionAt(
-    raw: string,
-    offset: number,
-  ): { line: number; column: number } {
+  private positionAt(raw: string, offset: number): { line: number; column: number } {
     const before = raw.slice(0, offset).split(/\r\n|\r|\n/);
     return {
       line: this.currentToken.line + before.length - 1,
-      column:
-        before.length === 1
-          ? this.currentToken.cursor + offset
-          : (before.at(-1)?.length ?? 0),
+      column: before.length === 1 ? this.currentToken.cursor + offset : (before.at(-1)?.length ?? 0),
     };
   }
 
-  private checkExpression(
-    raw: string,
-    selector: string | null,
-    source: string,
-    offset: number,
-  ): void {
+  private checkExpression(raw: string, selector: string | null, source: string, offset: number): void {
     if (this.engines === undefined) return;
     const name = selector ?? this.engines.default;
     const engine = this.engines.engines[name];
@@ -428,24 +391,14 @@ export class Parser {
     const offset = raw.indexOf(quoted, name.length);
     const fail = (at: number, message: string) => {
       const { line, column } = this.positionAt(raw, at);
-      return new UnexpectedTokenException(
-        new Token(this.currentToken.type, raw, line, column),
-        this.source,
-        message,
-      );
+      return new UnexpectedTokenException(new Token(this.currentToken.type, raw, line, column), this.source, message);
     };
     if (this.is(TokenType.PLACEHOLDER_SECRET)) {
-      throw fail(
-        offset,
-        'A secret cannot have a default: the default would put the secret in the script',
-      );
+      throw fail(offset, 'A secret cannot have a default: the default would put the secret in the script');
     }
     const expression = unescapedExpressionStart(quoted);
     if (expression !== -1) {
-      throw fail(
-        offset + expression,
-        'A default cannot contain an expression: write \\{{ for a literal {{',
-      );
+      throw fail(offset + expression, 'A default cannot contain an expression: write \\{{ for a literal {{');
     }
     this.advance();
     return { name, defaultValue: unquote(quoted) };

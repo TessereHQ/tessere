@@ -75,10 +75,7 @@ export type Manifest = {
 
 const REF_PREFIX = '#/$defs/';
 
-function target(
-  schema: ManifestSchema,
-  defs: Readonly<Record<string, ManifestSchema>>,
-): ManifestSchema {
+function target(schema: ManifestSchema, defs: Readonly<Record<string, ManifestSchema>>): ManifestSchema {
   const { $ref: ref, ...siblings } = schema;
   if (ref === undefined) return schema;
   const name = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : '';
@@ -87,9 +84,7 @@ function target(
     throw new Error(`Cannot resolve $ref '${ref}'`);
   }
   const resolved = target(definition, defs);
-  return Object.keys(siblings).length === 0
-    ? resolved
-    : { ...resolved, ...siblings };
+  return Object.keys(siblings).length === 0 ? resolved : { ...resolved, ...siblings };
 }
 
 function linkSchema(
@@ -142,33 +137,20 @@ export type TypeTable = Readonly<Record<string, ManifestType>>;
 
 /** The top-level types of a set of manifests, with each `$ref` resolved. */
 export function linkManifests(manifests: readonly Manifest[]): TypeTable {
-  return Object.assign(
-    {},
-    ...manifests.map((manifest) => linkManifest(manifest).types),
-  ) as TypeTable;
+  return Object.assign({}, ...manifests.map((manifest) => linkManifest(manifest).types)) as TypeTable;
 }
 
 /** The schema of a named entry, including one allowed by additionalProperties. */
-export function propertyOf(
-  schema: ManifestSchema | undefined,
-  name: string,
-): ManifestSchema | undefined {
+export function propertyOf(schema: ManifestSchema | undefined, name: string): ManifestSchema | undefined {
   if (schema === undefined) return undefined;
-  if (
-    schema.properties !== undefined &&
-    Object.hasOwn(schema.properties, name)
-  ) {
+  if (schema.properties !== undefined && Object.hasOwn(schema.properties, name)) {
     return schema.properties[name];
   }
-  return typeof schema.additionalProperties === 'object'
-    ? schema.additionalProperties
-    : undefined;
+  return typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined;
 }
 
 /** The component types a schema accepts, or undefined if it is not a component. */
-export function selectorsOf(
-  schema: ManifestSchema | undefined,
-): ComponentSelector[] | undefined {
+export function selectorsOf(schema: ManifestSchema | undefined): ComponentSelector[] | undefined {
   const component = schema?.['x-tessere']?.component;
   return component === undefined ? undefined : [component].flat();
 }

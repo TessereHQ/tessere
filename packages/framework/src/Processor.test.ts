@@ -1,12 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type {
-  Config,
-  ILogger,
-  IListener,
-  IProject,
-  IWorkflow,
-  WorkflowResolver,
-} from '@tessere/core';
+import type { Config, ILogger, IListener, IProject, IWorkflow, WorkflowResolver } from '@tessere/core';
 import { Processor } from './Processor';
 
 const quiet: ILogger = {
@@ -46,10 +39,7 @@ class FakeListener implements IListener {
   }
 }
 
-function project(
-  listeners: IListener[],
-  workflows: IWorkflow[] = [],
-): IProject {
+function project(listeners: IListener[], workflows: IWorkflow[] = []): IProject {
   return {
     getTitle: () => 'P',
     getConfig: () => ({ key: 'value' }),
@@ -85,9 +75,7 @@ describe('Processor', () => {
   it('stops the listeners it started when another cannot start', async () => {
     const first = new FakeListener('first');
     const broken = new FakeListener('broken', true);
-    await expect(
-      new Processor(project([first, broken]), quiet).start(),
-    ).rejects.toThrow('port in use');
+    await expect(new Processor(project([first, broken]), quiet).start()).rejects.toThrow('port in use');
     expect(first.stopped).toBe(true);
     expect(broken.stopped).toBe(false);
   });

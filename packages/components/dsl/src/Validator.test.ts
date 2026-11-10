@@ -1,10 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type {
-  ExpressionCheck,
-  ExpressionEngines,
-  IExpressionEngine,
-  IResolver,
-} from '@tessere/core';
+import type { ExpressionCheck, ExpressionEngines, IExpressionEngine, IResolver } from '@tessere/core';
 import type { Manifest } from './Manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
@@ -30,9 +25,7 @@ class FakeEngine implements IExpressionEngine {
     const paths = source.split(/\s+/).filter((part) => part !== '');
     return {
       errors: [],
-      warnings: source.includes('~')
-        ? [{ message: 'careful', line: 0, column: 0 }]
-        : [],
+      warnings: source.includes('~') ? [{ message: 'careful', line: 0, column: 0 }] : [],
       reads: paths.filter((part) => part !== '~' && part !== '$'),
       readsComplete: true,
       deterministic: !source.includes('$'),
@@ -220,21 +213,18 @@ describe('references', () => {
   });
 
   it('rejects a reference to a definition of another kind', () => {
-    expect(messages(step('connector = @flow'))).toEqual([
-      "'@flow' is a workflow, but a connector is expected here",
-    ]);
+    expect(messages(step('connector = @flow'))).toEqual(["'@flow' is a workflow, but a connector is expected here"]);
   });
 
   it('does not resolve to nested definitions', () => {
-    expect(codes(step('connector = @one'))).toEqual([
-      'DSL_UNRESOLVED_REFERENCE',
-    ]);
+    expect(codes(step('connector = @one'))).toEqual(['DSL_UNRESOLVED_REFERENCE']);
   });
 
   it('checks references inside lists and objects', () => {
-    expect(
-      codes(step('targets = [@http, @nope]\nmap = { k = @gone }')),
-    ).toEqual(['DSL_UNRESOLVED_REFERENCE', 'DSL_UNRESOLVED_REFERENCE']);
+    expect(codes(step('targets = [@http, @nope]\nmap = { k = @gone }'))).toEqual([
+      'DSL_UNRESOLVED_REFERENCE',
+      'DSL_UNRESOLVED_REFERENCE',
+    ]);
   });
 
   it('reports the second definition of a repeated id', () => {
@@ -290,10 +280,7 @@ describe('ids below the root', () => {
   });
 
   it('reports every repeat of an id', () => {
-    expect(codes(steps('a', 'a', 'a'))).toEqual([
-      'DSL_DUPLICATE_ID',
-      'DSL_DUPLICATE_ID',
-    ]);
+    expect(codes(steps('a', 'a', 'a'))).toEqual(['DSL_DUPLICATE_ID', 'DSL_DUPLICATE_ID']);
   });
 
   it('allows one id in two collections of a block', () => {
@@ -330,9 +317,7 @@ describe('ids below the root', () => {
         'Project {\n  Workflows [\n    Workflow(w) {\n      Steps [\n        Step(a) {}\n        import "./a.tess"\n      ]\n    }\n  ]\n}',
       'a.tess': 'Step(a) {}',
     };
-    const nodes = await new ParserLoader((path) =>
-      Promise.resolve(files[path] ?? ''),
-    ).load('main.tess');
+    const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     expect(validate(rootOf(nodes))).toMatchObject([
       { code: 'DSL_DUPLICATE_ID', location: { file: 'a.tess', line: 0 } },
     ]);
@@ -374,9 +359,7 @@ describe('names in scope', () => {
   });
 
   it('reports a name once per expression', () => {
-    expect(codes(step('value = {{ nope.a nope.b }}'))).toEqual([
-      'DSL_UNKNOWN_NAME',
-    ]);
+    expect(codes(step('value = {{ nope.a nope.b }}'))).toEqual(['DSL_UNKNOWN_NAME']);
   });
 
   it('limits an instantiation expression to config', () => {
@@ -396,9 +379,7 @@ describe('names in scope', () => {
         }
       ]
     }`;
-    expect(messages(source)).toEqual([
-      "The name 'steps' is not available here. Available: config, hooked",
-    ]);
+    expect(messages(source)).toEqual(["The name 'steps' is not available here. Available: config, hooked"]);
   });
 
   it('resolves nested types from the enclosing type', () => {
@@ -422,10 +403,7 @@ describe('names in scope', () => {
   });
 
   it('checks expressions inside lists and objects', () => {
-    expect(codes(step('x = [{{ no1 }}]\ny = { k = {{ no2 }} }'))).toEqual([
-      'DSL_UNKNOWN_NAME',
-      'DSL_UNKNOWN_NAME',
-    ]);
+    expect(codes(step('x = [{{ no1 }}]\ny = { k = {{ no2 }} }'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
   });
 });
 
@@ -445,15 +423,11 @@ describe('config keys', () => {
   });
 
   it('rejects a key reading itself', () => {
-    expect(codes(config('a = {{ config.a }}'))).toEqual([
-      'DSL_UNKNOWN_CONFIG_KEY',
-    ]);
+    expect(codes(config('a = {{ config.a }}'))).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('applies the order inside objects and lists in Config', () => {
-    expect(
-      codes(config('a = { k = {{ config.b }} }', 'b = [{{ config.a }}]')),
-    ).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+    expect(codes(config('a = { k = {{ config.b }} }', 'b = [{{ config.a }}]'))).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('allows any defined key outside Config', () => {
@@ -461,15 +435,11 @@ describe('config keys', () => {
   });
 
   it('rejects a key that is never defined, listing the defined ones', () => {
-    expect(messages(step('value = {{ config.nope }}'))).toEqual([
-      "'config.nope' is not defined in Config. Defined: a",
-    ]);
+    expect(messages(step('value = {{ config.nope }}'))).toEqual(["'config.nope' is not defined in Config. Defined: a"]);
   });
 
   it('reports a key once per expression', () => {
-    expect(codes(step('value = {{ config.n.x config.n.y }}'))).toEqual([
-      'DSL_UNKNOWN_CONFIG_KEY',
-    ]);
+    expect(codes(step('value = {{ config.n.x config.n.y }}'))).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('allows reading config as a whole', () => {
@@ -482,9 +452,7 @@ describe('config keys', () => {
         Connector(c) { v = {{ config.a }} }
       ]
     }`;
-    expect(messages(source)).toEqual([
-      "'config.a' is not defined in Config. Defined: none",
-    ]);
+    expect(messages(source)).toEqual(["'config.a' is not defined in Config. Defined: none"]);
   });
 
   it('does not treat a data child named Config as the project Config', () => {
@@ -501,17 +469,13 @@ describe('config keys', () => {
         }
       ]
     }`;
-    expect(messages(source)).toEqual([
-      "'config.url' is not defined in Config. Defined: a",
-    ]);
+    expect(messages(source)).toEqual(["'config.url' is not defined in Config. Defined: a"]);
   });
 });
 
 describe('template strings', () => {
   it('accepts names and keys that exist', () => {
-    expect(codes(step('value = "a {{ steps.x }} b {{ config.a }}"'))).toEqual(
-      [],
-    );
+    expect(codes(step('value = "a {{ steps.x }} b {{ config.a }}"'))).toEqual([]);
   });
 
   it('checks every expression in a string', () => {
@@ -522,17 +486,13 @@ describe('template strings', () => {
   });
 
   it('applies the scope of where the string is written', () => {
-    expect(codes(step('fixed = "{{ steps.x }}"'))).toEqual([
-      'DSL_UNKNOWN_NAME',
-    ]);
+    expect(codes(step('fixed = "{{ steps.x }}"'))).toEqual(['DSL_UNKNOWN_NAME']);
   });
 
   it('applies the order of Config', () => {
-    expect(
-      codes(
-        'Project {\n  Config {\n    a = "{{ config.b }}"\n    b = 1\n  }\n}',
-      ),
-    ).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+    expect(codes('Project {\n  Config {\n    a = "{{ config.b }}"\n    b = 1\n  }\n}')).toEqual([
+      'DSL_UNKNOWN_CONFIG_KEY',
+    ]);
   });
 
   it('refuses values that differ between runs in a run-time string', () => {
@@ -540,8 +500,7 @@ describe('template strings', () => {
   });
 
   it('points at the expression inside the string', () => {
-    const source =
-      'Project {\n  Connectors [\n    Connector(c) {\n      v = "a {{ nope }}"\n    }\n  ]\n}';
+    const source = 'Project {\n  Connectors [\n    Connector(c) {\n      v = "a {{ nope }}"\n    }\n  ]\n}';
     expect(validate(parse(source))[0]?.location).toMatchObject({
       line: 3,
       column: 13,
@@ -549,18 +508,13 @@ describe('template strings', () => {
   });
 
   it('checks templates inside lists and objects', () => {
-    expect(codes(step('x = ["{{ no1 }}"]\ny = { k = "{{ no2 }}" }'))).toEqual([
-      'DSL_UNKNOWN_NAME',
-      'DSL_UNKNOWN_NAME',
-    ]);
+    expect(codes(step('x = ["{{ no1 }}"]\ny = { k = "{{ no2 }}" }'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
   });
 });
 
 describe('engine results', () => {
   it('uses the engine an expression selects', () => {
-    expect(codes(step('value = (mus){{ nope }}'))).toEqual([
-      'DSL_UNKNOWN_NAME',
-    ]);
+    expect(codes(step('value = (mus){{ nope }}'))).toEqual(['DSL_UNKNOWN_NAME']);
   });
 
   it('reports warnings without failing the script', () => {
@@ -575,27 +529,22 @@ describe('engine results', () => {
 
   it('reports an invalid expression in an AST parsed without engines', () => {
     const root = rootOf(new Parser(step('value = {{ ? }}')).parse());
-    expect(
-      new Validator(manifests, engines, 'Project')
-        .validate(root)
-        .map(({ code }) => code),
-    ).toEqual(['DSL_INVALID_EXPRESSION']);
+    expect(new Validator(manifests, engines, 'Project').validate(root).map(({ code }) => code)).toEqual([
+      'DSL_INVALID_EXPRESSION',
+    ]);
   });
 
   it('reports an unknown engine in an AST parsed without engines', () => {
     const root = rootOf(new Parser(step('value = (nope){{ a }}')).parse());
-    expect(
-      new Validator(manifests, engines, 'Project')
-        .validate(root)
-        .map(({ message }) => message),
-    ).toEqual(["Unknown expression engine 'nope'. Available: js, mus"]);
+    expect(new Validator(manifests, engines, 'Project').validate(root).map(({ message }) => message)).toEqual([
+      "Unknown expression engine 'nope'. Available: js, mus",
+    ]);
   });
 });
 
 describe('source locations', () => {
   it('names the line and column of an expression', () => {
-    const source =
-      'Project {\n  Connectors [\n    Connector(c) {\n      v = {{ nope }}\n    }\n  ]\n}';
+    const source = 'Project {\n  Connectors [\n    Connector(c) {\n      v = {{ nope }}\n    }\n  ]\n}';
     const [diagnostic] = validate(parse(source));
     expect(diagnostic?.location).toMatchObject({ line: 3, column: 10 });
   });
@@ -605,9 +554,7 @@ describe('source locations', () => {
       'main.tess': 'Project {\n  Connectors [\n    import "./a.tess"\n  ]\n}',
       'a.tess': 'Connector(c) {\n  r = @missing\n}',
     };
-    const nodes = await new ParserLoader((path) =>
-      Promise.resolve(files[path] ?? ''),
-    ).load('main.tess');
+    const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     const [diagnostic] = validate(rootOf(nodes));
     expect(diagnostic?.location).toEqual({
       file: 'a.tess',
@@ -621,8 +568,6 @@ describe('source locations', () => {
   });
 
   it('prints a diagnostic without a location', () => {
-    expect(
-      new Diagnostic('error', 'DSL_UNKNOWN_NAME', 'nope', null).toString(),
-    ).toBe('error DSL_UNKNOWN_NAME: nope');
+    expect(new Diagnostic('error', 'DSL_UNKNOWN_NAME', 'nope', null).toString()).toBe('error DSL_UNKNOWN_NAME: nope');
   });
 });

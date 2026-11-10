@@ -12,23 +12,11 @@ types:
         Config:
           type: object
           properties:
-            endpoint:
-              {
-                type: string,
-                format: uri,
-                x-tessere: { expression: instantiation },
-              }
+            endpoint: { type: string, format: uri, x-tessere: { expression: instantiation } }
             headers:
               type: object
-              additionalProperties:
-                { type: string, x-tessere: { expression: instantiation } }
-            timeout:
-              {
-                type: integer,
-                minimum: 1,
-                default: 30,
-                description: 'Timeout per operation, in seconds.',
-              }
+              additionalProperties: { type: string, x-tessere: { expression: instantiation } }
+            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
           required: [endpoint]
           additionalProperties: false
       required: [Config]

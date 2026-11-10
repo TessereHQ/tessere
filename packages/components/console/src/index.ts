@@ -109,24 +109,16 @@ export default class Console {
   private render(args: unknown[], stream: Stream): unknown[] {
     const colors = this.colorMap ?? stream.defaultColors;
     const useColor = this.isColor && stream.chalk.level > 0;
-    return args.map((arg) =>
-      typeof arg === 'string' ? this.renderTags(arg, colors, useColor) : arg,
-    );
+    return args.map((arg) => (typeof arg === 'string' ? this.renderTags(arg, colors, useColor) : arg));
   }
 
   // Replaces tags with colored text or, when color is off or the stream cannot
   // show it, with clear text.
-  private renderTags(
-    text: string,
-    colors: ColorMap,
-    useColor: boolean,
-  ): string {
+  private renderTags(text: string, colors: ColorMap, useColor: boolean): string {
     let result = text;
     for (const [tag, colorFn] of Object.entries(colors)) {
       const regex = new RegExp(`<${tag}>(.*?)</${tag}>`, 'g');
-      result = result.replace(regex, (_, content: string) =>
-        useColor ? colorFn(content) : content,
-      );
+      result = result.replace(regex, (_, content: string) => (useColor ? colorFn(content) : content));
     }
     return result;
   }

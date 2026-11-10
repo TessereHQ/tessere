@@ -19,8 +19,7 @@ function freePort(): Promise<number> {
     server.once('error', reject);
     server.listen(0, '127.0.0.1', () => {
       const address = server.address();
-      const port =
-        typeof address === 'object' && address !== null ? address.port : 0;
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
       server.close(() => {
         resolve(port);
       });
@@ -84,9 +83,7 @@ describe('examples/hello', () => {
       port: String(port),
       greeting: 'Hello',
     });
-    expect(project.getListeners().map((listener) => listener.getId())).toEqual([
-      'api',
-    ]);
+    expect(project.getListeners().map((listener) => listener.getId())).toEqual(['api']);
     expect(project.getWorkflow('greet').getId()).toBe('greet');
   });
 });
@@ -100,9 +97,7 @@ describe('Runtime.start', () => {
     const { diagnostics, service } = await runtime.start('broken.tess');
     await runtime.close();
     expect(service).toBeNull();
-    expect(diagnostics.map(({ code }) => code)).toContain(
-      'DSL_MISSING_REQUIRED',
-    );
+    expect(diagnostics.map(({ code }) => code)).toContain('DSL_MISSING_REQUIRED');
   });
 
   it('names an environment variable the config needs and that is not set', async () => {
@@ -111,16 +106,11 @@ describe('Runtime.start', () => {
       read: (path) =>
         path === hello
           ? readFile(hello, 'utf8').then((source) =>
-              source.replace(
-                'greeting = "Hello"',
-                'greeting = %env(TESSERE_TEST_UNSET)%',
-              ),
+              source.replace('greeting = "Hello"', 'greeting = %env(TESSERE_TEST_UNSET)%'),
             )
           : readFile(path, 'utf8'),
     });
-    await expect(runtime.start(hello)).rejects.toThrow(
-      "The environment variable 'TESSERE_TEST_UNSET' is not set",
-    );
+    await expect(runtime.start(hello)).rejects.toThrow("The environment variable 'TESSERE_TEST_UNSET' is not set");
     await runtime.close();
   });
 

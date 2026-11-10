@@ -60,13 +60,10 @@ export class UnexpectedTokenException extends Error {
     if (source !== undefined && token.line >= 0) {
       const lines = source.replace(/\r\n|\r/g, '\n').split('\n');
       const errorLine = lines[token.line] ?? '';
-      const pointer =
-        errorLine.length > 0 ? `${' '.repeat(token.cursor)}^` : '';
+      const pointer = errorLine.length > 0 ? `${' '.repeat(token.cursor)}^` : '';
       snippet = `\n${errorLine}\n${pointer}`;
     }
-    super(
-      `${reason} at line ${token.line + 1}, position ${token.cursor + 1}${snippet}`,
-    );
+    super(`${reason} at line ${token.line + 1}, position ${token.cursor + 1}${snippet}`);
     this.name = 'UnexpectedTokenException';
     this.reason = reason;
     this.snippet = snippet;
@@ -118,10 +115,7 @@ const spec: SpecRule[] = [
 
   // Expression, with an optional engine selector: must precede BLOCK_OPEN and
   // PAREN_OPEN
-  new SpecRule(
-    new RegExp(`^(\\(${ID}\\))?\\{\\{`),
-    TokenType.LITERAL_EXPRESSION,
-  ),
+  new SpecRule(new RegExp(`^(\\(${ID}\\))?\\{\\{`), TokenType.LITERAL_EXPRESSION),
 
   // Placeholders, such as %env(NAME)% and %env(NAME, "default")%. The rule
   // matches up to the name; the tokenizer reads the rest (DSL-052).
@@ -148,10 +142,7 @@ const spec: SpecRule[] = [
   new SpecRule(/^["']/, TokenType.LITERAL_STRING),
 
   // Number with exponent (e.g., 1.23e-4, 2E10)
-  new SpecRule(
-    /^-?\d+(\.\d+)?([eE][+-]?\d+)/,
-    TokenType.LITERAL_NUMBER_EXPONENT,
-  ),
+  new SpecRule(/^-?\d+(\.\d+)?([eE][+-]?\d+)/, TokenType.LITERAL_NUMBER_EXPONENT),
 
   // Float: must have a decimal point
   new SpecRule(/^-?\d+\.\d+/, TokenType.LITERAL_NUMBER_FLOAT),
@@ -170,10 +161,7 @@ const spec: SpecRule[] = [
 
   // Hyphenated identifier: only valid as an id or object key, which the parser
   // enforces. Must precede LITERAL_BOOLEAN, or "true-x" would match as "true".
-  new SpecRule(
-    new RegExp(`^[${NAME_START}][${NAME_PART}]*-[-${NAME_PART}]*`),
-    TokenType.IDENTIFIER_HYPHENATED,
-  ),
+  new SpecRule(new RegExp(`^[${NAME_START}][${NAME_PART}]*-[-${NAME_PART}]*`), TokenType.IDENTIFIER_HYPHENATED),
 
   // Boolean
   new SpecRule(/^(true|false)\b/, TokenType.LITERAL_BOOLEAN),
@@ -182,10 +170,7 @@ const spec: SpecRule[] = [
   new SpecRule(/^null\b/, TokenType.LITERAL_NULL),
 
   // Identifier
-  new SpecRule(
-    new RegExp(`^[${NAME_START}][${NAME_PART}]*`),
-    TokenType.IDENTIFIER,
-  ),
+  new SpecRule(new RegExp(`^[${NAME_START}][${NAME_PART}]*`), TokenType.IDENTIFIER),
 ];
 
 export class Tokenizer {
@@ -225,10 +210,7 @@ export class Tokenizer {
           value = this.extractString(source, source.charAt(0));
         } else if (rule.type === TokenType.LITERAL_EXPRESSION) {
           value = this.extractExpression(source, match[0].length);
-        } else if (
-          rule.type === TokenType.PLACEHOLDER_ENV ||
-          rule.type === TokenType.PLACEHOLDER_SECRET
-        ) {
+        } else if (rule.type === TokenType.PLACEHOLDER_ENV || rule.type === TokenType.PLACEHOLDER_SECRET) {
           value = this.extractPlaceholder(source, match[0].length, rule.type);
         }
 
@@ -247,12 +229,7 @@ export class Tokenizer {
       }
 
       if (!skipped) {
-        return new Token(
-          TokenType.UNKNOWN,
-          source.charAt(0),
-          this.line,
-          this.cursor,
-        );
+        return new Token(TokenType.UNKNOWN, source.charAt(0), this.line, this.cursor);
       }
     }
 
@@ -316,11 +293,7 @@ export class Tokenizer {
   // The rest of a placeholder after its name: an optional default, which is a
   // string literal after a comma, and the closing `)%`. The whole placeholder
   // stays on one line.
-  private extractPlaceholder(
-    source: string,
-    start: number,
-    type: TokenType,
-  ): string {
+  private extractPlaceholder(source: string, start: number, type: TokenType): string {
     let i = start;
     const skipSpaces = () => {
       while (source.charAt(i) === ' ' || source.charAt(i) === '\t') i++;
@@ -338,17 +311,13 @@ export class Tokenizer {
       skipSpaces();
       const quote = source.charAt(i);
       if (quote !== '"' && quote !== "'") {
-        throw fail(
-          'The default of a placeholder must be a string, as in %env(PORT, "8080")%',
-        );
+        throw fail('The default of a placeholder must be a string, as in %env(PORT, "8080")%');
       }
       i += this.extractString(source.slice(i), quote).length;
       skipSpaces();
     }
     if (!source.startsWith(')%', i)) {
-      throw fail(
-        'Expected )% to close the placeholder, as in %env(NAME)% or %env(NAME, "default")%',
-      );
+      throw fail('Expected )% to close the placeholder, as in %env(NAME)% or %env(NAME, "default")%');
     }
     return source.slice(0, i + 2);
   }
@@ -395,11 +364,8 @@ export class Tokenizer {
   private extractExpression(source: string, start: number): string {
     const selector = source.slice(1, start - 3);
     const name = start > 2 ? selector : this.engines?.default;
-    const scan =
-      name === undefined ? 'code' : this.engines?.engines[name]?.scan;
-    return scan === 'text'
-      ? this.extractTextExpression(source, start)
-      : this.extractCodeExpression(source, start);
+    const scan = name === undefined ? 'code' : this.engines?.engines[name]?.scan;
+    return scan === 'text' ? this.extractTextExpression(source, start) : this.extractCodeExpression(source, start);
   }
 
   // Finds the first "}}" outside any "{{ }}" pair; everything else is text.
@@ -441,11 +407,7 @@ export class Tokenizer {
       } else if (source.startsWith('/*', i)) {
         const end = source.indexOf('*/', i + 2);
         i = end === -1 ? source.length : end + 2;
-      } else if (
-        character === '}' &&
-        depth === 0 &&
-        source.charAt(i + 1) === '}'
-      ) {
+      } else if (character === '}' && depth === 0 && source.charAt(i + 1) === '}') {
         return source.slice(0, i + 2);
       } else {
         if (character === '{') depth++;
@@ -465,8 +427,7 @@ export class Tokenizer {
       const character = source.charAt(i);
 
       if (character === delimiter) return i + 1;
-      if (delimiter !== '`' && (character === '\n' || character === '\r'))
-        break;
+      if (delimiter !== '`' && (character === '\n' || character === '\r')) break;
       i += character === '\\' ? 2 : 1;
     }
 

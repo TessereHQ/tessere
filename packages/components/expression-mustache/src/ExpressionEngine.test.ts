@@ -22,52 +22,37 @@ function render(source: string): Promise<unknown> {
 
 describe('rendering', () => {
   it('renders values and sections', async () => {
-    await expect(
-      render('<ul>{{#params.users}}<li>{{name}}</li>{{/params.users}}</ul>'),
-    ).resolves.toBe('<ul><li>Ann</li><li>Bob</li></ul>');
-  });
-
-  it('renders inverted sections', async () => {
-    await expect(
-      render('{{^params.empty}}none{{/params.empty}}'),
-    ).resolves.toBe('none');
-  });
-
-  it('keeps text such as apostrophes and URLs', async () => {
-    await expect(
-      render("It's https://example.com/{{config.env}}"),
-    ).resolves.toBe("It's https://example.com/PROD");
-  });
-
-  it('escapes HTML by default', async () => {
-    await expect(render('{{params.title}}')).resolves.toBe(
-      'A &lt;b&gt; &amp; C',
+    await expect(render('<ul>{{#params.users}}<li>{{name}}</li>{{/params.users}}</ul>')).resolves.toBe(
+      '<ul><li>Ann</li><li>Bob</li></ul>',
     );
   });
 
-  it.each(['{{{params.html}}}', '{{&params.html}}'])(
-    'does not escape %s',
-    async (source) => {
-      await expect(render(source)).resolves.toBe('<i>x</i>');
-    },
-  );
+  it('renders inverted sections', async () => {
+    await expect(render('{{^params.empty}}none{{/params.empty}}')).resolves.toBe('none');
+  });
+
+  it('keeps text such as apostrophes and URLs', async () => {
+    await expect(render("It's https://example.com/{{config.env}}")).resolves.toBe("It's https://example.com/PROD");
+  });
+
+  it('escapes HTML by default', async () => {
+    await expect(render('{{params.title}}')).resolves.toBe('A &lt;b&gt; &amp; C');
+  });
+
+  it.each(['{{{params.html}}}', '{{&params.html}}'])('does not escape %s', async (source) => {
+    await expect(render(source)).resolves.toBe('<i>x</i>');
+  });
 
   it('always produces a string', async () => {
     await expect(render('{{params.users.length}}')).resolves.toBe('2');
   });
 
   it('reports a name missing from the context', async () => {
-    await expect(engine.compile('{{a}}', ['a']).resolve({})).rejects.toThrow(
-      "no value for 'a'",
-    );
+    await expect(engine.compile('{{a}}', ['a']).resolve({})).rejects.toThrow("no value for 'a'");
   });
 
   it('exposes only the names in scope', async () => {
-    await expect(
-      engine
-        .compile('{{#a}}{{secret}}{{/a}}', ['a'])
-        .resolve({ a: true, secret: 'x' }),
-    ).resolves.toBe('');
+    await expect(engine.compile('{{#a}}{{secret}}{{/a}}', ['a']).resolve({ a: true, secret: 'x' })).resolves.toBe('');
   });
 });
 
@@ -83,9 +68,10 @@ describe('check', () => {
   });
 
   it('cannot tell everything a template with sections reads', () => {
-    expect(
-      engine.check('{{#params.users}}{{name}}{{/params.users}}'),
-    ).toMatchObject({ reads: ['params.users'], readsComplete: false });
+    expect(engine.check('{{#params.users}}{{name}}{{/params.users}}')).toMatchObject({
+      reads: ['params.users'],
+      readsComplete: false,
+    });
   });
 
   it.each([
@@ -123,9 +109,7 @@ describe('compile', () => {
   });
 
   it('refuses a top-level name that is not in scope', () => {
-    expect(() => engine.compile('{{nope}}', ['a'])).toThrow(
-      "'nope' is not available here. Available: a",
-    );
+    expect(() => engine.compile('{{nope}}', ['a'])).toThrow("'nope' is not available here. Available: a");
   });
 
   it('allows names inside a section that are not in scope', () => {

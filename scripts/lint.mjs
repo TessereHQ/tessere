@@ -24,11 +24,7 @@ const paths = selected.map((pkg) => pkg.path);
 
 const steps = {
   eslint: () => run('eslint/bin/eslint.js', paths.length ? paths : ['.']),
-  prettier: () =>
-    run('prettier/bin/prettier.cjs', [
-      '--check',
-      ...(paths.length ? paths : ['.']),
-    ]),
+  prettier: () => run('prettier/bin/prettier.cjs', ['--check', ...(paths.length ? paths : ['.'])]),
   circular: () =>
     run('madge/bin/cli.js', [
       '--circular',
@@ -42,9 +38,7 @@ const steps = {
 
 for (const name of rest) {
   if (!(name in steps)) {
-    fail(
-      `Unknown package or lint step "${name}". Steps: ${Object.keys(steps).join(', ')}.`,
-    );
+    fail(`Unknown package or lint step "${name}". Steps: ${Object.keys(steps).join(', ')}.`);
   }
 }
 

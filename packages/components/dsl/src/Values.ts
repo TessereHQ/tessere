@@ -27,10 +27,7 @@ function cookEscape(match: string, escape: string): string {
 
 /** The text that written text stands for, escapes applied (DSL-053). */
 export function cook(text: string): string {
-  return text.replace(
-    /\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g,
-    cookEscape,
-  );
+  return text.replace(/\\(u\{[0-9a-fA-F]+\}|u[0-9a-fA-F]{4}|x[0-9a-fA-F]{2}|\r\n|[\s\S])/g, cookEscape);
 }
 
 /** The text a quoted string literal stands for, as in JavaScript (DSL-053). */
@@ -57,12 +54,8 @@ function plainValue(value: AttributeValue): unknown {
     return items.includes(undefined) ? undefined : items;
   }
   if (value instanceof ObjectValue) {
-    const entries = value.entries.map(
-      ({ name, value: entry }) => [name, plainValue(entry)] as const,
-    );
-    return entries.some(([, entry]) => entry === undefined)
-      ? undefined
-      : Object.fromEntries(entries);
+    const entries = value.entries.map(({ name, value: entry }) => [name, plainValue(entry)] as const);
+    return entries.some(([, entry]) => entry === undefined) ? undefined : Object.fromEntries(entries);
   }
   return undefined;
 }
@@ -96,8 +89,7 @@ function sameJson(a: unknown, b: unknown): boolean {
   if (isRecord(a) && isRecord(b)) {
     const keys = Object.keys(a);
     return (
-      keys.length === Object.keys(b).length &&
-      keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
+      keys.length === Object.keys(b).length && keys.every((key) => Object.hasOwn(b, key) && sameJson(a[key], b[key]))
     );
   }
   return a === b;
@@ -126,10 +118,7 @@ function stringProblem(value: string, schema: ManifestSchema): string | null {
   if (schema.maxLength !== undefined && length > schema.maxLength) {
     return `must be at most ${schema.maxLength} characters long`;
   }
-  if (
-    schema.pattern !== undefined &&
-    !new RegExp(schema.pattern, 'u').test(value)
-  ) {
+  if (schema.pattern !== undefined && !new RegExp(schema.pattern, 'u').test(value)) {
     return `must match ${schema.pattern}`;
   }
   return null;
@@ -151,10 +140,7 @@ function listProblem(value: ListValue, schema: ManifestSchema): string | null {
  * Checks the value itself: what is nested in a list or object is checked in turn.
  * `format` is only an annotation, as JSON Schema defines it by default.
  */
-export function valueProblem(
-  value: AttributeValue,
-  schema: ManifestSchema,
-): string | null {
+export function valueProblem(value: AttributeValue, schema: ManifestSchema): string | null {
   const type = typeOf(value);
   if (schema.type !== undefined && type !== undefined) {
     const expected = [schema.type].flat();
@@ -165,10 +151,7 @@ export function valueProblem(
 
   const plain = plainValue(value);
   if (plain !== undefined) {
-    if (
-      schema.enum !== undefined &&
-      !schema.enum.some((option) => sameJson(option, plain))
-    ) {
+    if (schema.enum !== undefined && !schema.enum.some((option) => sameJson(option, plain))) {
       return `must be one of ${listOfJson(schema.enum)}`;
     }
     if (schema.const !== undefined && !sameJson(schema.const, plain)) {

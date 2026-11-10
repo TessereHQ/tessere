@@ -16,10 +16,7 @@ export const TYPE = 'HTTP';
 
 const DEFAULT_TIMEOUT_MS = 5000;
 
-export type HttpConnectorHeaders = Record<
-  string,
-  string | string[] | undefined
->;
+export type HttpConnectorHeaders = Record<string, string | string[] | undefined>;
 
 export enum HttpConnectorMethod {
   GET = 'GET',
@@ -67,10 +64,7 @@ export class HttpConnectorError extends DomainError {
 }
 
 export class HttpConnectorConfigError extends HttpConnectorError {
-  public readonly field: keyof Pick<
-    HttpConnectorConfig,
-    'retryCount' | 'retryDelay'
-  >;
+  public readonly field: keyof Pick<HttpConnectorConfig, 'retryCount' | 'retryDelay'>;
   public readonly value: unknown;
 
   constructor(
@@ -91,13 +85,7 @@ export class HttpConnectorRequestError extends HttpConnectorError {
   public readonly reason?: unknown;
   public readonly attempts: number;
 
-  constructor(
-    message: string,
-    id: string,
-    request: HttpConnectorRequest,
-    reason?: unknown,
-    attempts = 0,
-  ) {
+  constructor(message: string, id: string, request: HttpConnectorRequest, reason?: unknown, attempts = 0) {
     super(message, id);
     this.request = request;
     this.reason = reason;
@@ -112,21 +100,13 @@ export class HttpConnector extends AbstractConnector implements IConnector {
   protected readonly retryCount: number;
   protected readonly retryDelay: number;
 
-  constructor(
-    eventDispatcher: IEventDispatcher,
-    id: string,
-    description: string,
-    config: HttpConnectorConfig,
-  ) {
+  constructor(eventDispatcher: IEventDispatcher, id: string, description: string, config: HttpConnectorConfig) {
     super(eventDispatcher, TYPE, id, description);
 
     const retryCount = config.retryCount;
     const retryDelay = config.retryDelay;
 
-    if (
-      retryCount !== undefined &&
-      (!Number.isInteger(retryCount) || retryCount < 0)
-    ) {
+    if (retryCount !== undefined && (!Number.isInteger(retryCount) || retryCount < 0)) {
       throw new HttpConnectorConfigError(
         'HttpConnector retryCount must be a non-negative integer',
         this.getId(),
@@ -135,10 +115,7 @@ export class HttpConnector extends AbstractConnector implements IConnector {
       );
     }
 
-    if (
-      retryDelay !== undefined &&
-      (!Number.isInteger(retryDelay) || retryDelay < 0)
-    ) {
+    if (retryDelay !== undefined && (!Number.isInteger(retryDelay) || retryDelay < 0)) {
       throw new HttpConnectorConfigError(
         'HttpConnector retryDelay must be a non-negative integer',
         this.getId(),
@@ -167,9 +144,7 @@ export class HttpConnector extends AbstractConnector implements IConnector {
     });
 
     // Remove trailing slash from baseUrl if present to ensure consistent URL construction
-    this.baseUrl = config.baseUrl = this.config.baseUrl.endsWith('/')
-      ? config.baseUrl.slice(0, -1)
-      : config.baseUrl;
+    this.baseUrl = config.baseUrl = this.config.baseUrl.endsWith('/') ? config.baseUrl.slice(0, -1) : config.baseUrl;
     this.sysEmit('connector.http.baseUrl.set', LogLevel.DEBUG, {
       id: this.getId(),
       baseUrl: this.baseUrl,
@@ -186,9 +161,7 @@ export class HttpConnector extends AbstractConnector implements IConnector {
 
   async do(request: HttpConnectorRequest): Promise<HttpConnectorResponse> {
     // Ensure path starts with a slash for consistent URL construction
-    const path = request.path.startsWith('/')
-      ? request.path
-      : `/${request.path}`;
+    const path = request.path.startsWith('/') ? request.path : `/${request.path}`;
     // Construct the full URL
     const url = new URL(`${this.baseUrl}${path}`);
 
@@ -202,10 +175,7 @@ export class HttpConnector extends AbstractConnector implements IConnector {
     const maxAttempts = this.retryCount + 1;
     const canRetry = shouldRetry(request.method);
     // A timeout of 0 would abort every request at once, so it means the default.
-    const timeout =
-      this.config.timeout === 0
-        ? DEFAULT_TIMEOUT_MS
-        : (this.config.timeout ?? DEFAULT_TIMEOUT_MS);
+    const timeout = this.config.timeout === 0 ? DEFAULT_TIMEOUT_MS : (this.config.timeout ?? DEFAULT_TIMEOUT_MS);
 
     let lastError: unknown;
     let attempts = 0;
@@ -247,12 +217,6 @@ export class HttpConnector extends AbstractConnector implements IConnector {
       }
     }
 
-    throw new HttpConnectorRequestError(
-      'Failed to execute HTTP request',
-      this.getId(),
-      request,
-      lastError,
-      attempts,
-    );
+    throw new HttpConnectorRequestError('Failed to execute HTTP request', this.getId(), request, lastError, attempts);
   }
 }

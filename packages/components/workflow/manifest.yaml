@@ -34,8 +34,7 @@ types:
         schema:
           type: object
           properties:
-            type:
-              { enum: [string, number, integer, boolean, object, array, email] }
+            type: { enum: [string, number, integer, boolean, object, array, email] }
             description: { type: string }
             required: { type: boolean, default: true }
             default: {}

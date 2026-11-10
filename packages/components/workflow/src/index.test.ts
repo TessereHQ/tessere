@@ -17,26 +17,12 @@ function resolver(read: (context: ExpressionContext) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
-function field(
-  id: string,
-  type: FieldType,
-  options: { required?: boolean; default?: unknown } = {},
-): Field {
+function field(id: string, type: FieldType, options: { required?: boolean; default?: unknown } = {}): Field {
   return new Field(id, type, undefined, options.required, options.default);
 }
 
-function workflow(
-  steps: (DataStep | HaltStep)[],
-  options: { params?: Field[]; result?: Field[] } = {},
-): Workflow {
-  return new Workflow(
-    'greet',
-    undefined,
-    options.params,
-    options.result,
-    steps,
-    quiet,
-  );
+function workflow(steps: (DataStep | HaltStep)[], options: { params?: Field[]; result?: Field[] } = {}): Workflow {
+  return new Workflow('greet', undefined, options.params, options.result, steps, quiet);
 }
 
 describe('Workflow', () => {
@@ -109,11 +95,7 @@ describe('Workflow', () => {
         ),
       ],
       {
-        params: [
-          field('name', 'string'),
-          field('age', 'integer'),
-          field('email', 'email'),
-        ],
+        params: [field('name', 'string'), field('age', 'integer'), field('email', 'email')],
       },
     );
     const run = greet.run({ age: 1.5, email: 'nope', extra: true }, {});
@@ -136,9 +118,7 @@ describe('Workflow', () => {
           resolver(() => 1),
         ),
       ]).run('x', {}),
-    ).rejects.toThrow(
-      "The parameters of workflow 'greet' are not valid: The parameters must be an object",
-    );
+    ).rejects.toThrow("The parameters of workflow 'greet' are not valid: The parameters must be an object");
   });
 
   it('ends early with the result of a halt step whose condition holds', async () => {

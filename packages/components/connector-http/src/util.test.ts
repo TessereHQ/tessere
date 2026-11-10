@@ -176,10 +176,7 @@ describe('HttpConnector util', () => {
     });
 
     it('should form-encode body when content-type is application/x-www-form-urlencoded', () => {
-      const result = serializeBody(
-        { username: 'john', password: 'secret' },
-        'application/x-www-form-urlencoded',
-      );
+      const result = serializeBody({ username: 'john', password: 'secret' }, 'application/x-www-form-urlencoded');
 
       expect(result).toBe('username=john&password=secret');
     });
@@ -213,10 +210,7 @@ describe('HttpConnector util', () => {
     });
 
     it('should serialize as JSON when content-type is application/json', () => {
-      const result = getFetchBody(
-        { key: 'value' },
-        { 'content-type': 'application/json' },
-      );
+      const result = getFetchBody({ key: 'value' }, { 'content-type': 'application/json' });
 
       expect(result).toBe(JSON.stringify({ key: 'value' }));
     });
@@ -228,10 +222,7 @@ describe('HttpConnector util', () => {
     });
 
     it('should use first header value when content-type is an array', () => {
-      const result = getFetchBody(
-        { hello: 'world' },
-        { 'content-type': ['application/json', 'text/plain'] },
-      );
+      const result = getFetchBody({ hello: 'world' }, { 'content-type': ['application/json', 'text/plain'] });
 
       expect(result).toBe(JSON.stringify({ hello: 'world' }));
     });
@@ -263,9 +254,7 @@ describe('HttpConnector util', () => {
     it('should parse JSON response body when content-type is application/json', async () => {
       const response = {
         headers: new Headers({ 'content-type': 'application/json' }),
-        text: jest
-          .fn<() => Promise<string>>()
-          .mockResolvedValue('{"key":"value"}'),
+        text: jest.fn<() => Promise<string>>().mockResolvedValue('{"key":"value"}'),
       } as unknown as Response;
       const result = await parseResponseBody(response);
       expect(result).toEqual({ key: 'value' });
@@ -285,9 +274,7 @@ describe('HttpConnector util', () => {
     it('should return plain text when content-type is text/plain', async () => {
       const response = {
         headers: new Headers({ 'content-type': 'text/plain' }),
-        text: jest
-          .fn<() => Promise<string>>()
-          .mockResolvedValue('Hello, world!'),
+        text: jest.fn<() => Promise<string>>().mockResolvedValue('Hello, world!'),
       } as unknown as Response;
       const result = await parseResponseBody(response);
       expect(result).toBe('Hello, world!');
@@ -296,9 +283,7 @@ describe('HttpConnector util', () => {
     it('should return text when content-type is not JSON even if body is valid JSON', async () => {
       const response = {
         headers: new Headers({ 'content-type': 'text/html' }),
-        text: jest
-          .fn<() => Promise<string>>()
-          .mockResolvedValue('{"key":"value"}'),
+        text: jest.fn<() => Promise<string>>().mockResolvedValue('{"key":"value"}'),
       } as unknown as Response;
       const result = await parseResponseBody(response);
       expect(result).toBe('{"key":"value"}');
@@ -408,10 +393,7 @@ describe('HttpConnector util', () => {
           'set-cookie': ['session=abc; Path=/', 'theme=dark; Path=/'],
         }),
       );
-      expect(result['set-cookie']).toEqual([
-        'session=abc; Path=/',
-        'theme=dark; Path=/',
-      ]);
+      expect(result['set-cookie']).toEqual(['session=abc; Path=/', 'theme=dark; Path=/']);
     });
 
     it('should preserve single set-cookie as an array', () => {
@@ -440,11 +422,7 @@ describe('HttpConnector util', () => {
           'cache-control': 'public,  max-age=3600  ,  immutable',
         }),
       );
-      expect(result['cache-control']).toEqual([
-        'public',
-        'max-age=3600',
-        'immutable',
-      ]);
+      expect(result['cache-control']).toEqual(['public', 'max-age=3600', 'immutable']);
     });
 
     it('should not split strings without commas', () => {
@@ -500,9 +478,7 @@ describe('HttpConnector util', () => {
           'if-unmodified-since': 'Sat, 01 Feb 2026 06:00:00 GMT',
         }),
       );
-      expect(result['if-unmodified-since']).toBe(
-        'Sat, 01 Feb 2026 06:00:00 GMT',
-      );
+      expect(result['if-unmodified-since']).toBe('Sat, 01 Feb 2026 06:00:00 GMT');
     });
 
     it('should not split retry-after header values', () => {

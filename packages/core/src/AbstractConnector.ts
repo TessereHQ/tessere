@@ -6,12 +6,7 @@ export abstract class AbstractConnector extends AbstractEventEmitter {
   protected description: string;
   protected type: string;
 
-  constructor(
-    eventDispatcher: IEventDispatcher,
-    type: string,
-    id: string,
-    description: string,
-  ) {
+  constructor(eventDispatcher: IEventDispatcher, type: string, id: string, description: string) {
     super(eventDispatcher);
 
     this.id = id;

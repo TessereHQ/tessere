@@ -15,16 +15,7 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import {
-  closeSync,
-  lstatSync,
-  mkdirSync,
-  mkdtempSync,
-  openSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { packages, root } from './workspace.mjs';
 
@@ -48,10 +39,7 @@ function execute(args, cwd = root) {
 }
 
 function npm(args, cwd = root) {
-  assert(
-    process.env.npm_execpath,
-    'Run this check with npm run test:packages.',
-  );
+  assert(process.env.npm_execpath, 'Run this check with npm run test:packages.');
   return execute([process.env.npm_execpath, ...args], cwd);
 }
 
@@ -67,13 +55,7 @@ try {
   }
 
   const manifests = JSON.parse(
-    execute([
-      join(root, 'scripts/package.mjs'),
-      'pack',
-      '--json',
-      '--pack-destination',
-      temporary,
-    ]),
+    execute([join(root, 'scripts/package.mjs'), 'pack', '--json', '--pack-destination', temporary]),
   );
   assert.equal(manifests.length, packages.length);
 
@@ -81,9 +63,7 @@ try {
     const manifest = manifests.find(({ name }) => name === pkg.name);
     assert(manifest, `Missing tarball for ${pkg.name}`);
     const files = new Set(manifest.files.map(({ path }) => path));
-    const metadata = JSON.parse(
-      readFileSync(join(root, pkg.path, 'package.json')),
-    );
+    const metadata = JSON.parse(readFileSync(join(root, pkg.path, 'package.json')));
     const requiredFiles = ['package.json', 'README.md', 'LICENSE'];
     if (metadata.tessere?.manifest) {
       requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
@@ -92,18 +72,13 @@ try {
       assert(files.has(required), `${pkg.name} is missing ${required}`);
     }
     for (const entry of [metadata.main, metadata.types]) {
-      assert(
-        files.has(entry.replace(/^\.\//, '')),
-        `${pkg.name} is missing ${entry}`,
-      );
+      assert(files.has(entry.replace(/^\.\//, '')), `${pkg.name} is missing ${entry}`);
     }
     assert(!files.has(`dist/${staleName}`), `${pkg.name} packed stale output`);
     for (const path of files) {
       assert(!/\.test\./.test(path), `${pkg.name} packed a test file: ${path}`);
       assert(
-        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|manifest\.yaml$|services\.yaml$)/.test(
-          path,
-        ),
+        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|manifest\.yaml$|services\.yaml$)/.test(path),
         `${pkg.name} packed an unexpected file: ${path}`,
       );
     }
@@ -111,10 +86,7 @@ try {
 
   const consumer = join(temporary, 'consumer');
   mkdirSync(consumer);
-  writeFileSync(
-    join(consumer, 'package.json'),
-    JSON.stringify({ private: true, type: 'module' }),
-  );
+  writeFileSync(join(consumer, 'package.json'), JSON.stringify({ private: true, type: 'module' }));
   npm(
     [
       'install',
@@ -129,15 +101,10 @@ try {
 
   // Confirm these are installed archives, not the repository's workspace symlinks.
   for (const pkg of packages) {
-    assert(
-      !lstatSync(join(consumer, 'node_modules', pkg.name)).isSymbolicLink(),
-    );
+    assert(!lstatSync(join(consumer, 'node_modules', pkg.name)).isSymbolicLink());
   }
   const imports = packages
-    .map(
-      ({ name }, index) =>
-        `import * as pkg${index} from '${name}';\nvoid pkg${index};`,
-    )
+    .map(({ name }, index) => `import * as pkg${index} from '${name}';\nvoid pkg${index};`)
     .join('\n');
   writeFileSync(join(consumer, 'smoke.js'), imports);
   writeFileSync(join(consumer, 'smoke.ts'), imports);
@@ -155,14 +122,8 @@ try {
     }),
   );
   execute([join(consumer, 'smoke.js')], consumer);
-  execute([
-    join(root, 'node_modules/typescript/bin/tsc'),
-    '-p',
-    join(consumer, 'tsconfig.json'),
-  ]);
-  console.log(
-    `Validated contents, runtime imports, and types for ${packages.length} tarballs.`,
-  );
+  execute([join(root, 'node_modules/typescript/bin/tsc'), '-p', join(consumer, 'tsconfig.json')]);
+  console.log(`Validated contents, runtime imports, and types for ${packages.length} tarballs.`);
 } finally {
   for (const pkg of packages) {
     rmSync(join(root, pkg.path, 'dist', staleName), { force: true });

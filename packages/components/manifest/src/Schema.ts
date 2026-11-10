@@ -7,8 +7,7 @@ import type { ManifestSchema, ManifestType } from './Manifest';
 export type InstanceSchema = boolean | Readonly<Record<string, unknown>>;
 
 // ajv-formats is a CommonJS module whose function is its default export.
-const addFormats =
-  (formats as unknown as { default?: typeof formats }).default ?? formats;
+const addFormats = (formats as unknown as { default?: typeof formats }).default ?? formats;
 
 // A number as JSON writes it: no spaces, no leading zeros, no `+`, no hex.
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
@@ -47,27 +46,16 @@ export function instanceSchema(
     return true;
   }
   const inner = new Set(enclosing).add(schema);
-  const {
-    'x-tessere': _options,
-    properties,
-    additionalProperties,
-    items,
-    ...rest
-  } = schema;
+  const { 'x-tessere': _options, properties, additionalProperties, items, ...rest } = schema;
   const result: Record<string, unknown> = { ...rest };
   if (properties !== undefined) {
     result.properties = Object.fromEntries(
-      Object.entries(properties).map(([name, property]) => [
-        name,
-        instanceSchema(property, inner),
-      ]),
+      Object.entries(properties).map(([name, property]) => [name, instanceSchema(property, inner)]),
     );
   }
   if (additionalProperties !== undefined) {
     result.additionalProperties =
-      typeof additionalProperties === 'boolean'
-        ? additionalProperties
-        : instanceSchema(additionalProperties, inner);
+      typeof additionalProperties === 'boolean' ? additionalProperties : instanceSchema(additionalProperties, inner);
   }
   if (items !== undefined) result.items = instanceSchema(items, inner);
   return result;
@@ -85,10 +73,7 @@ export function coerce(schema: InstanceSchema, value: unknown): unknown {
   if (typeof value === 'string') {
     const types = typesOf(schema);
     if (types.length === 0 || types.includes('string')) return value;
-    if (
-      (types.includes('integer') || types.includes('number')) &&
-      NUMBER.test(value)
-    ) {
+    if ((types.includes('integer') || types.includes('number')) && NUMBER.test(value)) {
       return Number(value);
     }
     if (types.includes('boolean') && (value === 'true' || value === 'false')) {
@@ -98,26 +83,15 @@ export function coerce(schema: InstanceSchema, value: unknown): unknown {
   }
   if (Array.isArray(value)) {
     const items = schema.items as InstanceSchema | undefined;
-    return items === undefined
-      ? value
-      : value.map((item) => coerce(items, item));
+    return items === undefined ? value : value.map((item) => coerce(items, item));
   }
   if (isPlainObject(value)) {
-    const properties = (schema.properties ?? {}) as Record<
-      string,
-      InstanceSchema
-    >;
-    const additional = schema.additionalProperties as
-      InstanceSchema | undefined;
+    const properties = (schema.properties ?? {}) as Record<string, InstanceSchema>;
+    const additional = schema.additionalProperties as InstanceSchema | undefined;
     return Object.fromEntries(
       Object.entries(value).map(([key, item]) => [
         key,
-        coerce(
-          Object.hasOwn(properties, key)
-            ? (properties[key] ?? true)
-            : (additional ?? true),
-          item,
-        ),
+        coerce(Object.hasOwn(properties, key) ? (properties[key] ?? true) : (additional ?? true), item),
       ]),
     );
   }
@@ -144,12 +118,7 @@ function pathOf(pointer: string, name?: string): string {
     .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
   if (name !== undefined) segments.push(name);
   return segments.reduce(
-    (path, segment) =>
-      /^\d+$/.test(segment)
-        ? `${path}[${segment}]`
-        : path === ''
-          ? segment
-          : `${path}.${segment}`,
+    (path, segment) => (/^\d+$/.test(segment) ? `${path}[${segment}]` : path === '' ? segment : `${path}.${segment}`),
     '',
   );
 }
@@ -158,9 +127,7 @@ function valueAt(data: unknown, pointer: string): unknown {
   let value = data;
   for (const segment of pointer.split('/').slice(1)) {
     if (typeof value !== 'object' || value === null) return undefined;
-    value = (value as Record<string, unknown>)[
-      segment.replace(/~1/g, '/').replace(/~0/g, '~')
-    ];
+    value = (value as Record<string, unknown>)[segment.replace(/~1/g, '/').replace(/~0/g, '~')];
   }
   return value;
 }
@@ -207,13 +174,8 @@ export class InvalidValuesError extends Error {
  * or booleans (`coerce`). Each type's schema is compiled once.
  */
 export class ValuesChecker {
-  private readonly ajv = addFormats(
-    new Ajv2020({ allErrors: true, strict: false }),
-  );
-  private readonly compiled = new WeakMap<
-    ManifestType,
-    { schema: InstanceSchema; validate: ValidateFunction }
-  >();
+  private readonly ajv = addFormats(new Ajv2020({ allErrors: true, strict: false }));
+  private readonly compiled = new WeakMap<ManifestType, { schema: InstanceSchema; validate: ValidateFunction }>();
 
   /**
    * @param type The type, as its manifest declares it, with each `$ref`
@@ -223,10 +185,7 @@ export class ValuesChecker {
    * @returns The values as converted.
    * @throws InvalidValuesError naming every problem.
    */
-  check(
-    type: ManifestType,
-    values: Readonly<Record<string, unknown>>,
-  ): Record<string, unknown> {
+  check(type: ManifestType, values: Readonly<Record<string, unknown>>): Record<string, unknown> {
     let compiled = this.compiled.get(type);
     if (compiled === undefined) {
       const schema = instanceSchema(type.schema);
@@ -234,14 +193,10 @@ export class ValuesChecker {
       this.compiled.set(type, compiled);
     }
     const { schema, validate } = compiled;
-    const given = Object.fromEntries(
-      Object.entries(values).filter(([, value]) => value !== undefined),
-    );
+    const given = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
     const converted = coerce(schema, given) as Record<string, unknown>;
     if (!validate(converted)) {
-      const problems = (validate.errors ?? []).map((error) =>
-        describeError(error, converted),
-      );
+      const problems = (validate.errors ?? []).map((error) => describeError(error, converted));
       throw new InvalidValuesError([...new Set(problems)]);
     }
     return converted;

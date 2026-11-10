@@ -10,12 +10,7 @@ types:
       properties:
         description: { type: string }
         # Lets a script turn the sink on or off per environment.
-        enabled:
-          {
-            type: boolean,
-            default: true,
-            x-tessere: { expression: instantiation },
-          }
+        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
         # The stream records are written to. Commands whose standard output
         # carries results write their logs to stderr (CLI-008).
         output: { enum: [stdout, stderr], default: stdout }

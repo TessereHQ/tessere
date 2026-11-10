@@ -40,19 +40,12 @@ const mockEventDispatcher: IEventDispatcher = {
   addListener: jest.fn(),
 };
 
-const createConnector = (
-  configOverrides: Partial<HttpConnectorConfig> = {},
-): { connector: HttpConnector } => {
+const createConnector = (configOverrides: Partial<HttpConnectorConfig> = {}): { connector: HttpConnector } => {
   const config: HttpConnectorConfig = {
     baseUrl: 'http://localhost:3000',
     ...configOverrides,
   };
-  const connector = new HttpConnector(
-    mockEventDispatcher,
-    'test-connector',
-    'Test HTTP Connector',
-    config,
-  );
+  const connector = new HttpConnector(mockEventDispatcher, 'test-connector', 'Test HTTP Connector', config);
   return { connector };
 };
 
@@ -178,9 +171,7 @@ describe('HttpConnector', () => {
         throw new Error('Expected fetch to have been called');
       }
       const [url, init] = call;
-      expect((url as URL).href).toBe(
-        'http://localhost:3000/users?page=1&limit=10',
-      );
+      expect((url as URL).href).toBe('http://localhost:3000/users?page=1&limit=10');
       expect(init?.method).toBe('GET');
       expect(init?.body).toBeUndefined();
     });
@@ -210,9 +201,7 @@ describe('HttpConnector', () => {
       }
       const [, init] = call;
       expect(init?.method).toBe('POST');
-      expect(init?.body).toBe(
-        JSON.stringify({ name: 'John', email: 'john@example.com' }),
-      );
+      expect(init?.body).toBe(JSON.stringify({ name: 'John', email: 'john@example.com' }));
     });
 
     it('should serialize body as string when body is present and no content-type header is set', async () => {
@@ -450,14 +439,12 @@ describe('HttpConnector', () => {
 
     it('should retry once when retryCount is one and second attempt succeeds', async () => {
       const { connector } = createConnector({ retryCount: 1 });
-      mockFetch
-        .mockRejectedValueOnce(new Error('Transient network failure'))
-        .mockResolvedValueOnce(
-          createMockResponse({
-            headers: { 'content-type': 'application/json' },
-            body: { message: 'success' },
-          }),
-        );
+      mockFetch.mockRejectedValueOnce(new Error('Transient network failure')).mockResolvedValueOnce(
+        createMockResponse({
+          headers: { 'content-type': 'application/json' },
+          body: { message: 'success' },
+        }),
+      );
 
       const response = await connector.do({
         method: HttpConnectorMethod.GET,
@@ -474,10 +461,7 @@ describe('HttpConnector', () => {
       const firstError = new Error('First failure');
       const secondError = new Error('Second failure');
       const thirdError = new Error('Third failure');
-      mockFetch
-        .mockRejectedValueOnce(firstError)
-        .mockRejectedValueOnce(secondError)
-        .mockRejectedValueOnce(thirdError);
+      mockFetch.mockRejectedValueOnce(firstError).mockRejectedValueOnce(secondError).mockRejectedValueOnce(thirdError);
 
       try {
         await connector.do({
@@ -520,14 +504,12 @@ describe('HttpConnector', () => {
           retryCount: 1,
           retryDelay: 100,
         });
-        mockFetch
-          .mockRejectedValueOnce(new Error('Transient network failure'))
-          .mockResolvedValueOnce(
-            createMockResponse({
-              headers: { 'content-type': 'application/json' },
-              body: { message: 'success' },
-            }),
-          );
+        mockFetch.mockRejectedValueOnce(new Error('Transient network failure')).mockResolvedValueOnce(
+          createMockResponse({
+            headers: { 'content-type': 'application/json' },
+            body: { message: 'success' },
+          }),
+        );
 
         const requestPromise = connector.do({
           method: HttpConnectorMethod.GET,
@@ -606,17 +588,12 @@ describe('HttpConnector', () => {
       };
 
       await expect(connector.do(request)).rejects.toThrow(HttpConnectorError);
-      await expect(connector.do(request)).rejects.toThrow(
-        HttpConnectorRequestError,
-      );
+      await expect(connector.do(request)).rejects.toThrow(HttpConnectorRequestError);
     });
 
     it('should throw HttpConnectorError on timeout errors', async () => {
       const { connector } = createConnector();
-      const timeoutError = new DOMException(
-        'The operation was aborted due to timeout',
-        'TimeoutError',
-      );
+      const timeoutError = new DOMException('The operation was aborted due to timeout', 'TimeoutError');
       mockFetch.mockRejectedValue(timeoutError);
 
       const request: HttpConnectorRequest = {
@@ -625,9 +602,7 @@ describe('HttpConnector', () => {
       };
 
       await expect(connector.do(request)).rejects.toThrow(HttpConnectorError);
-      await expect(connector.do(request)).rejects.toThrow(
-        HttpConnectorRequestError,
-      );
+      await expect(connector.do(request)).rejects.toThrow(HttpConnectorRequestError);
     });
 
     it('should include connector id and request in HttpConnectorError', async () => {

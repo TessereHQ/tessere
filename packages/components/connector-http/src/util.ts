@@ -2,9 +2,7 @@ import type { HttpConnectorHeaders, HttpConnectorMethod } from '.';
 
 const normalizeHeaderKey = (key: string): string => key.toLowerCase();
 
-const cloneHeaderValue = (
-  value: string | string[] | undefined,
-): string | string[] | undefined => {
+const cloneHeaderValue = (value: string | string[] | undefined): string | string[] | undefined => {
   if (Array.isArray(value)) {
     return [...value];
   }
@@ -26,9 +24,7 @@ const cloneHeaders = (headers: HttpConnectorHeaders): HttpConnectorHeaders => {
   return clonedHeaders;
 };
 
-export const buildHeaders = (
-  headerConfig?: HttpConnectorHeaders,
-): HttpConnectorHeaders => {
+export const buildHeaders = (headerConfig?: HttpConnectorHeaders): HttpConnectorHeaders => {
   const headers: HttpConnectorHeaders = {};
 
   if (headerConfig) {
@@ -63,10 +59,7 @@ export const mergeHeaders = (
   return mergedHeaders;
 };
 
-export const getHeaderValue = (
-  headers: HttpConnectorHeaders,
-  key: string,
-): string | undefined => {
+export const getHeaderValue = (headers: HttpConnectorHeaders, key: string): string | undefined => {
   const value = headers[normalizeHeaderKey(key)];
 
   if (Array.isArray(value)) {
@@ -76,10 +69,7 @@ export const getHeaderValue = (
   return value;
 };
 
-export const serializeBody = (
-  body: unknown,
-  contentType: string | undefined,
-): string => {
+export const serializeBody = (body: unknown, contentType: string | undefined): string => {
   if (!contentType) {
     return String(body);
   }
@@ -95,10 +85,7 @@ export const serializeBody = (
   return String(body);
 };
 
-export const getFetchBody = (
-  body: unknown,
-  headers: HttpConnectorHeaders,
-): string | undefined => {
+export const getFetchBody = (body: unknown, headers: HttpConnectorHeaders): string | undefined => {
   if (body === undefined) {
     return undefined;
   }
@@ -128,9 +115,7 @@ export const getFetchHeaders = (headers: HttpConnectorHeaders): Headers => {
   return fetchHeaders;
 };
 
-export const parseResponseBody = async (
-  response: Response,
-): Promise<unknown> => {
+export const parseResponseBody = async (response: Response): Promise<unknown> => {
   const text = await response.text();
 
   if (!text) {
@@ -156,9 +141,7 @@ export const NO_SPLIT_HEADERS = new Set([
   'retry-after',
 ]);
 
-export const parseResponseHeaders = (
-  responseHeaders: Headers,
-): HttpConnectorHeaders => {
+export const parseResponseHeaders = (responseHeaders: Headers): HttpConnectorHeaders => {
   const headers: HttpConnectorHeaders = {};
 
   // Handle set-cookie separately as it cannot be safely combined with commas
@@ -182,14 +165,7 @@ export const parseResponseHeaders = (
   return headers;
 };
 
-const IDEMPOTENT_HTTP_METHODS = new Set([
-  'GET',
-  'HEAD',
-  'TRACE',
-  'DELETE',
-  'OPTIONS',
-  'PUT',
-]);
+const IDEMPOTENT_HTTP_METHODS = new Set(['GET', 'HEAD', 'TRACE', 'DELETE', 'OPTIONS', 'PUT']);
 
 export const shouldRetry = (method: HttpConnectorMethod): boolean => {
   return IDEMPOTENT_HTTP_METHODS.has(method);

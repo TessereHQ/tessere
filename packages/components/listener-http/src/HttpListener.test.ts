@@ -1,12 +1,5 @@
 import { afterEach, describe, expect, it } from '@jest/globals';
-import type {
-  Config,
-  ExpressionContext,
-  ILogger,
-  IResolver,
-  WorkflowRequest,
-  WorkflowResolver,
-} from '@tessere/core';
+import type { Config, ExpressionContext, ILogger, IResolver, WorkflowRequest, WorkflowResolver } from '@tessere/core';
 import { WorkflowParamsError } from '@tessere/core';
 import type { HttpRequest, IHandler, IValidator } from './Http';
 import { HttpListener } from './HttpListener';
@@ -62,8 +55,7 @@ function responder(
     body?: Read;
   } = {},
 ): HttpResponder {
-  const optional = (read: Read | undefined) =>
-    read === undefined ? undefined : resolver(read);
+  const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
   return new HttpResponder(
     id,
     optional(options.condition),
@@ -132,9 +124,7 @@ async function serve(
   };
   await listener.start(resolveWorkflow, options.config ?? {});
   running.push(listener);
-  const started = logs.entries.find(
-    ({ message }) => message === 'The HTTP listener started',
-  );
+  const started = logs.entries.find(({ message }) => message === 'The HTTP listener started');
   const { port } = started?.event as { port: number };
   return { url: `http://127.0.0.1:${port}`, port, logs, calls, listener };
 }
@@ -165,13 +155,11 @@ describe('a request that matches a route', () => {
           }),
           responders: [
             responder('failed', {
-              condition: ({ result }) =>
-                (result as { status: string }).status === 'failed',
+              condition: ({ result }) => (result as { status: string }).status === 'failed',
               statusCode: 409,
             }),
             responder('created', {
-              condition: ({ result }) =>
-                (result as { status: string }).status === 'success',
+              condition: ({ result }) => (result as { status: string }).status === 'success',
               statusCode: 201,
               headers: ({ request }) => ({
                 'x-method': (request as HttpRequest).method,
@@ -266,27 +254,18 @@ describe('a request that matches a route', () => {
   });
 
   it('sends a string body as text', async () => {
-    const { url } = await serve([
-      route({ responders: [responder('text', { body: () => 'plain' })] }),
-    ]);
+    const { url } = await serve([route({ responders: [responder('text', { body: () => 'plain' })] })]);
     const response = await post(`${url}/things`, {});
     expect(response.headers.get('content-type')).toMatch(/^text\/plain/);
     expect(await response.text()).toBe('plain');
   });
 
-  it.each([[42], [true], [[1, 'a']], [null]])(
-    'sends a body of %j as JSON',
-    async (body) => {
-      const { url } = await serve([
-        route({ responders: [responder('json', { body: () => body })] }),
-      ]);
-      const response = await post(`${url}/things`, {});
-      expect(response.headers.get('content-type')).toMatch(
-        /^application\/json/,
-      );
-      expect(await response.json()).toEqual(body);
-    },
-  );
+  it.each([[42], [true], [[1, 'a']], [null]])('sends a body of %j as JSON', async (body) => {
+    const { url } = await serve([route({ responders: [responder('json', { body: () => body })] })]);
+    const response = await post(`${url}/things`, {});
+    expect(response.headers.get('content-type')).toMatch(/^application\/json/);
+    expect(await response.json()).toEqual(body);
+  });
 
   it('sends no body as an empty response', async () => {
     const { url } = await serve([route({ responders: [responder('empty')] })]);
@@ -314,9 +293,7 @@ describe('a request that matches a route', () => {
   });
 
   it('matches a responder without a condition', async () => {
-    const { url } = await serve([
-      route({ responders: [responder('always', { statusCode: 204 })] }),
-    ]);
+    const { url } = await serve([route({ responders: [responder('always', { statusCode: 204 })] })]);
     expect((await post(`${url}/things`, {})).status).toBe(204);
   });
 
@@ -354,9 +331,7 @@ describe('default responses', () => {
   });
 
   it('replies 400 without starting the workflow when a validator rejects', async () => {
-    const { url, calls } = await serve([
-      route({ validators: [validator(true), validator(false)] }),
-    ]);
+    const { url, calls } = await serve([route({ validators: [validator(true), validator(false)] })]);
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: 'Bad Request' });
@@ -436,9 +411,7 @@ describe('default responses', () => {
   });
 
   it('replies 500 when no responder matches, and warns', async () => {
-    const { url, logs } = await serve([
-      route({ responders: [responder('never', { condition: () => false })] }),
-    ]);
+    const { url, logs } = await serve([route({ responders: [responder('never', { condition: () => false })] })]);
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(500);
     expect(logs.entries).toContainEqual({
@@ -484,12 +457,7 @@ describe('lifecycle', () => {
 
   it('rejects start when it cannot listen', async () => {
     const { port } = await serve([route()]);
-    const second = new HttpListener(
-      'second',
-      undefined,
-      { port, host: '127.0.0.1' },
-      new Logs(),
-    );
+    const second = new HttpListener('second', undefined, { port, host: '127.0.0.1' }, new Logs());
     await expect(second.start(() => Promise.resolve({}), {})).rejects.toThrow(
       `The HTTP listener 'second' cannot listen on 127.0.0.1:${port}`,
     );
@@ -503,16 +471,9 @@ describe('lifecycle', () => {
   });
 
   it('rejects two routes with the same method and path', async () => {
-    const listener = new HttpListener(
-      'twice',
-      undefined,
-      { port: 0, host: '127.0.0.1' },
-      new Logs(),
-    );
+    const listener = new HttpListener('twice', undefined, { port: 0, host: '127.0.0.1' }, new Logs());
     listener.setRoutes([route(), route()]);
-    await expect(
-      listener.start(() => Promise.resolve({}), {}),
-    ).rejects.toThrow();
+    await expect(listener.start(() => Promise.resolve({}), {})).rejects.toThrow();
   });
 
   it('stops accepting requests on stop', async () => {

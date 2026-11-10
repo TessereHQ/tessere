@@ -14,13 +14,7 @@ types:
           properties:
             uri: { type: string, x-tessere: { expression: instantiation } }
             database: { type: string }
-            timeout:
-              {
-                type: integer,
-                minimum: 1,
-                default: 30,
-                description: 'Timeout per operation, in seconds.',
-              }
+            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
           required: [uri, database]
           additionalProperties: false
       required: [Config]

@@ -4,8 +4,7 @@ import { DomainError } from '@tessere/core';
  * The serialized state of an execution at a point in time, from which it can
  * be restored, for example to continue a durable workflow after a crash.
  */
-export type WorkflowSnapshot =
-  Record<string, unknown> | string | number | boolean | null;
+export type WorkflowSnapshot = Record<string, unknown> | string | number | boolean | null;
 
 /**
  * A node of an execution's state: a value of its own, or one built from its

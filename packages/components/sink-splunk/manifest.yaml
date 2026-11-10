@@ -10,12 +10,7 @@ types:
       properties:
         description: { type: string }
         # Lets a script turn the sink on or off per environment.
-        enabled:
-          {
-            type: boolean,
-            default: true,
-            x-tessere: { expression: instantiation },
-          }
+        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
         Config:
           type: object
           properties:

@@ -20,8 +20,7 @@ export class ConnectorStep extends AbstractStep {
   }
 
   async run(context: StepContext): Promise<StepOutcome> {
-    const request =
-      this.options === undefined ? {} : await this.options.resolve(context);
+    const request = this.options === undefined ? {} : await this.options.resolve(context);
     return { kind: 'value', value: await this.connector.do(request) };
   }
 }

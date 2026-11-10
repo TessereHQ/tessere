@@ -24,8 +24,7 @@ describe('cli', () => {
   });
 
   // Helper to get all output as a single string
-  const getOutput = (): string =>
-    mockOutput.mock.calls.map((call) => call[0]).join('\n');
+  const getOutput = (): string => mockOutput.mock.calls.map((call) => call[0]).join('\n');
 
   describe('ParameterType enum', () => {
     it('should define VALUE type for parameters that take a value', () => {
@@ -120,11 +119,7 @@ describe('cli', () => {
       });
 
       it('should return true when arguments are provided', () => {
-        const interpreter = new Interpreter(
-          testProgram,
-          ['start'],
-          mockConsole,
-        );
+        const interpreter = new Interpreter(testProgram, ['start'], mockConsole);
         const result = interpreter.init();
 
         expect(result).toBe(true);
@@ -134,11 +129,7 @@ describe('cli', () => {
 
     describe('getCommand()', () => {
       it('should return the matching command', () => {
-        const interpreter = new Interpreter(testProgram, [
-          'start',
-          '-s',
-          'file.yaml',
-        ]);
+        const interpreter = new Interpreter(testProgram, ['start', '-s', 'file.yaml']);
         const command = interpreter.getCommand();
 
         expect(command).not.toBeNull();
@@ -250,9 +241,7 @@ describe('cli', () => {
         expect(results).not.toHaveBeenCalled();
         expect(logs).toHaveBeenCalled();
         expect(errors).toHaveBeenCalledTimes(1);
-        expect(String(errors.mock.calls[0]?.[0])).toContain(
-          "Unknown command: 'invalid'",
-        );
+        expect(String(errors.mock.calls[0]?.[0])).toContain("Unknown command: 'invalid'");
       });
 
       it('should keep invalid arguments out of the results', () => {
@@ -262,19 +251,13 @@ describe('cli', () => {
         expect(results).not.toHaveBeenCalled();
         expect(logs).toHaveBeenCalled();
         expect(errors).toHaveBeenCalledTimes(1);
-        expect(String(errors.mock.calls[0]?.[0])).toContain(
-          'Missing or invalid arguments for command: start',
-        );
+        expect(String(errors.mock.calls[0]?.[0])).toContain('Missing or invalid arguments for command: start');
       });
     });
 
     describe('displayCommandHelp()', () => {
       it('should display command-specific help', () => {
-        const interpreter = new Interpreter(
-          testProgram,
-          ['start'],
-          mockConsole,
-        );
+        const interpreter = new Interpreter(testProgram, ['start'], mockConsole);
         const command = requireCommand(interpreter);
         interpreter.displayCommandHelp(command);
 
@@ -288,11 +271,7 @@ describe('cli', () => {
       });
 
       it('should display global options in command help', () => {
-        const interpreter = new Interpreter(
-          testProgram,
-          ['start'],
-          mockConsole,
-        );
+        const interpreter = new Interpreter(testProgram, ['start'], mockConsole);
         const command = requireCommand(interpreter);
         interpreter.displayCommandHelp(command);
 
@@ -332,29 +311,19 @@ describe('cli', () => {
           ],
         };
 
-        const interpreter = new Interpreter(
-          programWithEnum,
-          ['deploy'],
-          mockConsole,
-        );
+        const interpreter = new Interpreter(programWithEnum, ['deploy'], mockConsole);
         const command = requireCommand(interpreter);
         interpreter.displayCommandHelp(command);
 
         const output = getOutput();
-        expect(output).toContain(
-          'Possible values: development, staging, production',
-        );
+        expect(output).toContain('Possible values: development, staging, production');
       });
     });
 
     describe('getParameters()', () => {
       describe('VALUE type parameters', () => {
         it('should parse required VALUE argument', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            'test.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', 'test.yaml']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -363,11 +332,7 @@ describe('cli', () => {
         });
 
         it('should parse VALUE argument with short directive', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '-s',
-            'test.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '-s', 'test.yaml']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -384,10 +349,7 @@ describe('cli', () => {
         });
 
         it('should return null when VALUE argument has no value', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -395,11 +357,7 @@ describe('cli', () => {
         });
 
         it('should return null when VALUE followed by another directive', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            '--verbose',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', '--verbose']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -409,12 +367,7 @@ describe('cli', () => {
 
       describe('SWITCH type parameters', () => {
         it('should parse SWITCH option as true when present', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            'test.yaml',
-            '--verbose',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', 'test.yaml', '--verbose']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
           const globalOptions = interpreter.getGlobalOptions();
@@ -425,11 +378,7 @@ describe('cli', () => {
         });
 
         it('should use default value when SWITCH option not present', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            'test.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', 'test.yaml']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
           const globalOptions = interpreter.getGlobalOptions();
@@ -440,12 +389,7 @@ describe('cli', () => {
         });
 
         it('should parse SWITCH with short directive', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '-s',
-            'test.yaml',
-            '-v',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '-s', 'test.yaml', '-v']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
           const globalOptions = interpreter.getGlobalOptions();
@@ -482,11 +426,7 @@ describe('cli', () => {
         });
 
         it('should parse valid ENUM value', () => {
-          const interpreter = new Interpreter(programWithEnum, [
-            'deploy',
-            '--env',
-            'production',
-          ]);
+          const interpreter = new Interpreter(programWithEnum, ['deploy', '--env', 'production']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -495,11 +435,7 @@ describe('cli', () => {
         });
 
         it('should return null for invalid ENUM value', () => {
-          const interpreter = new Interpreter(programWithEnum, [
-            'deploy',
-            '--env',
-            'invalid',
-          ]);
+          const interpreter = new Interpreter(programWithEnum, ['deploy', '--env', 'invalid']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -507,10 +443,7 @@ describe('cli', () => {
         });
 
         it('should return null when ENUM has no value', () => {
-          const interpreter = new Interpreter(programWithEnum, [
-            'deploy',
-            '--env',
-          ]);
+          const interpreter = new Interpreter(programWithEnum, ['deploy', '--env']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -521,11 +454,7 @@ describe('cli', () => {
           const values = ['development', 'staging', 'production'];
 
           values.forEach((value) => {
-            const interpreter = new Interpreter(programWithEnum, [
-              'deploy',
-              '--env',
-              value,
-            ]);
+            const interpreter = new Interpreter(programWithEnum, ['deploy', '--env', value]);
             const command = requireCommand(interpreter);
             const params = interpreter.getParameters(command);
 
@@ -555,11 +484,7 @@ describe('cli', () => {
             ],
           };
 
-          const interpreter = new Interpreter(programWithEmptyEnum, [
-            'deploy',
-            '--env',
-            'production',
-          ]);
+          const interpreter = new Interpreter(programWithEmptyEnum, ['deploy', '--env', 'production']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -587,11 +512,7 @@ describe('cli', () => {
             ],
           };
 
-          const interpreter = new Interpreter(programWithUndefinedEnum, [
-            'deploy',
-            '--env',
-            'production',
-          ]);
+          const interpreter = new Interpreter(programWithUndefinedEnum, ['deploy', '--env', 'production']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -601,11 +522,7 @@ describe('cli', () => {
 
       describe('Options and defaults', () => {
         it('should use default value for missing option', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            'test.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', 'test.yaml']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
           const globalOptions = interpreter.getGlobalOptions();
@@ -617,13 +534,7 @@ describe('cli', () => {
         });
 
         it('should override default with provided value', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            'test.yaml',
-            '--port',
-            '3000',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', 'test.yaml', '--port', '3000']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -668,14 +579,7 @@ describe('cli', () => {
         });
 
         it('should handle mixed short and long directives', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '-s',
-            'test.yaml',
-            '--port',
-            '3000',
-            '-v',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '-s', 'test.yaml', '--port', '3000', '-v']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
           const globalOptions = interpreter.getGlobalOptions();
@@ -708,11 +612,7 @@ describe('cli', () => {
         });
 
         it('should handle values with special characters', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            './path/to/file-name_123.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', './path/to/file-name_123.yaml']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -733,13 +633,7 @@ describe('cli', () => {
         });
 
         it('should return null for empty string values', () => {
-          const interpreter = new Interpreter(testProgram, [
-            'start',
-            '--source',
-            '',
-            '--port',
-            '3000',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['start', '--source', '', '--port', '3000']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -855,11 +749,7 @@ describe('cli', () => {
             ],
           };
 
-          const interpreter = new Interpreter(programWithUnknownType, [
-            'broken',
-            '--arg',
-            'value',
-          ]);
+          const interpreter = new Interpreter(programWithUnknownType, ['broken', '--arg', 'value']);
           const command = requireCommand(interpreter);
           const params = interpreter.getParameters(command);
 
@@ -869,11 +759,7 @@ describe('cli', () => {
 
       describe('Global options without command', () => {
         it('should parse provided global options when no command is specified', () => {
-          const interpreter = new Interpreter(testProgram, [
-            '--verbose',
-            '--config',
-            'custom.yaml',
-          ]);
+          const interpreter = new Interpreter(testProgram, ['--verbose', '--config', 'custom.yaml']);
 
           const command = interpreter.getCommand();
           const globalOptions = interpreter.getGlobalOptions();
@@ -922,9 +808,7 @@ describe('cli', () => {
 
     it('should support async operations in ICommand implementations', async () => {
       class AsyncCommand implements ICommand {
-        async run(
-          parameters: Parameters,
-        ): Promise<{ status: string; data: unknown }> {
+        async run(parameters: Parameters): Promise<{ status: string; data: unknown }> {
           await new Promise((resolve) => setTimeout(resolve, 10));
           return { status: 'completed', data: parameters };
         }

@@ -21,11 +21,7 @@ export class BuildError extends Error {
   }
 }
 
-type Marked =
-  | ServiceModelPlaceholder
-  | ServiceModelExpression
-  | ServiceModelTemplate
-  | ServiceModelReference;
+type Marked = ServiceModelPlaceholder | ServiceModelExpression | ServiceModelTemplate | ServiceModelReference;
 
 type Evaluate = (context: ExpressionContext) => Promise<unknown>;
 
@@ -45,10 +41,7 @@ function scopeOf(schema: ManifestSchema | undefined): readonly string[] {
 function describe(node: ServiceModelNode): string {
   const id = node.id === undefined ? '' : ` '${node.id}'`;
   const source = node.source;
-  const where =
-    source === undefined
-      ? ''
-      : ` at ${source.file ?? '(script)'}:${source.line + 1}:${source.column + 1}`;
+  const where = source === undefined ? '' : ` at ${source.file ?? '(script)'}:${source.line + 1}:${source.column + 1}`;
   return `${node.type}${id}${where}`;
 }
 
@@ -113,29 +106,19 @@ class Build {
     return this.locator.getType(node.type).schema;
   }
 
-  private collectScopes(
-    node: ServiceModelNode,
-    scope: readonly string[],
-  ): void {
+  private collectScopes(node: ServiceModelNode, scope: readonly string[]): void {
     this.scopes.set(node, scope);
     let schema: ManifestSchema;
     try {
       schema = this.schemaOf(node);
     } catch (error) {
-      throw new BuildError(
-        `Cannot build ${describe(node)}: ${messageOf(error)}`,
-        {
-          cause: error,
-        },
-      );
+      throw new BuildError(`Cannot build ${describe(node)}: ${messageOf(error)}`, {
+        cause: error,
+      });
     }
     for (const [name, child] of Object.entries(node.children)) {
       const property = propertyOf(schema, name);
-      const inner = [
-        ...scope,
-        ...scopeOf(property),
-        ...(Array.isArray(child) ? scopeOf(property?.items) : []),
-      ];
+      const inner = [...scope, ...scopeOf(property), ...(Array.isArray(child) ? scopeOf(property?.items) : [])];
       for (const each of [child].flat()) this.collectScopes(each, inner);
     }
   }
@@ -152,10 +135,9 @@ class Build {
       try {
         this.config[key] = await this.convert(value, undefined, []);
       } catch (error) {
-        throw new BuildError(
-          `Cannot evaluate config.${key} in ${describe(this.configNode)}: ${messageOf(error)}`,
-          { cause: error },
-        );
+        throw new BuildError(`Cannot evaluate config.${key} in ${describe(this.configNode)}: ${messageOf(error)}`, {
+          cause: error,
+        });
       }
     }
   }
@@ -176,10 +158,7 @@ class Build {
       return instance;
     } catch (error) {
       if (error instanceof BuildError) throw error;
-      throw new BuildError(
-        `Cannot build ${describe(node)}: ${messageOf(error)}`,
-        { cause: error },
-      );
+      throw new BuildError(`Cannot build ${describe(node)}: ${messageOf(error)}`, { cause: error });
     } finally {
       this.building.delete(node);
     }
@@ -188,19 +167,13 @@ class Build {
   // The values of a block's properties: each attribute converted, and each
   // child block built, a child list as an array. The project's config block
   // gets the values evaluated first (DSL-099).
-  private async properties(
-    node: ServiceModelNode,
-  ): Promise<Record<string, unknown>> {
+  private async properties(node: ServiceModelNode): Promise<Record<string, unknown>> {
     if (node === this.configNode) return { ...this.config };
     const schema = this.schemaOf(node);
     const scope = this.scopes.get(node) ?? [];
     const properties: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(node.attributes)) {
-      properties[name] = await this.convert(
-        value,
-        propertyOf(schema, name),
-        scope,
-      );
+      properties[name] = await this.convert(value, propertyOf(schema, name), scope);
     }
     for (const [name, child] of Object.entries(node.children)) {
       if (Array.isArray(child)) {
@@ -241,28 +214,19 @@ class Build {
     }
     const entries: [string, unknown][] = [];
     for (const [key, entry] of Object.entries(value)) {
-      entries.push([
-        key,
-        await this.convert(entry, propertyOf(schema, key), inner),
-      ]);
+      entries.push([key, await this.convert(entry, propertyOf(schema, key), inner)]);
     }
     return Object.fromEntries(entries);
   }
 
-  private async resolver(
-    value: ServiceModelValue,
-    scope: readonly string[],
-  ): Promise<IResolver> {
+  private async resolver(value: ServiceModelValue, scope: readonly string[]): Promise<IResolver> {
     const evaluate = await this.compile(value, scope);
     return { resolve: evaluate };
   }
 
   // Turns a value into a function of the context, compiling every expression
   // in it once.
-  private async compile(
-    value: ServiceModelValue,
-    scope: readonly string[],
-  ): Promise<Evaluate> {
+  private async compile(value: ServiceModelValue, scope: readonly string[]): Promise<Evaluate> {
     if (value === null || typeof value !== 'object') {
       return () => Promise.resolve(value);
     }
@@ -289,10 +253,7 @@ class Build {
     };
   }
 
-  private async compileMarked(
-    value: Marked,
-    scope: readonly string[],
-  ): Promise<Evaluate> {
+  private async compileMarked(value: Marked, scope: readonly string[]): Promise<Evaluate> {
     switch (value[SERVICE_MODEL_VALUE_KEY]) {
       case 'placeholder': {
         const resolved = this.placeholder(value);
@@ -307,17 +268,11 @@ class Build {
         return (context) => resolver.resolve(context);
       }
       case 'template': {
-        const parts = value.parts.map((part) =>
-          typeof part === 'string' ? part : this.expression(part, scope),
-        );
+        const parts = value.parts.map((part) => (typeof part === 'string' ? part : this.expression(part, scope)));
         return async (context) => {
           const texts: string[] = [];
           for (const part of parts) {
-            texts.push(
-              typeof part === 'string'
-                ? part
-                : String(await part.resolve(context)),
-            );
+            texts.push(typeof part === 'string' ? part : String(await part.resolve(context)));
           }
           return texts.join('');
         };
@@ -325,14 +280,9 @@ class Build {
     }
   }
 
-  private expression(
-    expression: ServiceModelExpression,
-    scope: readonly string[],
-  ): IResolver {
+  private expression(expression: ServiceModelExpression, scope: readonly string[]): IResolver {
     const { engines } = this.locator.wiring;
-    const engine = Object.hasOwn(engines.engines, expression.engine)
-      ? engines.engines[expression.engine]
-      : undefined;
+    const engine = Object.hasOwn(engines.engines, expression.engine) ? engines.engines[expression.engine] : undefined;
     if (engine === undefined) {
       throw new Error(`There is no expression engine '${expression.engine}'`);
     }
@@ -341,14 +291,10 @@ class Build {
       return engine.compile(expression.source, names);
     } catch (error) {
       const at = expression.location;
-      const where =
-        at === undefined
-          ? ''
-          : ` at ${at.file ?? '(script)'}:${at.line + 1}:${at.column + 1}`;
-      throw new Error(
-        `Cannot compile the expression${where}: ${messageOf(error)}`,
-        { cause: error },
-      );
+      const where = at === undefined ? '' : ` at ${at.file ?? '(script)'}:${at.line + 1}:${at.column + 1}`;
+      throw new Error(`Cannot compile the expression${where}: ${messageOf(error)}`, {
+        cause: error,
+      });
     }
   }
 
@@ -356,11 +302,7 @@ class Build {
   // A variable that is set but empty is a value, so it does not take the
   // default. Secrets are read from the environment for now, like env
   // placeholders.
-  private placeholder({
-    source,
-    name,
-    default: fallback,
-  }: ServiceModelPlaceholder): string {
+  private placeholder({ source, name, default: fallback }: ServiceModelPlaceholder): string {
     const value = this.env[name] ?? fallback;
     if (value === undefined) {
       throw new Error(

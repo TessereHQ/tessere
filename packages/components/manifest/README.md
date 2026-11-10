@@ -20,10 +20,7 @@ Read a package's manifest, resolve its `$ref`s, then check the values of an inst
 import { linkManifest, readManifest, ValuesChecker } from '@tessere/manifest';
 
 // Finds the package as Node.js would from this file, without loading its code.
-const manifest = await readManifest(
-  '@tessere/listener-http',
-  import.meta.filename,
-);
+const manifest = await readManifest('@tessere/listener-http', import.meta.filename);
 const { types } = linkManifest(manifest);
 const checker = new ValuesChecker();
 

@@ -1,11 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import {
-  SpecRule,
-  Token,
-  Tokenizer,
-  TokenType,
-  UnexpectedTokenException,
-} from './Tokenizer';
+import { SpecRule, Token, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
 
 function tokenizeAll(source: string): Token[] {
   const tokenizer = new Tokenizer(source);
@@ -17,10 +11,7 @@ function tokenizeAll(source: string): Token[] {
   }
 }
 
-function assertTokens(
-  source: string,
-  expected: [TokenType, string | null][],
-): Token[] {
+function assertTokens(source: string, expected: [TokenType, string | null][]): Token[] {
   const tokens = tokenizeAll(source);
   expect(tokens.map(({ type, value }) => [type, value])).toEqual(expected);
   return tokens;
@@ -38,15 +29,10 @@ describe('Tokenizer original tests', () => {
     expect(new Token(TokenType.IDENTIFIER, 'foo', 0, 0).toString()).toBe(
       'Token: type=IDENTIFIER, value=foo, line=1, cursor=1',
     );
-    expect(new SpecRule(/^,/, TokenType.SEPARATOR_COMMA).toString()).toBe(
-      'SpecRule(/^,/, SEPARATOR_COMMA)',
-    );
+    expect(new SpecRule(/^,/, TokenType.SEPARATOR_COMMA).toString()).toBe('SpecRule(/^,/, SEPARATOR_COMMA)');
   });
   it('tracks a block comment containing a newline', () => {
-    const tokens = assertTokens('f/* comment line 1\ncomment line 2 */', [
-      [id, 'f'],
-      end,
-    ]);
+    const tokens = assertTokens('f/* comment line 1\ncomment line 2 */', [[id, 'f'], end]);
     expect(tokens[1]).toMatchObject({ line: 1, cursor: 17 });
   });
 
@@ -63,56 +49,29 @@ describe('Tokenizer original tests', () => {
   });
 
   it('handles standalone carriage returns', () => {
-    const tokens = assertTokens('foo\rbar', [
-      [id, 'foo'],
-      [newline, '\r'],
-      [id, 'bar'],
-      end,
-    ]);
+    const tokens = assertTokens('foo\rbar', [[id, 'foo'], [newline, '\r'], [id, 'bar'], end]);
     expect(tokens[2]).toMatchObject({ line: 1, cursor: 0 });
   });
 
   it('tracks position after a multiline block comment', () => {
-    const tokens = assertTokens('foo/* first\r\n  second */bar', [
-      [id, 'foo'],
-      [id, 'bar'],
-      end,
-    ]);
+    const tokens = assertTokens('foo/* first\r\n  second */bar', [[id, 'foo'], [id, 'bar'], end]);
     expect(tokens[1]).toMatchObject({ line: 1, cursor: 11 });
     expect(tokens[2]).toMatchObject({ line: 1, cursor: 14 });
   });
 
   it('handles a line comment followed by CRLF', () => {
-    const tokens = assertTokens('foo // comment\r\nbar', [
-      [id, 'foo'],
-      [newline, '\r\n'],
-      [id, 'bar'],
-      end,
-    ]);
+    const tokens = assertTokens('foo // comment\r\nbar', [[id, 'foo'], [newline, '\r\n'], [id, 'bar'], end]);
     expect(tokens[2]).toMatchObject({ line: 1, cursor: 0 });
   });
 
   it.each([
     [' \t\n  \n', [[newline, '\n'], [newline, '\n'], end]],
-    [
-      'foo\nbar\n',
-      [[id, 'foo'], [newline, '\n'], [id, 'bar'], [newline, '\n'], end],
-    ],
+    ['foo\nbar\n', [[id, 'foo'], [newline, '\n'], [id, 'bar'], [newline, '\n'], end]],
     [
       'a,b,c',
-      [
-        [id, 'a'],
-        [TokenType.SEPARATOR_COMMA, ','],
-        [id, 'b'],
-        [TokenType.SEPARATOR_COMMA, ','],
-        [id, 'c'],
-        end,
-      ],
+      [[id, 'a'], [TokenType.SEPARATOR_COMMA, ','], [id, 'b'], [TokenType.SEPARATOR_COMMA, ','], [id, 'c'], end],
     ],
-    [
-      'foo // comment\nbar /* block\ncomment */baz',
-      [[id, 'foo'], [newline, '\n'], [id, 'bar'], [id, 'baz'], end],
-    ],
+    ['foo // comment\nbar /* block\ncomment */baz', [[id, 'foo'], [newline, '\n'], [id, 'bar'], [id, 'baz'], end]],
     [
       '{[(,)]}',
       [
@@ -126,51 +85,14 @@ describe('Tokenizer original tests', () => {
         end,
       ],
     ],
-    [
-      'foo=42',
-      [
-        [id, 'foo'],
-        [TokenType.OPERATOR_ASSIGN, '='],
-        [TokenType.LITERAL_NUMBER_INTEGER, '42'],
-        end,
-      ],
-    ],
-    [
-      'foo=42.42',
-      [
-        [id, 'foo'],
-        [TokenType.OPERATOR_ASSIGN, '='],
-        [TokenType.LITERAL_NUMBER_FLOAT, '42.42'],
-        end,
-      ],
-    ],
-    [
-      'foo=4.5E-3',
-      [
-        [id, 'foo'],
-        [TokenType.OPERATOR_ASSIGN, '='],
-        [TokenType.LITERAL_NUMBER_EXPONENT, '4.5E-3'],
-        end,
-      ],
-    ],
+    ['foo=42', [[id, 'foo'], [TokenType.OPERATOR_ASSIGN, '='], [TokenType.LITERAL_NUMBER_INTEGER, '42'], end]],
+    ['foo=42.42', [[id, 'foo'], [TokenType.OPERATOR_ASSIGN, '='], [TokenType.LITERAL_NUMBER_FLOAT, '42.42'], end]],
+    ['foo=4.5E-3', [[id, 'foo'], [TokenType.OPERATOR_ASSIGN, '='], [TokenType.LITERAL_NUMBER_EXPONENT, '4.5E-3'], end]],
     [
       'foo=0xdeadbeaf',
-      [
-        [id, 'foo'],
-        [TokenType.OPERATOR_ASSIGN, '='],
-        [TokenType.LITERAL_NUMBER_HEXADECIMAL, '0xdeadbeaf'],
-        end,
-      ],
+      [[id, 'foo'], [TokenType.OPERATOR_ASSIGN, '='], [TokenType.LITERAL_NUMBER_HEXADECIMAL, '0xdeadbeaf'], end],
     ],
-    [
-      'foo=0o1234',
-      [
-        [id, 'foo'],
-        [TokenType.OPERATOR_ASSIGN, '='],
-        [TokenType.LITERAL_NUMBER_OCTAL, '0o1234'],
-        end,
-      ],
-    ],
+    ['foo=0o1234', [[id, 'foo'], [TokenType.OPERATOR_ASSIGN, '='], [TokenType.LITERAL_NUMBER_OCTAL, '0o1234'], end]],
     [
       '"abc" \'def\' "a\\n\\t\\"b"',
       [
@@ -180,14 +102,7 @@ describe('Tokenizer original tests', () => {
         end,
       ],
     ],
-    [
-      '123 45.67',
-      [
-        [TokenType.LITERAL_NUMBER_INTEGER, '123'],
-        [TokenType.LITERAL_NUMBER_FLOAT, '45.67'],
-        end,
-      ],
-    ],
+    ['123 45.67', [[TokenType.LITERAL_NUMBER_INTEGER, '123'], [TokenType.LITERAL_NUMBER_FLOAT, '45.67'], end]],
     [
       '1e10 2.5E-3 42e+7',
       [
@@ -209,14 +124,7 @@ describe('Tokenizer original tests', () => {
         end,
       ],
     ],
-    [
-      'true false',
-      [
-        [TokenType.LITERAL_BOOLEAN, 'true'],
-        [TokenType.LITERAL_BOOLEAN, 'false'],
-        end,
-      ],
-    ],
+    ['true false', [[TokenType.LITERAL_BOOLEAN, 'true'], [TokenType.LITERAL_BOOLEAN, 'false'], end]],
     ['truefoo falsebar', [[id, 'truefoo'], [id, 'falsebar'], end]],
     ['foo $bar', [[id, 'foo'], [TokenType.UNKNOWN, '$'], [id, 'bar'], end]],
     [
@@ -251,12 +159,9 @@ describe('Tokenizer original tests', () => {
         end,
       ],
     ],
-  ] satisfies [string, [TokenType, string | null][]][])(
-    'tokenizes %s',
-    (source, expected) => {
-      assertTokens(source, expected);
-    },
-  );
+  ] satisfies [string, [TokenType, string | null][]][])('tokenizes %s', (source, expected) => {
+    assertTokens(source, expected);
+  });
 
   it.each([
     ["{{ a === '}}' }}", "{{ a === '}}' }}"],
@@ -271,20 +176,13 @@ describe('Tokenizer original tests', () => {
   });
 
   it('tracks position after a multi-line expression', () => {
-    const tokens = assertTokens('{{\n  a\n}} b', [
-      [TokenType.LITERAL_EXPRESSION, '{{\n  a\n}}'],
-      [id, 'b'],
-      end,
-    ]);
+    const tokens = assertTokens('{{\n  a\n}} b', [[TokenType.LITERAL_EXPRESSION, '{{\n  a\n}}'], [id, 'b'], end]);
     expect(tokens[1]).toMatchObject({ line: 2, cursor: 3 });
   });
 
-  it.each(['{{ a', "{{ 'a }}", '{{ a /* }}', '{{ `a }}'])(
-    'reports the unterminated expression %s',
-    (source) => {
-      expect(() => tokenizeAll(source)).toThrow('Unterminated expression');
-    },
-  );
+  it.each(['{{ a', "{{ 'a }}", '{{ a /* }}', '{{ `a }}'])('reports the unterminated expression %s', (source) => {
+    expect(() => tokenizeAll(source)).toThrow('Unterminated expression');
+  });
 
   it.each([
     ['%env(MODE)%', TokenType.PLACEHOLDER_ENV],
@@ -316,20 +214,13 @@ describe('Tokenizer original tests', () => {
         end,
       ],
     ],
-  ] satisfies [string, [TokenType, string | null][]][])(
-    'keeps malformed %s unknown',
-    (source, expected) => {
-      assertTokens(source, expected);
-    },
-  );
+  ] satisfies [string, [TokenType, string | null][]][])('keeps malformed %s unknown', (source, expected) => {
+    assertTokens(source, expected);
+  });
 
   it('peeks ahead without advancing', () => {
     const tokenizer = new Tokenizer('a,b,c');
-    expect(tokenizer.peekAhead(3).map((token) => token.value)).toEqual([
-      'a',
-      ',',
-      'b',
-    ]);
+    expect(tokenizer.peekAhead(3).map((token) => token.value)).toEqual(['a', ',', 'b']);
     expect(tokenizer.getNextToken().value).toBe('a');
   });
 
@@ -351,9 +242,7 @@ describe('Tokenizer original tests', () => {
       expect(error).toBeInstanceOf(UnexpectedTokenException);
       if (!(error instanceof UnexpectedTokenException)) throw error;
       expect(error.message).toContain('Unterminated string literal');
-      expect(error.message).toContain(
-        `at line ${line + 1}, position ${cursor + 1}`,
-      );
+      expect(error.message).toContain(`at line ${line + 1}, position ${cursor + 1}`);
       expect(error.getToken()).toMatchObject({
         type: TokenType.LITERAL_STRING,
         line,

@@ -35,14 +35,11 @@ function packageRoot(entry: string, name: string): string {
  *   a file there, such as a distribution's `services.yaml`.
  * @throws Error if the package cannot be found or has no component manifest.
  */
-export async function readManifest(
-  name: string,
-  from: string,
-): Promise<Manifest> {
+export async function readManifest(name: string, from: string): Promise<Manifest> {
   const root = packageRoot(createRequire(from).resolve(name), name);
-  const packageJson = JSON.parse(
-    await readFile(join(root, 'package.json'), 'utf8'),
-  ) as { tessere?: { manifest?: string } };
+  const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
+    tessere?: { manifest?: string };
+  };
   const path = packageJson.tessere?.manifest;
   if (path === undefined) {
     throw new Error(`The package '${name}' has no component manifest`);

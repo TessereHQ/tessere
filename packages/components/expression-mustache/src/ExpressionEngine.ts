@@ -14,19 +14,12 @@ type TemplateToken = [string, string, number, number, TemplateToken[]?];
 
 // Mustache calls any function it finds, so names that lead to the Function
 // constructor are refused.
-const BLOCKED_PROPERTIES: ReadonlySet<string> = new Set([
-  'constructor',
-  '__proto__',
-  'prototype',
-]);
+const BLOCKED_PROPERTIES: ReadonlySet<string> = new Set(['constructor', '__proto__', 'prototype']);
 
 const VALUE_TAGS: ReadonlySet<string> = new Set(['name', '&', '#', '^']);
 const SECTION_TAGS: ReadonlySet<string> = new Set(['#', '^']);
 
-function position(
-  source: string,
-  offset: number,
-): Pick<ExpressionDiagnostic, 'line' | 'column'> {
+function position(source: string, offset: number): Pick<ExpressionDiagnostic, 'line' | 'column'> {
   const lines = source.slice(0, offset).split(/\r\n|\r|\n/);
   return { line: lines.length - 1, column: lines.at(-1)?.length ?? 0 };
 }
@@ -40,10 +33,7 @@ function parseError(source: string, error: unknown): ExpressionDiagnostic {
   };
 }
 
-function findRefused(
-  source: string,
-  tokens: TemplateToken[],
-): ExpressionDiagnostic | null {
+function findRefused(source: string, tokens: TemplateToken[]): ExpressionDiagnostic | null {
   for (const [type, name, start, , children] of tokens) {
     if (type === '>') {
       return {
@@ -52,9 +42,7 @@ function findRefused(
       };
     }
     if (VALUE_TAGS.has(type)) {
-      const blocked = name
-        .split('.')
-        .find((part) => BLOCKED_PROPERTIES.has(part));
+      const blocked = name.split('.').find((part) => BLOCKED_PROPERTIES.has(part));
       if (blocked !== undefined) {
         return {
           message: `The property '${blocked}' is not allowed`,
@@ -62,8 +50,7 @@ function findRefused(
         };
       }
     }
-    const refused =
-      children === undefined ? null : findRefused(source, children);
+    const refused = children === undefined ? null : findRefused(source, children);
     if (refused !== null) return refused;
   }
   return null;
@@ -79,11 +66,7 @@ class Resolver implements IResolver {
     const view: Record<string, unknown> = {};
     for (const name of this.scope) {
       if (!Object.hasOwn(context, name)) {
-        return Promise.reject(
-          new ExpressionError(
-            `The expression's context has no value for '${name}'`,
-          ),
-        );
+        return Promise.reject(new ExpressionError(`The expression's context has no value for '${name}'`));
       }
       view[name] = context[name];
     }
@@ -121,9 +104,7 @@ export class ExpressionEngine implements IExpressionEngine {
         deterministic: true,
       };
     }
-    const tags = tokens.filter(
-      ([type, name]) => VALUE_TAGS.has(type) && name !== '.',
-    );
+    const tags = tokens.filter(([type, name]) => VALUE_TAGS.has(type) && name !== '.');
     return {
       errors: [],
       warnings: [],
@@ -144,9 +125,7 @@ export class ExpressionEngine implements IExpressionEngine {
     for (const path of reads) {
       const [name = path] = path.split('.');
       if (!scope.includes(name)) {
-        throw new ExpressionError(
-          `'${name}' is not available here. Available: ${scope.join(', ')}`,
-        );
+        throw new ExpressionError(`'${name}' is not available here. Available: ${scope.join(', ')}`);
       }
     }
     return new Resolver(source, scope);

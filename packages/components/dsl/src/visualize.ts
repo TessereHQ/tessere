@@ -21,9 +21,7 @@ function displayNode(node: Node, depth: number, output: string[]): void {
   if (node.attributes.length > 0) {
     output.push(`${indent}│  Attributes:`);
     for (const attribute of node.attributes) {
-      output.push(
-        `${indent}│    • ${attribute.name} = ${attribute.value.toString()}`,
-      );
+      output.push(`${indent}│    • ${attribute.name} = ${attribute.value.toString()}`);
     }
   }
   if (node.children.length > 0) {
@@ -42,12 +40,7 @@ export function visualize(source: string): string {
   } while (token.type !== TokenType.NULL);
 
   const nodes = new Parser(source).parse();
-  output.push(
-    '',
-    '=== AST Visualization ===',
-    `Total nodes: ${nodes.length}`,
-    '',
-  );
+  output.push('', '=== AST Visualization ===', `Total nodes: ${nodes.length}`, '');
   nodes.forEach((node, index) => {
     if (index > 0) output.push('');
     displayNode(node, 0, output);

@@ -144,9 +144,7 @@ function parseSource(source: string): {
     return { file: parse(source, PARSER_OPTIONS), isExpression: false };
   } catch (error) {
     // Whichever way of reading the source got furthest explains it best.
-    throw toRejection(
-      isFurtherThan(expressionError, error) ? expressionError : error,
-    );
+    throw toRejection(isFurtherThan(expressionError, error) ? expressionError : error);
   }
 }
 
@@ -154,18 +152,14 @@ function hasLocalBinding(path: NodePath, name: string): boolean {
   return path.scope.hasBinding(name, { noGlobals: true });
 }
 
-function staticKey(
-  node: t.MemberExpression | t.OptionalMemberExpression,
-): string | null {
+function staticKey(node: t.MemberExpression | t.OptionalMemberExpression): string | null {
   if (node.computed) {
     return t.isStringLiteral(node.property) ? node.property.value : null;
   }
   return t.isIdentifier(node.property) ? node.property.name : null;
 }
 
-function isMember(
-  node: t.Node | null | undefined,
-): node is t.MemberExpression | t.OptionalMemberExpression {
+function isMember(node: t.Node | null | undefined): node is t.MemberExpression | t.OptionalMemberExpression {
   return t.isMemberExpression(node) || t.isOptionalMemberExpression(node);
 }
 
@@ -194,9 +188,7 @@ function checkAssignment(path: NodePath, target: t.Node): void {
   const root = assignmentRoot(target);
   if (root === null || !hasLocalBinding(path, root)) {
     reject(
-      `Only local variables can be assigned to, the context is read-only${
-        root === null ? '' : `: ${root}`
-      }`,
+      `Only local variables can be assigned to, the context is read-only${root === null ? '' : `: ${root}`}`,
       target,
     );
   }
@@ -210,11 +202,7 @@ function checkObjectProperty(path: NodePath<t.ObjectProperty>): void {
     }
     return;
   }
-  const name = t.isIdentifier(key)
-    ? key.name
-    : t.isStringLiteral(key)
-      ? key.value
-      : null;
+  const name = t.isIdentifier(key) ? key.name : t.isStringLiteral(key) ? key.value : null;
   if (name !== null && BLOCKED_PROPERTIES.has(name)) {
     reject(`The property '${name}' is not allowed`, key);
   }
@@ -231,11 +219,7 @@ function checkIdentifier(
   if (node.name === KEY_GUARD) {
     reject(`The name '${KEY_GUARD}' is reserved`, node);
   }
-  if (
-    !path.isReferencedIdentifier() ||
-    hasLocalBinding(path, node.name) ||
-    LANGUAGE_NAMES.has(node.name)
-  ) {
+  if (!path.isReferencedIdentifier() || hasLocalBinding(path, node.name) || LANGUAGE_NAMES.has(node.name)) {
     return;
   }
   if (isBuiltin(node.name)) {
@@ -304,23 +288,10 @@ export function analyze(source: string): Analysis {
     },
     exit(path) {
       const { node } = path;
-      if (
-        isMember(node) &&
-        node.computed &&
-        !t.isStringLiteral(node.property) &&
-        !t.isNumericLiteral(node.property)
-      ) {
-        node.property = t.callExpression(t.identifier(KEY_GUARD), [
-          node.property as t.Expression,
-        ]);
-      } else if (
-        path.isObjectProperty() &&
-        path.node.computed &&
-        path.parentPath.isObjectExpression()
-      ) {
-        path.node.key = t.callExpression(t.identifier(KEY_GUARD), [
-          path.node.key as t.Expression,
-        ]);
+      if (isMember(node) && node.computed && !t.isStringLiteral(node.property) && !t.isNumericLiteral(node.property)) {
+        node.property = t.callExpression(t.identifier(KEY_GUARD), [node.property as t.Expression]);
+      } else if (path.isObjectProperty() && path.node.computed && path.parentPath.isObjectExpression()) {
+        path.node.key = t.callExpression(t.identifier(KEY_GUARD), [path.node.key as t.Expression]);
       }
     },
   });

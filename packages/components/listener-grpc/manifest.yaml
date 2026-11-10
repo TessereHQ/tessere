@@ -14,8 +14,7 @@ types:
           properties:
             port: { type: integer, minimum: 1, maximum: 65535 }
             service_name: { type: string }
-            proto:
-              { type: string, description: Path to the service's .proto file. }
+            proto: { type: string, description: Path to the service's .proto file. }
           required: [port, service_name]
           additionalProperties: false
         Routes:
@@ -40,8 +39,7 @@ types:
             # The name of the RPC method this route serves.
             method: { type: string }
             Handler:
-              x-tessere:
-                { component: { kind: handler }, scope: [request, metadata] }
+              x-tessere: { component: { kind: handler }, scope: [request, metadata] }
             Responders:
               type: array
               minItems: 1
@@ -80,8 +78,7 @@ types:
         message: { x-tessere: { expression: runtime } }
         metadata:
           type: object
-          additionalProperties:
-            { type: string, x-tessere: { expression: runtime } }
+          additionalProperties: { type: string, x-tessere: { expression: runtime } }
       additionalProperties: false
     construct:
       args: [$id, condition, code, message, metadata]

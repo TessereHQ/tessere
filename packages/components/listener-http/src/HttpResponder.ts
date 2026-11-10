@@ -45,9 +45,7 @@ export class HttpResponder implements IHttpResponder {
   }
 
   async matches(context: ExpressionContext): Promise<boolean> {
-    return this.condition === undefined
-      ? true
-      : Boolean(await this.condition.resolve(context));
+    return this.condition === undefined ? true : Boolean(await this.condition.resolve(context));
   }
 
   async respond(context: ExpressionContext): Promise<HttpResponse> {
@@ -58,21 +56,12 @@ export class HttpResponder implements IHttpResponder {
     };
   }
 
-  private async resolveHeaders(
-    context: ExpressionContext,
-  ): Promise<Record<string, string>> {
+  private async resolveHeaders(context: ExpressionContext): Promise<Record<string, string>> {
     if (this.headers === undefined) return {};
     const headers = await this.headers.resolve(context);
     if (!isRecord(headers)) {
-      throw new Error(
-        `The headers of responder '${this.id}' must be an object`,
-      );
+      throw new Error(`The headers of responder '${this.id}' must be an object`);
     }
-    return Object.fromEntries(
-      Object.entries(headers).map(([name, value]) => [
-        name,
-        headerValue(name, value),
-      ]),
-    );
+    return Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, headerValue(name, value)]));
   }
 }

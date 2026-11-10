@@ -1,11 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type {
-  ExpressionCheck,
-  ExpressionEngines,
-  ExpressionScan,
-  IExpressionEngine,
-  IResolver,
-} from '@tessere/core';
+import type { ExpressionCheck, ExpressionEngines, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
 import { Expression, Template } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader, ParserLoaderException } from './ParserLoader';
@@ -53,8 +47,7 @@ const engines: ExpressionEngines = {
 };
 
 function value(source: string, withEngines = engines): unknown {
-  return new Parser(`P {\n  a = ${source}\n}`, withEngines).parse()[0]
-    ?.attributes[0]?.value;
+  return new Parser(`P {\n  a = ${source}\n}`, withEngines).parse()[0]?.attributes[0]?.value;
 }
 
 function token(source: string) {
@@ -74,9 +67,10 @@ describe('engine selector', () => {
   });
 
   it('allows an engine without being given any engines', () => {
-    expect(
-      new Parser('P { a = (x){{ b }} }').parse()[0]?.attributes[0],
-    ).toMatchObject({ name: 'a', value: { source: 'b', engine: 'x' } });
+    expect(new Parser('P { a = (x){{ b }} }').parse()[0]?.attributes[0]).toMatchObject({
+      name: 'a',
+      value: { source: 'b', engine: 'x' },
+    });
   });
 
   it('includes the selector when printed', () => {
@@ -94,15 +88,11 @@ describe('engine selector', () => {
   });
 
   it('rejects an unknown engine and lists the available ones', () => {
-    expect(() => value('(nope){{ a }}')).toThrow(
-      "Unknown expression engine 'nope'. Available: js, mus",
-    );
+    expect(() => value('(nope){{ a }}')).toThrow("Unknown expression engine 'nope'. Available: js, mus");
   });
 
   it('rejects a default engine that does not exist', () => {
-    expect(() => value('{{ a }}', { default: 'x', engines: {} })).toThrow(
-      "Unknown expression engine 'x'",
-    );
+    expect(() => value('{{ a }}', { default: 'x', engines: {} })).toThrow("Unknown expression engine 'x'");
   });
 
   it('leaves a selector in a string as plain text', () => {
@@ -118,12 +108,9 @@ describe('engine selector', () => {
     });
   });
 
-  it.each(['( mus){{ a }}', '(mus) {{ a }}', '(){{ a }}'])(
-    'rejects the malformed selector %s',
-    (source) => {
-      expect(() => value(source)).toThrow(UnexpectedTokenException);
-    },
-  );
+  it.each(['( mus){{ a }}', '(mus) {{ a }}', '(){{ a }}'])('rejects the malformed selector %s', (source) => {
+    expect(() => value(source)).toThrow(UnexpectedTokenException);
+  });
 });
 
 describe('finding the end of an expression', () => {
@@ -144,12 +131,9 @@ describe('finding the end of an expression', () => {
     });
   });
 
-  it.each(['(js){{ a /* }} */ }}', "(js){{ a == '}}' }}", "{{ b('{') }}"])(
-    'scans %s as code',
-    (source) => {
-      expect(token(source).value).toBe(source);
-    },
-  );
+  it.each(['(js){{ a /* }} */ }}', "(js){{ a == '}}' }}", "{{ b('{') }}"])('scans %s as code', (source) => {
+    expect(token(source).value).toBe(source);
+  });
 
   it('uses the mode of the default engine', () => {
     const source = "{{ It's {{name}} }}";
@@ -161,17 +145,12 @@ describe('finding the end of an expression', () => {
   });
 
   it('scans as code without any engines', () => {
-    expect(new Tokenizer("(mus){{ a == '}}' }}").getNextToken().value).toBe(
-      "(mus){{ a == '}}' }}",
-    );
+    expect(new Tokenizer("(mus){{ a == '}}' }}").getNextToken().value).toBe("(mus){{ a == '}}' }}");
   });
 
-  it.each(['(mus){{ a', '(mus){{ {{a}}', "(js){{ 'a }}"])(
-    'reports the unterminated expression %s',
-    (source) => {
-      expect(() => token(source)).toThrow('Unterminated expression');
-    },
-  );
+  it.each(['(mus){{ a', '(mus){{ {{a}}', "(js){{ 'a }}"])('reports the unterminated expression %s', (source) => {
+    expect(() => token(source)).toThrow('Unterminated expression');
+  });
 
   it('tracks lines after a multi-line selected expression', () => {
     const tokenizer = new Tokenizer('(mus){{\n a\n}} b', engines);
@@ -202,21 +181,14 @@ describe('checking expressions', () => {
     ['P {\n  a = {{\n    x\n    y!\n  }}\n}', 3, 5],
     ['P {\n  a = {{\n    x!\n  }}\n}', 2, 5],
     ['P {\r\n  a = {{\r\n    x!\r\n  }}\r\n}', 2, 5],
-  ])(
-    'reports the error at its place in the script: %j',
-    (source, line, cursor) => {
-      const error = failure(source);
-      expect(error.message).toContain('Invalid expression: bad');
-      expect(error.message).toContain(
-        `at line ${line + 1}, position ${cursor + 1}`,
-      );
-    },
-  );
+  ])('reports the error at its place in the script: %j', (source, line, cursor) => {
+    const error = failure(source);
+    expect(error.message).toContain('Invalid expression: bad');
+    expect(error.message).toContain(`at line ${line + 1}, position ${cursor + 1}`);
+  });
 
   it('points at the offending character', () => {
-    expect(failure('P {\n  a = {{ x! }}\n}').getSnippet()).toBe(
-      '\n  a = {{ x! }}\n          ^',
-    );
+    expect(failure('P {\n  a = {{ x! }}\n}').getSnippet()).toBe('\n  a = {{ x! }}\n          ^');
   });
 
   it('does not check without engines', () => {
@@ -232,16 +204,9 @@ describe('checking expressions', () => {
     const files: Record<string, string> = {
       'main.tess': 'P {\n  a = {{ x! }}\n}',
     };
-    const loader = new ParserLoader(
-      (path) => Promise.resolve(files[path] ?? ''),
-      engines,
-    );
-    await expect(loader.load('main.tess')).rejects.toThrow(
-      ParserLoaderException,
-    );
-    await expect(loader.load('main.tess')).rejects.toThrow(
-      /main\.tess: Invalid expression: bad at line 2/,
-    );
+    const loader = new ParserLoader((path) => Promise.resolve(files[path] ?? ''), engines);
+    await expect(loader.load('main.tess')).rejects.toThrow(ParserLoaderException);
+    await expect(loader.load('main.tess')).rejects.toThrow(/main\.tess: Invalid expression: bad at line 2/);
   });
 });
 
@@ -262,12 +227,9 @@ describe('template strings', () => {
     expect(String(value("'a {{ b }}'"))).toBe("'a {{ b }}'");
   });
 
-  it.each(['"plain"', '"a }} b"', '"a { b"', '"\\\\"'])(
-    'leaves %s as a plain string',
-    (source) => {
-      expect(value(source)).toBe(source);
-    },
-  );
+  it.each(['"plain"', '"a }} b"', '"a { b"', '"\\\\"'])('leaves %s as a plain string', (source) => {
+    expect(value(source)).toBe(source);
+  });
 
   it('does not start an expression at an escaped {{', () => {
     expect(value('"a \\{{ b }}"')).toBe('"a \\{{ b }}"');
@@ -313,9 +275,7 @@ describe('template strings', () => {
   });
 
   it('leaves import paths alone', () => {
-    const [root] = new Parser(
-      'P {\n  A [\n    import "./{{a}}.tess"\n  ]\n}',
-    ).parse();
+    const [root] = new Parser('P {\n  A [\n    import "./{{a}}.tess"\n  ]\n}').parse();
     expect(root?.children[0]?.children[0]?.path).toBe('./{{a}}.tess');
   });
 });

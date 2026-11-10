@@ -97,9 +97,7 @@ export class Runtime {
     // since that is what the Processor runs (CORE-038).
     const project = await new Builder(this.locator, this.env).build(model);
     if (!isProject(project)) {
-      throw new Error(
-        `The root type '${this.locator.wiring.rootType}' does not implement IProject`,
-      );
+      throw new Error(`The root type '${this.locator.wiring.rootType}' does not implement IProject`);
     }
     // Start the listeners. If one fails, the log is still flushed.
     const processor = new Processor(project, this.logger());

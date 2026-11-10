@@ -264,8 +264,7 @@ describe('output streams', () => {
 
   it('adds no color of its own to logs on a color terminal', () => {
     const descriptors = ['isTTY', 'getColorDepth'].map(
-      (name) =>
-        [name, Object.getOwnPropertyDescriptor(process.stderr, name)] as const,
+      (name) => [name, Object.getOwnPropertyDescriptor(process.stderr, name)] as const,
     );
     Object.defineProperty(process.stderr, 'isTTY', {
       value: true,

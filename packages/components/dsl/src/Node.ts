@@ -93,22 +93,13 @@ export class ObjectValue {
   constructor(public entries: Attribute[]) {}
 
   toString(): string {
-    const entries = this.entries.map(
-      ({ name, value }) => `${name} = ${value.toString()}`,
-    );
+    const entries = this.entries.map(({ name, value }) => `${name} = ${value.toString()}`);
     return `{ ${entries.join(', ')} }`;
   }
 }
 
 export type AttributeValue =
-  | string
-  | Expression
-  | Template
-  | EnvPlaceholder
-  | SecretPlaceholder
-  | IdReference
-  | ListValue
-  | ObjectValue;
+  string | Expression | Template | EnvPlaceholder | SecretPlaceholder | IdReference | ListValue | ObjectValue;
 
 export class Attribute {
   constructor(

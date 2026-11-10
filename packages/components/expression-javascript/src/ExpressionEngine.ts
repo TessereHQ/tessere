@@ -1,12 +1,6 @@
 import { transformFromAstSync } from '@babel/core';
 import { ExpressionError } from '@tessere/core';
-import type {
-  ExpressionCheck,
-  ExpressionContext,
-  ExpressionScan,
-  IExpressionEngine,
-  IResolver,
-} from '@tessere/core';
+import type { ExpressionCheck, ExpressionContext, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
 import { BLOCKED_PROPERTIES, KEY_GUARD, Rejection, analyze } from './Analyzer';
 import type { Analysis } from './Analyzer';
 import { BUILTIN_NAMES, BUILTIN_VALUES, isBuiltin } from './Builtins';
@@ -49,20 +43,14 @@ class Resolver implements IResolver {
     try {
       const values = this.scope.map((name) => {
         if (!Object.hasOwn(context, name)) {
-          throw new ExpressionError(
-            `The expression's context has no value for '${name}'`,
-          );
+          throw new ExpressionError(`The expression's context has no value for '${name}'`);
         }
         freezeDeep(context[name]);
         return context[name];
       });
-      return Promise.resolve(
-        this.compiled(checkKey, ...values, ...BUILTIN_VALUES),
-      );
+      return Promise.resolve(this.compiled(checkKey, ...values, ...BUILTIN_VALUES));
     } catch (error) {
-      return Promise.reject(
-        error instanceof Error ? error : new Error(String(error)),
-      );
+      return Promise.reject(error instanceof Error ? error : new Error(String(error)));
     }
   }
 }
@@ -77,9 +65,7 @@ function functionBody(analysis: Analysis): string {
     configFile: false,
   });
   const code = result?.code ?? '';
-  return analysis.isExpression
-    ? `"use strict";return (${code.replace(/;$/, '')});`
-    : `"use strict";${code}`;
+  return analysis.isExpression ? `"use strict";return (${code.replace(/;$/, '')});` : `"use strict";${code}`;
 }
 
 export class ExpressionEngine implements IExpressionEngine {
@@ -95,8 +81,7 @@ export class ExpressionEngine implements IExpressionEngine {
             ? []
             : [
                 {
-                  message:
-                    'This expression has no return statement, so its value is undefined',
+                  message: 'This expression has no return statement, so its value is undefined',
                   line: 0,
                   column: 0,
                 },
@@ -120,9 +105,7 @@ export class ExpressionEngine implements IExpressionEngine {
   compile(source: string, scope: readonly string[]): IResolver {
     const clash = scope.find(isBuiltin);
     if (clash !== undefined) {
-      throw new ExpressionError(
-        `The name '${clash}' is reserved for the engine`,
-      );
+      throw new ExpressionError(`The name '${clash}' is reserved for the engine`);
     }
 
     let analysis: Analysis;
@@ -130,11 +113,7 @@ export class ExpressionEngine implements IExpressionEngine {
       analysis = analyze(source);
     } catch (error) {
       if (!(error instanceof Rejection)) throw error;
-      throw new ExpressionError(
-        error.message,
-        error.position.line,
-        error.position.column,
-      );
+      throw new ExpressionError(error.message, error.position.line, error.position.column);
     }
 
     for (const [name, position] of analysis.names) {
@@ -150,12 +129,7 @@ export class ExpressionEngine implements IExpressionEngine {
     // Everything the code can reach is passed in by name; the analysis above
     // has refused every way of reaching anything else.
     // eslint-disable-next-line @typescript-eslint/no-implied-eval
-    const compiled = new Function(
-      KEY_GUARD,
-      ...scope,
-      ...BUILTIN_NAMES,
-      functionBody(analysis),
-    ) as CompiledExpression;
+    const compiled = new Function(KEY_GUARD, ...scope, ...BUILTIN_NAMES, functionBody(analysis)) as CompiledExpression;
     return new Resolver(compiled, scope);
   }
 }

@@ -12,8 +12,7 @@ export type StepContext = ExpressionContext & {
  * What a step did: produced a value, stored in the state under its id, or
  * ended the workflow with a result.
  */
-export type StepOutcome =
-  { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown };
+export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown };
 
 /**
  * A step of a workflow. Core defines no step interface (CORE-019): this is the

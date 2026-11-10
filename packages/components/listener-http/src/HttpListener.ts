@@ -36,17 +36,12 @@ function statusResponse(statusCode: number): HttpResponse {
 }
 
 function send(reply: FastifyReply, response: HttpResponse): FastifyReply {
-  return reply
-    .code(response.statusCode)
-    .headers(response.headers)
-    .send(response.body);
+  return reply.code(response.statusCode).headers(response.headers).send(response.body);
 }
 
 function toHttpRequest(request: FastifyRequest): HttpRequest {
   const headers = Object.fromEntries(
-    Object.entries(request.headers).filter(
-      (entry): entry is [string, string | string[]] => entry[1] !== undefined,
-    ),
+    Object.entries(request.headers).filter((entry): entry is [string, string | string[]] => entry[1] !== undefined),
   );
   return {
     method: request.method,
@@ -102,10 +97,7 @@ export class HttpListener implements IListener {
     return this.routes;
   }
 
-  async start(
-    workflowResolver: WorkflowResolver,
-    config: Config,
-  ): Promise<void> {
+  async start(workflowResolver: WorkflowResolver, config: Config): Promise<void> {
     if (this.server !== null) {
       throw new Error(`The HTTP listener '${this.id}' is already started`);
     }
@@ -139,10 +131,7 @@ export class HttpListener implements IListener {
       const status = (error as { statusCode?: unknown }).statusCode;
       // Errors Fastify raises for a bad request, such as a body that is not
       // valid JSON, carry a 4xx status. Anything else is unexpected.
-      const statusCode =
-        typeof status === 'number' && status >= 400 && status < 500
-          ? status
-          : 500;
+      const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
       const event = {
         listener: this.id,
         method: request.method,
@@ -173,10 +162,7 @@ export class HttpListener implements IListener {
     this.logger.info('The HTTP listener started', {
       listener: this.id,
       host,
-      port:
-        typeof address === 'object' && address !== null
-          ? address.port
-          : this.config.port,
+      port: typeof address === 'object' && address !== null ? address.port : this.config.port,
     });
   }
 
@@ -187,13 +173,10 @@ export class HttpListener implements IListener {
     const seconds = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
     // Closing stops new requests and waits for those in flight (LSN-002).
     const timer = setTimeout(() => {
-      this.logger.warn(
-        'Closing requests still in flight after the drain timeout',
-        {
-          listener: this.id,
-          drainTimeout: seconds,
-        },
-      );
+      this.logger.warn('Closing requests still in flight after the drain timeout', {
+        listener: this.id,
+        drainTimeout: seconds,
+      });
       server.server.closeAllConnections();
     }, seconds * 1000);
     try {

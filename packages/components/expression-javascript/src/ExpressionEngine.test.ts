@@ -67,10 +67,7 @@ describe('transformations', () => {
       'const out = {}\nfor (const u of params.users) {\n  if (u.age < 18) continue\n  out[u.country] = (out[u.country] ?? 0) + 1\n}\nreturn out',
       { NL: 1, AU: 1 },
     ],
-    [
-      'params.users.reduce((a, u) => ({ ...a, [u.name]: u.age * 2 }), {})',
-      { Ann: 60, Bob: 24, Cy: 80 },
-    ],
+    ['params.users.reduce((a, u) => ({ ...a, [u.name]: u.age * 2 }), {})', { Ann: 60, Bob: 24, Cy: 80 }],
     [
       "params.users.map(u => { const n = u.name.replace(/[aeiou]/g, '*'); return `${n}:${u.age}` }).join(', ')",
       'Ann:30, B*b:12, Cy:40',
@@ -79,18 +76,9 @@ describe('transformations', () => {
     ['Math.max(...params.users.map(u => u.age))', 40],
     ['JSON.stringify({ a: Array.isArray(params.users) })', '{"a":true}'],
     ['let n = 0\nfor (const u of params.users) n += u.age\nreturn n', 82],
-    [
-      'const k = []\nfor (const key in config) k.push(key)\nreturn k',
-      ['env', 'key_a'],
-    ],
-    [
-      "try {\n  return JSON.parse('{')\n} catch (e) {\n  return 'bad'\n}",
-      'bad',
-    ],
-    [
-      "switch (config.env) {\n  case 'PROD': return 1\n  default: return 2\n}",
-      1,
-    ],
+    ['const k = []\nfor (const key in config) k.push(key)\nreturn k', ['env', 'key_a']],
+    ["try {\n  return JSON.parse('{')\n} catch (e) {\n  return 'bad'\n}", 'bad'],
+    ["switch (config.env) {\n  case 'PROD': return 1\n  default: return 2\n}", 1],
     ['[...params.users].sort((a, b) => a.age - b.age)[0].name', 'Bob'],
     ['Number("4") + parseInt("5", 10)', 9],
     ['String(1) + Boolean(0)', '1false'],
@@ -102,48 +90,30 @@ describe('transformations', () => {
 describe('util', () => {
   it('offers lodash', async () => {
     await expect(
-      evaluate(
-        "util.lodash.mapValues(util.lodash.groupBy(params.users, 'country'), g => g.length)",
-      ),
+      evaluate("util.lodash.mapValues(util.lodash.groupBy(params.users, 'country'), g => g.length)"),
     ).resolves.toEqual({ NL: 2, AU: 1 });
   });
 
-  it.each([
-    'template',
-    'runInContext',
-    'mixin',
-    'chain',
-    'random',
-    'shuffle',
-    'sample',
-    'now',
-    'uniqueId',
-    'debounce',
-  ])('does not offer lodash.%s', async (name) => {
-    await expect(evaluate(`typeof util.lodash.${name}`)).resolves.toBe(
-      'undefined',
-    );
-  });
+  it.each(['template', 'runInContext', 'mixin', 'chain', 'random', 'shuffle', 'sample', 'now', 'uniqueId', 'debounce'])(
+    'does not offer lodash.%s',
+    async (name) => {
+      await expect(evaluate(`typeof util.lodash.${name}`)).resolves.toBe('undefined');
+    },
+  );
 
   it('offers JSONPath queries, including filters', async () => {
-    await expect(
-      evaluate("util.jsonpath(params, '$.users[?(@.age > 18)].name')"),
-    ).resolves.toEqual(['Ann', 'Cy']);
+    await expect(evaluate("util.jsonpath(params, '$.users[?(@.age > 18)].name')")).resolves.toEqual(['Ann', 'Cy']);
   });
 
   it('does not run code in a JSONPath filter', async () => {
     await expect(
-      evaluate(
-        'util.jsonpath(params, "$.users[?(@.constructor.constructor(\'return process\')())]")',
-      ),
+      evaluate('util.jsonpath(params, "$.users[?(@.constructor.constructor(\'return process\')())]")'),
     ).rejects.toThrow();
   });
 
   it('parses and formats dates in UTC', async () => {
     await expect(
-      evaluate(
-        "util.date('2026-03-01T23:30:00+11:00').add(1, 'day').format('YYYY-MM-DD HH:mm')",
-      ),
+      evaluate("util.date('2026-03-01T23:30:00+11:00').add(1, 'day').format('YYYY-MM-DD HH:mm')"),
     ).resolves.toBe('2026-03-02 12:30');
   });
 
@@ -236,9 +206,7 @@ describe('what expressions cannot do', () => {
   });
 
   it('stops runaway recursion with an error', async () => {
-    await expect(
-      evaluate('const f = n => f(n + 1)\nreturn f(0)'),
-    ).rejects.toThrow(RangeError);
+    await expect(evaluate('const f = n => f(n + 1)\nreturn f(0)')).rejects.toThrow(RangeError);
   });
 });
 
@@ -259,32 +227,24 @@ describe('the context is read-only', () => {
   });
 
   it('cannot change the helpers', async () => {
-    await expect(
-      evaluate('const m = Math\nm.round = 1\nreturn 1'),
-    ).rejects.toThrow(TypeError);
+    await expect(evaluate('const m = Math\nm.round = 1\nreturn 1')).rejects.toThrow(TypeError);
     expect(Math.round(1.4)).toBe(1);
   });
 
   it('allows changing a local copy', async () => {
-    await expect(
-      evaluate('const copy = { ...config }\ncopy.env = 1\nreturn copy.env'),
-    ).resolves.toBe(1);
+    await expect(evaluate('const copy = { ...config }\ncopy.env = 1\nreturn copy.env')).resolves.toBe(1);
   });
 
   it('leaves values that are not plain data unfrozen', async () => {
     const buffer = new Uint8Array(1);
-    await expect(
-      engine.compile('b.length', ['b']).resolve({ b: buffer }),
-    ).resolves.toBe(1);
+    await expect(engine.compile('b.length', ['b']).resolve({ b: buffer })).resolves.toBe(1);
     expect(Object.isFrozen(buffer)).toBe(false);
   });
 
   it('handles cycles in the context', async () => {
     const cyclic: Record<string, unknown> = {};
     cyclic.self = cyclic;
-    await expect(
-      engine.compile('c.self === c', ['c']).resolve({ c: cyclic }),
-    ).resolves.toBe(true);
+    await expect(engine.compile('c.self === c', ['c']).resolve({ c: cyclic })).resolves.toBe(true);
   });
 });
 
@@ -292,9 +252,7 @@ describe('check', () => {
   it('offers base64 and refuses anything but a string', async () => {
     await expect(evaluate("util.base64.encode('hi')")).resolves.toBe('aGk=');
     await expect(evaluate("util.base64.decode('aGk=')")).resolves.toBe('hi');
-    await expect(evaluate('util.base64.encode(1)')).rejects.toThrow(
-      'util.base64.encode needs a string',
-    );
+    await expect(evaluate('util.base64.encode(1)')).rejects.toThrow('util.base64.encode needs a string');
   });
 
   it('offers a uuid', async () => {
@@ -314,17 +272,11 @@ describe('check', () => {
   });
 
   it('does not mistake a local variable for util', () => {
-    expect(
-      engine.check('const util = { uuid: 1 }\nreturn util.uuid').deterministic,
-    ).toBe(true);
+    expect(engine.check('const util = { uuid: 1 }\nreturn util.uuid').deterministic).toBe(true);
   });
 
   it('reports what an expression reads', () => {
-    expect(
-      engine.check(
-        "config.key_a == 'x' && config['env'] && steps.a.b + steps[params.k].c",
-      ),
-    ).toMatchObject({
+    expect(engine.check("config.key_a == 'x' && config['env'] && steps.a.b + steps[params.k].c")).toMatchObject({
       errors: [],
       reads: ['config.key_a', 'config.env', 'steps.a.b', 'steps', 'params.k'],
       readsComplete: true,
@@ -333,9 +285,7 @@ describe('check', () => {
 
   it('does not report locals, parameters or builtins', () => {
     expect(
-      engine.check(
-        'const a = config.x\nreturn [1].map(n => n + a + Math.PI + util.lodash.VERSION)',
-      ).reads,
+      engine.check('const a = config.x\nreturn [1].map(n => n + a + Math.PI + util.lodash.VERSION)').reads,
     ).toEqual(['config.x']);
   });
 
@@ -377,9 +327,7 @@ describe('compile', () => {
   });
 
   it('names what is available for an unknown name', () => {
-    expect(() => engine.compile('nope', ['a', 'b'])).toThrow(
-      "'nope' is not available here. Available: a, b",
-    );
+    expect(() => engine.compile('nope', ['a', 'b'])).toThrow("'nope' is not available here. Available: a, b");
   });
 
   it('refuses a scope that uses a reserved name', () => {
@@ -387,15 +335,11 @@ describe('compile', () => {
   });
 
   it('reports a name missing from the context', async () => {
-    await expect(engine.compile('a', ['a']).resolve({})).rejects.toThrow(
-      "no value for 'a'",
-    );
+    await expect(engine.compile('a', ['a']).resolve({})).rejects.toThrow("no value for 'a'");
   });
 
   it('allows scope names that are also Object.prototype properties', async () => {
-    await expect(
-      engine.compile('toString', ['toString']).resolve({ toString: 1 }),
-    ).resolves.toBe(1);
+    await expect(engine.compile('toString', ['toString']).resolve({ toString: 1 })).resolves.toBe(1);
   });
 });
 

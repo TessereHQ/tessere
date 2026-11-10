@@ -68,10 +68,7 @@ describe('Logger', () => {
     });
     logger.info('outside');
     await logger.flush();
-    expect(sink.batches[0]?.map(({ context }) => context)).toEqual([
-      { executionId: 'e1', stepId: 's1' },
-      {},
-    ]);
+    expect(sink.batches[0]?.map(({ context }) => context)).toEqual([{ executionId: 'e1', stepId: 's1' }, {}]);
   });
 
   it('calls a log factory, and awaits the promise it returns', async () => {

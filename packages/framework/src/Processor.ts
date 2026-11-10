@@ -1,9 +1,4 @@
-import type {
-  ILogger,
-  IListener,
-  IProject,
-  WorkflowResolver,
-} from '@tessere/core';
+import type { ILogger, IListener, IProject, WorkflowResolver } from '@tessere/core';
 
 /** A signal that asks the process to stop. */
 export type StopSignal = 'SIGINT' | 'SIGTERM' | 'SIGHUP';
@@ -50,9 +45,7 @@ export class Processor {
   async stop(): Promise<void> {
     const listeners = this.started;
     this.started = [];
-    const results = await Promise.allSettled(
-      listeners.map((listener) => listener.stop()),
-    );
+    const results = await Promise.allSettled(listeners.map((listener) => listener.stop()));
     results.forEach((result, index) => {
       if (result.status === 'rejected') {
         this.logger.error('A listener failed to stop', {
@@ -69,9 +62,7 @@ export class Processor {
   }
 
   /** Resolves with the first of the signals the process receives. */
-  static waitForSignal(
-    signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM'],
-  ): Promise<StopSignal> {
+  static waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): Promise<StopSignal> {
     return new Promise((resolve) => {
       const handler = (signal: StopSignal) => {
         for (const each of signals) process.off(each, handler);

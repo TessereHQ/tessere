@@ -12,12 +12,8 @@ import type { Manifest } from './Manifest';
 
 function check(source: string): ExpressionCheck {
   return {
-    errors: source.includes('?')
-      ? [{ message: 'bad', line: 0, column: 0 }]
-      : [],
-    warnings: source.includes('~')
-      ? [{ message: 'careful', line: 0, column: 0 }]
-      : [],
+    errors: source.includes('?') ? [{ message: 'bad', line: 0, column: 0 }] : [],
+    warnings: source.includes('~') ? [{ message: 'careful', line: 0, column: 0 }] : [],
     reads: [],
     readsComplete: true,
     deterministic: true,
@@ -109,9 +105,7 @@ function dsl(files: Record<string, string>): Dsl {
   return new Dsl({
     read: (path) => {
       const source = files[path];
-      return source === undefined
-        ? Promise.reject(new Error('missing'))
-        : Promise.resolve(source);
+      return source === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(source);
     },
     manifests: [manifest],
     engines,
@@ -173,14 +167,8 @@ describe('nodes', () => {
   });
 
   it('keeps collections in order', async () => {
-    const model = await build(
-      'Holders [\n Holder(b) {}\n Holder(a) {}\n Holder(c) {}\n]',
-    );
-    expect(collection(model, 'Holders').map(({ id }) => id)).toEqual([
-      'b',
-      'a',
-      'c',
-    ]);
+    const model = await build('Holders [\n Holder(b) {}\n Holder(a) {}\n Holder(c) {}\n]');
+    expect(collection(model, 'Holders').map(({ id }) => id)).toEqual(['b', 'a', 'c']);
   });
 
   it('qualifies a nested type with the types that declare it', async () => {
@@ -235,9 +223,7 @@ describe('values', () => {
   });
 
   it('reads lists and objects', async () => {
-    const model = await build(
-      'data = {\n a = [1, "b", null]\n c = { d = true }\n}',
-    );
+    const model = await build('data = {\n a = [1, "b", null]\n c = { d = true }\n}');
     expect(model.attributes.data).toEqual({
       a: [1, 'b', null],
       c: { d: true },
@@ -245,9 +231,7 @@ describe('values', () => {
   });
 
   it('reads quoted keys as plain keys', async () => {
-    const model = await build(
-      'data = {\n "$ref" = "#/x"\n Content-Type = "text/plain"\n}',
-    );
+    const model = await build('data = {\n "$ref" = "#/x"\n Content-Type = "text/plain"\n}');
     expect(model.attributes.data).toEqual({
       $ref: '#/x',
       'Content-Type': 'text/plain',
@@ -274,9 +258,7 @@ describe('values', () => {
       engines,
       rootType: 'Project',
     }).process('main.tess');
-    await expect(result).rejects.toThrow(
-      "the default of 'data' uses the reserved key '$__value__'",
-    );
+    await expect(result).rejects.toThrow("the default of 'data' uses the reserved key '$__value__'");
   });
 
   it('keeps __proto__ as an ordinary key', async () => {
@@ -296,21 +278,16 @@ describe('values', () => {
   });
 
   it('records a selected engine on an expression', async () => {
-    expect(
-      (await build('value = (mus){{ a }}')).attributes.value,
-    ).toMatchObject({ $__value__: 'expression', engine: 'mus' });
+    expect((await build('value = (mus){{ a }}')).attributes.value).toMatchObject({
+      $__value__: 'expression',
+      engine: 'mus',
+    });
   });
 
   it('records a template as cooked text and expressions', async () => {
-    expect(
-      (await build('value = "a\\t{{ b }} \\{{ c"')).attributes.value,
-    ).toMatchObject({
+    expect((await build('value = "a\\t{{ b }} \\{{ c"')).attributes.value).toMatchObject({
       $__value__: 'template',
-      parts: [
-        'a\t',
-        { $__value__: 'expression', source: 'b', engine: 'js' },
-        ' {{ c',
-      ],
+      parts: ['a\t', { $__value__: 'expression', source: 'b', engine: 'js' }, ' {{ c'],
     });
   });
 
@@ -331,9 +308,7 @@ describe('values', () => {
   });
 
   it("records an environment placeholder's default", async () => {
-    expect(
-      (await build('secret = %env(A, "fallback")%')).attributes.secret,
-    ).toEqual({
+    expect((await build('secret = %env(A, "fallback")%')).attributes.secret).toEqual({
       $__value__: 'placeholder',
       source: 'env',
       name: 'A',
@@ -354,9 +329,7 @@ describe('values', () => {
 
 describe('references', () => {
   it('points at the node it resolves to', async () => {
-    const model = await build(
-      'Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n to = @t\n}\n]',
-    );
+    const model = await build('Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n to = @t\n}\n]');
     const reference = holder(model).attributes.to as ServiceModelReference;
     expect(reference.$__value__).toBe('reference');
     expect(reference.id).toBe('t');
@@ -364,22 +337,15 @@ describe('references', () => {
   });
 
   it('points at a definition written later', async () => {
-    const model = await build(
-      'Holders [\n Holder(h) {\n to = @t\n}\n]\nTargets [\n Target(t) {}\n]',
-    );
+    const model = await build('Holders [\n Holder(h) {\n to = @t\n}\n]\nTargets [\n Target(t) {}\n]');
     const reference = holder(model).attributes.to as ServiceModelReference;
     expect(reference.target).toBe(collection(model, 'Targets')[0]);
     expect(reference.target.type).toBe('Target');
   });
 
   it('resolves references in lists', async () => {
-    const model = await build(
-      'Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n many = [@t, @t]\n}\n]',
-    );
-    expect(holder(model).attributes.many).toMatchObject([
-      { id: 't' },
-      { id: 't' },
-    ]);
+    const model = await build('Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n many = [@t, @t]\n}\n]');
+    expect(holder(model).attributes.many).toMatchObject([{ id: 't' }, { id: 't' }]);
   });
 
   it('does not confuse a nested id with a definition', async () => {
@@ -406,9 +372,10 @@ describe('defaults', () => {
   });
 
   it('applies defaults inside an object that is given', async () => {
-    expect(
-      (await build('shaped = {\n given = 1\n}')).attributes.shaped,
-    ).toEqual({ given: 1, missing: { nested: [1] } });
+    expect((await build('shaped = {\n given = 1\n}')).attributes.shaped).toEqual({
+      given: 1,
+      missing: { nested: [1] },
+    });
   });
 
   it('gives each model its own copy of a default', async () => {
@@ -433,9 +400,7 @@ describe('Dsl.process', () => {
     const result = await dsl({
       'main.tess': 'Project {\n title = "t"\n value = {{ ~ }}\n}',
     }).process('main.tess');
-    expect(result.diagnostics.map(({ severity }) => severity)).toEqual([
-      'warning',
-    ]);
+    expect(result.diagnostics.map(({ severity }) => severity)).toEqual(['warning']);
     expect(result.model).not.toBeNull();
   });
 
@@ -444,9 +409,7 @@ describe('Dsl.process', () => {
       'main.tess': 'Project {\n nope = 1\n}',
     }).process('main.tess');
     expect(result.model).toBeNull();
-    expect(result.diagnostics.map(({ code }) => code)).toEqual([
-      'DSL_UNKNOWN_ATTRIBUTE',
-    ]);
+    expect(result.diagnostics.map(({ code }) => code)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
   });
 
   it('reports a syntax error as a diagnostic', async () => {
@@ -466,8 +429,7 @@ describe('Dsl.process', () => {
 
   it('reports a syntax error in an import with where it came from', async () => {
     const { diagnostics } = await dsl({
-      'main.tess':
-        'Project {\n title = "t"\n Holders [\n import "./a.tess"\n]\n}',
+      'main.tess': 'Project {\n title = "t"\n Holders [\n import "./a.tess"\n]\n}',
       'a.tess': 'Holder(a) {\n x = = 1\n}',
     }).process('main.tess');
     expect(diagnostics).toMatchObject([
@@ -512,11 +474,8 @@ describe('Dsl.process', () => {
 
   it('reports a circular import as a diagnostic', async () => {
     const { diagnostics } = await dsl({
-      'main.tess':
-        'Project {\n title = "t"\n Holders [\n import "./main.tess"\n]\n}',
+      'main.tess': 'Project {\n title = "t"\n Holders [\n import "./main.tess"\n]\n}',
     }).process('main.tess');
-    expect(diagnostics).toMatchObject([
-      { code: 'DSL_IMPORT', message: 'Circular import' },
-    ]);
+    expect(diagnostics).toMatchObject([{ code: 'DSL_IMPORT', message: 'Circular import' }]);
   });
 });

@@ -1,14 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@jest/globals';
-import {
-  EnvPlaceholder,
-  Expression,
-  IdReference,
-  ListValue,
-  NodeKind,
-  ObjectValue,
-  SecretPlaceholder,
-} from './Node';
+import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, ObjectValue, SecretPlaceholder } from './Node';
 import type { AttributeValue, Node } from './Node';
 import { Parser } from './Parser';
 import { Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
@@ -117,17 +109,12 @@ Person(john) {
   });
 
   it('allows a newline after the assignment operator', () => {
-    expect(parse('Foo {\n  a =\n    1\n}')).toMatchObject([
-      { attributes: [{ name: 'a', value: '1' }] },
-    ]);
+    expect(parse('Foo {\n  a =\n    1\n}')).toMatchObject([{ attributes: [{ name: 'a', value: '1' }] }]);
   });
 
-  it.each(['', '   \n  \t  \n  '])(
-    'parses empty or whitespace-only input',
-    (source) => {
-      expect(parse(source)).toEqual([]);
-    },
-  );
+  it.each(['', '   \n  \t  \n  '])('parses empty or whitespace-only input', (source) => {
+    expect(parse(source)).toEqual([]);
+  });
 
   it('ignores comments', () => {
     expect(
@@ -155,16 +142,11 @@ Person(john) {
 
 describe('Parser separators', () => {
   it('separates root blocks with newlines', () => {
-    expect(parse('A {}\n\nB {}\n')).toMatchObject([
-      { name: 'A' },
-      { name: 'B' },
-    ]);
+    expect(parse('A {}\n\nB {}\n')).toMatchObject([{ name: 'A' }, { name: 'B' }]);
   });
 
   it('separates block entries with newlines', () => {
-    expect(
-      parse('Foo {\n  a = 1\n\n  b = "x"\n  Child {}\n  Items []\n}'),
-    ).toMatchObject([
+    expect(parse('Foo {\n  a = 1\n\n  b = "x"\n  Child {}\n  Items []\n}')).toMatchObject([
       {
         attributes: [{ name: 'a' }, { name: 'b' }],
         children: [{ name: 'Child' }, { name: 'Items' }],
@@ -173,9 +155,7 @@ describe('Parser separators', () => {
   });
 
   it('allows a single entry on the same line as its braces', () => {
-    expect(parse('Foo { a = 1 }')).toMatchObject([
-      { attributes: [{ name: 'a' }] },
-    ]);
+    expect(parse('Foo { a = 1 }')).toMatchObject([{ attributes: [{ name: 'a' }] }]);
   });
 
   it.each([
@@ -287,10 +267,7 @@ describe('Parser values', () => {
       items: [{ id: 'a' }, { id: 'b-c' }],
     });
     expect(parseValue('[\n{\n a = 1\n},\n{ a = 2 }\n]')).toMatchObject({
-      items: [
-        { entries: [{ name: 'a', value: '1' }] },
-        { entries: [{ name: 'a', value: '2' }] },
-      ],
+      items: [{ entries: [{ name: 'a', value: '1' }] }, { entries: [{ name: 'a', value: '2' }] }],
     });
   });
 
@@ -299,16 +276,11 @@ describe('Parser values', () => {
     ['{ a = 1 }', ['a']],
     ['{ a = "x"\nb = "y" }', ['a', 'b']],
     ['{\n  a = "x"\n\n  b = "y"\n}', ['a', 'b']],
-    [
-      '{\n  x-custom = 1\n  Authorization = 2\n  type = 3\n}',
-      ['x-custom', 'Authorization', 'type'],
-    ],
+    ['{\n  x-custom = 1\n  Authorization = 2\n  type = 3\n}', ['x-custom', 'Authorization', 'type']],
   ])('parses the object %j', (source, keys) => {
     const value = parseValue(source);
     expect(value).toBeInstanceOf(ObjectValue);
-    expect((value as ObjectValue).entries.map(({ name }) => name)).toEqual(
-      keys,
-    );
+    expect((value as ObjectValue).entries.map(({ name }) => name)).toEqual(keys);
   });
 
   it('parses quoted keys as the text they stand for', () => {
@@ -341,15 +313,11 @@ describe('Parser values', () => {
   });
 
   it('rejects $ in an unquoted key', () => {
-    expect(() => parseValue('{\n  $ref = 1\n}')).toThrow(
-      UnexpectedTokenException,
-    );
+    expect(() => parseValue('{\n  $ref = 1\n}')).toThrow(UnexpectedTokenException);
   });
 
   it('tells the author to use a new line instead of a comma', () => {
-    expect(() => parseValue('{ a = 1, b = 2 }')).toThrow(
-      "Unexpected ',': put each entry on its own line",
-    );
+    expect(() => parseValue('{ a = 1, b = 2 }')).toThrow("Unexpected ',': put each entry on its own line");
   });
 
   it('parses nested objects', () => {
@@ -358,9 +326,7 @@ describe('Parser values', () => {
         {
           name: 'a',
           value: {
-            entries: [
-              { name: 'b', value: { entries: [{ name: 'c', value: '1' }] } },
-            ],
+            entries: [{ name: 'b', value: { entries: [{ name: 'c', value: '1' }] } }],
           },
         },
       ],
@@ -415,12 +381,9 @@ describe('Parser ids', () => {
     ]);
   });
 
-  it.each(['my-http-api', 'a_b-c', 'trailing-', 'true-x', 'null-x'])(
-    'accepts the hyphenated id %s',
-    (id) => {
-      expect(parse(`Foo(${id}) {}`)).toMatchObject([{ id }]);
-    },
-  );
+  it.each(['my-http-api', 'a_b-c', 'trailing-', 'true-x', 'null-x'])('accepts the hyphenated id %s', (id) => {
+    expect(parse(`Foo(${id}) {}`)).toMatchObject([{ id }]);
+  });
 
   it.each([
     'Foo-Bar { }',
@@ -456,9 +419,7 @@ describe('Parser collections and imports', () => {
   });
 
   it('parses an empty collection', () => {
-    expect(parse('P { A [] }')[0]?.children).toMatchObject([
-      { kind: NodeKind.Collection, name: 'A', children: [] },
-    ]);
+    expect(parse('P { A [] }')[0]?.children).toMatchObject([{ kind: NodeKind.Collection, name: 'A', children: [] }]);
   });
 
   it('parses an import in its position', () => {
@@ -504,10 +465,7 @@ describe('Parser removed syntax', () => {
 
 describe('Parser examples', () => {
   const read = (name: string): string =>
-    readFileSync(
-      new URL(`../../../../examples/extended/${name}`, import.meta.url),
-      'utf8',
-    );
+    readFileSync(new URL(`../../../../examples/extended/${name}`, import.meta.url), 'utf8');
 
   function find(nodes: Node[], name: string): Node | undefined {
     for (const node of nodes) {
@@ -519,10 +477,7 @@ describe('Parser examples', () => {
   }
 
   function collect(nodes: Node[], kind: NodeKind): Node[] {
-    return nodes.flatMap((node) => [
-      ...(node.kind === kind ? [node] : []),
-      ...collect(node.children, kind),
-    ]);
+    return nodes.flatMap((node) => [...(node.kind === kind ? [node] : []), ...collect(node.children, kind)]);
   }
 
   it('tokenizes the extended example without unknown tokens', () => {
@@ -573,9 +528,7 @@ describe('Parser examples', () => {
     expect(find(nodes, 'Logger')?.attributes[0]?.value).toMatchObject({
       items: [{ id: 'console' }, { id: 'splunk' }],
     });
-    expect(find(nodes, 'Handler')?.attributes[0]?.value).toBeInstanceOf(
-      IdReference,
-    );
+    expect(find(nodes, 'Handler')?.attributes[0]?.value).toBeInstanceOf(IdReference);
   });
 
   it('parses the imported responder', () => {

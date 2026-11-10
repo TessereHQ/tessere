@@ -3,10 +3,7 @@ import type { Manifest } from './Manifest';
 import { ParserLoader, ParserLoaderException } from './ParserLoader';
 import type { SourceReader } from './ParserLoader';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
-import {
-  InvalidExpressionException,
-  UnexpectedTokenException,
-} from './Tokenizer';
+import { InvalidExpressionException, UnexpectedTokenException } from './Tokenizer';
 import { Diagnostic, Validator } from './Validator';
 
 export type DslOptions = {
@@ -31,9 +28,7 @@ function toDiagnostic(error: ParserLoaderException): Diagnostic {
     const { line, cursor: column } = cause.getToken();
     return new Diagnostic(
       'error',
-      cause instanceof InvalidExpressionException
-        ? 'DSL_INVALID_EXPRESSION'
-        : 'DSL_SYNTAX',
+      cause instanceof InvalidExpressionException ? 'DSL_INVALID_EXPRESSION' : 'DSL_SYNTAX',
       cause.reason,
       { file, importChain, line, column },
     );

@@ -3,21 +3,10 @@ import { createRequire } from 'node:module';
 import { resolve } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
-import {
-  linkManifest,
-  readManifest,
-  selectorsOf,
-  ValuesChecker,
-} from '@tessere/manifest';
+import { linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
-import type {
-  Environment,
-  Implementation,
-  InstanceValues,
-  IServiceLocator,
-  ServiceWiring,
-} from './IServiceLocator';
+import type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
 
 /**
  * A distribution's service definition, `services.yaml` (CORE-022 to CORE-024,
@@ -78,30 +67,21 @@ function messageOf(error: unknown): string {
 // Whether a property holds child blocks rather than data.
 function isComponent(schema: ManifestType['schema'], name: string): boolean {
   const property = schema.properties?.[name];
-  return (
-    selectorsOf(property) !== undefined ||
-    selectorsOf(property?.items) !== undefined
-  );
+  return selectorsOf(property) !== undefined || selectorsOf(property?.items) !== undefined;
 }
 
 // Loads one entry of the definition's `components`: the package's component
 // manifest, without the types the entry excludes, and its JavaScript module,
 // which exports the classes that implement the types.
-async function loadComponent(
-  file: string,
-  entry: ServiceDefinition['components'][number],
-): Promise<ComponentPackage> {
-  const { package: name, exclude = [] } =
-    typeof entry === 'string' ? { package: entry } : entry;
+async function loadComponent(file: string, entry: ServiceDefinition['components'][number]): Promise<ComponentPackage> {
+  const { package: name, exclude = [] } = typeof entry === 'string' ? { package: entry } : entry;
   const manifest = await readManifest(name, file);
 
   // Drop the types the distribution excludes, such as a type that another
   // package also provides (CORE-022).
   for (const excluded of exclude) {
     if (!Object.hasOwn(manifest.types, excluded)) {
-      throw new Error(
-        `The package '${name}' has no type '${excluded}' to exclude`,
-      );
+      throw new Error(`The package '${name}' has no type '${excluded}' to exclude`);
     }
     // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
     delete manifest.types[excluded];
@@ -152,9 +132,7 @@ async function createServices(
       const [specifier = '', exportName = ''] = definition.class.split('#');
       const implementation = (await load(specifier))[exportName];
       if (typeof implementation !== 'function') {
-        throw new Error(
-          `The package '${specifier}' does not export '${exportName}'`,
-        );
+        throw new Error(`The package '${specifier}' does not export '${exportName}'`);
       }
       const args: unknown[] = [];
       for (const arg of definition.args ?? []) args.push(await argument(arg));
@@ -162,10 +140,9 @@ async function createServices(
       services.set(name, instance);
       return instance;
     } catch (error) {
-      throw new Error(
-        `Cannot create the shared service '${name}': ${messageOf(error)}`,
-        { cause: error },
-      );
+      throw new Error(`Cannot create the shared service '${name}': ${messageOf(error)}`, {
+        cause: error,
+      });
     } finally {
       creating.delete(name);
     }
@@ -207,9 +184,7 @@ export class ServiceLocator implements IServiceLocator {
     // Index the top-level types by name. Two packages must not provide a type
     // with the same name (CORE-022).
     for (const component of components) {
-      for (const [name, type] of Object.entries(
-        linkManifest(component.manifest).types,
-      )) {
+      for (const [name, type] of Object.entries(linkManifest(component.manifest).types)) {
         const other = this.types.get(name);
         if (other !== undefined) {
           throw new Error(
@@ -226,10 +201,7 @@ export class ServiceLocator implements IServiceLocator {
     const check = (resolved: ResolvedType, name: string): void => {
       this.implementation(resolved, name);
       const { construct } = resolved.type;
-      const args = [
-        ...(construct?.args ?? []),
-        ...(construct?.calls ?? []).flatMap((call) => call.args ?? []),
-      ];
+      const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
       for (const arg of args) {
         if (arg.startsWith('@') && !Object.hasOwn(services, arg.slice(1))) {
           throw new Error(
@@ -244,9 +216,7 @@ export class ServiceLocator implements IServiceLocator {
     for (const [name, resolved] of this.types) check(resolved, name);
 
     if (!Object.hasOwn(engines.engines, engines.default)) {
-      throw new Error(
-        `The default expression engine '${engines.default}' is not one of the engines`,
-      );
+      throw new Error(`The default expression engine '${engines.default}' is not one of the engines`);
     }
   }
 
@@ -260,10 +230,7 @@ export class ServiceLocator implements IServiceLocator {
    * @param env The environment variables that `%env(NAME)%` reads.
    * @throws Error if the definition, a package or a manifest is not valid.
    */
-  static async create(
-    path: string,
-    env: Environment = process.env,
-  ): Promise<ServiceLocator> {
+  static async create(path: string, env: Environment = process.env): Promise<ServiceLocator> {
     // Read the service definition. `require` resolves package names as
     // Node.js would for a file in the definition's folder.
     const file = resolve(path);
@@ -278,23 +245,16 @@ export class ServiceLocator implements IServiceLocator {
     }
     const services = await createServices(
       definition.services ?? {},
-      async (specifier) =>
-        (await import(
-          pathToFileURL(require.resolve(specifier)).href
-        )) as Module,
+      async (specifier) => (await import(pathToFileURL(require.resolve(specifier)).href)) as Module,
       env,
     );
 
     // Each engine is a shared service, named `@Name`.
     const engines: Record<string, IExpressionEngine> = {};
-    for (const [indicator, service] of Object.entries(
-      definition.expressions.engines,
-    )) {
+    for (const [indicator, service] of Object.entries(definition.expressions.engines)) {
       const engine = services[service.replace(/^@/, '')];
       if (!isEngine(engine)) {
-        throw new Error(
-          `The expression engine '${indicator}' (${service}) is not an expression engine`,
-        );
+        throw new Error(`The expression engine '${indicator}' (${service}) is not an expression engine`);
       }
       engines[indicator] = engine;
     }
@@ -341,29 +301,20 @@ export class ServiceLocator implements IServiceLocator {
       if (arg === '$id') return id;
       if (arg === '$attributes') {
         return Object.fromEntries(
-          Object.entries(properties).filter(
-            ([property]) => !isComponent(type.schema, property),
-          ),
+          Object.entries(properties).filter(([property]) => !isComponent(type.schema, property)),
         );
       }
       if (arg.startsWith('@')) return this.getService(arg.slice(1));
       return properties[arg];
     };
     const implementation = this.implementation(resolved, name);
-    const instance = new implementation(
-      ...(type.construct?.args ?? []).map(argument),
-    );
+    const instance = new implementation(...(type.construct?.args ?? []).map(argument));
     for (const call of type.construct?.calls ?? []) {
       const method = (instance as Record<string, unknown>)[call.method];
       if (typeof method !== 'function') {
-        throw new Error(
-          `The class of the type '${name}' has no method '${call.method}'`,
-        );
+        throw new Error(`The class of the type '${name}' has no method '${call.method}'`);
       }
-      await (method as (...args: unknown[]) => unknown).apply(
-        instance,
-        (call.args ?? []).map(argument),
-      );
+      await (method as (...args: unknown[]) => unknown).apply(instance, (call.args ?? []).map(argument));
     }
     return instance;
   }
@@ -387,10 +338,7 @@ export class ServiceLocator implements IServiceLocator {
     const top = this.types.get(first);
     let type = top?.type;
     for (const part of rest) {
-      type =
-        type?.types !== undefined && Object.hasOwn(type.types, part)
-          ? type.types[part]
-          : undefined;
+      type = type?.types !== undefined && Object.hasOwn(type.types, part) ? type.types[part] : undefined;
     }
     if (top === undefined || type === undefined) {
       throw new Error(`The distribution has no type '${name}'`);
@@ -401,8 +349,7 @@ export class ServiceLocator implements IServiceLocator {
   // The class that implements a type: the export its manifest names.
   private implementation(resolved: ResolvedType, name: string): Implementation {
     const { type, package: component } = resolved;
-    const exported =
-      type.export === undefined ? undefined : component.module[type.export];
+    const exported = type.export === undefined ? undefined : component.module[type.export];
     if (typeof exported !== 'function') {
       throw new Error(
         `The package '${component.name}' does not export '${type.export ?? '(none)'}' for the type '${name}'`,

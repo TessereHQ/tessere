@@ -21,14 +21,7 @@ services:
     class: '@tessere/logger#LogContextStore'
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args:
-      [
-        'system-console',
-        'Writes the system log to stdout.',
-        true,
-        'stdout',
-        'json',
-      ]
+    args: ['system-console', 'Writes the system log to stdout.', true, 'stdout', 'json']
   Logger:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]

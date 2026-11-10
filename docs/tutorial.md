@@ -425,13 +425,9 @@ import { Runtime } from '@tessere/runtime';
 
 // The Standard Distribution's service definition, which ships with the
 // runtime package.
-const services = fileURLToPath(
-  import.meta.resolve('@tessere/runtime/services.yaml'),
-);
+const services = fileURLToPath(import.meta.resolve('@tessere/runtime/services.yaml'));
 const runtime = await Runtime.create(services);
-const { diagnostics, service } = await runtime.start(
-  'examples/hello/index.tess',
-);
+const { diagnostics, service } = await runtime.start('examples/hello/index.tess');
 for (const diagnostic of diagnostics) console.error(String(diagnostic));
 
 if (service === null) {

@@ -12,9 +12,7 @@ describe('EventDispatcher', () => {
       completed = event.namespace === 'test.event';
     });
 
-    dispatcher.dispatch(
-      new SysEvent('test.event', LogLevel.INFO, { ok: true }),
-    );
+    dispatcher.dispatch(new SysEvent('test.event', LogLevel.INFO, { ok: true }));
 
     expect(completed).toBe(false);
 

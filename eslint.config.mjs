@@ -35,21 +35,16 @@ export default defineConfig(
         {
           selector:
             'TSInterfaceDeclaration:not(:has(TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration))',
-          message:
-            'An interface without methods describes data: declare it as a type (NFR-012).',
+          message: 'An interface without methods describes data: declare it as a type (NFR-012).',
         },
         {
           selector: 'TSInterfaceDeclaration[id.name!=/^I[A-Z]/]',
-          message:
-            'An interface declares a contract: start its name with I (NFR-012).',
+          message: 'An interface declares a contract: start its name with I (NFR-012).',
         },
       ],
       // Allow empty classes (placeholders, markers); still reject classes with only static members.
       '@typescript-eslint/no-extraneous-class': ['error', { allowEmpty: true }],
-      '@typescript-eslint/restrict-template-expressions': [
-        'error',
-        { allowNumber: true },
-      ],
+      '@typescript-eslint/restrict-template-expressions': ['error', { allowNumber: true }],
       '@typescript-eslint/no-unused-vars': [
         'error',
         {

@@ -29,9 +29,7 @@ describe('readManifest', () => {
   });
 
   it('fails for a package that is not installed', async () => {
-    await expect(readManifest('@tessere/nope', here)).rejects.toThrow(
-      "Cannot find module '@tessere/nope'",
-    );
+    await expect(readManifest('@tessere/nope', here)).rejects.toThrow("Cannot find module '@tessere/nope'");
   });
 });
 
@@ -71,9 +69,7 @@ describe('linkManifest', () => {
   it('links a definition that refers to itself, without copying the input', () => {
     const list = linkManifest(manifest).types.Server?.schema.properties?.list;
     expect(list?.properties?.next).toBe(list);
-    expect(manifest.types.Server?.schema.properties?.port).toHaveProperty(
-      '$ref',
-    );
+    expect(manifest.types.Server?.schema.properties?.port).toHaveProperty('$ref');
   });
 
   it('names a $ref that resolves to nothing', () => {
@@ -87,9 +83,7 @@ describe('linkManifest', () => {
   });
 
   it('gathers the top-level types of several manifests', () => {
-    expect(
-      Object.keys(linkManifests([manifest, { types: { Other: types.Item } }])),
-    ).toEqual(['Server', 'Other']);
+    expect(Object.keys(linkManifests([manifest, { types: { Other: types.Item } }]))).toEqual(['Server', 'Other']);
   });
 });
 
@@ -131,9 +125,7 @@ describe('propertyOf and selectorsOf', () => {
   });
 
   it('lists the component types a schema accepts', () => {
-    expect(
-      selectorsOf({ 'x-tessere': { component: { kind: 'step' } } }),
-    ).toEqual([{ kind: 'step' }]);
+    expect(selectorsOf({ 'x-tessere': { component: { kind: 'step' } } })).toEqual([{ kind: 'step' }]);
     expect(selectorsOf({ type: 'string' })).toBeUndefined();
   });
 });
@@ -184,15 +176,12 @@ describe('coerce', () => {
     ).toEqual({ n: 8080, b: true, s: '42', list: [1.5, -2000], extra: 7 });
   });
 
-  it.each([' 8080', '', '0x1F', '+1', '01', '1,000', 'yes'])(
-    'leaves %j as it is',
-    (value) => {
-      expect(coerce(schema, { n: value, b: value })).toEqual({
-        n: value,
-        b: value,
-      });
-    },
-  );
+  it.each([' 8080', '', '0x1F', '+1', '01', '1,000', 'yes'])('leaves %j as it is', (value) => {
+    expect(coerce(schema, { n: value, b: value })).toEqual({
+      n: value,
+      b: value,
+    });
+  });
 
   it('leaves values that are not plain data alone', () => {
     class Instance {
@@ -206,8 +195,7 @@ describe('coerce', () => {
 describe('ValuesChecker', () => {
   const checker = new ValuesChecker();
   const type = types.Item;
-  const check = (values: Record<string, unknown>) =>
-    checker.check(type, values);
+  const check = (values: Record<string, unknown>) => checker.check(type, values);
 
   it('gives the converted values, without those that are undefined', () => {
     expect(check({ count: '3', enabled: 'false', name: undefined })).toEqual({
@@ -220,10 +208,7 @@ describe('ValuesChecker', () => {
     [{ count: 'abc' }, "count must be an integer, not 'abc'"],
     [{ count: -1 }, 'count must be >= 0, not -1'],
     [{ count: 1, enabled: 'yes' }, "enabled must be a boolean, not 'yes'"],
-    [
-      { count: 1, mode: 'slow' },
-      "mode must be one of 'fast', 'safe', not 'slow'",
-    ],
+    [{ count: 1, mode: 'slow' }, "mode must be one of 'fast', 'safe', not 'slow'"],
     [{ count: 1, url: 'not a url' }, 'url must match format "uri"'],
     [{ count: 1, other: 1 }, 'other is not a known property'],
     [{}, 'count is required'],

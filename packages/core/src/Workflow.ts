@@ -5,8 +5,7 @@ import { DomainError } from './Error';
  * The parameters a workflow is started with (WF-002): its only input, by the
  * id of each declared parameter.
  */
-export type WorkflowRequest =
-  Record<string, unknown> | string | number | boolean | null;
+export type WorkflowRequest = Record<string, unknown> | string | number | boolean | null;
 
 /** What a workflow returns when it finishes, as its result declares (WF-008). */
 export type WorkflowResult = unknown;
@@ -17,10 +16,7 @@ export type WorkflowResult = unknown;
  *
  * @throws WorkflowParamsError if the parameters are not valid.
  */
-export type WorkflowResolver = (
-  workflowId: string,
-  request: WorkflowRequest,
-) => Promise<WorkflowResult>;
+export type WorkflowResolver = (workflowId: string, request: WorkflowRequest) => Promise<WorkflowResult>;
 
 /**
  * A workflow (WF-001). How it runs its steps is up to the workflow component;
@@ -51,9 +47,7 @@ export class WorkflowParamsError extends DomainError {
     workflowId: string,
     readonly problems: readonly string[],
   ) {
-    super(
-      `The parameters of workflow '${workflowId}' are not valid: ${problems.join('; ')}`,
-    );
+    super(`The parameters of workflow '${workflowId}' are not valid: ${problems.join('; ')}`);
     this.name = 'WorkflowParamsError';
   }
 }

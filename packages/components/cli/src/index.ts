@@ -108,11 +108,7 @@ export class Interpreter {
   private readonly args: string[];
   private console: Console;
 
-  constructor(
-    program: Program,
-    argsOrConsole?: string[] | Console,
-    consoleOrArgs?: Console | string[],
-  ) {
+  constructor(program: Program, argsOrConsole?: string[] | Console, consoleOrArgs?: Console | string[]) {
     this.program = program;
 
     const isConsoleCandidate = (value: unknown): value is Console => {
@@ -136,17 +132,13 @@ export class Interpreter {
 
     if (Array.isArray(argsOrConsole)) {
       this.args = argsOrConsole;
-      this.console = isConsoleCandidate(consoleOrArgs)
-        ? consoleOrArgs
-        : new Console();
+      this.console = isConsoleCandidate(consoleOrArgs) ? consoleOrArgs : new Console();
       return;
     }
 
     if (isConsoleCandidate(argsOrConsole)) {
       this.console = argsOrConsole;
-      this.args = Array.isArray(consoleOrArgs)
-        ? consoleOrArgs
-        : process.argv.slice(2);
+      this.args = Array.isArray(consoleOrArgs) ? consoleOrArgs : process.argv.slice(2);
       return;
     }
 
@@ -194,11 +186,7 @@ export class Interpreter {
       return null;
     }
 
-    return (
-      this.program.commands.find(
-        (cmd) => cmd.name.trim().toLowerCase() === commandName,
-      ) ?? null
-    );
+    return this.program.commands.find((cmd) => cmd.name.trim().toLowerCase() === commandName) ?? null;
   }
 
   /**
@@ -224,9 +212,7 @@ export class Interpreter {
       this.console.writeError(`<error>Unknown command: '${command}'</error>\n`);
     }
 
-    write(
-      `<highlight>Usage:</highlight>\n  ${this.program.name} <command> [arguments] [options]\n`,
-    );
+    write(`<highlight>Usage:</highlight>\n  ${this.program.name} <command> [arguments] [options]\n`);
 
     write('<highlight>Available commands:</highlight>');
     for (const cmd of this.program.commands) {
@@ -246,9 +232,7 @@ export class Interpreter {
 
     write(this.getBanner());
 
-    this.console.writeError(
-      `<error>Missing or invalid arguments for command: ${command.name}</error>\n`,
-    );
+    this.console.writeError(`<error>Missing or invalid arguments for command: ${command.name}</error>\n`);
 
     // Display example usage
     if (command.arguments && command.arguments.length > 0) {
@@ -258,9 +242,7 @@ export class Interpreter {
       write('');
     }
 
-    write(
-      `<highlight>Usage:</highlight>\n  ${this.program.name} ${command.name} [arguments] [options]\n`,
-    );
+    write(`<highlight>Usage:</highlight>\n  ${this.program.name} ${command.name} [arguments] [options]\n`);
 
     // Display required arguments
     if (command.arguments && command.arguments.length > 0) {
@@ -293,23 +275,14 @@ export class Interpreter {
   }
 
   // Writes the help line of one parameter, an argument or an option.
-  private displayParameter(
-    param: Argument | Option,
-    write: OutputFunction,
-  ): void {
+  private displayParameter(param: Argument | Option, write: OutputFunction): void {
     const directives = param.directives.join(', ').padEnd(30);
-    const values = param.values
-      ? ` Possible values: ${param.values.join(', ')}`
-      : '';
+    const values = param.values ? ` Possible values: ${param.values.join(', ')}` : '';
     write(`  <command>${directives}</command> ${param.description}${values}`);
   }
 
   // Writes a list of options under a section title.
-  private displayOptions(
-    options: Option[],
-    title: string,
-    write: OutputFunction,
-  ): void {
+  private displayOptions(options: Option[], title: string, write: OutputFunction): void {
     if (options.length === 0) {
       return;
     }
@@ -376,12 +349,7 @@ export class Interpreter {
   // Parses one parameter, an argument or an option, from the command line
   // into `parameters`. Throws ParameterError if a required parameter is
   // missing or its value is not valid.
-  private parseParameter(
-    param: Argument | Option,
-    parameters: Parameters,
-    required: boolean,
-    args: string[],
-  ): void {
+  private parseParameter(param: Argument | Option, parameters: Parameters, required: boolean, args: string[]): void {
     const { directive, index } = this.findDirective(param.directives, args);
 
     if (!directive) {
@@ -400,19 +368,14 @@ export class Interpreter {
 
   // The first of the directives that appears in the argument list, and its
   // index, or nulls if none appears.
-  private findDirective(
-    directives: string[],
-    args: string[],
-  ): { directive: string | null; index: number } {
+  private findDirective(directives: string[], args: string[]): { directive: string | null; index: number } {
     for (const directive of directives) {
       const index = args.indexOf(directive);
       if (index !== -1) {
         // Check for duplicate usage
         const lastIndex = args.lastIndexOf(directive);
         if (lastIndex !== index) {
-          throw new ParameterError(
-            `Directive '${directive}' specified multiple times`,
-          );
+          throw new ParameterError(`Directive '${directive}' specified multiple times`);
         }
         return { directive, index };
       }
@@ -424,12 +387,7 @@ export class Interpreter {
   // The value of a parameter whose directive was found at `index` in the
   // arguments, parsed according to the parameter's type. Throws
   // ParameterError if the value is not valid.
-  private parseParameterValue(
-    param: Argument | Option,
-    directive: string,
-    index: number,
-    args: string[],
-  ): unknown {
+  private parseParameterValue(param: Argument | Option, directive: string, index: number, args: string[]): unknown {
     switch (param.type) {
       case ParameterType.SWITCH:
         return true;
@@ -441,15 +399,11 @@ export class Interpreter {
         }
         // Check if the next argument looks like a directive (starts with -)
         if (value.startsWith('-')) {
-          throw new ParameterError(
-            `Directive '${directive}' requires a value, got '${value}'`,
-          );
+          throw new ParameterError(`Directive '${directive}' requires a value, got '${value}'`);
         }
         // Reject empty string values
         if (value === '') {
-          throw new ParameterError(
-            `Directive '${directive}' requires a non-empty value`,
-          );
+          throw new ParameterError(`Directive '${directive}' requires a non-empty value`);
         }
         return value;
       }
@@ -461,25 +415,19 @@ export class Interpreter {
         }
 
         if (!param.values || param.values.length === 0) {
-          throw new ParameterError(
-            `No valid values defined for '${param.name}'`,
-          );
+          throw new ParameterError(`No valid values defined for '${param.name}'`);
         }
 
         if (!param.values.includes(value)) {
           const validValues = param.values.join(', ');
-          throw new ParameterError(
-            `Invalid value '${value}' for '${directive}'. Valid values: ${validValues}`,
-          );
+          throw new ParameterError(`Invalid value '${value}' for '${directive}'. Valid values: ${validValues}`);
         }
 
         return value;
       }
 
       default:
-        throw new ParameterError(
-          `Unknown parameter type: ${String(param.type)}`,
-        );
+        throw new ParameterError(`Unknown parameter type: ${String(param.type)}`);
     }
   }
 

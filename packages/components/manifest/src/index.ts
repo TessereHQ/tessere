@@ -1,9 +1,4 @@
-export {
-  linkManifest,
-  linkManifests,
-  propertyOf,
-  selectorsOf,
-} from './Manifest';
+export { linkManifest, linkManifests, propertyOf, selectorsOf } from './Manifest';
 export type {
   ComponentSelector,
   ExpressionTiming,
@@ -17,11 +12,5 @@ export type {
   TypeTable,
 } from './Manifest';
 export { readManifest } from './Read';
-export {
-  coerce,
-  describeError,
-  instanceSchema,
-  InvalidValuesError,
-  ValuesChecker,
-} from './Schema';
+export { coerce, describeError, instanceSchema, InvalidValuesError, ValuesChecker } from './Schema';
 export type { InstanceSchema } from './Schema';

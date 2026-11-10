@@ -1,10 +1,4 @@
-import type {
-  Config,
-  ILogger,
-  IWorkflow,
-  WorkflowRequest,
-  WorkflowResult,
-} from '@tessere/core';
+import type { Config, ILogger, IWorkflow, WorkflowRequest, WorkflowResult } from '@tessere/core';
 import { DomainError, WorkflowParamsError } from '@tessere/core';
 import type { IStep, StepContext } from './Context';
 import type { Field } from './Field';
@@ -13,12 +7,7 @@ import { State } from './State';
 export type { IStep, StepContext, StepOutcome } from './Context';
 export { Field } from './Field';
 export type { FieldType } from './Field';
-export {
-  State,
-  StateError,
-  StateDuplicateError,
-  StateNotFoundError,
-} from './State';
+export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
 export { AbstractStep } from './Step/AbstractStep';
 export { ConnectorStep } from './Step/ConnectorStep';
@@ -34,9 +23,7 @@ export class WorkflowResultError extends DomainError {
     workflowId: string,
     readonly problems: readonly string[],
   ) {
-    super(
-      `The result of workflow '${workflowId}' is not valid: ${problems.join('; ')}`,
-    );
+    super(`The result of workflow '${workflowId}' is not valid: ${problems.join('; ')}`);
     this.name = 'WorkflowResultError';
   }
 }
@@ -63,8 +50,7 @@ function checkFields(
   for (const field of fields) {
     const outcome = field.check(value[field.getId()]);
     if (!outcome.ok) problems.push(outcome.problem);
-    else if (outcome.value !== undefined)
-      checked[field.getId()] = outcome.value;
+    else if (outcome.value !== undefined) checked[field.getId()] = outcome.value;
   }
   return { value: checked, problems };
 }
@@ -109,11 +95,7 @@ export class Workflow implements IWorkflow {
   async run(request: WorkflowRequest, config: Config): Promise<WorkflowResult> {
     // Check the parameters against `Params`. The caller turns the error into
     // its own response, such as a 400 from an HTTP listener.
-    const { value: params, problems } = checkFields(
-      request,
-      this.params,
-      'The parameters',
-    );
+    const { value: params, problems } = checkFields(request, this.params, 'The parameters');
     if (problems.length > 0) {
       throw new WorkflowParamsError(this.id, problems);
     }

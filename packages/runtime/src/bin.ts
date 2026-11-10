@@ -8,16 +8,14 @@ import { Processor } from '@tessere/framework';
 import type { Diagnostic } from '@tessere/dsl';
 import { Runtime } from './Runtime';
 
-const { version } = JSON.parse(
-  readFileSync(new URL('../package.json', import.meta.url), 'utf8'),
-) as { version: string };
+const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+  version: string;
+};
 
 // The Standard Distribution's service definition (DIST-007), which ships with
 // this package. It lists the component packages a script can use and the
 // shared services, such as the logger.
-const STANDARD_SERVICES = fileURLToPath(
-  new URL('../services.yaml', import.meta.url),
-);
+const STANDARD_SERVICES = fileURLToPath(new URL('../services.yaml', import.meta.url));
 
 const script: Argument = {
   name: 'script',
@@ -103,9 +101,7 @@ class RunCommand implements IRuntimeCommand {
 
   async run(parameters: Parameters): Promise<number> {
     const runtime = await Runtime.create(STANDARD_SERVICES);
-    const { diagnostics, service } = await runtime.start(
-      String(parameters.script),
-    );
+    const { diagnostics, service } = await runtime.start(String(parameters.script));
     report(this.output, diagnostics);
     if (service === null) {
       await runtime.close();

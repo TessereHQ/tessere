@@ -20,14 +20,7 @@
  * remain declarative and cannot change the prepared output. Publishing changes the npm registry;
  * use `--dry-run` when inspecting a release.
  */
-import {
-  build,
-  clean,
-  fail,
-  packages,
-  parseArgs,
-  runNpm,
-} from './workspace.mjs';
+import { build, clean, fail, packages, parseArgs, runNpm } from './workspace.mjs';
 
 const command = process.argv[2];
 if (command !== 'pack' && command !== 'publish') {
@@ -36,16 +29,12 @@ if (command !== 'pack' && command !== 'publish') {
 
 const args = process.argv.slice(3);
 const optionIndex = args.findIndex((arg) => arg.startsWith('-'));
-const { selected, rest } = parseArgs(
-  optionIndex === -1 ? args : args.slice(0, optionIndex),
-);
+const { selected, rest } = parseArgs(optionIndex === -1 ? args : args.slice(0, optionIndex));
 if (optionIndex !== -1) rest.push(...args.slice(optionIndex));
 const targets = selected.length ? selected : packages;
 
 clean(targets);
 build(selected);
 
-const workspaces = selected.length
-  ? selected.flatMap(({ name }) => ['--workspace', name])
-  : ['--workspaces'];
+const workspaces = selected.length ? selected.flatMap(({ name }) => ['--workspace', name]) : ['--workspaces'];
 runNpm([command, ...workspaces, '--ignore-scripts', ...rest]);

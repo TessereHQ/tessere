@@ -1,5 +1,4 @@
-export type FieldType =
-  'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'email';
+export type FieldType = 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'email';
 
 // Deliberately simple: one `@`, no spaces, and a dot in the domain.
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
@@ -19,9 +18,7 @@ function hasType(type: FieldType, value: unknown): boolean {
     case 'array':
       return Array.isArray(value);
     case 'object':
-      return (
-        typeof value === 'object' && value !== null && !Array.isArray(value)
-      );
+      return typeof value === 'object' && value !== null && !Array.isArray(value);
   }
 }
 
@@ -67,16 +64,12 @@ export class Field {
    * The value to use for this field, given the value supplied (undefined when
    * it is missing), or a problem with it.
    */
-  check(
-    value: unknown,
-  ): { ok: true; value: unknown } | { ok: false; problem: string } {
+  check(value: unknown): { ok: true; value: unknown } | { ok: false; problem: string } {
     if (value === undefined || value === null) {
       if (this.defaultValue !== undefined) {
         return { ok: true, value: structuredClone(this.defaultValue) };
       }
-      return this.required
-        ? { ok: false, problem: `'${this.id}' is required` }
-        : { ok: true, value: undefined };
+      return this.required ? { ok: false, problem: `'${this.id}' is required` } : { ok: true, value: undefined };
     }
     return hasType(this.type, value)
       ? { ok: true, value }

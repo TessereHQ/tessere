@@ -16,7 +16,5 @@ try {
     stdio: 'ignore',
   });
 } catch {
-  console.warn(
-    'Could not enable Git hooks; run `git config core.hooksPath .githooks` manually.',
-  );
+  console.warn('Could not enable Git hooks; run `git config core.hooksPath .githooks` manually.');
 }

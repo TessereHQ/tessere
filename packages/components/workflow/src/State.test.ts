@@ -66,13 +66,7 @@ describe('State', () => {
         leaf: 'value3',
       },
     });
-    expect(
-      rootState
-        .getState('child3')
-        .getState('nested')
-        .getState('leaf')
-        .getValue(),
-    ).toBe('value3');
+    expect(rootState.getState('child3').getState('nested').getState('leaf').getValue()).toBe('value3');
   });
 
   it('should hydrate primitive and null snapshots directly onto the node value', () => {

@@ -8,13 +8,7 @@ function value(result: unknown): IResolver {
 
 describe('HttpResponder', () => {
   it('always matches without a condition', async () => {
-    const responder = new HttpResponder(
-      'r',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    );
+    const responder = new HttpResponder('r', undefined, undefined, undefined, undefined);
     expect(await responder.matches({})).toBe(true);
   });
 
@@ -25,24 +19,12 @@ describe('HttpResponder', () => {
     [null, false],
     ['', false],
   ])('matches a condition of %j: %j', async (condition, matches) => {
-    const responder = new HttpResponder(
-      'r',
-      value(condition),
-      undefined,
-      undefined,
-      undefined,
-    );
+    const responder = new HttpResponder('r', value(condition), undefined, undefined, undefined);
     expect(await responder.matches({})).toBe(matches);
   });
 
   it('replies 200 with no headers or body by default', async () => {
-    const responder = new HttpResponder(
-      'r',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-    );
+    const responder = new HttpResponder('r', undefined, undefined, undefined, undefined);
     expect(await responder.respond({})).toEqual({
       statusCode: 200,
       headers: {},
@@ -82,13 +64,7 @@ describe('HttpResponder', () => {
     [{ 'x-a': { b: 1 } }, "The header 'x-a' must be a string"],
     [{ 'x-a': null }, "The header 'x-a' must be a string"],
   ])('rejects headers %j', async (headers, message) => {
-    const responder = new HttpResponder(
-      'r',
-      undefined,
-      undefined,
-      value(headers),
-      undefined,
-    );
+    const responder = new HttpResponder('r', undefined, undefined, value(headers), undefined);
     await expect(responder.respond({})).rejects.toThrow(message);
   });
 });

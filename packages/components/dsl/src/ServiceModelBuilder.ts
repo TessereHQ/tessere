@@ -1,25 +1,8 @@
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
-import type {
-  ServiceModelExpression,
-  ServiceModelNode,
-  ServiceModelValue,
-} from '@tessere/core';
+import type { ServiceModelExpression, ServiceModelNode, ServiceModelValue } from '@tessere/core';
 import { linkManifests, propertyOf, selectorsOf } from './Manifest';
-import type {
-  Manifest,
-  ManifestSchema,
-  ManifestType,
-  TypeTable,
-} from './Manifest';
-import {
-  EnvPlaceholder,
-  Expression,
-  IdReference,
-  ListValue,
-  NodeKind,
-  SecretPlaceholder,
-  Template,
-} from './Node';
+import type { Manifest, ManifestSchema, ManifestType, TypeTable } from './Manifest';
+import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, SecretPlaceholder, Template } from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
 import { cook, literalValue } from './Values';
 
@@ -39,30 +22,22 @@ type Entry<T> = [string, T];
 function hasReservedKey(value: unknown): boolean {
   if (Array.isArray(value)) return value.some(hasReservedKey);
   if (typeof value !== 'object' || value === null) return false;
-  return (
-    Object.hasOwn(value, SERVICE_MODEL_VALUE_KEY) ||
-    Object.values(value).some(hasReservedKey)
-  );
+  return Object.hasOwn(value, SERVICE_MODEL_VALUE_KEY) || Object.values(value).some(hasReservedKey);
 }
 
 // Entries built with Object.fromEntries become own properties, whatever their
 // name, so a key such as `__proto__` cannot change an object's prototype.
-function defaultsOf(
-  schema: ManifestSchema | undefined,
-  present: ReadonlySet<string>,
-): Entry<ServiceModelValue>[] {
-  return Object.entries(schema?.properties ?? {}).flatMap(
-    ([name, property]) => {
-      if (property.default === undefined || present.has(name)) return [];
-      // Plain data with this key would be read as a marked value (CORE-036).
-      if (hasReservedKey(property.default)) {
-        throw new Error(
-          `Cannot build a service model: the default of '${name}' uses the reserved key '${SERVICE_MODEL_VALUE_KEY}'`,
-        );
-      }
-      return [[name, structuredClone(property.default) as ServiceModelValue]];
-    },
-  );
+function defaultsOf(schema: ManifestSchema | undefined, present: ReadonlySet<string>): Entry<ServiceModelValue>[] {
+  return Object.entries(schema?.properties ?? {}).flatMap(([name, property]) => {
+    if (property.default === undefined || present.has(name)) return [];
+    // Plain data with this key would be read as a marked value (CORE-036).
+    if (hasReservedKey(property.default)) {
+      throw new Error(
+        `Cannot build a service model: the default of '${name}' uses the reserved key '${SERVICE_MODEL_VALUE_KEY}'`,
+      );
+    }
+    return [[name, structuredClone(property.default) as ServiceModelValue]];
+  });
 }
 
 /** Turns a validated script into a service model (CORE-015). */
@@ -108,11 +83,7 @@ class Build {
 
   // Definitions exist before anything is filled in, so that a reference can
   // point at a definition written later in the script.
-  private createDefinitions(
-    root: Node,
-    schema: ManifestSchema,
-    scopes: readonly TypeScope[],
-  ): void {
+  private createDefinitions(root: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
     for (const collection of root.children) {
       if (collection.kind !== NodeKind.Collection) continue;
       const items = propertyOf(schema, collection.name)?.items;
@@ -136,17 +107,11 @@ class Build {
     throw new Error(`Cannot build a service model: unknown type '${name}'`);
   }
 
-  private inside(
-    { name, type }: ResolvedType,
-    scopes: readonly TypeScope[],
-  ): TypeScope[] {
+  private inside({ name, type }: ResolvedType, scopes: readonly TypeScope[]): TypeScope[] {
     return [{ table: type.types ?? {}, qualifier: name }, ...scopes];
   }
 
-  private createNode(
-    node: Node,
-    { name, type }: ResolvedType,
-  ): ServiceModelNode {
+  private createNode(node: Node, { name, type }: ResolvedType): ServiceModelNode {
     return {
       type: name,
       kind: type.kind,
@@ -157,28 +122,18 @@ class Build {
     };
   }
 
-  private component(
-    node: Node,
-    scopes: readonly TypeScope[],
-  ): ServiceModelNode {
+  private component(node: Node, scopes: readonly TypeScope[]): ServiceModelNode {
     const resolved = this.resolve(node.name, scopes);
     const model = this.nodes.get(node) ?? this.createNode(node, resolved);
     this.fill(model, node, resolved.type.schema, this.inside(resolved, scopes));
     return model;
   }
 
-  private fill(
-    model: ServiceModelNode,
-    node: Node,
-    schema: ManifestSchema,
-    scopes: readonly TypeScope[],
-  ): void {
-    const attributes: Entry<ServiceModelValue>[] = node.attributes.map(
-      ({ name, value }) => [
-        name,
-        this.convert(value, propertyOf(schema, name)),
-      ],
-    );
+  private fill(model: ServiceModelNode, node: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
+    const attributes: Entry<ServiceModelValue>[] = node.attributes.map(({ name, value }) => [
+      name,
+      this.convert(value, propertyOf(schema, name)),
+    ]);
     const children: Entry<ServiceModelNode | ServiceModelNode[]>[] = [];
 
     for (const child of node.children) {
@@ -186,15 +141,9 @@ class Build {
       if (child.kind === NodeKind.Collection) {
         const items = property?.items;
         if (selectorsOf(items) === undefined) {
-          attributes.push([
-            child.name,
-            child.children.map((member) => this.data(member, items)),
-          ]);
+          attributes.push([child.name, child.children.map((member) => this.data(member, items))]);
         } else {
-          children.push([
-            child.name,
-            child.children.map((member) => this.component(member, scopes)),
-          ]);
+          children.push([child.name, child.children.map((member) => this.component(member, scopes))]);
         }
       } else if (selectorsOf(property) === undefined) {
         // A data child is data, with no type or kind of its own.
@@ -205,24 +154,15 @@ class Build {
     }
 
     const present = new Set([...attributes, ...children].map(([name]) => name));
-    model.attributes = Object.fromEntries([
-      ...attributes,
-      ...defaultsOf(schema, present),
-    ]);
+    model.attributes = Object.fromEntries([...attributes, ...defaultsOf(schema, present)]);
     model.children = Object.fromEntries(children);
   }
 
-  private data(
-    node: Node,
-    schema: ManifestSchema | undefined,
-  ): ServiceModelValue {
+  private data(node: Node, schema: ManifestSchema | undefined): ServiceModelValue {
     return this.object(node.attributes, schema);
   }
 
-  private object(
-    entries: readonly Attribute[],
-    schema: ManifestSchema | undefined,
-  ): ServiceModelValue {
+  private object(entries: readonly Attribute[], schema: ManifestSchema | undefined): ServiceModelValue {
     const given = entries.map(({ name, value }): Entry<ServiceModelValue> => [
       name,
       this.convert(value, propertyOf(schema, name)),
@@ -231,18 +171,13 @@ class Build {
     return Object.fromEntries([...given, ...defaultsOf(schema, present)]);
   }
 
-  private convert(
-    value: AttributeValue,
-    schema: ManifestSchema | undefined,
-  ): ServiceModelValue {
+  private convert(value: AttributeValue, schema: ManifestSchema | undefined): ServiceModelValue {
     if (typeof value === 'string') return literalValue(value);
     if (value instanceof Expression) return this.expression(value);
     if (value instanceof Template) {
       return {
         $__value__: 'template',
-        parts: value.parts.map((part) =>
-          part instanceof Expression ? this.expression(part) : cook(part),
-        ),
+        parts: value.parts.map((part) => (part instanceof Expression ? this.expression(part) : cook(part))),
       };
     }
     if (value instanceof IdReference) return this.reference(value);
@@ -251,9 +186,7 @@ class Build {
         $__value__: 'placeholder',
         source: 'env',
         name: value.name,
-        ...(value.defaultValue === undefined
-          ? {}
-          : { default: value.defaultValue }),
+        ...(value.defaultValue === undefined ? {} : { default: value.defaultValue }),
         secret: false,
       };
     }
@@ -276,18 +209,14 @@ class Build {
       $__value__: 'expression',
       source: expression.source,
       engine: expression.engine ?? this.defaultEngine,
-      ...(expression.location === null
-        ? {}
-        : { location: expression.location }),
+      ...(expression.location === null ? {} : { location: expression.location }),
     };
   }
 
   private reference(reference: IdReference): ServiceModelValue {
     const target = this.definitions.get(reference.id);
     if (target === undefined) {
-      throw new Error(
-        `Cannot build a service model: nothing is defined with the id '${reference.id}'`,
-      );
+      throw new Error(`Cannot build a service model: nothing is defined with the id '${reference.id}'`);
     }
     return { $__value__: 'reference', id: reference.id, target };
   }

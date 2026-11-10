@@ -1,19 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
-import {
-  Keywords,
-  NodeKind,
-  Parser,
-  Tokenizer,
-  TokenType,
-  UnexpectedTokenException,
-  visualize,
-} from './index';
+import { Keywords, NodeKind, Parser, Tokenizer, TokenType, UnexpectedTokenException, visualize } from './index';
 
 describe('Tokenizer', () => {
   it('recognizes literals, punctuation, identifiers and unknown characters', () => {
-    const tokenizer = new Tokenizer(
-      '1e-2 2.5 0xFF 0b10 0o77 12 true false trueValue café ,{}[]()= @',
-    );
+    const tokenizer = new Tokenizer('1e-2 2.5 0xFF 0b10 0o77 12 true false trueValue café ,{}[]()= @');
     const tokens = tokenizer.peekAhead(30);
     expect(tokens.map((token) => [token.type, token.value])).toEqual([
       [TokenType.LITERAL_NUMBER_EXPONENT, '1e-2'],
@@ -73,9 +63,7 @@ describe('Tokenizer', () => {
     } catch (error) {
       expect(error).toBeInstanceOf(UnexpectedTokenException);
       if (!(error instanceof UnexpectedTokenException)) throw error;
-      expect(error.message).toContain(
-        'Unterminated string literal: broken at line 2, position 3',
-      );
+      expect(error.message).toContain('Unterminated string literal: broken at line 2, position 3');
       expect(error.getSnippet()).toBe('\n  "broken\n  ^');
       expect(error.getToken().value).toBe('"broken');
     }

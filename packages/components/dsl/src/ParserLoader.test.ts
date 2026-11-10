@@ -11,9 +11,7 @@ function reader(files: Record<string, string>) {
   const read = (path: string): Promise<string> => {
     reads.push(path);
     const source = files[path];
-    return source === undefined
-      ? Promise.reject(new Error(`No such file: ${path}`))
-      : Promise.resolve(source);
+    return source === undefined ? Promise.reject(new Error(`No such file: ${path}`)) : Promise.resolve(source);
   };
   return { read, reads };
 }
@@ -22,10 +20,7 @@ function main(...entries: string[]): string {
   return `Project {\n  Items [\n${entries.join('\n')}\n  ]\n}`;
 }
 
-async function failure(
-  files: Record<string, string>,
-  path = 'main.tess',
-): Promise<ParserLoaderException> {
+async function failure(files: Record<string, string>, path = 'main.tess'): Promise<ParserLoaderException> {
   try {
     await new ParserLoader(reader(files).read).load(path);
   } catch (error) {
@@ -84,9 +79,7 @@ describe('ParserLoader', () => {
     });
     const nodes = await new ParserLoader(read).load('./app/main.tess');
     expect(reads).toEqual(['app/main.tess', 'app/sub/b.tess', 'app/c.tess']);
-    expect(items(nodes)[0]?.children[0]?.children).toMatchObject([
-      { name: 'C', id: 'c' },
-    ]);
+    expect(items(nodes)[0]?.children[0]?.children).toMatchObject([{ name: 'C', id: 'c' }]);
   });
 
   it('gives each import of a file its own copy', async () => {
@@ -94,9 +87,7 @@ describe('ParserLoader', () => {
       'main.tess': main('import "./b.tess"', 'import "./b.tess"'),
       'b.tess': 'B(b) {}',
     });
-    const [first, second] = items(
-      await new ParserLoader(read).load('main.tess'),
-    );
+    const [first, second] = items(await new ParserLoader(read).load('main.tess'));
     expect(first).toEqual(second);
     expect(first).not.toBe(second);
   });
@@ -109,9 +100,7 @@ describe('ParserLoader', () => {
       'b.tess': `B {\n${shared}\n}`,
       'c.tess': 'C {}',
     });
-    await expect(
-      new ParserLoader(read).load('main.tess'),
-    ).resolves.toHaveLength(1);
+    await expect(new ParserLoader(read).load('main.tess')).resolves.toHaveLength(1);
   });
 
   it('names the file of a syntax error in the main file', async () => {
@@ -179,34 +168,23 @@ describe('ParserLoader', () => {
     expect(error.message).toContain('must be relative: /b.tess');
   });
 
-  it.each(['', 'A {}\nB {}'])(
-    'requires one root block in the main file: %j',
-    async (source) => {
-      const error = await failure({ 'main.tess': source });
-      expect(error.message).toContain('exactly one root block');
-    },
-  );
+  it.each(['', 'A {}\nB {}'])('requires one root block in the main file: %j', async (source) => {
+    const error = await failure({ 'main.tess': source });
+    expect(error.message).toContain('exactly one root block');
+  });
 
   it('loads the extended example', async () => {
-    const path = fileURLToPath(
-      new URL('../../../../examples/extended/index.tess', import.meta.url),
-    );
-    const nodes = await new ParserLoader((file) => readFile(file, 'utf8')).load(
-      path,
-    );
+    const path = fileURLToPath(new URL('../../../../examples/extended/index.tess', import.meta.url));
+    const nodes = await new ParserLoader((file) => readFile(file, 'utf8')).load(path);
 
-    const collect = (list: Node[]): Node[] =>
-      list.flatMap((node) => [node, ...collect(node.children)]);
+    const collect = (list: Node[]): Node[] => list.flatMap((node) => [node, ...collect(node.children)]);
     const all = collect(nodes);
 
     expect(all.filter(({ kind }) => kind === NodeKind.Import)).toEqual([]);
     const responders = all.filter(({ name }) => name === 'Responders');
     expect(responders).toHaveLength(2);
     for (const { children } of responders) {
-      expect(children.map(({ id }) => id)).toEqual([
-        'my-http-responder',
-        'my-error-responder',
-      ]);
+      expect(children.map(({ id }) => id)).toEqual(['my-http-responder', 'my-error-responder']);
     }
   });
 });

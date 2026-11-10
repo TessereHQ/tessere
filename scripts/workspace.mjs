@@ -18,13 +18,7 @@
  */
 import { spawnSync } from 'node:child_process';
 import { Console } from 'node:console';
-import {
-  existsSync,
-  readdirSync,
-  readFileSync,
-  rmSync,
-  writeFileSync,
-} from 'node:fs';
+import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, dirname, extname, join, resolve } from 'node:path';
 import ts from 'typescript';
 
@@ -35,19 +29,14 @@ export const root = resolve(import.meta.dirname, '..');
 const progress = new Console({ stdout: process.stderr });
 
 // Every package, in the order of the `references` in the root tsconfig.json.
-export const packages = JSON.parse(
-  readFileSync(join(root, 'tsconfig.json'), 'utf8'),
-).references.map(({ path }) => ({
+export const packages = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')).references.map(({ path }) => ({
   path,
   name: JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8')).name,
 }));
 
 function findPackage(arg) {
   const path = arg.replace(/\/+$/, '');
-  return packages.find(
-    (pkg) =>
-      pkg.name === arg || basename(pkg.path) === path || pkg.path === path,
-  );
+  return packages.find((pkg) => pkg.name === arg || basename(pkg.path) === path || pkg.path === path);
 }
 
 // Splits the script's arguments into the packages they name and everything else, in order.
@@ -64,19 +53,16 @@ export function parseArgs(args = process.argv.slice(2)) {
 
 export function fail(message) {
   console.error(message);
-  console.error(
-    `Packages: ${packages.map((pkg) => basename(pkg.path)).join(', ')}.`,
-  );
+  console.error(`Packages: ${packages.map((pkg) => basename(pkg.path)).join(', ')}.`);
   process.exit(1);
 }
 
 // Runs a tool's Node entry point (a path inside node_modules) and exits if it fails.
 export function run(entry, args, nodeArgs = []) {
-  const { status } = spawnSync(
-    process.execPath,
-    [...nodeArgs, resolve(root, 'node_modules', entry), ...args],
-    { cwd: root, stdio: 'inherit' },
-  );
+  const { status } = spawnSync(process.execPath, [...nodeArgs, resolve(root, 'node_modules', entry), ...args], {
+    cwd: root,
+    stdio: 'inherit',
+  });
   if (status !== 0) process.exit(status ?? 1);
 }
 
@@ -85,11 +71,10 @@ export function runNpm(args) {
   if (!process.env.npm_execpath) {
     fail('Run this command through an npm script.');
   }
-  const { status } = spawnSync(
-    process.execPath,
-    [process.env.npm_execpath, ...args],
-    { cwd: root, stdio: 'inherit' },
-  );
+  const { status } = spawnSync(process.execPath, [process.env.npm_execpath, ...args], {
+    cwd: root,
+    stdio: 'inherit',
+  });
   if (status !== 0) process.exit(status ?? 1);
 }
 
@@ -98,19 +83,12 @@ export function runNpm(args) {
 function planBuild(targets) {
   const { stdout } = spawnSync(
     process.execPath,
-    [
-      resolve(root, 'node_modules/typescript/bin/tsc'),
-      '-b',
-      ...targets,
-      '--dry',
-    ],
+    [resolve(root, 'node_modules/typescript/bin/tsc'), '-b', ...targets, '--dry'],
     { cwd: root, encoding: 'utf8' },
   );
   const plan = [];
   for (const [line, project] of stdout.matchAll(/^.*project '(.+)'.*$/gim)) {
-    const pkg = packages.find(
-      (pkg) => resolve(root, pkg.path, 'tsconfig.json') === project,
-    );
+    const pkg = packages.find((pkg) => resolve(root, pkg.path, 'tsconfig.json') === project);
     if (pkg) plan.push({ ...pkg, stale: line.includes('would build') });
   }
   return plan;
@@ -132,31 +110,25 @@ export function build(selected, tscArgs = []) {
   const stale = plan.filter((pkg) => pkg.stale);
   const current = plan.filter((pkg) => !pkg.stale);
   if (!plan.length) progress.info('Building packages...');
-  else if (!stale.length)
-    progress.info(`All ${plan.length} packages are up to date.`);
+  else if (!stale.length) progress.info(`All ${plan.length} packages are up to date.`);
   else {
-    progress.info(
-      `Building ${stale.length} of ${plan.length} packages: ${names(stale)}`,
-    );
+    progress.info(`Building ${stale.length} of ${plan.length} packages: ${names(stale)}`);
     if (current.length) progress.info(`Up to date: ${names(current)}`);
   }
 
   // Still run tsc when everything is up to date: it refreshes output timestamps, quickly.
   const start = performance.now();
-  const result = spawnSync(
-    process.execPath,
-    [resolve(root, 'node_modules/typescript/bin/tsc'), '-b', ...targets],
-    { cwd: root, stdio: 'inherit' },
-  );
+  const result = spawnSync(process.execPath, [resolve(root, 'node_modules/typescript/bin/tsc'), '-b', ...targets], {
+    cwd: root,
+    stdio: 'inherit',
+  });
   if (result.status !== 0) {
     console.error('Build failed.');
     process.exit(result.status ?? 1);
   }
   addImportExtensions();
   if (stale.length || !plan.length) {
-    progress.info(
-      `Built in ${((performance.now() - start) / 1000).toFixed(1)}s.`,
-    );
+    progress.info(`Built in ${((performance.now() - start) / 1000).toFixed(1)}s.`);
   }
 }
 
@@ -176,8 +148,7 @@ function addImportExtensions() {
       const text = readFileSync(file, 'utf8');
       let output = '';
       let last = 0;
-      for (const { fileName, pos } of ts.preProcessFile(text, true, true)
-        .importedFiles) {
+      for (const { fileName, pos } of ts.preProcessFile(text, true, true).importedFiles) {
         if (!/^\.\.?(\/|$)/.test(fileName)) continue;
         // `pos` is at the opening quote, so find the specifier itself from there.
         const start = text.indexOf(fileName, pos);

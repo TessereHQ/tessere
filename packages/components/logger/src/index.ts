@@ -1,20 +1,10 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import type {
-  ILogContextStore,
-  ILogger,
-  ILogSink,
-  LogContext,
-  LogInput,
-  LogRecord,
-  LogStream,
-} from '@tessere/core';
+import type { ILogContextStore, ILogger, ILogSink, LogContext, LogInput, LogRecord, LogStream } from '@tessere/core';
 import { LogLevel } from '@tessere/core';
 
 type LevelName = keyof typeof LogLevel;
 
-const LEVEL_NAMES = Object.keys(LogLevel).filter((key) =>
-  Number.isNaN(Number(key)),
-) as LevelName[];
+const LEVEL_NAMES = Object.keys(LogLevel).filter((key) => Number.isNaN(Number(key))) as LevelName[];
 
 /**
  * The level a name such as `info` or `WARN` stands for. An empty or missing
@@ -26,9 +16,7 @@ export function parseLogLevel(name: string | undefined): LogLevel {
   if (name === undefined || name.trim() === '') return LogLevel.INFO;
   const level = name.trim().toUpperCase();
   if (!LEVEL_NAMES.includes(level as LevelName)) {
-    throw new Error(
-      `'${name}' is not a log level. Use one of: ${LEVEL_NAMES.join(', ').toLowerCase()}`,
-    );
+    throw new Error(`'${name}' is not a log level. Use one of: ${LEVEL_NAMES.join(', ').toLowerCase()}`);
   }
   return LogLevel[level as LevelName];
 }
@@ -104,8 +92,7 @@ export class Logger implements ILogger {
     // The record is built now, with the context of the caller (LOG-008). A
     // LogFactory is called now too, but a promise it returns is awaited on
     // delivery.
-    const event =
-      typeof input === 'function' ? (input as () => unknown)() : input;
+    const event = typeof input === 'function' ? (input as () => unknown)() : input;
     this.pending.push({
       record: {
         timestamp: new Date().toISOString(),
@@ -131,22 +118,18 @@ export class Logger implements ILogger {
     if (batch.length === 0) return;
     const records = await Promise.all(
       batch.map(async ({ record, event }) => {
-        const value: unknown = await Promise.resolve(event).catch(
-          (error: unknown) => ({ logEventFailed: String(error) }),
-        );
+        const value: unknown = await Promise.resolve(event).catch((error: unknown) => ({
+          logEventFailed: String(error),
+        }));
         // Fields in the order of LOG-003.
         const { context, ...rest } = record;
-        return value === undefined
-          ? record
-          : { ...rest, event: value, context };
+        return value === undefined ? record : { ...rest, event: value, context };
       }),
     );
     // A failing sink must not affect the code that logged, nor the other sinks
     // (LOG-010). It cannot log through this logger (LOG-019), so it is reported
     // on stderr.
-    const results = await Promise.allSettled(
-      this.sinks.map((sink) => sink.write(records)),
-    );
+    const results = await Promise.allSettled(this.sinks.map((sink) => sink.write(records)));
     for (const result of results) {
       if (result.status === 'rejected') {
         console.error('A log sink failed to deliver records:', result.reason);

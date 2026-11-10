@@ -18,17 +18,10 @@ types:
                 x-tessere: { expression: instantiation },
                 description: 'Host and port, such as api.example.com:443.',
               }
-            proto:
-              { type: string, description: Path to the service's .proto file. }
+            proto: { type: string, description: Path to the service's .proto file. }
             service: { type: string }
             tls: { type: boolean, default: true }
-            timeout:
-              {
-                type: integer,
-                minimum: 1,
-                default: 30,
-                description: 'Timeout per operation, in seconds.',
-              }
+            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
           required: [address, proto, service]
           additionalProperties: false
       required: [Config]

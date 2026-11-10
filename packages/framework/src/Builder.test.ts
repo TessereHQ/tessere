@@ -1,10 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type {
-  ExpressionEngines,
-  IResolver,
-  ServiceModelNode,
-  ServiceModelValue,
-} from '@tessere/core';
+import type { ExpressionEngines, IResolver, ServiceModelNode, ServiceModelValue } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import { Builder, BuildError } from './Builder';
 import { ServiceLocator } from './ServiceLocator';
@@ -26,12 +21,9 @@ const engines: ExpressionEngines = {
       compile(source: string, scope: readonly string[]): IResolver {
         compiled.push([...scope]);
         // eslint-disable-next-line @typescript-eslint/no-implied-eval
-        const fn = new Function(...scope, `return (${source});`) as (
-          ...args: unknown[]
-        ) => unknown;
+        const fn = new Function(...scope, `return (${source});`) as (...args: unknown[]) => unknown;
         return {
-          resolve: (context) =>
-            Promise.resolve(fn(...scope.map((name) => context[name]))),
+          resolve: (context) => Promise.resolve(fn(...scope.map((name) => context[name]))),
         };
       },
     },
@@ -102,17 +94,12 @@ const types: Record<string, ManifestType> = {
 
 const locator = new ServiceLocator({
   root: 'Root',
-  components: [
-    { name: 'test', manifest: { types }, module: { Thing, Settings } },
-  ],
+  components: [{ name: 'test', manifest: { types }, module: { Thing, Settings } }],
   services: { Service: 'the service' },
   engines,
 });
 
-function node(
-  type: string,
-  options: Partial<Omit<ServiceModelNode, 'type'>> = {},
-): ServiceModelNode {
+function node(type: string, options: Partial<Omit<ServiceModelNode, 'type'>> = {}): ServiceModelNode {
   return {
     type,
     kind: types[type]?.kind ?? 'thing',
@@ -128,10 +115,7 @@ const expression = (source: string): ServiceModelValue => ({
   engine: 'js',
 });
 
-async function build(
-  root: ServiceModelNode,
-  env: NodeJS.ProcessEnv = {},
-): Promise<Thing> {
+async function build(root: ServiceModelNode, env: NodeJS.ProcessEnv = {}): Promise<Thing> {
   return (await new Builder(locator, env).build(root)) as Thing;
 }
 
@@ -146,13 +130,7 @@ describe('Builder', () => {
       }),
     );
     const [title, later, config, childThing, missing, service] = root.args;
-    expect([title, later, config, missing, service]).toEqual([
-      'T',
-      undefined,
-      undefined,
-      undefined,
-      'the service',
-    ]);
+    expect([title, later, config, missing, service]).toEqual(['T', undefined, undefined, undefined, 'the service']);
     expect((childThing as Thing).args[0]).toBe('child');
     const [[built]] = root.calls as [[Thing[]]];
     expect(built.map((thing) => thing.args[0])).toEqual(['a', 'b']);
@@ -251,9 +229,9 @@ describe('Builder', () => {
   it('reports a definition that depends on itself', async () => {
     const loop = node('Thing', { id: 'loop' });
     loop.attributes.to = { $__value__: 'reference', id: 'loop', target: loop };
-    await expect(
-      build(node('Root', { children: { Items: [loop] } })),
-    ).rejects.toThrow("Thing 'loop' depends on itself");
+    await expect(build(node('Root', { children: { Items: [loop] } }))).rejects.toThrow(
+      "Thing 'loop' depends on itself",
+    );
   });
 
   it('names the node it cannot build, and where it is', async () => {
@@ -321,10 +299,7 @@ describe('Builder', () => {
         attributes: {
           later: {
             $__value__: 'template',
-            parts: [
-              'Bearer ',
-              { $__value__: 'expression', source: 'config.t', engine: 'js' },
-            ],
+            parts: ['Bearer ', { $__value__: 'expression', source: 'config.t', engine: 'js' }],
           },
         },
         children: { Config: node('Config', { attributes: { t: 'abc' } }) },
