@@ -1,0 +1,29 @@
+# Manifest of @tessere/connector-mongodb: the types it provides to scripts (CORE-016).
+types:
+  MongodbConnector:
+    kind: connector
+    export: MongodbConnector
+    description: Reads and writes MongoDB documents.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            uri: { type: string, x-tessere: { expression: instantiation } }
+            database: { type: string }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [uri, database]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

@@ -1,0 +1,29 @@
+# Manifest of @tessere/sink-splunk: the types it provides to scripts (CORE-016).
+types:
+  SplunkSink:
+    kind: sink
+    export: SplunkSink
+    description: Sends log records to a Splunk HTTP Event Collector.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # Lets a script turn the sink on or off per environment.
+        enabled:
+          {
+            type: boolean,
+            default: true,
+            x-tessere: { expression: instantiation },
+          }
+        Config:
+          type: object
+          properties:
+            baseUrl: { type: string, x-tessere: { expression: instantiation } }
+            token: { type: string, x-tessere: { expression: instantiation } }
+          required: [baseUrl, token]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, enabled, Config]

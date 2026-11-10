@@ -1,0 +1,522 @@
+import { describe, expect, it } from '@jest/globals';
+import type {
+  ExpressionCheck,
+  ExpressionEngines,
+  IResolver,
+  ServiceModelNode,
+  ServiceModelObject,
+  ServiceModelReference,
+} from '@tessere/core';
+import { Dsl } from './Dsl';
+import type { Manifest } from './Manifest';
+
+function check(source: string): ExpressionCheck {
+  return {
+    errors: source.includes('?')
+      ? [{ message: 'bad', line: 0, column: 0 }]
+      : [],
+    warnings: source.includes('~')
+      ? [{ message: 'careful', line: 0, column: 0 }]
+      : [],
+    reads: [],
+    readsComplete: true,
+    deterministic: true,
+  };
+}
+
+function compile(): IResolver {
+  throw new Error('not used');
+}
+
+const engines: ExpressionEngines = {
+  default: 'js',
+  engines: {
+    js: { scan: 'code', check, compile },
+    mus: { scan: 'text', check, compile },
+  },
+};
+
+const manifest: Manifest = {
+  types: {
+    Project: {
+      kind: 'project',
+      id: 'none',
+      schema: {
+        additionalProperties: false,
+        properties: {
+          title: { type: 'string' },
+          level: { type: 'string', default: 'info' },
+          value: { 'x-tessere': { expression: 'runtime' } },
+          data: {},
+          shaped: {
+            properties: {
+              given: {},
+              missing: { default: { nested: [1] } },
+            },
+          },
+          secret: { 'x-tessere': { placeholders: true } },
+          Settings: {
+            type: 'object',
+            properties: { port: {}, host: { default: 'localhost' } },
+          },
+          Main: { 'x-tessere': { component: { kind: 'main' } } },
+          Holders: {
+            type: 'array',
+            items: { 'x-tessere': { component: { kind: 'holder' } } },
+          },
+          Targets: {
+            type: 'array',
+            items: { 'x-tessere': { component: { kind: 'target' } } },
+          },
+        },
+      },
+    },
+    Main: { kind: 'main', id: 'none', schema: {} },
+    Target: { kind: 'target', id: 'required', schema: {} },
+    Holder: {
+      kind: 'holder',
+      id: 'required',
+      schema: {
+        properties: {
+          to: { 'x-tessere': { reference: 'target' } },
+          many: { items: { 'x-tessere': { reference: 'target' } } },
+          Inners: {
+            type: 'array',
+            items: { 'x-tessere': { component: { kind: 'inner' } } },
+          },
+        },
+      },
+      types: {
+        Inner: {
+          kind: 'inner',
+          id: 'required',
+          schema: {
+            properties: {
+              Deepers: {
+                type: 'array',
+                items: { 'x-tessere': { component: { kind: 'deeper' } } },
+              },
+            },
+          },
+          types: { Deeper: { kind: 'deeper', id: 'required', schema: {} } },
+        },
+      },
+    },
+  },
+};
+
+function dsl(files: Record<string, string>): Dsl {
+  return new Dsl({
+    read: (path) => {
+      const source = files[path];
+      return source === undefined
+        ? Promise.reject(new Error('missing'))
+        : Promise.resolve(source);
+    },
+    manifests: [manifest],
+    engines,
+    rootType: 'Project',
+  });
+}
+
+async function build(body: string): Promise<ServiceModelNode> {
+  const { model, diagnostics } = await dsl({
+    'main.tess': `Project {\n  title = "t"\n  ${body}\n}`,
+  }).process('main.tess');
+  if (model === null) {
+    throw new Error(diagnostics.map(String).join('\n'));
+  }
+  return model;
+}
+
+function collection(node: ServiceModelNode, name: string): ServiceModelNode[] {
+  return node.children[name] as ServiceModelNode[];
+}
+
+function defined<T>(value: T | null | undefined): T {
+  if (value === null || value === undefined) {
+    throw new Error('Expected a value');
+  }
+  return value;
+}
+
+function holder(model: ServiceModelNode): ServiceModelNode {
+  return defined(collection(model, 'Holders')[0]);
+}
+
+describe('nodes', () => {
+  it('records the type, kind and source of the root', async () => {
+    expect(await build('')).toMatchObject({
+      type: 'Project',
+      kind: 'project',
+      source: { file: 'main.tess', line: 0, column: 0 },
+    });
+  });
+
+  it('leaves out the id of a block without one', async () => {
+    expect(await build('')).not.toHaveProperty('id');
+  });
+
+  it('records the id of a block', async () => {
+    expect(holder(await build('Holders [\n Holder(a) {}\n]'))).toMatchObject({
+      type: 'Holder',
+      kind: 'holder',
+      id: 'a',
+    });
+  });
+
+  it('records component children by name', async () => {
+    expect((await build('Main {}')).children.Main).toMatchObject({
+      type: 'Main',
+      kind: 'main',
+    });
+  });
+
+  it('keeps collections in order', async () => {
+    const model = await build(
+      'Holders [\n Holder(b) {}\n Holder(a) {}\n Holder(c) {}\n]',
+    );
+    expect(collection(model, 'Holders').map(({ id }) => id)).toEqual([
+      'b',
+      'a',
+      'c',
+    ]);
+  });
+
+  it('qualifies a nested type with the types that declare it', async () => {
+    const model = await build(
+      'Holders [\n Holder(h) {\n Inners [\n Inner(i) {\n Deepers [\n Deeper(d) {}\n]\n}\n]\n}\n]',
+    );
+    const inner = defined(collection(holder(model), 'Inners')[0]);
+    expect(inner.type).toBe('Holder/Inner');
+    expect(collection(inner, 'Deepers')[0]?.type).toBe('Holder/Inner/Deeper');
+  });
+
+  it('records a data child as an object attribute', async () => {
+    const model = await build('Settings {\n port = 1\n}');
+    expect(model.attributes.Settings).toEqual({ port: 1, host: 'localhost' });
+    expect(model.children).toEqual({});
+  });
+
+  it('gives each import its own copy', async () => {
+    const { model } = await dsl({
+      'main.tess':
+        'Project {\n title = "t"\n Holders [\n Holder(a) {\n Inners [\n import "./i.tess"\n]\n}\n Holder(b) {\n Inners [\n import "./i.tess"\n]\n}\n]\n}',
+      'i.tess': 'Inner(shared) {}',
+    }).process('main.tess');
+    const [a, b] = collection(defined(model), 'Holders');
+    const first = collection(defined(a), 'Inners')[0];
+    const second = collection(defined(b), 'Inners')[0];
+    expect(first).toEqual(second);
+    expect(first).not.toBe(second);
+    expect(first?.source).toMatchObject({
+      file: 'i.tess',
+      importChain: ['main.tess'],
+    });
+  });
+});
+
+describe('values', () => {
+  it.each([
+    ['"a"', 'a'],
+    ["'a'", 'a'],
+    ['"a\\nb"', 'a\nb'],
+    ['"a \\{{ b }}"', 'a {{ b }}'],
+    ['1', 1],
+    ['-1.5', -1.5],
+    ['2e3', 2000],
+    ['0x10', 16],
+    ['true', true],
+    ['false', false],
+    ['null', null],
+    ['"null"', 'null'],
+  ])('reads %s', async (source, value) => {
+    expect((await build(`data = ${source}`)).attributes.data).toBe(value);
+  });
+
+  it('reads lists and objects', async () => {
+    const model = await build(
+      'data = {\n a = [1, "b", null]\n c = { d = true }\n}',
+    );
+    expect(model.attributes.data).toEqual({
+      a: [1, 'b', null],
+      c: { d: true },
+    });
+  });
+
+  it('reads quoted keys as plain keys', async () => {
+    const model = await build(
+      'data = {\n "$ref" = "#/x"\n Content-Type = "text/plain"\n}',
+    );
+    expect(model.attributes.data).toEqual({
+      $ref: '#/x',
+      'Content-Type': 'text/plain',
+    });
+  });
+
+  it('refuses a default that uses the reserved key', async () => {
+    const marked: Manifest = {
+      types: {
+        Project: {
+          kind: 'project',
+          id: 'none',
+          schema: {
+            properties: {
+              data: { default: { nested: [{ $__value__: 'expression' }] } },
+            },
+          },
+        },
+      },
+    };
+    const result = new Dsl({
+      read: () => Promise.resolve('Project {\n}'),
+      manifests: [marked],
+      engines,
+      rootType: 'Project',
+    }).process('main.tess');
+    await expect(result).rejects.toThrow(
+      "the default of 'data' uses the reserved key '$__value__'",
+    );
+  });
+
+  it('keeps __proto__ as an ordinary key', async () => {
+    const model = await build('data = {\n __proto__ = { polluted = true }\n}');
+    const data = model.attributes.data as ServiceModelObject;
+    expect(Object.getPrototypeOf(data)).toBe(Object.prototype);
+    expect(Object.keys(data)).toEqual(['__proto__']);
+  });
+
+  it('records the default engine on an expression', async () => {
+    expect((await build('value = {{ a.b }}')).attributes.value).toMatchObject({
+      $__value__: 'expression',
+      source: 'a.b',
+      engine: 'js',
+      location: { file: 'main.tess', line: 2, column: 10 },
+    });
+  });
+
+  it('records a selected engine on an expression', async () => {
+    expect(
+      (await build('value = (mus){{ a }}')).attributes.value,
+    ).toMatchObject({ $__value__: 'expression', engine: 'mus' });
+  });
+
+  it('records a template as cooked text and expressions', async () => {
+    expect(
+      (await build('value = "a\\t{{ b }} \\{{ c"')).attributes.value,
+    ).toMatchObject({
+      $__value__: 'template',
+      parts: [
+        'a\t',
+        { $__value__: 'expression', source: 'b', engine: 'js' },
+        ' {{ c',
+      ],
+    });
+  });
+
+  it('keeps expressions nested in data', async () => {
+    const model = await build('value = {\n a = [{{ b }}]\n}');
+    expect(model.attributes.value).toMatchObject({
+      a: [{ $__value__: 'expression', source: 'b' }],
+    });
+  });
+
+  it('records an environment placeholder', async () => {
+    expect((await build('secret = %env(A)%')).attributes.secret).toEqual({
+      $__value__: 'placeholder',
+      source: 'env',
+      name: 'A',
+      secret: false,
+    });
+  });
+
+  it("records an environment placeholder's default", async () => {
+    expect(
+      (await build('secret = %env(A, "fallback")%')).attributes.secret,
+    ).toEqual({
+      $__value__: 'placeholder',
+      source: 'env',
+      name: 'A',
+      default: 'fallback',
+      secret: false,
+    });
+  });
+
+  it('marks a secret placeholder as secret', async () => {
+    expect((await build('secret = %secret(A)%')).attributes.secret).toEqual({
+      $__value__: 'placeholder',
+      source: 'secret',
+      name: 'A',
+      secret: true,
+    });
+  });
+});
+
+describe('references', () => {
+  it('points at the node it resolves to', async () => {
+    const model = await build(
+      'Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n to = @t\n}\n]',
+    );
+    const reference = holder(model).attributes.to as ServiceModelReference;
+    expect(reference.$__value__).toBe('reference');
+    expect(reference.id).toBe('t');
+    expect(reference.target).toBe(collection(model, 'Targets')[0]);
+  });
+
+  it('points at a definition written later', async () => {
+    const model = await build(
+      'Holders [\n Holder(h) {\n to = @t\n}\n]\nTargets [\n Target(t) {}\n]',
+    );
+    const reference = holder(model).attributes.to as ServiceModelReference;
+    expect(reference.target).toBe(collection(model, 'Targets')[0]);
+    expect(reference.target.type).toBe('Target');
+  });
+
+  it('resolves references in lists', async () => {
+    const model = await build(
+      'Targets [\n Target(t) {}\n]\nHolders [\n Holder(h) {\n many = [@t, @t]\n}\n]',
+    );
+    expect(holder(model).attributes.many).toMatchObject([
+      { id: 't' },
+      { id: 't' },
+    ]);
+  });
+
+  it('does not confuse a nested id with a definition', async () => {
+    const model = await build(
+      'Targets [\n Target(same) {}\n]\nHolders [\n Holder(h) {\n to = @same\n Inners [\n Inner(same) {}\n]\n}\n]',
+    );
+    const reference = holder(model).attributes.to as ServiceModelReference;
+    expect(reference.target.type).toBe('Target');
+    expect(collection(holder(model), 'Inners')[0]?.type).toBe('Holder/Inner');
+  });
+});
+
+describe('defaults', () => {
+  it('applies a default to an attribute left out', async () => {
+    expect((await build('')).attributes.level).toBe('info');
+  });
+
+  it('does not replace a value that is given', async () => {
+    expect((await build('level = "debug"')).attributes.level).toBe('debug');
+  });
+
+  it('does not invent an object that was left out', async () => {
+    expect(await build('')).not.toHaveProperty('attributes.shaped');
+  });
+
+  it('applies defaults inside an object that is given', async () => {
+    expect(
+      (await build('shaped = {\n given = 1\n}')).attributes.shaped,
+    ).toEqual({ given: 1, missing: { nested: [1] } });
+  });
+
+  it('gives each model its own copy of a default', async () => {
+    const first = await build('shaped = {\n given = 1\n}');
+    const second = await build('shaped = {\n given = 1\n}');
+    expect((first.attributes.shaped as ServiceModelObject).missing).not.toBe(
+      (second.attributes.shaped as ServiceModelObject).missing,
+    );
+  });
+});
+
+describe('Dsl.process', () => {
+  it('returns no diagnostics and a model for a valid script', async () => {
+    const result = await dsl({
+      'main.tess': 'Project {\n title = "t"\n}',
+    }).process('main.tess');
+    expect(result.diagnostics).toEqual([]);
+    expect(result.model).not.toBeNull();
+  });
+
+  it('returns a model alongside warnings', async () => {
+    const result = await dsl({
+      'main.tess': 'Project {\n title = "t"\n value = {{ ~ }}\n}',
+    }).process('main.tess');
+    expect(result.diagnostics.map(({ severity }) => severity)).toEqual([
+      'warning',
+    ]);
+    expect(result.model).not.toBeNull();
+  });
+
+  it('returns no model when there are errors', async () => {
+    const result = await dsl({
+      'main.tess': 'Project {\n nope = 1\n}',
+    }).process('main.tess');
+    expect(result.model).toBeNull();
+    expect(result.diagnostics.map(({ code }) => code)).toEqual([
+      'DSL_UNKNOWN_ATTRIBUTE',
+    ]);
+  });
+
+  it('reports a syntax error as a diagnostic', async () => {
+    const { model, diagnostics } = await dsl({
+      'main.tess': 'Project {\n title = = 1\n}',
+    }).process('main.tess');
+    expect(model).toBeNull();
+    expect(diagnostics).toMatchObject([
+      {
+        severity: 'error',
+        code: 'DSL_SYNTAX',
+        message: "Unexpected token: '='",
+        location: { file: 'main.tess', line: 1, column: 9 },
+      },
+    ]);
+  });
+
+  it('reports a syntax error in an import with where it came from', async () => {
+    const { diagnostics } = await dsl({
+      'main.tess':
+        'Project {\n title = "t"\n Holders [\n import "./a.tess"\n]\n}',
+      'a.tess': 'Holder(a) {\n x = = 1\n}',
+    }).process('main.tess');
+    expect(diagnostics).toMatchObject([
+      {
+        code: 'DSL_SYNTAX',
+        location: { file: 'a.tess', importChain: ['main.tess'], line: 1 },
+      },
+    ]);
+  });
+
+  it('reports an invalid expression as a diagnostic', async () => {
+    const { diagnostics } = await dsl({
+      'main.tess': 'Project {\n title = "t"\n value = {{ ? }}\n}',
+    }).process('main.tess');
+    expect(diagnostics).toMatchObject([
+      {
+        code: 'DSL_INVALID_EXPRESSION',
+        message: 'Invalid expression: bad',
+        location: { line: 2 },
+      },
+    ]);
+  });
+
+  it('reports an unknown engine as a diagnostic', async () => {
+    const { diagnostics } = await dsl({
+      'main.tess': 'Project {\n title = "t"\n value = (nope){{ a }}\n}',
+    }).process('main.tess');
+    expect(diagnostics).toMatchObject([{ code: 'DSL_INVALID_EXPRESSION' }]);
+  });
+
+  it('reports a file that cannot be read as a diagnostic', async () => {
+    const { model, diagnostics } = await dsl({}).process('main.tess');
+    expect(model).toBeNull();
+    expect(diagnostics).toMatchObject([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Cannot read file: missing',
+        location: { file: 'main.tess', line: 0, column: 0 },
+      },
+    ]);
+  });
+
+  it('reports a circular import as a diagnostic', async () => {
+    const { diagnostics } = await dsl({
+      'main.tess':
+        'Project {\n title = "t"\n Holders [\n import "./main.tess"\n]\n}',
+    }).process('main.tess');
+    expect(diagnostics).toMatchObject([
+      { code: 'DSL_IMPORT', message: 'Circular import' },
+    ]);
+  });
+});

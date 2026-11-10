@@ -1,0 +1,50 @@
+# Manifest of @tessere/listener-kafka: the types it provides to scripts (CORE-016).
+types:
+  KafkaListener:
+    kind: listener
+    export: KafkaListener
+    description: Consumes Kafka messages and starts a workflow for each.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            brokers:
+              type: array
+              minItems: 1
+              items: { type: string, x-tessere: { expression: instantiation } }
+            groupId: { type: string }
+            clientId: { type: string }
+          required: [brokers, groupId]
+          additionalProperties: false
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config, Routes]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside a KafkaListener, "Route" means this type.
+      Route:
+        kind: route
+        export: KafkaRoute
+        id: required
+        schema:
+          type: object
+          properties:
+            topic: { type: string }
+            fromBeginning: { type: boolean, default: false }
+            Handler:
+              x-tessere: { component: { kind: handler }, scope: [message] }
+          required: [topic, Handler]
+          additionalProperties: false
+        construct:
+          args: [$id, topic, fromBeginning, Handler]

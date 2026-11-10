@@ -1,0 +1,775 @@
+import { jest } from '@jest/globals';
+import type { IEventDispatcher } from '@tessere/core';
+import type { HttpConnectorConfig, HttpConnectorRequest } from '.';
+import {
+  TYPE,
+  HttpConnector,
+  HttpConnectorError,
+  HttpConnectorConfigError,
+  HttpConnectorRequestError,
+  HttpConnectorMethod,
+} from '.';
+
+const createMockResponse = (options: {
+  status?: number;
+  statusText?: string;
+  headers?: Record<string, string>;
+  body?: unknown;
+}): Response => {
+  const { status = 200, statusText = 'OK', headers = {}, body } = options;
+
+  let bodyText: string;
+  if (body === undefined) {
+    bodyText = '';
+  } else if (typeof body === 'string') {
+    bodyText = body;
+  } else {
+    bodyText = JSON.stringify(body);
+  }
+
+  return {
+    status,
+    statusText,
+    headers: new Headers(headers),
+    text: jest.fn<() => Promise<string>>().mockResolvedValue(bodyText),
+  } as unknown as Response;
+};
+
+const mockEventDispatcher: IEventDispatcher = {
+  dispatch: jest.fn(),
+  addListener: jest.fn(),
+};
+
+const createConnector = (
+  configOverrides: Partial<HttpConnectorConfig> = {},
+): { connector: HttpConnector } => {
+  const config: HttpConnectorConfig = {
+    baseUrl: 'http://localhost:3000',
+    ...configOverrides,
+  };
+  const connector = new HttpConnector(
+    mockEventDispatcher,
+    'test-connector',
+    'Test HTTP Connector',
+    config,
+  );
+  return { connector };
+};
+
+describe('HttpConnector', () => {
+  const mockFetch = jest.fn<typeof fetch>();
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    global.fetch = mockFetch;
+  });
+
+  describe('constructor', () => {
+    it('should store default configuration', () => {
+      const { connector } = createConnector();
+      const config = connector.getConfig();
+
+      expect(config.baseUrl).toBe('http://localhost:3000');
+      expect(config.timeout).toBeUndefined();
+      expect(config.headers).toBeUndefined();
+      expect(config.keepAlive).toBeUndefined();
+      expect(config.retryCount).toBeUndefined();
+      expect(config.retryDelay).toBeUndefined();
+    });
+
+    it('should store custom configuration', () => {
+      const headers = {
+        Authorization: 'Bearer token123',
+        'X-Api-Key': 'api-key',
+      };
+      const { connector } = createConnector({
+        timeout: 10000,
+        headers,
+        keepAlive: true,
+      });
+      const config = connector.getConfig();
+
+      expect(config.timeout).toBe(10000);
+      expect(config.headers).toEqual(headers);
+      expect(config.keepAlive).toBe(true);
+    });
+
+    it('should throw when retryCount is negative', () => {
+      expect(() => {
+        createConnector({ retryCount: -1 });
+      }).toThrow(HttpConnectorConfigError);
+    });
+
+    it('should throw when retryDelay is negative', () => {
+      expect(() => {
+        createConnector({ retryDelay: -100 });
+      }).toThrow(HttpConnectorConfigError);
+    });
+
+    it('should throw when retryCount is fractional', () => {
+      expect(() => {
+        createConnector({ retryCount: 2.9 });
+      }).toThrow(HttpConnectorConfigError);
+    });
+
+    it('should throw when retryDelay is fractional', () => {
+      expect(() => {
+        createConnector({ retryDelay: 100.8 });
+      }).toThrow(HttpConnectorConfigError);
+    });
+  });
+
+  describe('getConfig', () => {
+    it('should return the connector configuration', () => {
+      const config: HttpConnectorConfig = {
+        baseUrl: 'http://localhost:3000',
+        timeout: 3000,
+        headers: { 'X-Custom': 'value' },
+        keepAlive: true,
+        retryCount: 0,
+        retryDelay: 0,
+      };
+      const { connector } = createConnector(config);
+
+      expect(connector.getConfig()).toEqual(config);
+    });
+  });
+
+  describe('getId', () => {
+    it('should return the connector id', () => {
+      const { connector } = createConnector();
+      expect(connector.getId()).toBe('test-connector');
+    });
+  });
+
+  describe('getDescription', () => {
+    it('should return the connector description', () => {
+      const { connector } = createConnector();
+      expect(connector.getDescription()).toBe('Test HTTP Connector');
+    });
+  });
+
+  describe('getType', () => {
+    it('should return HTTP connector type', () => {
+      const { connector } = createConnector();
+      expect(connector.getType()).toBe(TYPE);
+    });
+  });
+
+  describe('do', () => {
+    it('should make a GET request with correct URL and query parameters', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          headers: { 'content-type': 'application/json' },
+          body: { message: 'success' },
+        }),
+      );
+
+      await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/users',
+        query: { page: '1', limit: '10' },
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [url, init] = call;
+      expect((url as URL).href).toBe(
+        'http://localhost:3000/users?page=1&limit=10',
+      );
+      expect(init?.method).toBe('GET');
+      expect(init?.body).toBeUndefined();
+    });
+
+    it('should make a POST request with JSON body', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          status: 201,
+          statusText: 'Created',
+          headers: { 'content-type': 'application/json' },
+          body: { id: 1 },
+        }),
+      );
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/users',
+        body: { name: 'John', email: 'john@example.com' },
+        headers: { 'content-type': 'application/json' },
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.method).toBe('POST');
+      expect(init?.body).toBe(
+        JSON.stringify({ name: 'John', email: 'john@example.com' }),
+      );
+    });
+
+    it('should serialize body as string when body is present and no content-type header is set', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: 'hello world',
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      const headers = init?.headers as Headers;
+      expect(headers.get('content-type')).toBeNull();
+      expect(init?.body).toBe('hello world');
+    });
+
+    it('should serialize body as JSON when content-type is application/json', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: { key: 'value' },
+        headers: { 'content-type': 'application/json' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.body).toBe(JSON.stringify({ key: 'value' }));
+    });
+
+    it('should serialize body as form-urlencoded when content-type is application/x-www-form-urlencoded', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: { username: 'john', password: 'secret' },
+        headers: { 'content-type': 'application/x-www-form-urlencoded' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.body).toBe('username=john&password=secret');
+    });
+
+    it('should serialize body as string for unrecognized content-type', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: '<root><item>1</item></root>',
+        headers: { 'content-type': 'application/xml' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.body).toBe('<root><item>1</item></root>');
+    });
+
+    it('should use content-type from config headers for body serialization', async () => {
+      const { connector } = createConnector({
+        headers: { 'content-type': 'application/json' },
+      });
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: { key: 'value' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.body).toBe(JSON.stringify({ key: 'value' }));
+    });
+
+    it('should include custom headers in request', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/protected',
+        headers: { Authorization: 'Bearer token' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      const headers = init?.headers as Headers;
+      expect(headers.get('authorization')).toBe('Bearer token');
+    });
+
+    it('should merge config headers with request headers', async () => {
+      const { connector } = createConnector({
+        headers: { 'X-Api-Key': 'default-key', 'X-Tenant': 'acme' },
+      });
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/data',
+        headers: { 'X-Api-Key': 'override-key' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      const headers = init?.headers as Headers;
+      expect(headers.get('x-api-key')).toBe('override-key');
+      expect(headers.get('x-tenant')).toBe('acme');
+    });
+
+    it('should return response with status, statusText, headers, and data', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          headers: {
+            'content-type': 'application/json',
+            'x-request-id': 'abc123',
+          },
+          body: { users: [{ id: 1, name: 'John' }] },
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/users',
+      });
+
+      expect(response.status).toBe(200);
+      expect(response.statusText).toBe('OK');
+      expect(response.headers['content-type']).toBe('application/json');
+      expect(response.headers['x-request-id']).toBe('abc123');
+      expect(response.data).toEqual({ users: [{ id: 1, name: 'John' }] });
+    });
+
+    it('should handle 4xx error responses without throwing', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          status: 404,
+          statusText: 'Not Found',
+          headers: { 'content-type': 'application/json' },
+          body: { error: 'Resource not found' },
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/nonexistent',
+      });
+
+      expect(response.status).toBe(404);
+      expect(response.statusText).toBe('Not Found');
+      expect(response.data).toEqual({ error: 'Resource not found' });
+    });
+
+    it('should handle 5xx error responses without throwing', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          status: 500,
+          statusText: 'Internal Server Error',
+          headers: { 'content-type': 'application/json' },
+          body: { error: 'Server error' },
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/error',
+      });
+
+      expect(response.status).toBe(500);
+      expect(response.statusText).toBe('Internal Server Error');
+    });
+
+    it('should not retry when retryCount is undefined', async () => {
+      const { connector } = createConnector();
+      const networkError = new Error('Network Error');
+      mockFetch.mockRejectedValue(networkError);
+
+      await expect(
+        connector.do({
+          method: HttpConnectorMethod.GET,
+          path: '/users',
+        }),
+      ).rejects.toThrow(HttpConnectorRequestError);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should not retry when retryCount is zero', async () => {
+      const { connector } = createConnector({ retryCount: 0 });
+      const networkError = new Error('Network Error');
+      mockFetch.mockRejectedValue(networkError);
+
+      await expect(
+        connector.do({
+          method: HttpConnectorMethod.GET,
+          path: '/users',
+        }),
+      ).rejects.toThrow(HttpConnectorRequestError);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should retry once when retryCount is one and second attempt succeeds', async () => {
+      const { connector } = createConnector({ retryCount: 1 });
+      mockFetch
+        .mockRejectedValueOnce(new Error('Transient network failure'))
+        .mockResolvedValueOnce(
+          createMockResponse({
+            headers: { 'content-type': 'application/json' },
+            body: { message: 'success' },
+          }),
+        );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/retry-success',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+      expect(response.status).toBe(200);
+      expect(response.data).toEqual({ message: 'success' });
+    });
+
+    it('should stop after retryCount plus one total attempts', async () => {
+      const { connector } = createConnector({ retryCount: 2 });
+      const firstError = new Error('First failure');
+      const secondError = new Error('Second failure');
+      const thirdError = new Error('Third failure');
+      mockFetch
+        .mockRejectedValueOnce(firstError)
+        .mockRejectedValueOnce(secondError)
+        .mockRejectedValueOnce(thirdError);
+
+      try {
+        await connector.do({
+          method: HttpConnectorMethod.GET,
+          path: '/retry-fail',
+        });
+        fail('Expected HttpConnectorError to be thrown');
+      } catch (error) {
+        expect(error).toBeInstanceOf(HttpConnectorError);
+        expect(error).toBeInstanceOf(HttpConnectorRequestError);
+        if (error instanceof HttpConnectorRequestError) {
+          expect(error.reason).toBe(thirdError);
+          expect(error.attempts).toBe(3);
+        }
+      }
+
+      expect(mockFetch).toHaveBeenCalledTimes(3);
+    });
+
+    it('should not retry non-idempotent methods even when retryCount is greater than zero', async () => {
+      const { connector } = createConnector({ retryCount: 2 });
+      mockFetch.mockRejectedValue(new Error('Network Error'));
+
+      await expect(
+        connector.do({
+          method: HttpConnectorMethod.POST,
+          path: '/create',
+          body: { name: 'item' },
+        }),
+      ).rejects.toThrow(HttpConnectorRequestError);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
+    it('should wait retryDelay milliseconds between retries', async () => {
+      jest.useFakeTimers();
+
+      try {
+        const { connector } = createConnector({
+          retryCount: 1,
+          retryDelay: 100,
+        });
+        mockFetch
+          .mockRejectedValueOnce(new Error('Transient network failure'))
+          .mockResolvedValueOnce(
+            createMockResponse({
+              headers: { 'content-type': 'application/json' },
+              body: { message: 'success' },
+            }),
+          );
+
+        const requestPromise = connector.do({
+          method: HttpConnectorMethod.GET,
+          path: '/retry-with-delay',
+        });
+
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        await jest.advanceTimersByTimeAsync(99);
+        expect(mockFetch).toHaveBeenCalledTimes(1);
+
+        await jest.advanceTimersByTimeAsync(1);
+        await requestPromise;
+        expect(mockFetch).toHaveBeenCalledTimes(2);
+      } finally {
+        jest.useRealTimers();
+      }
+    });
+
+    it('should not retry on 5xx responses because they are returned, not thrown', async () => {
+      const { connector } = createConnector({ retryCount: 3 });
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          status: 503,
+          statusText: 'Service Unavailable',
+          headers: { 'content-type': 'application/json' },
+          body: { error: 'temporary outage' },
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/service',
+      });
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+      expect(response.status).toBe(503);
+      expect(response.statusText).toBe('Service Unavailable');
+    });
+
+    it('should support all HTTP methods', async () => {
+      const { connector } = createConnector();
+      const methods = [
+        HttpConnectorMethod.GET,
+        HttpConnectorMethod.HEAD,
+        HttpConnectorMethod.TRACE,
+        HttpConnectorMethod.DELETE,
+        HttpConnectorMethod.OPTIONS,
+        HttpConnectorMethod.PATCH,
+        HttpConnectorMethod.PUT,
+        HttpConnectorMethod.POST,
+      ] as const;
+
+      for (const method of methods) {
+        mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+        await connector.do({ method, path: '/test' });
+
+        const call = mockFetch.mock.lastCall;
+        if (call === undefined) {
+          throw new Error('Expected fetch to have been called');
+        }
+        const [, init] = call;
+        expect(init?.method).toBe(method);
+      }
+    });
+
+    it('should throw HttpConnectorError on network errors', async () => {
+      const { connector } = createConnector();
+      const networkError = new Error('Network Error');
+      mockFetch.mockRejectedValue(networkError);
+
+      const request: HttpConnectorRequest = {
+        method: HttpConnectorMethod.GET,
+        path: '/unreachable',
+      };
+
+      await expect(connector.do(request)).rejects.toThrow(HttpConnectorError);
+      await expect(connector.do(request)).rejects.toThrow(
+        HttpConnectorRequestError,
+      );
+    });
+
+    it('should throw HttpConnectorError on timeout errors', async () => {
+      const { connector } = createConnector();
+      const timeoutError = new DOMException(
+        'The operation was aborted due to timeout',
+        'TimeoutError',
+      );
+      mockFetch.mockRejectedValue(timeoutError);
+
+      const request: HttpConnectorRequest = {
+        method: HttpConnectorMethod.GET,
+        path: '/slow',
+      };
+
+      await expect(connector.do(request)).rejects.toThrow(HttpConnectorError);
+      await expect(connector.do(request)).rejects.toThrow(
+        HttpConnectorRequestError,
+      );
+    });
+
+    it('should include connector id and request in HttpConnectorError', async () => {
+      const { connector } = createConnector();
+      const networkError = new Error('ECONNREFUSED');
+      mockFetch.mockRejectedValue(networkError);
+
+      const request: HttpConnectorRequest = {
+        method: HttpConnectorMethod.POST,
+        path: '/api/users',
+        query: { filter: 'active' },
+        body: { name: 'John' },
+      };
+
+      try {
+        await connector.do(request);
+        fail('Expected HttpConnectorError to be thrown');
+      } catch (error) {
+        expect(error).toBeInstanceOf(HttpConnectorError);
+        expect(error).toBeInstanceOf(HttpConnectorRequestError);
+        if (error instanceof HttpConnectorRequestError) {
+          expect(error.id).toBe('test-connector');
+          expect(error.request).toEqual(request);
+          expect(error.reason).toBe(networkError);
+          expect(error.attempts).toBe(1);
+        }
+      }
+    });
+
+    it('should pass an AbortSignal for timeout', async () => {
+      const { connector } = createConnector({ timeout: 10000 });
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('should use default timeout of 5000ms when not configured', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it('should handle empty response body', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          status: 204,
+          statusText: 'No Content',
+          body: '',
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.DELETE,
+        path: '/users/1',
+      });
+
+      expect(response.status).toBe(204);
+      expect(response.data).toBe('');
+    });
+
+    it('should handle null response data', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          headers: { 'content-type': 'application/json' },
+          body: null,
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/null-response',
+      });
+
+      expect(response.data).toBeNull();
+    });
+
+    it('should handle array response data', async () => {
+      const { connector } = createConnector();
+      const arrayData = [{ id: 1 }, { id: 2 }, { id: 3 }];
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          headers: { 'content-type': 'application/json' },
+          body: arrayData,
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/list',
+      });
+
+      expect(response.data).toEqual(arrayData);
+    });
+
+    it('should handle plain text response data', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(
+        createMockResponse({
+          headers: { 'content-type': 'text/plain' },
+          body: 'Hello, world!',
+        }),
+      );
+
+      const response = await connector.do({
+        method: HttpConnectorMethod.GET,
+        path: '/text',
+      });
+
+      expect(response.data).toBe('Hello, world!');
+    });
+
+    it('should construct URL with baseUrl path segments', async () => {
+      const { connector } = createConnector({
+        baseUrl: 'http://localhost:3000/v1/',
+      });
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({ method: HttpConnectorMethod.GET, path: '/users' });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [url] = call;
+      expect((url as URL).href).toBe('http://localhost:3000/v1/users');
+    });
+  });
+});

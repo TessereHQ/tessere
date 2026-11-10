@@ -1,0 +1,265 @@
+import { describe, expect, it } from '@jest/globals';
+import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
+import type { ManifestType } from '@tessere/manifest';
+import type { ComponentPackage } from './ServiceLocator';
+import { ServiceLocator } from './ServiceLocator';
+
+const engine: IExpressionEngine = {
+  scan: 'code',
+  check: () => ({
+    errors: [],
+    warnings: [],
+    reads: [],
+    readsComplete: true,
+    deterministic: true,
+  }),
+  compile: () => ({ resolve: () => Promise.resolve(null) }),
+};
+const engines: ExpressionEngines = { default: 'js', engines: { js: engine } };
+
+class Thing {
+  readonly calls: unknown[][] = [];
+  readonly args: unknown[];
+  constructor(...args: unknown[]) {
+    this.args = args;
+  }
+  setItems(...args: unknown[]): void {
+    this.calls.push(args);
+  }
+}
+
+const types: Record<string, ManifestType> = {
+  Server: {
+    kind: 'listener',
+    export: 'Thing',
+    id: 'required',
+    schema: {
+      type: 'object',
+      properties: {
+        description: { type: 'string' },
+        Config: {
+          type: 'object',
+          properties: {
+            port: { type: 'integer', minimum: 1, maximum: 65535 },
+            secure: { type: 'boolean' },
+            name: { type: 'string' },
+            mode: { enum: ['fast', 'safe'] },
+          },
+          required: ['port'],
+          additionalProperties: false,
+        },
+        mapping: { 'x-tessere': { expression: 'runtime' } },
+        Items: {
+          type: 'array',
+          items: { 'x-tessere': { component: { kind: 'item' } } },
+        },
+      },
+      required: ['Config'],
+      additionalProperties: false,
+    },
+    construct: {
+      args: ['$id', 'description', 'Config', 'mapping', '@Service'],
+      calls: [{ method: 'setItems', args: ['Items'] }],
+    },
+    types: {
+      Item: {
+        kind: 'item',
+        export: 'Thing',
+        id: 'none',
+        schema: { type: 'object', properties: { n: { type: 'number' } } },
+        construct: { args: ['n'] },
+      },
+    },
+  },
+  Settings: {
+    kind: 'config',
+    export: 'Thing',
+    id: 'none',
+    schema: {
+      type: 'object',
+      properties: {
+        Child: { 'x-tessere': { component: { kind: 'item' } } },
+      },
+      additionalProperties: {},
+    },
+    construct: { args: ['$attributes'] },
+  },
+};
+
+function locator(
+  components: ComponentPackage[] = [
+    { name: 'test', manifest: { types }, module: { Thing } },
+  ],
+): ServiceLocator {
+  return new ServiceLocator({
+    root: 'Server',
+    components,
+    services: { Service: 'the service' },
+    engines,
+  });
+}
+
+const config = { port: 8080 };
+
+describe('ServiceLocator.instantiate', () => {
+  it('passes construct.args, then calls methods, with shared services', async () => {
+    const resolver = { resolve: () => Promise.resolve(1) };
+    const items = [new Thing(), new Thing()];
+    const server = (await locator().instantiate('Server', {
+      id: 'api',
+      properties: { Config: config, mapping: resolver, Items: items },
+    })) as Thing;
+    expect(server.args).toEqual([
+      'api',
+      undefined,
+      config,
+      resolver,
+      'the service',
+    ]);
+    expect(server.calls).toEqual([[items]]);
+  });
+
+  it('gives $attributes the attributes, without child blocks', async () => {
+    const child = new Thing();
+    const settings = (await locator().instantiate('Settings', {
+      properties: { a: 1, b: 'two', Child: child },
+    })) as Thing;
+    expect(settings.args).toEqual([{ a: 1, b: 'two' }]);
+  });
+
+  it('finds a nested type by its qualified name', async () => {
+    const item = (await locator().instantiate('Server/Item', {
+      properties: { n: 2 },
+    })) as Thing;
+    expect(item.args).toEqual([2]);
+  });
+
+  it('applies the id rule', async () => {
+    await expect(
+      locator().instantiate('Server', { properties: { Config: config } }),
+    ).rejects.toThrow("The type 'Server' needs an id");
+    await expect(
+      locator().instantiate('Settings', { id: 'x', properties: {} }),
+    ).rejects.toThrow("The type 'Settings' cannot have an id");
+  });
+
+  it('names a type the distribution does not have', async () => {
+    await expect(
+      locator().instantiate('Nope', { properties: {} }),
+    ).rejects.toThrow("The distribution has no type 'Nope'");
+  });
+});
+
+describe('ServiceLocator.instantiate checks values (FW-003)', () => {
+  const server = (values: Record<string, unknown>) =>
+    locator().instantiate('Server', {
+      id: 'api',
+      properties: { Config: { ...config, ...values } },
+    }) as Promise<Thing>;
+
+  it.each([
+    [{ port: '8080' }, { port: 8080 }],
+    [
+      { port: '8080', secure: 'true' },
+      { port: 8080, secure: true },
+    ],
+    [{ secure: 'false' }, { port: 8080, secure: false }],
+    [{ name: '42' }, { port: 8080, name: '42' }],
+  ])(
+    'converts strings where numbers or booleans are expected: %j',
+    async (values, expected) => {
+      expect((await server(values)).args[2]).toEqual(expected);
+    },
+  );
+
+  it.each([
+    [{ port: 'abc' }, "Config.port must be an integer, not 'abc'"],
+    [{ port: ' 8080' }, "Config.port must be an integer, not ' 8080'"],
+    [{ port: '' }, "Config.port must be an integer, not ''"],
+    [{ port: '0x1F' }, "Config.port must be an integer, not '0x1F'"],
+    [{ port: '80.5' }, 'Config.port must be an integer, not 80.5'],
+    [{ port: 70000 }, 'Config.port must be <= 65535, not 70000'],
+    [{ secure: 'yes' }, "Config.secure must be a boolean, not 'yes'"],
+    [{ mode: 'slow' }, "Config.mode must be one of 'fast', 'safe', not 'slow'"],
+    [{ extra: 1 }, 'Config.extra is not a known property'],
+  ])('rejects %j', async (values, message) => {
+    await expect(server(values)).rejects.toThrow(message);
+  });
+
+  it('reports a missing property, and every problem at once', async () => {
+    await expect(
+      locator().instantiate('Server', {
+        id: 'api',
+        properties: { Config: { secure: 'yes' } },
+      }),
+    ).rejects.toThrow(
+      "Config.port is required; Config.secure must be a boolean, not 'yes'",
+    );
+  });
+
+  it('treats an undefined property as not given', async () => {
+    await expect(
+      locator().instantiate('Server', {
+        id: 'api',
+        properties: { Config: undefined },
+      }),
+    ).rejects.toThrow('Config is required');
+  });
+
+  it('accepts any value for a child block or a run-time value', async () => {
+    await expect(
+      locator().instantiate('Server', {
+        id: 'api',
+        properties: {
+          Config: config,
+          mapping: { resolve: () => Promise.resolve(null) },
+          Items: [new Thing()],
+        },
+      }),
+    ).resolves.toBeInstanceOf(Thing);
+  });
+});
+
+describe('new ServiceLocator', () => {
+  it('rejects two packages that provide the same type', () => {
+    const component = { name: 'a', manifest: { types }, module: { Thing } };
+    expect(() => locator([component, { ...component, name: 'b' }])).toThrow(
+      "The packages 'a' and 'b' both provide the type 'Server'",
+    );
+  });
+
+  it('rejects a type whose class is not exported', () => {
+    expect(() =>
+      locator([{ name: 'a', manifest: { types }, module: {} }]),
+    ).toThrow("The package 'a' does not export 'Thing' for the type 'Server'");
+  });
+
+  it('rejects a type that needs a shared service the distribution lacks', () => {
+    expect(
+      () =>
+        new ServiceLocator({
+          root: 'Server',
+          components: [{ name: 'a', manifest: { types }, module: { Thing } }],
+          engines,
+        }),
+    ).toThrow("needs the shared service '@Service'");
+  });
+
+  it('rejects a default engine that is not one of the engines', () => {
+    expect(
+      () =>
+        new ServiceLocator({
+          root: 'Server',
+          components: [],
+          engines: { default: 'mus', engines: { js: engine } },
+        }),
+    ).toThrow("The default expression engine 'mus'");
+  });
+
+  it('exposes the service wiring', () => {
+    const { wiring } = locator();
+    expect(wiring.rootType).toBe('Server');
+    expect(wiring.manifests).toEqual([{ types }]);
+    expect(wiring.engines).toBe(engines);
+  });
+});

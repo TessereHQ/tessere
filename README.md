@@ -2,20 +2,47 @@
 
 A runtime for microservices.
 
-Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. Applications depend on `@tessere/framework`, which pulls in the components it is built on.
+Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
 
 > The packages are scaffolding for now: they contain placeholder exports only.
 
 ## Packages
 
-| Package                   | Path                                                                     | Purpose                                                   |
-| ------------------------- | ------------------------------------------------------------------------ | --------------------------------------------------------- |
-| `@tessere/core`           | [packages/core](packages/core)                                           | Shared interfaces and types used across the project       |
-| `@tessere/connector-http` | [packages/components/connector-http](packages/components/connector-http) | HTTP connector component                                  |
-| `@tessere/workflow`       | [packages/components/workflow](packages/components/workflow)             | Workflow component                                        |
-| `@tessere/framework`      | [packages/framework](packages/framework)                                 | The framework applications use; depends on the components |
+| Package                          | Path                                                                                   | Purpose                                                            |
+| -------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `@tessere/core`                  | [packages/core](packages/core)                                                         | Shared interfaces and types used across the project                |
+| `@tessere/cli`                   | [packages/components/cli](packages/components/cli)                                     | General-purpose command-line component                             |
+| `@tessere/config`                | [packages/components/config](packages/components/config)                               | The project's global configuration                                 |
+| `@tessere/connector-amqp`        | [packages/components/connector-amqp](packages/components/connector-amqp)               | AMQP connector                                                     |
+| `@tessere/connector-graphql`     | [packages/components/connector-graphql](packages/components/connector-graphql)         | GraphQL connector                                                  |
+| `@tessere/connector-grpc`        | [packages/components/connector-grpc](packages/components/connector-grpc)               | gRPC connector                                                     |
+| `@tessere/connector-http`        | [packages/components/connector-http](packages/components/connector-http)               | HTTP connector                                                     |
+| `@tessere/connector-kafka`       | [packages/components/connector-kafka](packages/components/connector-kafka)             | Kafka connector                                                    |
+| `@tessere/connector-mongodb`     | [packages/components/connector-mongodb](packages/components/connector-mongodb)         | MongoDB connector                                                  |
+| `@tessere/connector-postgres`    | [packages/components/connector-postgres](packages/components/connector-postgres)       | PostgreSQL connector                                               |
+| `@tessere/connector-redis`       | [packages/components/connector-redis](packages/components/connector-redis)             | Redis connector                                                    |
+| `@tessere/console`               | [packages/components/console](packages/components/console)                             | Console output with color tags and quiet mode                      |
+| `@tessere/dsl`                   | [packages/components/dsl](packages/components/dsl)                                     | Parses and validates Tessere scripts                               |
+| `@tessere/expression-javascript` | [packages/components/expression-javascript](packages/components/expression-javascript) | JavaScript expression engine                                       |
+| `@tessere/expression-mustache`   | [packages/components/expression-mustache](packages/components/expression-mustache)     | Mustache expression engine                                         |
+| `@tessere/listener-graphql`      | [packages/components/listener-graphql](packages/components/listener-graphql)           | GraphQL listener                                                   |
+| `@tessere/listener-grpc`         | [packages/components/listener-grpc](packages/components/listener-grpc)                 | gRPC listener                                                      |
+| `@tessere/listener-http`         | [packages/components/listener-http](packages/components/listener-http)                 | HTTP listener                                                      |
+| `@tessere/listener-kafka`        | [packages/components/listener-kafka](packages/components/listener-kafka)               | Kafka listener                                                     |
+| `@tessere/listener-mongodb`      | [packages/components/listener-mongodb](packages/components/listener-mongodb)           | MongoDB listener                                                   |
+| `@tessere/listener-openapi`      | [packages/components/listener-openapi](packages/components/listener-openapi)           | OpenAPI listener                                                   |
+| `@tessere/listener-postgres`     | [packages/components/listener-postgres](packages/components/listener-postgres)         | PostgreSQL listener                                                |
+| `@tessere/logger`                | [packages/components/logger](packages/components/logger)                               | The logger: system and app logging, delivered to log sinks         |
+| `@tessere/manifest`              | [packages/components/manifest](packages/components/manifest)                           | Reads component manifests and checks values against them           |
+| `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |
+| `@tessere/sink-console`          | [packages/components/sink-console](packages/components/sink-console)                   | Console log sink                                                   |
+| `@tessere/sink-splunk`           | [packages/components/sink-splunk](packages/components/sink-splunk)                     | Splunk log sink                                                    |
+| `@tessere/validator-jsonschema`  | [packages/components/validator-jsonschema](packages/components/validator-jsonschema)   | JSON Schema validator                                              |
+| `@tessere/workflow`              | [packages/components/workflow](packages/components/workflow)                           | Workflow component                                                 |
+| `@tessere/framework`             | [packages/framework](packages/framework)                                               | The framework: use Tessere from TypeScript                         |
+| `@tessere/runtime`               | [packages/runtime](packages/runtime)                                                   | The runtime and Standard Distribution: runs scripts with `tessere` |
 
-Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, and the framework depends on components. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
+Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and the runtime depends on the framework and the components it includes. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
 
 ## Repository layout
 
@@ -27,10 +54,9 @@ tessere/
 ├── scripts/clean.mjs       Removes all build output
 └── packages/
     ├── core/
-    ├── components/
-    │   ├── connector-http/
-    │   └── workflow/
-    └── framework/
+    ├── components/         One folder per component, such as listener-http/
+    ├── framework/
+    └── runtime/            The runtime and Standard Distribution
 ```
 
 Each package has the same shape:
@@ -39,6 +65,9 @@ Each package has the same shape:
 <package>/
 ├── package.json            Name, exports, dependencies
 ├── tsconfig.json           Extends tsconfig.base.json; compiles src/ to dist/
+├── README.md               Usage, for people who use the package
+├── SPEC.md                 Specification, for people who build it
+├── manifest.yaml           Components only: the types the package provides to scripts
 ├── src/                    TypeScript source
 └── dist/                   Build output (git-ignored, published)
 ```
@@ -145,10 +174,11 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
 - **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
+- **Jest test functions are globals**, but ES module tests that use `jest.fn()` or other `jest` APIs must import `jest` from `@jest/globals`. The `jest` object is not injected globally in ES modules.
 
 ## Adding a component
 
-1. Choose `<name>` following the [component naming conventions](packages/components/README.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component. In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`.
+1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)), and a `manifest.yaml` declaring the types it provides to scripts (see [Component manifests](packages/components/manifest/SPEC.md)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`, and keep `"tessere": { "manifest": "manifest.yaml" }` and `manifest.yaml` in `files`.
 2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
 3. Run `npm install` to link the new workspace.
 
@@ -161,7 +191,7 @@ Use `dependencies`, not `devDependencies`, for other `@tessere` packages, includ
 
 ## Publishing
 
-Every package is published to npm separately. Installing `@tessere/framework` installs the components it depends on.
+Every package is published to npm separately. Installing `@tessere/runtime` installs the framework and the standard components.
 
 Publishing is the final step, after the normal development workflow has passed. For a manual release, use this order:
 
@@ -184,7 +214,7 @@ The planned release workflow will eventually automate versioning and the final p
 
 Not needed yet, but worth doing as the project grows:
 
-- **Release workflow:** use [Changesets](https://github.com/changesets/changesets) to version the packages independently, write changelogs, and publish from CI.
+- **Release workflow:** use [Changesets](https://github.com/changesets/changesets) to version the packages, keeping all of them on the same major version (see Versioning in [SPEC.md](SPEC.md#17-versioning)), write changelogs, and publish from CI.
 - **A `check` script:** one command that runs lint and tests, used by both the pre-commit hook and CI so they can't drift apart. A single command script (`scripts/tessere.mjs <command>`) could replace the per-command scripts at the same time.
 - **Editor setup:** commit `.vscode/extensions.json` recommending the ESLint and Prettier extensions, and `.vscode/settings.json` turning on format-on-save.
 - **Dependency advisories:** `npm audit` reports moderate advisories in Jest's coverage tooling (dev-only). Recheck occasionally for an upstream fix.

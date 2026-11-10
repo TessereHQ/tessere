@@ -1,0 +1,49 @@
+{
+  "name": "@tessere/project",
+  "version": "0.1.0",
+  "description": "The Tessere project: the root of a script, which instantiates and starts its components.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "project"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/project#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/project"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0"
+  }
+}

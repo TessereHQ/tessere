@@ -1,0 +1,48 @@
+# The service definition of the Standard Distribution (DIST-003, DIST-007): the
+# component packages whose manifests define the types a script can use, and
+# the shared services injected into their components (CORE-022 to CORE-024).
+
+# The type of a script's root block.
+root: Project
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/connector-http'
+  - '@tessere/validator-jsonschema'
+  - '@tessere/sink-console'
+
+services:
+  # The system log (LOG-013): the logger, the store of its log context, and the
+  # sinks the system stream is delivered to.
+  LogContext:
+    class: '@tessere/logger#LogContextStore'
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args:
+      [
+        'system-console',
+        'Writes the system log to stdout.',
+        true,
+        'stdout',
+        'json',
+      ]
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+
+  # The expression engines scripts can use.
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#ExpressionEngine'
+
+# The indicator that selects each engine, as in (mus){{ ... }}, and the engine
+# used by an expression that names none.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'

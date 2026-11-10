@@ -1,0 +1,32 @@
+# Manifest of @tessere/connector-kafka: the types it provides to scripts (CORE-016).
+types:
+  KafkaConnector:
+    kind: connector
+    export: KafkaConnector
+    description: Publishes messages to Kafka topics.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            brokers:
+              type: array
+              minItems: 1
+              items: { type: string, x-tessere: { expression: instantiation } }
+            clientId: { type: string }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [brokers]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

@@ -1,0 +1,37 @@
+# Manifest of @tessere/connector-graphql: the types it provides to scripts (CORE-016).
+types:
+  GraphqlConnector:
+    kind: connector
+    export: GraphqlConnector
+    description: Calls GraphQL APIs.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            endpoint:
+              {
+                type: string,
+                format: uri,
+                x-tessere: { expression: instantiation },
+              }
+            headers:
+              type: object
+              additionalProperties:
+                { type: string, x-tessere: { expression: instantiation } }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [endpoint]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

@@ -1,0 +1,27 @@
+# Manifest of @tessere/sink-console: the types it provides to scripts (CORE-016).
+types:
+  ConsoleSink:
+    kind: sink
+    export: ConsoleSink
+    description: Writes log records to the process's standard output or standard error.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # Lets a script turn the sink on or off per environment.
+        enabled:
+          {
+            type: boolean,
+            default: true,
+            x-tessere: { expression: instantiation },
+          }
+        # The stream records are written to. Commands whose standard output
+        # carries results write their logs to stderr (CLI-008).
+        output: { enum: [stdout, stderr], default: stdout }
+        # json writes one JSON object per line; pretty is for reading in a
+        # terminal.
+        format: { enum: [json, pretty], default: json }
+      additionalProperties: false
+    construct:
+      args: [$id, description, enabled, output, format]

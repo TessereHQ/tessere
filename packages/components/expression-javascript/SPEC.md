@@ -1,0 +1,23 @@
+# @tessere/expression-javascript specification
+
+This document specifies the JavaScript expression engine. It is part of the Tessere specification: read [the DSL SPEC, section 9](../dsl/SPEC.md#9-expressions) first, and CORE-035 in the [Core SPEC](../../core/SPEC.md) for the contract of an engine.
+
+> This document is a first draft.
+
+## 1. Language
+
+The engine scans `code` (DSL-090). A source that parses as one JavaScript expression is a single expression. Otherwise it is a body of statements, and a body without a top-level `return` is reported as a warning.
+
+- **EXJS-001** (MUST) Only an allowed subset of the syntax MUST be accepted. It MUST NOT include `function`, `class`, `new`, `this`, `async`, `import`, `delete`, or loops other than `for...of` and `for...in`.
+- **EXJS-002** (MUST) An expression MUST NOT be able to use a name that is neither local, nor in scope, nor offered by the engine.
+- **EXJS-003** (MUST) The properties that lead to the `Function` constructor or to an object's prototype MUST be refused: statically where the key is known, and at run time where it is not.
+- **EXJS-004** (MUST) Only local variables MAY be assigned to. The plain objects and arrays of the context MUST be frozen when an expression is evaluated, so that methods that change their object in place cannot change the context.
+
+## 2. Helpers
+
+- **EXJS-010** (MUST) `util` MUST offer `lodash`, `jsonpath`, `date`, `base64` and `uuid`, and the engine MUST offer copies of the standard helpers rather than the real objects.
+- **EXJS-011** (MUST) Helpers that differ between runs MUST NOT be offered (DUR-005), with one exception: `util.uuid`. The engine MUST report an expression that uses it, or that uses `util` in a way that could reach it, as not deterministic, so that the DSL component can refuse it where an expression runs more than once (DSL-102).
+
+## Status
+
+`src/` implements this document. As a guard rail rather than an isolation boundary ([OQ-2](../../../SPEC.md#oq-2-expression-language)), it does not stop library functions from reading blocked properties themselves, such as `util.lodash.get(config, "constructor")`.

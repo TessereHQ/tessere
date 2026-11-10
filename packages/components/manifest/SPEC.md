@@ -1,0 +1,219 @@
+# @tessere/manifest specification
+
+This document specifies component manifests, the format in which a component package declares the types it provides to scripts, and `@tessere/manifest`, the package that reads them and checks values against them. It is part of the Tessere specification: read [section 3.5 of the top-level SPEC.md](../../../SPEC.md#35-dsl-and-cli) first, for the package's role. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+
+> First draft, together with the [DSL component specification](../dsl/SPEC.md). The requirements keep the `CORE-` IDs they had when the format was part of `@tessere/core`, since an ID names its topic, not its location.
+
+## 1. Component manifests
+
+A component manifest describes the types a component package provides, and how to instantiate each one: one JSON Schema for the type's blocks, covering their attributes, their data and the components they hold, and the constructor arguments and method calls that build an instance. It is the component's half of the service wiring. The distribution's service definition ([Core SPEC, section 8](../../core/SPEC.md#8-service-definition)) supplies the other half: which packages are included, and the shared services injected into them.
+
+Because the manifest lives in the component's package, every distribution that includes the component gets the same rules, and custom components bring their own. The DSL component validates scripts against manifests ([DSL SPEC](../dsl/SPEC.md)), the runtime engine instantiates components from them, and editor tooling and `tessere components` (CLI-003) read them.
+
+A type's `schema` describes a block of that type as a JSON object. Each property is one entry of the block, and its name decides how it is written in a script (DSL-034):
+
+| Property                                                | Written in a script as           | Example                       |
+| ------------------------------------------------------- | -------------------------------- | ----------------------------- |
+| Lower-case name, any schema                             | An attribute                     | `timeout = 30`                |
+| Upper-case name, `type: object`                         | A data child, holding attributes | `Config { port = 8080 }`      |
+| Upper-case name, `x-tessere.component`                  | A component child                | `Handler { ... }`             |
+| Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes [ Route(a) { ... } ]` |
+
+An example for `@tessere/connector-http`:
+
+```yaml
+# packages/components/connector-http/manifest.yaml (excerpt)
+types:
+  HttpConnector:
+    kind: connector
+    export: HttpConnector
+    description: Calls HTTP APIs.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            baseUrl:
+              {
+                type: string,
+                format: uri,
+                x-tessere: { expression: instantiation },
+              }
+            timeout: { type: integer, minimum: 1, default: 30 }
+            headers:
+              type: object
+              additionalProperties:
+                { type: string, x-tessere: { expression: instantiation } }
+          required: [baseUrl]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+```
+
+And for `@tessere/listener-http`, with a nested type, component children, and a collection injected through a method call:
+
+```yaml
+# packages/components/listener-http/manifest.yaml (excerpt)
+types:
+  HttpListener:
+    kind: listener
+    export: HttpListener
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            port: { type: integer, minimum: 1, maximum: 65535 }
+            host: { type: string, default: '0.0.0.0' }
+            drainTimeout: { type: number, minimum: 0, default: 10 }
+          required: [port]
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config, Routes]
+    construct:
+      args: [$id, description, Config, '@Logger']
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      Route:
+        kind: route
+        export: Route
+        id: required
+        schema:
+          type: object
+          properties:
+            method: { enum: [GET, POST, PUT, PATCH, DELETE] }
+            path: { type: string, pattern: '^/' }
+            Validators:
+              type: array
+              items: { x-tessere: { component: { kind: validator } } }
+            Handler:
+              x-tessere: { component: { kind: handler }, scope: [request] }
+            Responders:
+              type: array
+              minItems: 1
+              items: { x-tessere: { component: { kind: responder } } }
+              x-tessere: { scope: [request, result] }
+          required: [method, path, Handler, Responders]
+        construct:
+          args: [$id, method, path, Validators, Handler, Responders]
+```
+
+The `Handler` a route accepts is a type of its own, provided here by `@tessere/project` so that every listener's routes can use it. Its schema declares that `workflow` is required and must reference a workflow, and that the keys of `params` must match that workflow's `Params`:
+
+```yaml
+# packages/components/project/manifest.yaml (excerpt)
+types:
+  Handler:
+    kind: handler
+    export: Handler
+    id: none
+    schema:
+      type: object
+      properties:
+        workflow: { x-tessere: { reference: workflow } }
+        params:
+          type: object
+          x-tessere:
+            expression: runtime
+            keysOf: { reference: workflow, collection: Params }
+      required: [workflow]
+      additionalProperties: false
+    construct:
+      args: [workflow, params]
+```
+
+Core defines no interface for handlers ([CORE-019](../../core/SPEC.md#1-component-contract)): each listener declares the handler interface its routes need, and `Handler` implements them.
+
+These are excerpts. Each component package's own `manifest.yaml`, such as [listener-http/manifest.yaml](../listener-http/manifest.yaml), is authoritative. Together, the manifests of the packages in [examples/extended/services.yaml](../../../examples/extended/services.yaml) declare every type used by [examples/extended/index.tess](../../../examples/extended/index.tess).
+
+Requirements:
+
+- **CORE-016** (MUST) Every component package that provides types for the service wiring MUST publish a component manifest: a YAML file, named in its `package.json` (`"tessere": { "manifest": "manifest.yaml" }`), normally `manifest.yaml` at the package root, and included in the published package. The manifest MUST declare each type the package provides, by name, with:
+  - `kind`: the kind of component (CORE-019).
+  - `export`: the name of the package export that implements it.
+  - `description`.
+  - `id`: whether an instance's id is `required`, `optional` or `none`.
+  - `schema`: a JSON Schema for the type's blocks (CORE-018, CORE-028).
+  - `construct`: how an instance is built (CORE-020).
+  - `types`: nested types (CORE-021).
+- **CORE-017** (MUST) A manifest MUST be data only. Tools MUST be able to read it without loading or running the component's code.
+- **CORE-018** (MUST) Schemas in manifests MUST be written in JSON Schema, draft 2020-12, restricted to the profile in CORE-029, so that component authors use a notation they know and its tooling. Tessere adds one keyword, `x-tessere`, and no others. Its value is an object whose options say how a value may be written in a script:
+
+  | Option         | Value                                                           | Meaning                                                                                                                                       |
+  | -------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `component`    | `{ kind: <kind> }` or `{ type: <TypeName> }`, or a list of them | The value is a component: a block whose type MUST be of that kind, or be that type (DSL-071). It is validated against its own type's schema.  |
+  | `reference`    | a kind, such as `connector`                                     | The value is a reference (`@id`) to a definition of that kind (DSL-060).                                                                      |
+  | `expression`   | `instantiation` or `runtime`                                    | The value, and any value nested in it, MAY be an expression or template, evaluated at that time (DSL-092).                                    |
+  | `scope`        | a list of names, such as `[request]`                            | Names in scope for run-time expressions anywhere inside the value, in addition to those of enclosing properties (DSL-092).                    |
+  | `placeholders` | `true`                                                          | The value, and any value nested in it, MAY be a placeholder such as `%env(NAME)%` (DSL-052).                                                  |
+  | `keysOf`       | `{ reference, collection }`                                     | The keys of this object MUST match the ids of the blocks in `collection` of the definition that the property `reference` refers to (DSL-063). |
+
+  For example, `x-tessere: { component: { kind: handler }, scope: [request] }` declares a component child of kind `handler`, with `request` in scope inside it.
+
+- **CORE-028** (MUST) A type's `schema` MUST describe a block of that type as an object with `type: object`. Each property is an entry of the block:
+  - A property whose name starts with a lower-case letter or `_` is an attribute, and MAY have any schema.
+  - A property whose name starts with an upper-case letter MUST be one of: a data child (`type: object`, without `x-tessere.component`); a component child (`x-tessere.component`); or a collection (`type: array` whose `items` has `x-tessere.component`).
+
+  JSON Schema keywords MUST carry their usual meaning, so that `required`, `default`, `minItems`, `maxItems` and `additionalProperties` apply to children and collections as they do to attributes.
+
+- **CORE-020** (MUST) `construct.args` MUST list the constructor arguments in order. Each entry MUST be one of:
+  - A property of the type's schema, by its name, such as `description` or `Config`.
+  - A special value, whose name starts with `$`: `$id`, the instance's id, or `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`.
+  - A shared service from the service definition, as `@Name` (CORE-024).
+
+  The `$` prefix keeps special values apart from properties, so that a type can also have an attribute named `id`. A property that is not given, and has no default, MUST be passed as `undefined`. `construct.calls` MAY list methods to call, in order, after construction, with arguments named in the same way.
+
+- **CORE-037** (MUST) A property whose schema has `x-tessere.expression: runtime` MUST be passed to the component as one `IResolver` for the whole value, which produces the value with every expression, template and nested value in it evaluated against the context the component gives it (DSL-092, DSL-103). This MUST hold whether or not the value contains an expression, so that `body = { message = {{ result.message }} }` and `body = { message = "ok" }` both arrive as a resolver. A component evaluates such a value only through that resolver.
+
+- **CORE-021** (MUST) A type MAY declare nested types. They are visible only inside blocks of that type and their descendants, where they take precedence over types with the same name further out (DSL-070).
+- **CORE-029** (MUST) Manifest schemas MUST use only these JSON Schema keywords, plus the `x-tessere` keyword in CORE-018:
+  - Structure: `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems` and `maxItems`.
+  - Values: `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength` and `maxLength`.
+  - Documentation: `title`, `description` and `examples`.
+  - Reuse: `$defs`, at the top level of the manifest, and `$ref` to one of its definitions, as `#/$defs/<name>`.
+
+  Combinators and conditionals, such as `oneOf`, `anyOf`, `allOf`, `not`, `if`/`then`/`else`, `patternProperties` and `dependentSchemas`, MUST NOT be used. The DSL component interprets manifest schemas itself (DSL-024), and this profile keeps every rule something it can check at a precise location in a script, explain in a diagnostic, and offer as completion. Keywords are added to the profile only when the DSL component supports them.
+
+## 2. Manifest verification
+
+Manifests are written by component authors, and they are checked when a component is built and published, not when a script is parsed. By the time a component is published, its manifest is valid, so the DSL component can rely on it.
+
+- **CORE-030** (MUST) `@tessere/manifest` MUST publish a meta-schema for component manifests: a JSON Schema that a manifest MUST validate against, covering the manifest's structure, the profile (CORE-029) and the options of the `x-tessere` keyword (CORE-018).
+- **CORE-031** (MUST) The Tessere project MUST provide a way to verify a component package's manifest, for component authors to run before they publish. Verification MUST validate the manifest against the meta-schema (CORE-030), and MUST also check the rules a schema cannot express:
+  - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../../core/SPEC.md#1-component-contract)).
+  - Property names follow CORE-028, and upper-case properties have one of the forms it allows.
+  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`), or a shared service (CORE-020).
+  - Every type named in `x-tessere.component` exists among the type's nested types or the package's top-level types, and every kind is defined by Core (CORE-019).
+  - Every `$ref` resolves within the manifest (CORE-029).
+  - No `default` contains the reserved key `$__value__` (CORE-036).
+- **CORE-032** (MUST) Tessere's own component packages MUST pass manifest verification in the packaging check (`npm run test:packages`), so that CI and the pre-commit hook reject an invalid manifest.
+- **CORE-033** (SHOULD) When a service definition is loaded (CORE-022), the framework SHOULD check each manifest against the meta-schema and reject an invalid one with an error that names the package, so that an unverified custom component fails clearly rather than inside the DSL component.
+
+## 3. Checking values
+
+The DSL component checks a script against the manifests before anything runs. The framework checks again when it instantiates a component (FW-003), because a value can be known only when the service starts, such as an environment variable or an expression evaluated then, and because a library user creates components without a script (FW-009). Both use this package, so a type's schema means the same everywhere.
+
+`ValuesChecker.check(type, values)` checks the values of one instance against its type's schema:
+
+- A child block, a reference and a run-time value (`x-tessere.expression: runtime`) accept any value, since by then they are an instance or a resolver (CORE-037).
+- A string where the schema expects a number, an integer or a boolean is converted first, if it is written exactly as JSON writes that value: `"8080"` becomes `8080` and `"true"` becomes `true`, while `" 8080"`, `"0x1F"`, `"01"` and `"yes"` stay strings and fail. Nothing else is converted.
+- Every problem is reported, each as a sentence that names the property and the value, such as `Config.port must be an integer, not 'abc'`.
+
+## Status
+
+`src/` holds the manifest types (`Manifest.ts`) with the functions that resolve `$ref`s and look up properties and component selectors; `readManifest`, which reads an installed package's manifest without loading its code (CORE-016, CORE-017, `Read.ts`); and `ValuesChecker` with the conversion and messages it uses (`Schema.ts`), on Ajv's JSON Schema 2020-12 validator. Gaps against the specification:
+
+- Nothing verifies manifests yet: there is no meta-schema (CORE-030) and no verification step (CORE-031, CORE-032).
+- A schema that refers back to one it is inside, through a `$defs` definition, is checked only down to where it repeats.

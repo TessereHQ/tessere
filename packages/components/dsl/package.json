@@ -1,0 +1,47 @@
+{
+  "name": "@tessere/dsl",
+  "version": "0.1.0",
+  "description": "The Tessere DSL: parses and validates scripts into service models.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "dsl",
+    "parser"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/dsl#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/dsl"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/manifest": "^0"
+  }
+}

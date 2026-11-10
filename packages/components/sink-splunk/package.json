@@ -1,0 +1,47 @@
+{
+  "name": "@tessere/sink-splunk",
+  "version": "0.1.0",
+  "description": "Splunk log sink for Tessere.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "logging",
+    "splunk"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/sink-splunk#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/sink-splunk"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

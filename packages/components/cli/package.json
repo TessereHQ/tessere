@@ -1,0 +1,46 @@
+{
+  "name": "@tessere/cli",
+  "version": "0.1.0",
+  "description": "General-purpose command-line component, used by Tessere for the tessere command.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "cli",
+    "command-line"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/cli#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/cli"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/console": "^0"
+  }
+}

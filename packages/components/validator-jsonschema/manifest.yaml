@@ -1,0 +1,16 @@
+# Manifest of @tessere/validator-jsonschema: the types it provides to scripts (CORE-016).
+types:
+  JsonSchemaValidator:
+    kind: validator
+    export: JsonSchemaValidator
+    description: Rejects requests whose body does not match a JSON Schema.
+    id: required
+    schema:
+      type: object
+      properties:
+        # Any JSON Schema.
+        schema: { type: object }
+      required: [schema]
+      additionalProperties: false
+    construct:
+      args: [$id, schema]

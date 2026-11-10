@@ -30,13 +30,20 @@
       "default": "./dist/index.js"
     }
   },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
   "files": [
     "dist",
     "src",
+    "manifest.yaml",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0"
   }
 }

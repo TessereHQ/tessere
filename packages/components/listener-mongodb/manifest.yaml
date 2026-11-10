@@ -1,0 +1,49 @@
+# Manifest of @tessere/listener-mongodb: the types it provides to scripts (CORE-016).
+types:
+  MongodbListener:
+    kind: listener
+    export: MongodbListener
+    description: Starts workflows for changes in MongoDB collections (change streams).
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            uri: { type: string, x-tessere: { expression: instantiation } }
+            database: { type: string }
+          required: [uri, database]
+          additionalProperties: false
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config, Routes]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside a MongodbListener, "Route" means this type.
+      Route:
+        kind: route
+        export: MongodbRoute
+        id: required
+        schema:
+          type: object
+          properties:
+            collection: { type: string }
+            operations:
+              type: array
+              items: { enum: [insert, update, replace, delete] }
+              default: [insert, update, replace, delete]
+            Handler:
+              x-tessere: { component: { kind: handler }, scope: [change] }
+          required: [collection, Handler]
+          additionalProperties: false
+        construct:
+          args: [$id, collection, operations, Handler]

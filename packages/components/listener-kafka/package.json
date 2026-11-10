@@ -1,0 +1,47 @@
+{
+  "name": "@tessere/listener-kafka",
+  "version": "0.1.0",
+  "description": "Kafka listener component for Tessere.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "kafka",
+    "listener"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/listener-kafka#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/listener-kafka"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  }
+}

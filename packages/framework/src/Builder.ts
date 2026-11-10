@@ -1,0 +1,374 @@
+import type {
+  ExpressionContext,
+  IResolver,
+  ServiceModelExpression,
+  ServiceModelNode,
+  ServiceModelPlaceholder,
+  ServiceModelReference,
+  ServiceModelTemplate,
+  ServiceModelValue,
+} from '@tessere/core';
+import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
+import { propertyOf } from '@tessere/manifest';
+import type { ManifestSchema } from '@tessere/manifest';
+import type { Environment, IServiceLocator } from './IServiceLocator';
+
+/** A node of the service model cannot be built into an instance. */
+export class BuildError extends Error {
+  constructor(message: string, options?: ErrorOptions) {
+    super(message, options);
+    this.name = 'BuildError';
+  }
+}
+
+type Marked =
+  | ServiceModelPlaceholder
+  | ServiceModelExpression
+  | ServiceModelTemplate
+  | ServiceModelReference;
+
+type Evaluate = (context: ExpressionContext) => Promise<unknown>;
+
+function isMarked(value: ServiceModelValue): value is Marked {
+  return (
+    typeof value === 'object' &&
+    value !== null &&
+    !Array.isArray(value) &&
+    Object.hasOwn(value, SERVICE_MODEL_VALUE_KEY)
+  );
+}
+
+function scopeOf(schema: ManifestSchema | undefined): readonly string[] {
+  return schema?.['x-tessere']?.scope ?? [];
+}
+
+function describe(node: ServiceModelNode): string {
+  const id = node.id === undefined ? '' : ` '${node.id}'`;
+  const source = node.source;
+  const where =
+    source === undefined
+      ? ''
+      : ` at ${source.file ?? '(script)'}:${source.line + 1}:${source.column + 1}`;
+  return `${node.type}${id}${where}`;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/**
+ * Builds the instances a service model describes, and returns the root's
+ * instance.
+ *
+ * The builder turns each block of the script into the values its type is
+ * built from, and has the service locator instantiate it (FW-001): its id,
+ * its attributes, and its child blocks, which are built first. Attributes
+ * are evaluated when the service starts, except a property the manifest marks
+ * `expression: runtime`, which becomes a resolver evaluated for each request
+ * (CORE-037). The service locator then checks the values and calls the
+ * type's class with them, as the type's manifest says.
+ */
+export class Builder {
+  constructor(
+    private readonly locator: IServiceLocator,
+    private readonly env: Environment = process.env,
+  ) {}
+
+  /** @throws BuildError naming the node that cannot be built. */
+  build(model: ServiceModelNode): Promise<unknown> {
+    return new Build(this.locator, this.env).run(model);
+  }
+}
+
+// The state of building one model.
+class Build {
+  // The names in scope for run-time expressions at each node (DSL-092), such
+  // as `request` under a route and `params` under a workflow.
+  private readonly scopes = new Map<ServiceModelNode, readonly string[]>();
+  // Each node is built once, so that every reference to it, such as
+  // `workflow = @greet`, gets the same instance.
+  private readonly instances = new Map<ServiceModelNode, unknown>();
+  // The nodes being built, to report a node that needs itself.
+  private readonly building = new Set<ServiceModelNode>();
+  // The project's `Config` block and its values (DSL-099).
+  private configNode: ServiceModelNode | undefined;
+  private config: Record<string, unknown> = {};
+
+  constructor(
+    private readonly locator: IServiceLocator,
+    private readonly env: Environment,
+  ) {}
+
+  // Building takes three passes: collect the names each expression may read,
+  // evaluate the project's config, and then build the instances from the root
+  // down. A block's children are built before the block itself, and a
+  // referenced block when the reference is evaluated.
+  async run(root: ServiceModelNode): Promise<unknown> {
+    this.collectScopes(root, []);
+    await this.evaluateConfig(root);
+    return this.instance(root);
+  }
+
+  private schemaOf(node: ServiceModelNode): ManifestSchema {
+    return this.locator.getType(node.type).schema;
+  }
+
+  private collectScopes(
+    node: ServiceModelNode,
+    scope: readonly string[],
+  ): void {
+    this.scopes.set(node, scope);
+    let schema: ManifestSchema;
+    try {
+      schema = this.schemaOf(node);
+    } catch (error) {
+      throw new BuildError(
+        `Cannot build ${describe(node)}: ${messageOf(error)}`,
+        {
+          cause: error,
+        },
+      );
+    }
+    for (const [name, child] of Object.entries(node.children)) {
+      const property = propertyOf(schema, name);
+      const inner = [
+        ...scope,
+        ...scopeOf(property),
+        ...(Array.isArray(child) ? scopeOf(property?.items) : []),
+      ];
+      for (const each of [child].flat()) this.collectScopes(each, inner);
+    }
+  }
+
+  // The project's config is evaluated first, top to bottom, so that every
+  // other value can read it (DSL-099). Each expression in it sees the keys
+  // above it.
+  private async evaluateConfig(root: ServiceModelNode): Promise<void> {
+    this.configNode = Object.values(root.children)
+      .flat()
+      .find((child) => child.kind === 'config');
+    if (this.configNode === undefined) return;
+    for (const [key, value] of Object.entries(this.configNode.attributes)) {
+      try {
+        this.config[key] = await this.convert(value, undefined, []);
+      } catch (error) {
+        throw new BuildError(
+          `Cannot evaluate config.${key} in ${describe(this.configNode)}: ${messageOf(error)}`,
+          { cause: error },
+        );
+      }
+    }
+  }
+
+  private async instance(node: ServiceModelNode): Promise<unknown> {
+    if (this.instances.has(node)) return this.instances.get(node);
+    if (this.building.has(node)) {
+      throw new BuildError(`${describe(node)} depends on itself`);
+    }
+    this.building.add(node);
+    try {
+      const properties = await this.properties(node);
+      const instance = await this.locator.instantiate(node.type, {
+        id: node.id,
+        properties,
+      });
+      this.instances.set(node, instance);
+      return instance;
+    } catch (error) {
+      if (error instanceof BuildError) throw error;
+      throw new BuildError(
+        `Cannot build ${describe(node)}: ${messageOf(error)}`,
+        { cause: error },
+      );
+    } finally {
+      this.building.delete(node);
+    }
+  }
+
+  // The values of a block's properties: each attribute converted, and each
+  // child block built, a child list as an array. The project's config block
+  // gets the values evaluated first (DSL-099).
+  private async properties(
+    node: ServiceModelNode,
+  ): Promise<Record<string, unknown>> {
+    if (node === this.configNode) return { ...this.config };
+    const schema = this.schemaOf(node);
+    const scope = this.scopes.get(node) ?? [];
+    const properties: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(node.attributes)) {
+      properties[name] = await this.convert(
+        value,
+        propertyOf(schema, name),
+        scope,
+      );
+    }
+    for (const [name, child] of Object.entries(node.children)) {
+      if (Array.isArray(child)) {
+        const items: unknown[] = [];
+        for (const each of child) items.push(await this.instance(each));
+        properties[name] = items;
+      } else {
+        properties[name] = await this.instance(child);
+      }
+    }
+    return properties;
+  }
+
+  // A value as a constructor receives it. A property that the manifest marks
+  // `expression: runtime`, such as a handler's `params`, becomes one resolver
+  // that the component calls per request (CORE-037). Anything else is
+  // evaluated now, with only `config` in scope.
+  private async convert(
+    value: ServiceModelValue,
+    schema: ManifestSchema | undefined,
+    scope: readonly string[],
+  ): Promise<unknown> {
+    const inner = [...scope, ...scopeOf(schema)];
+    if (schema?.['x-tessere']?.expression === 'runtime') {
+      return this.resolver(value, inner);
+    }
+    if (value === null || typeof value !== 'object') return value;
+    if (Array.isArray(value)) {
+      const items: unknown[] = [];
+      for (const item of value) {
+        items.push(await this.convert(item, schema?.items, inner));
+      }
+      return items;
+    }
+    if (isMarked(value)) {
+      // Instantiation expressions read only `config` (DSL-092).
+      return (await this.compile(value, []))({ config: { ...this.config } });
+    }
+    const entries: [string, unknown][] = [];
+    for (const [key, entry] of Object.entries(value)) {
+      entries.push([
+        key,
+        await this.convert(entry, propertyOf(schema, key), inner),
+      ]);
+    }
+    return Object.fromEntries(entries);
+  }
+
+  private async resolver(
+    value: ServiceModelValue,
+    scope: readonly string[],
+  ): Promise<IResolver> {
+    const evaluate = await this.compile(value, scope);
+    return { resolve: evaluate };
+  }
+
+  // Turns a value into a function of the context, compiling every expression
+  // in it once.
+  private async compile(
+    value: ServiceModelValue,
+    scope: readonly string[],
+  ): Promise<Evaluate> {
+    if (value === null || typeof value !== 'object') {
+      return () => Promise.resolve(value);
+    }
+    if (Array.isArray(value)) {
+      const items: Evaluate[] = [];
+      for (const item of value) items.push(await this.compile(item, scope));
+      return async (context) => {
+        const results: unknown[] = [];
+        for (const item of items) results.push(await item(context));
+        return results;
+      };
+    }
+    if (isMarked(value)) return this.compileMarked(value, scope);
+    const entries: [string, Evaluate][] = [];
+    for (const [key, entry] of Object.entries(value)) {
+      entries.push([key, await this.compile(entry, scope)]);
+    }
+    return async (context) => {
+      const results: [string, unknown][] = [];
+      for (const [key, entry] of entries) {
+        results.push([key, await entry(context)]);
+      }
+      return Object.fromEntries(results);
+    };
+  }
+
+  private async compileMarked(
+    value: Marked,
+    scope: readonly string[],
+  ): Promise<Evaluate> {
+    switch (value[SERVICE_MODEL_VALUE_KEY]) {
+      case 'placeholder': {
+        const resolved = this.placeholder(value);
+        return () => Promise.resolve(resolved);
+      }
+      case 'reference': {
+        const target = await this.instance(value.target);
+        return () => Promise.resolve(target);
+      }
+      case 'expression': {
+        const resolver = this.expression(value, scope);
+        return (context) => resolver.resolve(context);
+      }
+      case 'template': {
+        const parts = value.parts.map((part) =>
+          typeof part === 'string' ? part : this.expression(part, scope),
+        );
+        return async (context) => {
+          const texts: string[] = [];
+          for (const part of parts) {
+            texts.push(
+              typeof part === 'string'
+                ? part
+                : String(await part.resolve(context)),
+            );
+          }
+          return texts.join('');
+        };
+      }
+    }
+  }
+
+  private expression(
+    expression: ServiceModelExpression,
+    scope: readonly string[],
+  ): IResolver {
+    const { engines } = this.locator.wiring;
+    const engine = Object.hasOwn(engines.engines, expression.engine)
+      ? engines.engines[expression.engine]
+      : undefined;
+    if (engine === undefined) {
+      throw new Error(`There is no expression engine '${expression.engine}'`);
+    }
+    const names = [...new Set(['config', ...scope])];
+    try {
+      return engine.compile(expression.source, names);
+    } catch (error) {
+      const at = expression.location;
+      const where =
+        at === undefined
+          ? ''
+          : ` at ${at.file ?? '(script)'}:${at.line + 1}:${at.column + 1}`;
+      throw new Error(
+        `Cannot compile the expression${where}: ${messageOf(error)}`,
+        { cause: error },
+      );
+    }
+  }
+
+  // A placeholder's value: the environment variable, else its default (DSL-052).
+  // A variable that is set but empty is a value, so it does not take the
+  // default. Secrets are read from the environment for now, like env
+  // placeholders.
+  private placeholder({
+    source,
+    name,
+    default: fallback,
+  }: ServiceModelPlaceholder): string {
+    const value = this.env[name] ?? fallback;
+    if (value === undefined) {
+      throw new Error(
+        source === 'env'
+          ? `The environment variable '${name}' is not set`
+          : `The secret '${name}' is not set. Secrets are read from environment variables for now`,
+      );
+    }
+    return value;
+  }
+}

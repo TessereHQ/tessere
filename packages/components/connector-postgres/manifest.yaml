@@ -1,0 +1,30 @@
+# Manifest of @tessere/connector-postgres: the types it provides to scripts (CORE-016).
+types:
+  PostgresConnector:
+    kind: connector
+    export: PostgresConnector
+    description: Runs queries against PostgreSQL.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            connectionString:
+              { type: string, x-tessere: { expression: instantiation } }
+            poolSize: { type: integer, minimum: 1, default: 10 }
+            timeout:
+              {
+                type: integer,
+                minimum: 1,
+                default: 30,
+                description: 'Timeout per operation, in seconds.',
+              }
+          required: [connectionString]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']

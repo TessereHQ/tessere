@@ -19,7 +19,31 @@ export default defineConfig(
       },
     },
     rules: {
+      // Reported, but not blocking: loose typing can be tightened over time.
+      '@typescript-eslint/no-explicit-any': 'warn',
+      '@typescript-eslint/no-unsafe-argument': 'warn',
+      '@typescript-eslint/no-unsafe-assignment': 'warn',
+      '@typescript-eslint/no-unsafe-call': 'warn',
+      '@typescript-eslint/no-unsafe-member-access': 'warn',
+      '@typescript-eslint/no-unsafe-return': 'warn',
       '@typescript-eslint/switch-exhaustiveness-check': 'error',
+      // NFR-012: an interface declares a contract, so it has methods and its
+      // name starts with I. A data shape is a type instead.
+      '@typescript-eslint/consistent-type-definitions': 'off',
+      'no-restricted-syntax': [
+        'error',
+        {
+          selector:
+            'TSInterfaceDeclaration:not(:has(TSMethodSignature, TSCallSignatureDeclaration, TSConstructSignatureDeclaration))',
+          message:
+            'An interface without methods describes data: declare it as a type (NFR-012).',
+        },
+        {
+          selector: 'TSInterfaceDeclaration[id.name!=/^I[A-Z]/]',
+          message:
+            'An interface declares a contract: start its name with I (NFR-012).',
+        },
+      ],
       // Allow empty classes (placeholders, markers); still reject classes with only static members.
       '@typescript-eslint/no-extraneous-class': ['error', { allowEmpty: true }],
       '@typescript-eslint/restrict-template-expressions': [

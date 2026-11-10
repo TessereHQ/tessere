@@ -1,0 +1,102 @@
+# Manifest of @tessere/listener-http: the types it provides to scripts (CORE-016).
+types:
+  HttpListener:
+    kind: listener
+    export: HttpListener
+    description: Receives HTTP requests and routes them to workflows.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          # Each value may be an expression evaluated when the service starts,
+          # so that it can come from the project's config, such as
+          # port = {{ Number(config.port) }}.
+          properties:
+            port:
+              {
+                type: integer,
+                minimum: 1,
+                maximum: 65535,
+                x-tessere: { expression: instantiation },
+              }
+            host:
+              {
+                type: string,
+                default: '0.0.0.0',
+                x-tessere: { expression: instantiation },
+              }
+            # Seconds to let requests in flight finish when the service stops.
+            drainTimeout:
+              {
+                type: number,
+                minimum: 0,
+                default: 10,
+                x-tessere: { expression: instantiation },
+              }
+          required: [port]
+          additionalProperties: false
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+      required: [Config, Routes]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Config, '@Logger']
+      # Collections can be injected after construction with method calls.
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # A nested type: inside an HttpListener, "Route" means this type.
+      Route:
+        kind: route
+        export: Route
+        id: required
+        schema:
+          type: object
+          properties:
+            method: { enum: [GET, POST, PUT, PATCH, DELETE] }
+            # Path parameters are written in braces, as in /orders/{orderId}.
+            path: { type: string, pattern: '^/' }
+            Validators:
+              type: array
+              items: { x-tessere: { component: { kind: validator } } }
+            # A component child: written as Handler { ... } in a script.
+            Handler:
+              x-tessere: { component: { kind: handler }, scope: [request] }
+            Responders:
+              type: array
+              minItems: 1
+              items: { x-tessere: { component: { kind: responder } } }
+              x-tessere: { scope: [request, result] }
+          required: [method, path, Handler, Responders]
+          additionalProperties: false
+        construct:
+          args: [$id, method, path, Validators, Handler, Responders]
+
+  # A top-level type, so other HTTP-based listeners can use it too.
+  HttpResponder:
+    kind: responder
+    export: HttpResponder
+    description: Turns a workflow result into an HTTP response.
+    id: required
+    schema:
+      type: object
+      properties:
+        # Without a condition, the responder always matches.
+        condition: { x-tessere: { expression: runtime } }
+        statusCode: { type: integer, minimum: 100, maximum: 599, default: 200 }
+        # Each run-time value reaches the responder as one compiled expression
+        # for the whole value, including any data around the expressions.
+        headers:
+          type: object
+          additionalProperties: { type: string }
+          x-tessere: { expression: runtime }
+        body: { x-tessere: { expression: runtime } }
+      additionalProperties: false
+    construct:
+      args: [$id, condition, statusCode, headers, body]

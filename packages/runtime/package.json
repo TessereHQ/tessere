@@ -1,0 +1,68 @@
+{
+  "name": "@tessere/runtime",
+  "version": "0.1.0",
+  "description": "The Tessere runtime: runs Tessere scripts with the tessere command. The Standard Distribution.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "runtime",
+    "distribution"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/runtime#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/runtime"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./services.yaml": "./services.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "services.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/cli": "^0",
+    "@tessere/config": "^0",
+    "@tessere/connector-http": "^0",
+    "@tessere/console": "^0",
+    "@tessere/core": "^0",
+    "@tessere/dsl": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/expression-mustache": "^0",
+    "@tessere/framework": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/validator-jsonschema": "^0",
+    "@tessere/workflow": "^0"
+  },
+  "devDependencies": {
+    "yaml": "^2.9.1"
+  },
+  "bin": {
+    "tessere": "./dist/bin.js"
+  }
+}

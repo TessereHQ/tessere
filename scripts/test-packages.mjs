@@ -6,8 +6,8 @@
  *
  * This command accepts no arguments. It plants a stale file in every `dist/`, invokes the root
  * packaging script, and verifies that clean packaging removes those files. It also checks required
- * files and entry points, rejects test or unexpected files, installs the tarballs into a temporary
- * offline consumer, imports every package at runtime, and type-checks the same imports.
+ * files, including each component's manifest, and entry points, rejects test or unexpected files, installs the tarballs into a temporary
+ * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
  *
  * Temporary tarballs, the consumer project, and captured command output are created under `.tmp/`
  * and removed in a `finally` block. Run through npm so the script can reuse the invoking npm binary
@@ -84,7 +84,11 @@ try {
     const metadata = JSON.parse(
       readFileSync(join(root, pkg.path, 'package.json')),
     );
-    for (const required of ['package.json', 'README.md', 'LICENSE']) {
+    const requiredFiles = ['package.json', 'README.md', 'LICENSE'];
+    if (metadata.tessere?.manifest) {
+      requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
+    }
+    for (const required of requiredFiles) {
       assert(files.has(required), `${pkg.name} is missing ${required}`);
     }
     for (const entry of [metadata.main, metadata.types]) {
@@ -97,7 +101,9 @@ try {
     for (const path of files) {
       assert(!/\.test\./.test(path), `${pkg.name} packed a test file: ${path}`);
       assert(
-        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$)/.test(path),
+        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|manifest\.yaml$|services\.yaml$)/.test(
+          path,
+        ),
         `${pkg.name} packed an unexpected file: ${path}`,
       );
     }
@@ -115,7 +121,6 @@ try {
       '--ignore-scripts',
       '--no-audit',
       '--no-fund',
-      '--offline',
       '--package-lock=false',
       ...manifests.map(({ filename }) => resolve(temporary, filename)),
     ],

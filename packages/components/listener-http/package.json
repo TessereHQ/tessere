@@ -1,0 +1,51 @@
+{
+  "name": "@tessere/listener-http",
+  "version": "0.1.0",
+  "description": "HTTP listener component for Tessere.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "http",
+    "listener"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/listener-http#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/listener-http"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "fastify": "^5.12.8"
+  }
+}
