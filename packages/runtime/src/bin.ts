@@ -66,7 +66,7 @@ const program: Program = {
 };
 
 // A command of the `tessere` command, which resolves to its exit code.
-interface IExitCommand extends ICommand {
+interface IRuntimeCommand extends ICommand {
   run(parameters: Parameters): Promise<number>;
 }
 
@@ -82,7 +82,7 @@ function report(output: Console, diagnostics: readonly Diagnostic[]): void {
 }
 
 // `tessere validate` (CLI-001): exits non-zero if the script has errors.
-class ValidateCommand implements IExitCommand {
+class ValidateCommand implements IRuntimeCommand {
   constructor(private readonly output: Console) {}
 
   async run(parameters: Parameters): Promise<number> {
@@ -98,7 +98,7 @@ class ValidateCommand implements IExitCommand {
 }
 
 // `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM.
-class RunCommand implements IExitCommand {
+class RunCommand implements IRuntimeCommand {
   constructor(private readonly output: Console) {}
 
   async run(parameters: Parameters): Promise<number> {
@@ -141,7 +141,7 @@ async function main(): Promise<number> {
   // development, without overriding those already set.
   if (existsSync('.env')) process.loadEnvFile('.env');
 
-  const commands: Record<string, IExitCommand | undefined> = {
+  const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output),
     run: new RunCommand(output),
   };

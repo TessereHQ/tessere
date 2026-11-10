@@ -61,10 +61,7 @@ export class Runtime {
    * @param services The path of the distribution's service definition. The
    *   Standard Distribution's is `@tessere/runtime/services.yaml`.
    */
-  static async create(
-    services: string,
-    options: RuntimeOptions = {},
-  ): Promise<Runtime> {
+  static async create(services: string, options: RuntimeOptions = {}): Promise<Runtime> {
     const env = options.env ?? process.env;
     return new Runtime(
       await ServiceLocator.create(services, env),
