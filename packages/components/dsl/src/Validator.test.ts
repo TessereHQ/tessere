@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, IExpressionEngine, IResolver } from '@tessere/core';
-import type { Manifest } from './Manifest';
+import type { Manifest } from '@tessere/manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';

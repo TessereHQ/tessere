@@ -49,6 +49,7 @@ export class EnvPlaceholder {
   constructor(
     public name: string,
     public defaultValue?: string,
+    public location: SourceLocation | null = null,
   ) {}
 
   toString(): string {
@@ -60,7 +61,10 @@ export class EnvPlaceholder {
 
 /** A `%secret(NAME)%` value. */
 export class SecretPlaceholder {
-  constructor(public name: string) {}
+  constructor(
+    public name: string,
+    public location: SourceLocation | null = null,
+  ) {}
 
   toString(): string {
     return `%secret(${this.name})%`;

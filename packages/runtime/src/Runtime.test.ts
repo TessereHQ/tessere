@@ -3,7 +3,6 @@ import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
-import type { IRunningService } from './Runtime';
 import { Runtime } from './Runtime';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -34,10 +33,11 @@ function helloOn(port: number): Promise<Runtime> {
   return Runtime.create(services, { env: { ...env, PORT: String(port) } });
 }
 
-const running: IRunningService[] = [];
+// Runtimes whose service started, closed after each test.
+const running: Runtime[] = [];
 
 afterEach(async () => {
-  await Promise.all(running.splice(0).map((service) => service.stop()));
+  await Promise.all(running.splice(0).map((runtime) => runtime.close()));
 });
 
 describe('examples/hello', () => {
@@ -51,10 +51,11 @@ describe('examples/hello', () => {
 
   it('answers a request through its workflow and responder', async () => {
     const port = await freePort();
-    const { diagnostics, service } = await (await helloOn(port)).start(hello);
+    const runtime = await helloOn(port);
+    running.push(runtime);
+    const { diagnostics, project } = await runtime.start(hello);
     expect(diagnostics).toEqual([]);
-    if (service === null) throw new Error('The service did not start');
-    running.push(service);
+    expect(project).not.toBeNull();
 
     const post = (body: unknown) =>
       fetch(`http://127.0.0.1:${port}/hello`, {
@@ -74,10 +75,10 @@ describe('examples/hello', () => {
 
   it('builds the project the script describes', async () => {
     const port = await freePort();
-    const { service } = await (await helloOn(port)).start(hello);
-    if (service === null) throw new Error('The service did not start');
-    running.push(service);
-    const { project } = service;
+    const runtime = await helloOn(port);
+    running.push(runtime);
+    const { project } = await runtime.start(hello);
+    if (project === null) throw new Error('The service did not start');
     expect(project.getTitle()).toBe('Hello');
     expect(project.getConfig()).toEqual({
       port: String(port),
@@ -94,13 +95,13 @@ describe('Runtime.start', () => {
       env,
       read: () => Promise.resolve('Project {\n}'),
     });
-    const { diagnostics, service } = await runtime.start('broken.tess');
+    const { diagnostics, project } = await runtime.start('broken.tess');
     await runtime.close();
-    expect(service).toBeNull();
+    expect(project).toBeNull();
     expect(diagnostics.map(({ code }) => code)).toContain('DSL_MISSING_REQUIRED');
   });
 
-  it('names an environment variable the config needs and that is not set', async () => {
+  it('names an environment variable the config needs and that is not set, and where it is read', async () => {
     const runtime = await Runtime.create(services, {
       env,
       read: (path) =>
@@ -110,7 +111,9 @@ describe('Runtime.start', () => {
             )
           : readFile(path, 'utf8'),
     });
-    await expect(runtime.start(hello)).rejects.toThrow("The environment variable 'TESSERE_TEST_UNSET' is not set");
+    await expect(runtime.start(hello)).rejects.toThrow(
+      /The environment variable 'TESSERE_TEST_UNSET', read at .*examples\/hello\/index\.tess:\d+:\d+, is not set/,
+    );
     await runtime.close();
   });
 
@@ -156,12 +159,29 @@ describe('Runtime.start', () => {
       env: { ...env, TESSERE_TEST_PORT: String(port) },
       read: () => Promise.resolve(script),
     });
-    const { diagnostics, service } = await runtime.start('port.tess');
+    running.push(runtime);
+    const { diagnostics, project } = await runtime.start('port.tess');
     expect(diagnostics).toEqual([]);
-    if (service === null) throw new Error('The service did not start');
-    running.push(service);
+    expect(project).not.toBeNull();
 
     const response = await fetch(`http://127.0.0.1:${port}/ping`);
     expect(await response.text()).toBe('pong');
+  });
+
+  it('runs one service at a time', async () => {
+    const runtime = await helloOn(await freePort());
+    running.push(runtime);
+    await runtime.start(hello);
+    await expect(runtime.start(hello)).rejects.toThrow('The runtime is already running a service');
+  });
+});
+
+describe('Runtime.close', () => {
+  it('stops the service that started', async () => {
+    const port = await freePort();
+    const runtime = await helloOn(port);
+    await runtime.start(hello);
+    await runtime.close();
+    await expect(fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' })).rejects.toThrow();
   });
 });

@@ -267,6 +267,28 @@ describe('Builder', () => {
     ).rejects.toThrow("The secret 'TOKEN' is not set");
   });
 
+  it('says where the script reads a placeholder that is not set', async () => {
+    await expect(
+      build(
+        node('Root', {
+          children: {
+            Config: node('Config', {
+              attributes: {
+                key: {
+                  $__value__: 'placeholder',
+                  source: 'env',
+                  name: 'PORT',
+                  secret: false,
+                  location: { file: 'main.tess', importChain: [], line: 6, column: 10 },
+                },
+              },
+            }),
+          },
+        }),
+      ),
+    ).rejects.toThrow("The environment variable 'PORT', read at main.tess:7:11, is not set");
+  });
+
   it('uses the default of a variable that is not set, and only then', async () => {
     const config = (env: Record<string, string>) =>
       build(

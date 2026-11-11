@@ -11,15 +11,6 @@ export {
   Template,
 } from './Node';
 export type { AttributeValue, SourceLocation, SourceOrigin } from './Node';
-export type {
-  ComponentSelector,
-  ExpressionTiming,
-  IdRule,
-  Manifest,
-  ManifestSchema,
-  ManifestType,
-  SchemaOptions,
-} from './Manifest';
 export { Keywords, Parser } from './Parser';
 export { ParserLoader, ParserLoaderException } from './ParserLoader';
 export type { SourceReader } from './ParserLoader';

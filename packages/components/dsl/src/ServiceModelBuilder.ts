@@ -1,7 +1,7 @@
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ServiceModelExpression, ServiceModelNode, ServiceModelValue } from '@tessere/core';
-import { linkManifests, propertyOf, selectorsOf } from './Manifest';
-import type { Manifest, ManifestSchema, ManifestType, TypeTable } from './Manifest';
+import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
+import type { Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
 import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, SecretPlaceholder, Template } from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
 import { cook, literalValue } from './Values';
@@ -188,6 +188,7 @@ class Build {
         name: value.name,
         ...(value.defaultValue === undefined ? {} : { default: value.defaultValue }),
         secret: false,
+        ...(value.location === null ? {} : { location: value.location }),
       };
     }
     if (value instanceof SecretPlaceholder) {
@@ -196,6 +197,7 @@ class Build {
         source: 'secret',
         name: value.name,
         secret: true,
+        ...(value.location === null ? {} : { location: value.location }),
       };
     }
     if (value instanceof ListValue) {

@@ -198,6 +198,11 @@ describe('Parser values', () => {
     expect(secret).toMatchObject({ name: 'SECRET' });
   });
 
+  it('records where a placeholder is', () => {
+    expect(parseValue('%env(MODE)%')).toMatchObject({ location: { line: 1, column: 10 } });
+    expect(parseValue('%secret(SECRET)%')).toMatchObject({ location: { line: 1, column: 10 } });
+  });
+
   it.each([
     ['%env(PORT, "8080")%', 'PORT', '8080'],
     ["%env(A,'x')%", 'A', 'x'],

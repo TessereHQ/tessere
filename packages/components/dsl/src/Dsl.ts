@@ -1,5 +1,5 @@
 import type { ExpressionEngines, ServiceModelNode } from '@tessere/core';
-import type { Manifest } from './Manifest';
+import type { Manifest } from '@tessere/manifest';
 import { ParserLoader, ParserLoaderException } from './ParserLoader';
 import type { SourceReader } from './ParserLoader';
 import { ServiceModelBuilder } from './ServiceModelBuilder';

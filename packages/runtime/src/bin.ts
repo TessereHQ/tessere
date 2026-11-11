@@ -4,7 +4,6 @@ import { fileURLToPath } from 'node:url';
 import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Argument, ICommand, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
-import { Processor } from '@tessere/framework';
 import type { Diagnostic } from '@tessere/dsl';
 import { Runtime } from './Runtime';
 
@@ -68,6 +67,21 @@ interface IRuntimeCommand extends ICommand {
   run(parameters: Parameters): Promise<number>;
 }
 
+// The signals that stop `tessere run`: Ctrl+C, and what a container or
+// service manager sends.
+type StopSignal = 'SIGINT' | 'SIGTERM';
+
+// Resolves with the first of the signals the process receives.
+function waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): Promise<StopSignal> {
+  return new Promise((resolve) => {
+    const handler = (signal: StopSignal) => {
+      for (const each of signals) process.off(each, handler);
+      resolve(signal);
+    };
+    for (const signal of signals) process.on(signal, handler);
+  });
+}
+
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -101,15 +115,15 @@ class RunCommand implements IRuntimeCommand {
 
   async run(parameters: Parameters): Promise<number> {
     const runtime = await Runtime.create(STANDARD_SERVICES);
-    const { diagnostics, service } = await runtime.start(String(parameters.script));
+    const { diagnostics, project } = await runtime.start(String(parameters.script));
     report(this.output, diagnostics);
-    if (service === null) {
+    if (project === null) {
       await runtime.close();
       return 1;
     }
-    const signal = await Processor.waitForSignal();
+    const signal = await waitForSignal();
     this.output.writeLog(`Received ${signal}, stopping`);
-    await service.stop();
+    await runtime.close();
     return 0;
   }
 }
