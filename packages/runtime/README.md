@@ -38,7 +38,7 @@ curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name
 
 `%env(NAME)%` and `%secret(NAME)%` in a script's `Config` are read from environment variables. The service doesn't start if one isn't set, unless it has a default: `%env(NAME, "default")%`. For local development, put them in a `.env` file in the folder you run `tessere` from; variables that are already set win.
 
-The service logs to stdout as JSON lines. Set `LOG_LEVEL` to `debug`, `info` (the default), `warn` or `error` to choose how much.
+The service logs to stdout as JSON lines: the system log, about the service itself, and the app log, about what your script does, such as each request it answers. Set `LOG_LEVEL` to `trace`, `debug`, `info` (the default), `warn`, `error` or `fatal` to choose how much. A script can give its app log its own sinks and level with a `Logger` block; see [`@tessere/logger`](../components/logger).
 
 ## License
 

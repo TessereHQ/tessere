@@ -1,10 +1,11 @@
 # The service definition of a distribution that can run index.tess. It is
 # provided by the distribution maintainer, and DSL authors never see it.
 #
-# It only lists the component packages the distribution includes and the shared
-# services injected into their components. What each component type accepts,
-# and how it is constructed, is declared in the manifest.yaml of the component's
-# own package, such as packages/components/listener-http/manifest.yaml.
+# It lists the component packages the distribution includes, and the shared
+# services injected into their components, with how each is configured, such as
+# the shape of the organization's logs. What each component type accepts, and
+# how it is constructed, is declared in the manifest.yaml of the component's own
+# package, such as packages/components/listener-http/manifest.yaml.
 #
 # This distribution adds the gRPC and OpenAPI listeners and the Splunk sink to
 # the components of the Standard Distribution (packages/runtime/services.yaml).
@@ -23,24 +24,93 @@ components:
   - '@tessere/listener-grpc'
   - '@tessere/listener-openapi'
   - '@tessere/validator-jsonschema'
+  - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/sink-splunk'
 
 # Shared services: created once and injected wherever a manifest names them,
 # such as "@Logger" in construct.args.
 services:
-  # The system log (LOG-013): the logger, the store of its log context, and the
-  # sinks the system stream is delivered to.
+  # The store of the log context: the ids of the session, workflow and step a
+  # record belongs to, and what a layout can read of them (LOG-006, LOG-029).
   LogContext:
     class: '@tessere/logger#LogContextStore'
+
+  # Where the system log goes.
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args: ['system-console', 'Writes the system log to stdout.', true, 'stdout', 'json']
+    args: ['Writes the system log to stdout.', true, 'stdout', 'json']
+
+  # The logger, configured for each stream as a script's Logger block is: its
+  # level, its sinks and its layout (LOG-013, LOG-030).
+  #
+  # This form is a draft (logger SPEC, section 8), which the logger cannot be
+  # created from yet. packages/runtime/services.yaml has the form that works
+  # today: args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']].
   Logger:
     class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+    args:
+      - context: '@LogContext'
 
-  # The expression engines scripts can use.
+        # The system log, for the people who run the service. A script cannot
+        # change it (LOG-020).
+        system:
+          level: '%env(LOG_LEVEL)%'
+          sinks: ['@SystemConsole']
+
+          # What a sink writes for each system record: here the organization's
+          # standard, in the style of the Elastic Common Schema. Each value is
+          # data, an environment variable, or an expression written as in a
+          # script, which reads `log`, the log record Tessere builds; `session`
+          # and `request`, of the request it belongs to; `workflow`, of the
+          # workflow and step it belongs to; and `config`, the project's config.
+          # Outside a request or a workflow, `session`, `request` and `workflow`
+          # are undefined, and a field whose value is undefined is left out.
+          layout:
+            '@timestamp': '{{ log.timestamp }}'
+            log:
+              level: '{{ log.level.toLowerCase() }}'
+            message: '{{ log.message }}'
+            service:
+              # From the script's config, and from the distribution's environment.
+              name: '{{ config.service_name }}'
+              environment: '%env(ENVIRONMENT)%'
+            transaction:
+              id: '{{ session?.id }}'
+            http:
+              request:
+                id: '{{ request?.headers["x-request-id"] }}'
+            tessere:
+              component: '{{ log.component }}'
+              details: '{{ log.event }}'
+
+        # The app log's layout, unless a script's Logger block gives its own,
+        # which replaces this one as a whole (LOG-031). Its level and sinks are
+        # the system log's, unless the script gives its own (LOG-027).
+        app:
+          layout:
+            '@timestamp': '{{ log.timestamp }}'
+            log:
+              level: '{{ log.level.toLowerCase() }}'
+            message: '{{ log.message }}'
+            service:
+              name: '{{ config.service_name }}'
+              environment: '%env(ENVIRONMENT)%'
+            event:
+              action: '{{ log.event.name }}'
+              module: '{{ log.event.type }}'
+            transaction:
+              id: '{{ session?.id }}'
+            http:
+              request:
+                id: '{{ request?.headers["x-request-id"] }}'
+            tessere:
+              component: '{{ log.component }}'
+              workflow: '{{ workflow?.id }}'
+              step: '{{ workflow?.stepId }}'
+              data: '{{ log.event.data }}'
+
+  # The expression engines scripts can use. The layouts above use them too.
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
@@ -53,3 +123,8 @@ expressions:
   engines:
     js: '@JavaScriptExpressions'
     mus: '@MustacheExpressions'
+
+# The shared services that receive the events components emit (CORE-041). The
+# logger writes them to the app log (LOG-026).
+events:
+  subscribers: ['@Logger']

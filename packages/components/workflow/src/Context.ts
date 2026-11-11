@@ -1,4 +1,4 @@
-import type { Config, ExpressionContext, WorkflowRequest } from '@tessere/core';
+import type { Config, ExpressionContext, LogLevel, WorkflowRequest } from '@tessere/core';
 
 /** What an expression in a step reads (DSL-092): exactly these names. */
 export type StepContext = ExpressionContext & {
@@ -9,10 +9,11 @@ export type StepContext = ExpressionContext & {
 };
 
 /**
- * What a step did: produced a value, stored in the state under its id, or
- * ended the workflow with a result.
+ * What a step did: produced a value, stored in the state under its id; ended
+ * the workflow with a result; or produced nothing, which leaves the state and
+ * the result as they were, as a log step does.
  */
-export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown };
+export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown } | { kind: 'none' };
 
 /**
  * A step of a workflow. Core defines no step interface (CORE-019): this is the
@@ -21,5 +22,11 @@ export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; re
 export interface IStep {
   getId(): string;
   getType(): string;
+  /**
+   * The minimum level of the app log while the step runs, from its `logLevel`
+   * attribute (LOG-014). Undefined, or not implemented, to keep the level of
+   * the workflow.
+   */
+  getLogLevel?(): LogLevel | undefined;
   run(context: StepContext): Promise<StepOutcome>;
 }

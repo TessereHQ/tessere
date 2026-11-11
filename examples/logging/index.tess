@@ -1,0 +1,141 @@
+// Logging in a Tessere service: the app log kept apart from the system log,
+// more detail for one step, and records of the author's own. README.md, next
+// to this file, shows what it writes.
+//
+// Run it with:   tessere run --script examples/logging/index.tess
+// Then call it:  curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"item":"tea","quantity":2}'
+//                curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"item":"tea","quantity":12}'
+Project {
+  title = "Logging"
+  description = "Takes orders, and logs what happens to them."
+
+  Config {
+    port = %env(PORT, "8080")%
+    // The app log's level. The system log has its own, LOG_LEVEL, which the
+    // script cannot change.
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+  }
+
+  // The app log: what happens to this application, from the events its blocks
+  // report. Without this block, it goes with the system log: to stdout, as
+  // JSON lines, from LOG_LEVEL. Here it goes to stderr, in a format for
+  // reading in a terminal, from its own level.
+  Logger {
+    level = {{ config.app_log_level }}
+
+    Sinks [
+      ConsoleSink {
+        output = "stderr"
+        format = "pretty"
+      }
+    ]
+  }
+
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = {{ Number(config.port) }}
+      }
+
+      Routes [
+        Route(orders) {
+          method = "POST"
+          path = "/orders"
+
+          Handler {
+            workflow = @place-order
+            params = {
+              item = {{ request.body.item }}
+              quantity = {{ request.body.quantity }}
+            }
+          }
+
+          Responders [
+            HttpResponder(refused) {
+              condition = {{ !result.accepted }}
+              statusCode = 409
+              body = {{ result }}
+            }
+            HttpResponder(accepted) {
+              statusCode = 201
+              body = {{ result }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+
+  Workflows [
+    Workflow(place-order) {
+      description = "Accepts an order if there is enough stock."
+
+      // Uncomment to follow every step of this workflow, whatever the
+      // Logger's level.
+      // logLevel = "debug"
+
+      Params [
+        Field(item) {
+          type = "string"
+        }
+        Field(quantity) {
+          type = "integer"
+        }
+      ]
+
+      Result [
+        Field(accepted) {
+          type = "boolean"
+        }
+        Field(message) {
+          type = "string"
+        }
+      ]
+
+      Steps [
+        // How many of the item there are. A real service would ask another
+        // system, with a ConnectorStep. While this step runs, the app log is
+        // written from debug up, whatever the Logger's level: here the step's
+        // start, and its end with what it produced. On a ConnectorStep, the
+        // connector's call would show too.
+        DataStep(stock) {
+          logLevel = "debug"
+          source = {{ ({ tea: 10, coffee: 0 })[params.item] ?? 0 }}
+        }
+
+        // A record on purpose, for an outcome someone should look at. It must
+        // come before the HaltStep, which ends the workflow.
+        LogStep(short) {
+          condition = {{ params.quantity > state.stock }}
+          level = "warn"
+          message = "An order was refused: not enough stock"
+          data = {
+            item = {{ params.item }}
+            wanted = {{ params.quantity }}
+            available = {{ state.stock }}
+          }
+        }
+
+        HaltStep(refuse) {
+          condition = {{ params.quantity > state.stock }}
+          handler = {{ ({ accepted: false, message: `Only ${state.stock} left` }) }}
+        }
+
+        // A record of every order placed. A LogStep produces no value, so the
+        // workflow's result is still the last DataStep's.
+        LogStep(placed) {
+          level = "info"
+          message = "An order was placed"
+          data = {
+            item = {{ params.item }}
+            quantity = {{ params.quantity }}
+          }
+        }
+
+        DataStep(order) {
+          source = {{ ({ accepted: true, message: `${params.quantity} ${params.item} ordered` }) }}
+        }
+      ]
+    }
+  ]
+}

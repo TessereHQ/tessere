@@ -1,6 +1,5 @@
-import type { Config, IEventDispatcher, IConnector } from '@tessere/core';
-import { LogLevel, DomainError } from '@tessere/core';
-import { AbstractConnector } from '@tessere/core';
+import type { Config, IConnector, IEventEmitter } from '@tessere/core';
+import { DomainError } from '@tessere/core';
 import {
   buildHeaders,
   mergeHeaders,
@@ -15,6 +14,18 @@ import {
 export const TYPE = 'HTTP';
 
 const DEFAULT_TIMEOUT_MS = 5000;
+
+/** The events an HTTP connector emits, one for each call and each retry. */
+export type HttpConnectorEvent = 'call.completed' | 'call.retried' | 'call.failed';
+
+// Milliseconds since `start`, to a tenth.
+function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
 
 export type HttpConnectorHeaders = Record<string, string | string[] | undefined>;
 
@@ -93,16 +104,23 @@ export class HttpConnectorRequestError extends HttpConnectorError {
   }
 }
 
-export class HttpConnector extends AbstractConnector implements IConnector {
+/**
+ * Calls HTTP APIs. The script type `HttpConnector`. Each call is reported as
+ * an event, with its URL without the query string, which can hold secrets.
+ */
+export class HttpConnector implements IConnector {
   protected readonly config: HttpConnectorConfig;
   protected readonly headers: HttpConnectorHeaders;
   protected readonly baseUrl: string;
   protected readonly retryCount: number;
   protected readonly retryDelay: number;
 
-  constructor(eventDispatcher: IEventDispatcher, id: string, description: string, config: HttpConnectorConfig) {
-    super(eventDispatcher, TYPE, id, description);
-
+  constructor(
+    protected readonly id: string,
+    protected readonly description: string,
+    config: HttpConnectorConfig,
+    private readonly events: IEventEmitter<HttpConnectorEvent>,
+  ) {
     const retryCount = config.retryCount;
     const retryDelay = config.retryDelay;
 
@@ -125,34 +143,24 @@ export class HttpConnector extends AbstractConnector implements IConnector {
     }
 
     this.retryCount = retryCount ?? 0;
-    this.sysEmit('connector.http.retryCount.set', LogLevel.DEBUG, {
-      id: this.getId(),
-      retryCount: this.retryCount,
-    });
-
     this.retryDelay = retryDelay ?? 0;
-    this.sysEmit('connector.http.retryDelay.set', LogLevel.DEBUG, {
-      id: this.getId(),
-      retryDelay: this.retryDelay,
-    });
-
     this.config = config;
     this.headers = buildHeaders(config.headers);
-    this.sysEmit('connector.http.headers.set', LogLevel.DEBUG, {
-      id: this.getId(),
-      headers: this.headers,
-    });
 
     // Remove trailing slash from baseUrl if present to ensure consistent URL construction
     this.baseUrl = config.baseUrl = this.config.baseUrl.endsWith('/') ? config.baseUrl.slice(0, -1) : config.baseUrl;
-    this.sysEmit('connector.http.baseUrl.set', LogLevel.DEBUG, {
-      id: this.getId(),
-      baseUrl: this.baseUrl,
-    });
+  }
 
-    this.sysEmit('connector.http.created', LogLevel.INFO, {
-      id: this.getId(),
-    });
+  getType(): string {
+    return TYPE;
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string {
+    return this.description;
   }
 
   getConfig(): HttpConnectorConfig {
@@ -176,6 +184,10 @@ export class HttpConnector extends AbstractConnector implements IConnector {
     const canRetry = shouldRetry(request.method);
     // A timeout of 0 would abort every request at once, so it means the default.
     const timeout = this.config.timeout === 0 ? DEFAULT_TIMEOUT_MS : (this.config.timeout ?? DEFAULT_TIMEOUT_MS);
+
+    // What the events report: the URL without its query string.
+    const call = { method: request.method, url: `${this.baseUrl}${path}` };
+    const start = performance.now();
 
     let lastError: unknown;
     let attempts = 0;
@@ -202,6 +214,7 @@ export class HttpConnector extends AbstractConnector implements IConnector {
           data,
         };
 
+        this.events.emit('call.completed', { ...call, statusCode: response.status, duration: since(start) });
         return response;
       } catch (error: unknown) {
         lastError = error;
@@ -211,12 +224,15 @@ export class HttpConnector extends AbstractConnector implements IConnector {
           break;
         }
 
+        this.events.emit('call.retried', { ...call, attempt, error: messageOf(error) });
+
         if (this.retryDelay > 0) {
           await sleep(this.retryDelay);
         }
       }
     }
 
+    this.events.emit('call.failed', { ...call, error: messageOf(lastError), duration: since(start) });
     throw new HttpConnectorRequestError('Failed to execute HTTP request', this.getId(), request, lastError, attempts);
   }
 }

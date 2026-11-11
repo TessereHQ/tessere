@@ -10,7 +10,7 @@ Every component exposes an id, a description, a type and its configuration (CORE
 
 Every component type has a kind, such as `listener` or `connector`, which its manifest declares:
 
-- **CORE-019** (MUST) Core MUST define the set of kinds. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field`, `step` and `sink`. A kind MUST have a Core interface, which the type's export implements, only if the interface applies to every component of that kind, as `IListener` does to every listener and `IConnector` to every connector. A kind whose contract belongs to the components that use it, such as `route`, `handler`, `validator` and `responder`, whose shape depends on the listener, MUST NOT have a Core interface: each component that accepts it declares the interface it needs, even if other components declare a similar one.
+- **CORE-019** (MUST) Core MUST define the set of kinds. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field`, `step`, `sink` and `logger`. A kind MUST have a Core interface, which the type's export implements, only if the interface applies to every component of that kind, as `IListener` does to every listener and `IConnector` to every connector. A kind whose contract belongs to the components that use it, such as `route`, `handler`, `validator` and `responder`, whose shape depends on the listener, MUST NOT have a Core interface: each component that accepts it declares the interface it needs, even if other components declare a similar one.
 
 The root of a script is a component too:
 
@@ -35,11 +35,18 @@ Requirements:
 
 - **CORE-007** (SHOULD) Request and response types for connectors SHOULD be specific to each connector type rather than `unknown`, while still being usable through the generic `IConnector` contract.
 
-## 4. Errors and logging
+## 4. Errors, logging and events
 
 - **CORE-004** (MUST) Errors raised by components for expected failure cases MUST extend `DomainError`, carry a stable machine-readable code, and be distinguishable from programming errors so that workflows can handle them (WF-030).
-- **CORE-005** (MUST) Components MUST log through `ILogger`, never directly to the console. Expensive log events SHOULD be passed as a `LogFactory` so they are built only when the level is enabled.
-- **CORE-034** (MUST) Core MUST define the logging contracts that the logger and log sinks share ([logger SPEC](../components/logger/SPEC.md)): the log record (`LogRecord`), with its level (`LogLevel`), its stream (`LogStream`: `system` or `app`) and its log context (`LogContext`: trace, correlation, execution, workflow and step ids, and the component that wrote it); the store that holds the log context across asynchronous calls (`ILogContextStore`); and the sink interface (`ILogSink`). These contracts MUST NOT depend on OpenTelemetry (LOG-018).
+- **CORE-005** (MUST) Components MUST write to the system log through `ILogger`, never directly to the console, and MUST NOT write to the app log themselves: they emit events (CORE-040), which the logger writes as app records (LOG-021). Expensive log events SHOULD be passed as a `LogFactory` so they are built only when the level is enabled.
+- **CORE-034** (MUST) Core MUST define the logging contracts that the logger and log sinks share ([logger SPEC](../components/logger/SPEC.md)): the log record (`LogRecord`), with its level (`LogLevel`), its stream (`LogStream`: `system` or `app`), the component that wrote it, and the session and workflow it belongs to (LOG-003); the log context (`LogContext`: the session, correlation, workflow and step ids of the code that is running, and the minimum level of the app log set for it, LOG-014); the store that holds the log context across asynchronous calls (`ILogContextStore`); and the sink interface (`ILogSink`). These contracts MUST NOT depend on OpenTelemetry (LOG-018).
+
+- **CORE-040** (MUST) Core MUST define the event contracts that components, the framework and subscribers share ([logger SPEC, section 6](../components/logger/SPEC.md#6-events)):
+  - `ComponentEvent`: one occurrence, with its `name`, the `type` that declared it, the id of the `component` that emitted it, its `level`, its `message` and its `data`.
+  - `IEventEmitter`: what a component emits through. `emit(name, data)` emits an event its type declares (CORE-039). An emitter belongs to one instance, so a component never passes its own type or id, nor the event's level or message.
+  - `IEventSubscriber`: what receives events. `receive(event)` is called once for every event emitted in the service.
+
+  These contracts MUST NOT depend on the logger: an event says what happened, and a subscriber decides what to do with it. They replace `EventDispatcher`, `AbstractEventEmitter`, `Event`, `SysEvent` and `AppEvent` of the earlier design, which MUST be removed.
 
 ## 5. Debugging
 
@@ -76,7 +83,7 @@ services:
     class: '@tessere/logger#LogContextStore'
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args: ['system-console', 'Writes the system log to stdout.', true, 'stdout', 'json']
+    args: ['Writes the system log to stdout.', true, 'stdout', 'json']
   Logger:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
@@ -91,6 +98,12 @@ expressions:
   engines:
     js: '@JavaScriptExpressions'
     mus: '@MustacheExpressions'
+
+# The shared services that receive the events components emit. The logger
+# writes them to the app log, which goes with the system log until a script
+# configures its own (LOG-026, LOG-027).
+events:
+  subscribers: ['@Logger']
 ```
 
 - **CORE-022** (MUST) A service definition MUST list the component packages it includes. The distribution's top-level types MUST be the union of the top-level types in their manifests. An entry MAY `exclude` types or `rename` them. Two packages that provide the same top-level type name MUST be an error unless one of them is excluded or renamed.
@@ -98,6 +111,8 @@ expressions:
 - **CORE-024** (MUST) A service definition MAY declare shared services. Each MUST have a name, a `class` written as `<package>#<export>`, and constructor `args`, in which `@Name` refers to another shared service and `%env(NAME)%` to an environment variable. An argument MAY be a list, whose items follow the same rules. Shared services MUST be created once and injected wherever a manifest names them (CORE-020). A manifest that names a shared service the service definition does not declare MUST be an error when the service definition is loaded.
 
 - **CORE-035** (MUST) A service definition MUST name the shared services that are its expression engines, each under an indicator, and which indicator is the default (DSL-098). Core MUST define the contract of an engine, `IExpressionEngine`: `check` reports problems with an expression, what it reads and whether its result can differ between runs, without evaluating it, and `compile` returns an `IResolver` that evaluates it against an `ExpressionContext`. An engine MUST declare how the end of its expressions is found (DSL-090). The DSL component and the runtime engine MUST use the same engines, so that a script that validates also compiles.
+
+- **CORE-041** (MUST) A service definition MAY name the shared services that subscribe to events, under `events.subscribers`. Each MUST implement `IEventSubscriber` (CORE-040). The framework delivers every event to each of them (FW-012). A distribution adds a subscriber, such as one that keeps an audit trail, without changing any component.
 
 The same structure MUST be constructible in TypeScript for library use (FW-009, FW-011).
 
@@ -127,8 +142,7 @@ The root node is the model. A value that is not plain data is an object with a `
 
 ## Status
 
-`src/` holds `IListener`, `IConnector`, `IWorkflow`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `LogContext`, `ILogContextStore`, `ILogSink`), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
+`src/` holds `IListener`, `IConnector`, `IWorkflow`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `LogContext`, `ILogContextStore`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
 
-- `EventDispatcher`, `AbstractEventEmitter` and `AbstractConnector` remain from an earlier design, in which components reported through events rather than `ILogger` (CORE-005). Only the HTTP connector still uses them.
 - `ConnectorRequest` and `ConnectorResponse` are `unknown` (CORE-007), and `IConnector.getDescription()` returns `string` while the other contracts return `string | undefined`.
 - There are no types for configuration schemas (CORE-006), debug points (CORE-011), or shared abstractions and base classes (CORE-013, CORE-014).

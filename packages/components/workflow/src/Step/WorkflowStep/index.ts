@@ -1,4 +1,4 @@
-import type { IResolver, IWorkflow, WorkflowRequest } from '@tessere/core';
+import type { IResolver, IWorkflow, LogLevelName, WorkflowRequest } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
@@ -15,8 +15,9 @@ export class WorkflowStep extends AbstractStep {
     description: string | undefined,
     private readonly workflow: IWorkflow,
     private readonly params: IResolver | undefined,
+    logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description);
+    super(id, TYPE, description, logLevel);
   }
 
   async run(context: StepContext): Promise<StepOutcome> {

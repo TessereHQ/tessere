@@ -23,8 +23,8 @@ describe('readManifest', () => {
   });
 
   it('names a package that has no component manifest', async () => {
-    await expect(readManifest('@tessere/logger', here)).rejects.toThrow(
-      "The package '@tessere/logger' has no component manifest",
+    await expect(readManifest('@tessere/core', here)).rejects.toThrow(
+      "The package '@tessere/core' has no component manifest",
     );
   });
 

@@ -1,12 +1,14 @@
 import { readFile } from 'node:fs/promises';
+import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from './Runtime';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const hello = join(root, 'examples/hello/index.tess');
+const logging = join(root, 'examples/logging/index.tess');
 // The Standard Distribution's service definition.
 const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
@@ -24,6 +26,23 @@ function freePort(): Promise<number> {
       });
     });
   });
+}
+
+// The lines written to a stream while `fn` runs, such as log records.
+async function linesOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Promise<string[]> {
+  const written: string[] = [];
+  const spy = jest.spyOn(stream, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+    written.push(String(chunk));
+    const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+    done?.();
+    return true;
+  });
+  try {
+    await fn();
+  } finally {
+    spy.mockRestore();
+  }
+  return written.flatMap((chunk) => chunk.split('\n')).filter((line) => line !== '');
 }
 
 // The example, on a port that is free, so the test can run anywhere. The
@@ -86,6 +105,50 @@ describe('examples/hello', () => {
     });
     expect(project.getListeners().map((listener) => listener.getId())).toEqual(['api']);
     expect(project.getWorkflow('greet').getId()).toBe('greet');
+  });
+});
+
+describe('examples/logging', () => {
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(logging);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('writes its app log to stderr, with the records its README shows', async () => {
+    const port = await freePort();
+    // LOG_LEVEL keeps the system log quiet. The app log has a level of its own.
+    const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port) } });
+    const order = (quantity: number) =>
+      fetch(`http://127.0.0.1:${port}/orders`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ item: 'tea', quantity }),
+      });
+    const lines = await linesOn(process.stderr, async () => {
+      try {
+        const { diagnostics } = await runtime.start(logging);
+        expect(diagnostics).toEqual([]);
+        expect((await order(2)).status).toBe(201);
+        expect((await order(12)).status).toBe(409);
+      } finally {
+        await runtime.close();
+      }
+    });
+    // The level, the stream and the message of each line, in the pretty format.
+    expect(lines.map((line) => /^\S+ (\S+) +(\S+) +(.+?) \(/.exec(line)?.slice(1).join(' '))).toEqual([
+      'DEBUG app The step started',
+      'DEBUG app The step completed',
+      'INFO app An order was placed',
+      'INFO app The request was answered',
+      'DEBUG app The step started',
+      'DEBUG app The step completed',
+      'WARN app An order was refused: not enough stock',
+      'INFO app The request was answered',
+    ]);
+    expect(lines[0]).toContain('workflow.id=place-order workflow.stepId=stock');
+    expect(lines[6]).toContain('"data":{"item":"tea","wanted":12,"available":10}');
   });
 });
 
@@ -168,6 +231,71 @@ describe('Runtime.start', () => {
     expect(await response.text()).toBe('pong');
   });
 
+  it('calls another system through a connector', async () => {
+    const other = createHttpServer((request, response) => {
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ path: request.url }));
+    });
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const address = other.address();
+    const otherPort = typeof address === 'object' && address !== null ? address.port : 0;
+    const port = await freePort();
+    const script = `Project {
+  title = "Connector"
+  Connectors [
+    HttpConnector(other) {
+      Config {
+        baseUrl = "http://127.0.0.1:${otherPort}"
+      }
+    }
+  ]
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(call) {
+          method = "GET"
+          path = "/call"
+          Handler {
+            workflow = @call
+          }
+          Responders [
+            HttpResponder(ok) {
+              body = {{ result.data }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(call) {
+      Steps [
+        ConnectorStep(other) {
+          connector = @other
+          options = {
+            method = "GET"
+            path = "/stock"
+          }
+        }
+      ]
+    }
+  ]
+}`;
+    try {
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('connector.tess');
+      expect(diagnostics).toEqual([]);
+      const response = await fetch(`http://127.0.0.1:${port}/call`);
+      expect(await response.json()).toEqual({ path: '/stock' });
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+
   it('runs one service at a time', async () => {
     const runtime = await helloOn(await freePort());
     running.push(runtime);
@@ -183,5 +311,109 @@ describe('Runtime.close', () => {
     await runtime.start(hello);
     await runtime.close();
     await expect(fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' })).rejects.toThrow();
+  });
+});
+
+describe('the app log', () => {
+  type Line = {
+    level: string;
+    stream: string;
+    message: string;
+    event?: { name?: string };
+    component?: string;
+    session?: { id: string };
+    workflow?: { id: string; stepId?: string };
+  };
+
+  // The log records written to a stream while `fn` runs.
+  async function recordsOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Promise<Line[]> {
+    const lines = await linesOn(stream, fn);
+    return lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line) as Line);
+  }
+
+  // The hello example with `edit` applied, answering one request.
+  async function greet(edit: (source: string) => string, logLevel: string): Promise<void> {
+    const port = await freePort();
+    const runtime = await Runtime.create(services, {
+      env: { LOG_LEVEL: logLevel, PORT: String(port) },
+      read: async (path) => edit(await readFile(path, 'utf8')),
+    });
+    try {
+      const { diagnostics } = await runtime.start(hello);
+      expect(diagnostics).toEqual([]);
+      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Ada' }),
+      });
+      expect(response.status).toBe(200);
+    } finally {
+      await runtime.close();
+    }
+  }
+
+  it('goes with the system log, at its level, until the script configures one', async () => {
+    const records = await recordsOn(process.stdout, () => greet((source) => source, 'info'));
+    const app = records.filter(({ stream }) => stream === 'app');
+    expect(app.map(({ event }) => event?.name)).toEqual(['request.completed']);
+    expect(app[0]).toMatchObject({
+      level: 'INFO',
+      message: 'The request was answered',
+      event: { type: 'HttpListener', data: { route: 'hello', responder: 'greeting', statusCode: 200 } },
+      component: 'api',
+      session: { id: expect.any(String) },
+    });
+    // The listener reports the request after its workflow has ended.
+    expect(app[0]).not.toHaveProperty('workflow');
+    expect(records.some(({ stream }) => stream === 'system')).toBe(true);
+  });
+
+  it("goes to the script's sinks, from its level, with what log steps and logLevel add", async () => {
+    const edit = (source: string): string =>
+      source
+        .replace(
+          '  Listeners [',
+          `  Logger {
+    level = "warn"
+
+    Sinks [
+      ConsoleSink {
+        output = "stderr"
+      }
+    ]
+  }
+
+  Listeners [`,
+        )
+        .replace(
+          '      Steps [',
+          `      Steps [
+        LogStep(note) {
+          level = "warn"
+          message = "Greeting someone"
+          data = {{ params.name }}
+        }`,
+        )
+        .replace('        DataStep(message) {', '        DataStep(message) {\n          logLevel = "debug"');
+    const records = await recordsOn(process.stderr, () => greet(edit, 'fatal'));
+    expect(records.map(({ stream, event }) => `${stream} ${event?.name}`)).toEqual([
+      'app outcome.logged',
+      'app step.started',
+      'app step.completed',
+    ]);
+    expect(records[0]).toMatchObject({
+      level: 'WARN',
+      message: 'Greeting someone',
+      event: { type: 'LogStep', data: 'Ada' },
+      component: 'note',
+      session: { id: expect.any(String) },
+      workflow: { id: 'greet', stepId: 'note' },
+    });
+    expect(records[2]).toMatchObject({
+      level: 'DEBUG',
+      event: { data: { output: { message: 'Hello, Ada!' } } },
+      workflow: { stepId: 'message' },
+    });
+    expect(JSON.stringify(records)).not.toContain('logLevel');
   });
 });

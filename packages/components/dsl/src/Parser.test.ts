@@ -528,11 +528,15 @@ describe('Parser examples', () => {
       String,
       Expression,
       EnvPlaceholder,
+      String,
       SecretPlaceholder,
     ]);
-    expect(find(nodes, 'Logger')?.attributes[0]?.value).toMatchObject({
-      items: [{ id: 'console' }, { id: 'splunk' }],
-    });
+    const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');
+    expect(sinks?.kind).toBe(NodeKind.Collection);
+    expect(sinks?.children.map(({ name, id }) => [name, id])).toEqual([
+      ['ConsoleSink', null],
+      ['SplunkSink', null],
+    ]);
     expect(find(nodes, 'Handler')?.attributes[0]?.value).toBeInstanceOf(IdReference);
   });
 

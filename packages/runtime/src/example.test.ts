@@ -104,7 +104,16 @@ describe('examples/extended', () => {
     it('builds the whole project', async () => {
       const model = await buildModel();
       expect(model).toMatchObject({ type: 'Project', kind: 'project' });
-      expect(Object.keys(model.children).sort()).toEqual(['Config', 'Connectors', 'Listeners', 'Sinks', 'Workflows']);
+      expect(Object.keys(model.children).sort()).toEqual(['Config', 'Connectors', 'Listeners', 'Logger', 'Workflows']);
+    });
+
+    it("puts the app log's sinks in its Logger block", async () => {
+      const logger = (await buildModel()).children.Logger as ServiceModelNode;
+      expect(logger).toMatchObject({ type: 'Logger', kind: 'logger' });
+      expect(collection(logger, 'Sinks').map(({ type, id }) => [type, id])).toEqual([
+        ['ConsoleSink', undefined],
+        ['SplunkSink', undefined],
+      ]);
     });
 
     it('qualifies nested types and splices imports', async () => {

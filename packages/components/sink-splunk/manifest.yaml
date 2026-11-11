@@ -4,7 +4,8 @@ types:
     kind: sink
     export: SplunkSink
     description: Sends log records to a Splunk HTTP Event Collector.
-    id: required
+    # Nothing refers to a sink, so it has no id.
+    id: none
     schema:
       type: object
       properties:
@@ -21,4 +22,4 @@ types:
       required: [Config]
       additionalProperties: false
     construct:
-      args: [$id, description, enabled, Config]
+      args: [description, enabled, Config]

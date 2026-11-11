@@ -51,9 +51,30 @@ export type ManifestCall = {
 
 /** How an instance of a type is built (CORE-020). */
 export type ManifestConstruct = {
-  /** Properties by name, `$id`, `$attributes`, or shared services as `@Name`. */
+  /**
+   * Properties by name, `$id`, `$attributes`, `$events`, or shared services as
+   * `@Name`.
+   */
   args?: string[];
   calls?: ManifestCall[];
+};
+
+/**
+ * The value the block gives for one of its attributes, for an event that is
+ * the author's own, such as a log step's (CORE-039).
+ */
+export type ManifestAttributeValue = { attribute: string };
+
+/** A level, as `LogLevelName` in Core names it. */
+export type ManifestLevel = 'trace' | 'debug' | 'info' | 'warn' | 'error' | 'fatal';
+
+/** An event a type's instances emit (CORE-039). */
+export type ManifestEvent = {
+  level: ManifestLevel | ManifestAttributeValue;
+  message: string | ManifestAttributeValue;
+  description?: string;
+  /** The data the event carries. Documentation only: it is not checked on emit. */
+  data?: ManifestSchema;
 };
 
 export type ManifestType = {
@@ -64,6 +85,8 @@ export type ManifestType = {
   id: IdRule;
   schema: ManifestSchema;
   construct?: ManifestConstruct;
+  /** The events its instances emit, by name (CORE-039). */
+  events?: Record<string, ManifestEvent>;
   types?: Record<string, ManifestType>;
 };
 

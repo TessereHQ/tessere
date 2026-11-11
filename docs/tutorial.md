@@ -1,6 +1,6 @@
 # Tessere tutorial
 
-This tutorial runs a small Tessere service, follows a request through the code, and then builds a slightly larger service step by step. It covers what works today: an HTTP listener whose routes start workflows made of data and halt steps. Connectors, the app log and validators don't work yet ([section 7](#7-what-doesnt-work-yet)).
+This tutorial runs a small Tessere service, follows a request through the code, and then builds a slightly larger service step by step. It covers what works today: an HTTP listener whose routes start workflows made of data and halt steps. Validators don't work yet ([section 7](#7-what-doesnt-work-yet)).
 
 ## 1. Set up
 
@@ -81,11 +81,12 @@ tessere run --script index.tess
 
 Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and its service definition is the first thing `Runtime.create` takes. The `tessere` command passes the Standard Distribution's, [`packages/runtime/services.yaml`](../packages/runtime/services.yaml): in [bin.ts](../packages/runtime/src/bin.ts) it is `Runtime.create(STANDARD_SERVICES)`. A different distribution passes its own path instead.
 
-`services.yaml` has three parts:
+`services.yaml` has four parts:
 
 - **`components`**: the packages whose types scripts can use, such as `@tessere/listener-http`. Each package names its manifest in its `package.json`, under `tessere.manifest`.
 - **`services`**: shared services, created once and passed to every component that asks for them, such as `Logger`. An argument written `%env(LOG_LEVEL)%` is read from the environment.
 - **`expressions`**: the expression engines. `{{ ... }}` uses the default, JavaScript; `(mus){{ ... }}` uses Mustache.
+- **`events`**: the shared services that receive the events components emit, such as a request that was answered. The logger is one: it writes them to the app log ([section 5](#5-logs)).
 
 `ServiceLocator.create` reads the file, loads each package's manifest and module, checks that every type's class is exported, and creates the shared services. The result is the **service locator**: it creates an instance of any type by name, as the type's manifest says.
 
@@ -101,8 +102,10 @@ types:
     id: required # written as HttpListener(api)
     schema: # the attributes and child blocks it accepts
       ...
+    events: # what it reports, such as request.completed, and at which level
+      ...
     construct: # how to build it
-      args: [$id, description, Config, '@Logger']
+      args: [$id, description, Config, '@Logger', '@LogContext', $events]
       calls:
         - method: setRoutes
           args: [Routes]
@@ -113,7 +116,7 @@ types:
           args: [$id, method, path, Validators, Handler, Responders]
 ```
 
-The DSL uses the `schema` to validate a script: which attributes a block accepts, which children it can have, and where expressions may appear. The service locator uses the `schema` again to check the values an instance is created from, and `export` and `construct` to create it.
+The DSL uses the `schema` to validate a script: which attributes a block accepts, which children it can have, and where expressions may appear. The service locator uses the `schema` again to check the values an instance is created from, and `export` and `construct` to create it. `events` lists what the type's instances report, each with a level its developer chose.
 
 ### 3.3 The service model
 
@@ -147,6 +150,7 @@ Neither knows any component. The builder turns each node into values: the block'
 | `Handler`             | a child block, built first            | a `Handler` instance |
 | `Responders`          | a child list, each built first        | `[HttpResponder]`    |
 | `@Logger` (elsewhere) | a shared service from `services.yaml` | the system logger    |
+| `$events` (elsewhere) | the service locator                   | the block's emitter  |
 
 So the route is built as `new Route('hello', 'POST', '/hello', undefined, handler, [responder])`.
 
@@ -183,7 +187,7 @@ A `POST /hello` request runs through [`HttpListener.handle`](../packages/compone
 3. **Run.** The listener calls the workflow resolver with `greet` and the parameters. [`Workflow.run`](../packages/components/workflow/src/index.ts) checks them against `Params`: a missing `name` throws `WorkflowParamsError`, which the listener turns into a 400. Then it runs each step with `config`, `params` and `state` in scope. Its result is the value of the last step, `{ message: 'Hello, Ada!' }`, checked against `Result`.
 4. **Respond.** The first responder whose `condition` holds builds the response, with `config`, `request` and `result` in scope. A responder without a condition always matches.
 
-A workflow that throws gives a 500. A result that no responder matches also gives a 500.
+A workflow that throws gives a 500. A result that no responder matches also gives a 500. However the request ends, the listener emits one event that says how, such as `request.completed` or `request.rejected` ([section 5](#5-logs)).
 
 ### 3.7 Stopping
 
@@ -191,7 +195,7 @@ On Ctrl+C or SIGTERM, `bin.ts` stops the service. `Processor.stop` stops each li
 
 ## 4. Write your own script
 
-This section builds a second script, [`examples/tutorial/index.tess`](../examples/tutorial/index.tess), a piece at a time. Unlike the hello service, it takes the name from the path: it greets by name on `GET /greet/{name}`, can shout, and refuses strangers.
+This section builds a second script, [`docs/index.tess`](index.tess), a piece at a time. Unlike the hello service, it takes the name from the path: it greets by name on `GET /greet/{name}`, can shout, and refuses strangers.
 
 ### 4.1 Blocks, attributes and lists
 
@@ -371,8 +375,8 @@ The first responder whose `condition` holds sends the response, so put the most 
 Stop the hello service first, since both use port 8080. Then validate and start the tutorial script:
 
 ```bash
-tessere validate --script examples/tutorial/index.tess
-tessere run --script examples/tutorial/index.tess
+tessere validate --script docs/index.tess
+tessere run --script docs/index.tess
 ```
 
 ```bash
@@ -381,7 +385,7 @@ curl 'localhost:8080/greet/Ada?shout=true'     # {"message":"HELLO, ADA!"}
 curl -i localhost:8080/greet/stranger          # 403 {"message":"I don't talk to strangers"}
 ```
 
-Now start it again with `GREETING=Hi tessere run --script examples/tutorial/index.tess`, and the greeting becomes `Hi, Ada!`. Instead of setting `GREETING` on the command line, you can put it in a `.env` file in the folder you run `tessere` from:
+Now start it again with `GREETING=Hi tessere run --script docs/index.tess`, and the greeting becomes `Hi, Ada!`. Instead of setting `GREETING` on the command line, you can put it in a `.env` file in the folder you run `tessere` from:
 
 ```
 GREETING=Hi
@@ -401,20 +405,79 @@ index.tess:42:15: error DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'
 `tessere run` validates first and refuses to start a script with errors. A problem that only shows when the service starts names the block and its place too. For example, with `greeting = %env(GREETING)%`, without a default, and `GREETING` not set:
 
 ```
-Cannot evaluate config.greeting in Config at examples/tutorial/index.tess:13:3: The environment variable 'GREETING', read at examples/tutorial/index.tess:15:16, is not set
+Cannot evaluate config.greeting in Config at docs/index.tess:13:3: The environment variable 'GREETING', read at docs/index.tess:15:16, is not set
 ```
 
 The first place is the `Config` block, the second the `%env(GREETING)%` itself.
 
 ## 5. Logs
 
-The service writes the **system log** to stdout, one JSON object per line: `timestamp`, `level`, `stream`, `message`, `event` (the details) and `context`. It is meant for the people who run the service. Set its level with `LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`; the default is `info`):
+The service writes one JSON object per line to stdout: `timestamp`, `level`, `stream`, `message` and `event` (the details), then where the record comes from: `component`, the block that reported it, `session`, the request it belongs to, and `workflow`, the workflow and the step that was running. There are two streams, told apart by `stream`:
 
-```bash
-LOG_LEVEL=debug tessere run --script examples/tutorial/index.tess
+- The **system log** is for the people who run the service: a listener starting, a port in use. Where it goes is set in `services.yaml`, not in the script.
+- The **app log** is for you, the author: what happens to your application. Components report it as **events**, such as `request.completed`, and the logger writes them as records.
+
+Until a script sets up its app log, both streams share the console and one level, set with `LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`; the default is `info`). At `info`, each request gives one record:
+
+```json
+{
+  "level": "INFO",
+  "stream": "app",
+  "message": "The request was answered",
+  "event": {
+    "name": "request.completed",
+    "type": "HttpListener",
+    "data": {
+      "route": "greet",
+      "responder": "greeting",
+      "method": "GET",
+      "path": "/greet/Ada",
+      "statusCode": 200,
+      "duration": 2.6
+    }
+  },
+  "component": "api",
+  "session": { "id": "…" }
+}
 ```
 
-At `debug` the workflow logs each step it starts. Where the system log goes is set in `services.yaml`, not in the script.
+At `debug`, the workflow also reports each step it starts and completes, with what the step produced:
+
+```bash
+LOG_LEVEL=debug tessere run --script docs/index.tess
+```
+
+The script can do more:
+
+- **A level for one workflow or step.** `logLevel = "debug"` on a `Workflow` or a step shows everything it does, including the calls its connectors make, while the rest of the service stays at `info`.
+- **A record of your own.** A `LogStep` writes one record with your level, message and data, if its `condition` holds:
+
+  ```
+  LogStep(greeted) {
+    level = "info"
+    message = "Greeted someone"
+    data = {{ params.name }}
+  }
+  ```
+
+  It doesn't change the state or the workflow's result.
+
+- **An app log of its own.** A `Logger` block that says from which level the app log is written, and in its `Sinks` collection, where to. What it leaves out stays as the system log's:
+
+  ```
+  Logger {
+    level = "debug"
+
+    Sinks [
+      ConsoleSink {
+        output = "stderr"
+        format = "pretty"
+      }
+    ]
+  }
+  ```
+
+The system log keeps its own level and sinks: a script can't change them.
 
 ## 6. Use it from code
 
@@ -443,17 +506,17 @@ await runtime.close();
 
 ## 7. What doesn't work yet
 
-- **Connectors.** A script with a `Connectors` block or a `ConnectorStep` doesn't build yet.
-- **The app log.** A script's `Sinks` and `Logger` blocks are accepted and stored, but nothing is written to them. Only the system log works.
+- **Layouts.** Records are written in the shape Tessere builds them. A `Logger` block's `layout`, which says what each record holds, is planned: the service doesn't start with one yet.
 - **Validators.** `JsonSchemaValidator` accepts every request.
 - **Workflow results** are the value of the last step. This is provisional until the spec says how a workflow builds its result.
 
 ## 8. Where to look next
 
-| To understand                            | Read                                                                                                                                                                        |
-| ---------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The script language                      | [`packages/components/dsl/README.md`](../packages/components/dsl/README.md)                                                                                                 |
-| Which blocks exist, and their attributes | Each component's `manifest.yaml`, such as [listener-http](../packages/components/listener-http/manifest.yaml) and [workflow](../packages/components/workflow/manifest.yaml) |
-| A larger script with every feature       | [`examples/extended/index.tess`](../examples/extended/index.tess) (it validates, but uses parts that don't run yet)                                                         |
-| Manifests and the service model          | [`packages/core/SPEC.md`](../packages/core/SPEC.md), sections 7 to 9                                                                                                        |
-| The whole design                         | [`SPEC.md`](../SPEC.md)                                                                                                                                                     |
+| To understand                               | Read                                                                                                                |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| How to write scripts and run the services   | The [User Guide](user-guide.md)                                                                                     |
+| Which blocks exist, and every attribute     | The [Reference](reference.md)                                                                                       |
+| What a service logs, in a service that runs | [`examples/logging`](../examples/logging)                                                                           |
+| A larger script with every feature          | [`examples/extended/index.tess`](../examples/extended/index.tess) (it validates, but uses parts that don't run yet) |
+| How Tessere is built, and how to extend it  | [Internals](internals.md)                                                                                           |
+| The whole design                            | [`SPEC.md`](../SPEC.md)                                                                                             |

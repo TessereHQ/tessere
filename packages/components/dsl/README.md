@@ -216,35 +216,56 @@ Project {
     key_b = "a literal string value"
     key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}
     log_level = %env(APP_LOG_LEVEL)%
+    // Read by the distribution's log layouts (services.yaml).
+    service_name = "my-service"
     splunk_token = %secret(SPLUNK_TOKEN)%
   }
 
-  // This is where we define our sinks. We do this as a top-level primitive rather than
-  // within the context of the Logger defintion because sinks can be contributed as
-  // 3rd party components. This is e.g. different than a Route for HttpListener where
-  // Route is an integral part of the HttpListener, i.e. it is defined as part of the
-  // HttpListener.
-  Sinks [
-    ConsoleSink(console) {
-      enabled = {{ config.env !== 'PROD' }}
-    }
-
-    SplunkSink(splunk) {
-      enabled = {{ config.env == 'PROD' }}
-      Config {
-        baseUrl = "https://location.of.my.splunk.hec:8181"
-        token = {{ config.splunk_token }}
-      }
-    }
-  ]
-
-  // This is where an end-user can configure the application logger.
+  // This is where an end-user can configure the application logger: from which
+  // level it is written, how each record is written, and where to. Without this
+  // block, the app log goes with the system log, in the layout the
+  // distribution gives it (services.yaml).
   Logger {
-    sinks = [@console, @splunk]
     level = {{ config.log_level }}
 
-    // Somehow here we need to be able to define what our logging structure looks
-    // like...
+    // How each app record is written, replacing the distribution's layout. The
+    // values are evaluated for each record that is written, and can read `log`,
+    // the log record Tessere builds; `session` and `request`, of the request it
+    // belongs to; `workflow`, of the workflow and step it belongs to; and
+    // `config`. Outside a request or a workflow, `session`, `request` and
+    // `workflow` are undefined, and a field whose value is undefined is left
+    // out.
+    layout = {
+      "@timestamp" = {{ log.timestamp }}
+      severity = {{ log.level.toLowerCase() }}
+      message = {{ log.message }}
+      environment = {{ config.env }}
+      event = {{ log.event.name }}
+      component = {{ log.component }}
+      session = {{ session?.id }}
+      workflow = {{ workflow?.id }}
+      step = {{ workflow?.stepId }}
+      request_id = {{ request?.headers["x-request-id"] }}
+      data = {{ log.event.data }}
+    }
+
+    // Sinks accepts any type of kind "sink" in the distribution, so sinks can be
+    // contributed as 3rd party components. This is different than Routes in an
+    // HttpListener, which accepts only the HttpListener's own Route. Nothing
+    // refers to a sink, so sinks have no id.
+    Sinks [
+      ConsoleSink {
+        enabled = {{ config.env !== 'PROD' }}
+      }
+
+      SplunkSink {
+        enabled = {{ config.env == 'PROD' }}
+        Config {
+          baseUrl = "https://location.of.my.splunk.hec:8181"
+          token = {{ config.splunk_token }}
+        }
+      }
+    ]
   }
 
   // Globally defined list of connectors. Connectors accepts any type of kind
@@ -436,6 +457,10 @@ Project {
       // "-" because expressions refer to them (OQ-2).
       Steps [
         ConnectorStep(resource_data) {
+          // While this step runs, the app log is written from debug up,
+          // whatever the Logger's level: the step's start and end, with what
+          // it produced, and the connector's call.
+          logLevel = "debug"
           connector = @my-http-api-connector
           options = {
             method = "GET"
@@ -443,8 +468,20 @@ Project {
           }
         }
 
+        // Writes one app record on purpose, with a level, a message and data of
+        // the author's choosing, if its condition holds. It produces no value,
+        // so it leaves the state and the workflow's result as they were.
+        LogStep(fetch_failed) {
+          condition = {{ state.resource_data.status !== 200 }}
+          level = "warn"
+          message = "The resource could not be fetched"
+          data = {
+            status = {{ state.resource_data.status }}
+          }
+        }
+
         HaltStep(check) {
-          condition = {{ state.resource_data.status_code !== 200 }}
+          condition = {{ state.resource_data.status !== 200 }}
           handler = {{
             return {
               status: 'error',
@@ -454,7 +491,7 @@ Project {
         }
 
         DataStep(new_data) {
-          source = {{ state.resource_data.response.key }}
+          source = {{ state.resource_data.data.key }}
         }
 
         ConnectorStep(update_data) {

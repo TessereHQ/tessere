@@ -141,6 +141,7 @@ Requirements:
   - `id`: whether an instance's id is `required`, `optional` or `none`.
   - `schema`: a JSON Schema for the type's blocks (CORE-018, CORE-028).
   - `construct`: how an instance is built (CORE-020).
+  - `events`: the events its instances emit (CORE-039).
   - `types`: nested types (CORE-021).
 - **CORE-017** (MUST) A manifest MUST be data only. Tools MUST be able to read it without loading or running the component's code.
 - **CORE-018** (MUST) Schemas in manifests MUST be written in JSON Schema, draft 2020-12, restricted to the profile in CORE-029, so that component authors use a notation they know and its tooling. Tessere adds one keyword, `x-tessere`, and no others. Its value is an object whose options say how a value may be written in a script:
@@ -164,12 +165,34 @@ Requirements:
 
 - **CORE-020** (MUST) `construct.args` MUST list the constructor arguments in order. Each entry MUST be one of:
   - A property of the type's schema, by its name, such as `description` or `Config`.
-  - A special value, whose name starts with `$`: `$id`, the instance's id, or `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`.
+  - A special value, whose name starts with `$`: `$id`, the instance's id; `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`; or `$events`, the instance's event emitter (CORE-039).
   - A shared service from the service definition, as `@Name` (CORE-024).
 
   The `$` prefix keeps special values apart from properties, so that a type can also have an attribute named `id`. A property that is not given, and has no default, MUST be passed as `undefined`. `construct.calls` MAY list methods to call, in order, after construction, with arguments named in the same way.
 
 - **CORE-037** (MUST) A property whose schema has `x-tessere.expression: runtime` MUST be passed to the component as one `IResolver` for the whole value, which produces the value with every expression, template and nested value in it evaluated against the context the component gives it (DSL-092, DSL-103). This MUST hold whether or not the value contains an expression, so that `body = { message = {{ result.message }} }` and `body = { message = "ok" }` both arrive as a resolver. A component evaluates such a value only through that resolver.
+
+- **CORE-039** (MUST) A type MAY declare the events its instances emit ([logger SPEC, section 6](../logger/SPEC.md#6-events)), under `events`, by name. Each MUST have:
+  - `level`: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, the same for every occurrence (LOG-022).
+  - `message`: a sentence for people, which becomes the message of the app record.
+  - `description` (optional): when the event is emitted, for documentation.
+  - `data` (optional): a schema, in the profile of CORE-029, for the data the event carries. It documents the data for tools and for the rules an organization sets on log fields (LOG-016). It is not checked when the event is emitted.
+
+  ```yaml
+  events:
+    call.failed:
+      level: warn
+      message: The call failed
+      data:
+        type: object
+        properties:
+          url: { type: string }
+          error: { type: string }
+  ```
+
+  For an event that is the author's own, such as the outcome a log step records (LOG-015), `level` and `message` MAY each be `{ attribute: <name> }` instead: the value is then the one the block gives for that attribute. The attribute MUST be one of the type's schema, MUST NOT permit expressions or placeholders, and for `level` MUST be an `enum` of levels, so that the value is fixed for the block and known when the script is validated. The component emits the event like any other.
+
+  A type that declares events receives its emitter by naming `$events` in `construct.args` or in a call's arguments (CORE-020). The emitter accepts only the events the type declares. A nested type declares its own events; it does not inherit those of the type it is nested in.
 
 - **CORE-021** (MUST) A type MAY declare nested types. They are visible only inside blocks of that type and their descendants, where they take precedence over types with the same name further out (DSL-070).
 - **CORE-029** (MUST) Manifest schemas MUST use only these JSON Schema keywords, plus the `x-tessere` keyword in CORE-018:
@@ -188,7 +211,8 @@ Manifests are written by component authors, and they are checked when a componen
 - **CORE-031** (MUST) The Tessere project MUST provide a way to verify a component package's manifest, for component authors to run before they publish. Verification MUST validate the manifest against the meta-schema (CORE-030), and MUST also check the rules a schema cannot express:
   - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../../core/SPEC.md#1-component-contract)).
   - Property names follow CORE-028, and upper-case properties have one of the forms it allows.
-  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`), or a shared service (CORE-020).
+  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`, `$events`), or a shared service (CORE-020).
+  - Every event has a name of the required form (LOG-023), a `level` and a `message`, each a valid value or an attribute that meets CORE-039; and a type names `$events` if and only if it declares events (CORE-039).
   - Every type named in `x-tessere.component` exists among the type's nested types or the package's top-level types, and every kind is defined by Core (CORE-019).
   - Every `$ref` resolves within the manifest (CORE-029).
   - No `default` contains the reserved key `$__value__` (CORE-036).
@@ -210,4 +234,5 @@ The DSL component checks a script against the manifests before anything runs. Th
 `src/` holds the manifest types (`Manifest.ts`) with the functions that resolve `$ref`s and look up properties and component selectors; `readManifest`, which reads an installed package's manifest without loading its code (CORE-016, CORE-017, `Read.ts`); and `ValuesChecker` with the conversion and messages it uses (`Schema.ts`), on Ajv's JSON Schema 2020-12 validator. Gaps against the specification:
 
 - Nothing verifies manifests yet: there is no meta-schema (CORE-030) and no verification step (CORE-031, CORE-032).
+- The rules of CORE-039 for events are checked only when a distribution is loaded, by the framework's service locator, not by a verification step.
 - A schema that refers back to one it is inside, through a `$defs` definition, is checked only down to where it repeats.

@@ -4,7 +4,8 @@ types:
     kind: sink
     export: ConsoleSink
     description: Writes log records to the process's standard output or standard error.
-    id: required
+    # Nothing refers to a sink, so it has no id.
+    id: none
     schema:
       type: object
       properties:
@@ -19,4 +20,4 @@ types:
         format: { enum: [json, pretty], default: json }
       additionalProperties: false
     construct:
-      args: [$id, description, enabled, output, format]
+      args: [description, enabled, output, format]

@@ -1,7 +1,7 @@
 // The service the tutorial builds (docs/tutorial.md): a route with a path
 // parameter, a workflow with three steps, and two responders.
 //
-// Run it with:   tessere run --script examples/tutorial/index.tess
+// Run it with:   tessere run --script docs/index.tess
 // Then call it:  curl localhost:8080/greet/Ada
 //                curl 'localhost:8080/greet/Ada?shout=true'
 //                curl -i localhost:8080/greet/stranger

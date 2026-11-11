@@ -1,5 +1,5 @@
 import { jest } from '@jest/globals';
-import type { IEventDispatcher } from '@tessere/core';
+import type { IEventEmitter } from '@tessere/core';
 import type { HttpConnectorConfig, HttpConnectorRequest } from '.';
 import {
   TYPE,
@@ -35,18 +35,26 @@ const createMockResponse = (options: {
   } as unknown as Response;
 };
 
-const mockEventDispatcher: IEventDispatcher = {
-  dispatch: jest.fn(),
-  addListener: jest.fn(),
-};
+type Emitted = { name: string; data: unknown };
 
-const createConnector = (configOverrides: Partial<HttpConnectorConfig> = {}): { connector: HttpConnector } => {
+class Events implements IEventEmitter {
+  readonly emitted: Emitted[] = [];
+
+  emit(name: string, data?: unknown): void {
+    this.emitted.push({ name, data });
+  }
+}
+
+const createConnector = (
+  configOverrides: Partial<HttpConnectorConfig> = {},
+): { connector: HttpConnector; events: Events } => {
   const config: HttpConnectorConfig = {
     baseUrl: 'http://localhost:3000',
     ...configOverrides,
   };
-  const connector = new HttpConnector(mockEventDispatcher, 'test-connector', 'Test HTTP Connector', config);
-  return { connector };
+  const events = new Events();
+  const connector = new HttpConnector('test-connector', 'Test HTTP Connector', config, events);
+  return { connector, events };
 };
 
 describe('HttpConnector', () => {
@@ -745,6 +753,52 @@ describe('HttpConnector', () => {
       }
       const [url] = call;
       expect((url as URL).href).toBe('http://localhost:3000/v1/users');
+    });
+  });
+
+  describe('events', () => {
+    it('reports a call that was answered, without the query string', async () => {
+      const { connector, events } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ status: 503, body: {} }));
+
+      await connector.do({ method: HttpConnectorMethod.GET, path: 'users', query: { token: 'secret' } });
+
+      expect(events.emitted).toEqual([
+        {
+          name: 'call.completed',
+          data: {
+            method: 'GET',
+            url: 'http://localhost:3000/users',
+            statusCode: 503,
+            duration: expect.any(Number) as number,
+          },
+        },
+      ]);
+    });
+
+    it('reports each retry, then a call that failed for good', async () => {
+      const { connector, events } = createConnector({ retryCount: 1 });
+      mockFetch.mockRejectedValue(new Error('Connection refused'));
+
+      await expect(connector.do({ method: HttpConnectorMethod.GET, path: '/users' })).rejects.toThrow(
+        HttpConnectorRequestError,
+      );
+
+      expect(events.emitted).toEqual([
+        {
+          name: 'call.retried',
+          data: { method: 'GET', url: 'http://localhost:3000/users', attempt: 1, error: 'Connection refused' },
+        },
+        {
+          name: 'call.failed',
+          data: {
+            method: 'GET',
+            url: 'http://localhost:3000/users',
+            error: 'Connection refused',
+            duration: expect.any(Number) as number,
+          },
+        },
+      ]);
     });
   });
 });

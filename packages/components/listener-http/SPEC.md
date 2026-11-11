@@ -81,6 +81,6 @@ To be specified: how the component implements the debug points of the listener i
 `HttpListener`, `Route` and `HttpResponder` implement LHTTP-001 to LHTTP-010 on [Fastify](https://fastify.dev). They are tested with stand-in handlers, validators and workflows over real HTTP, and the runtime runs them end to end for [examples/hello](../../../examples/hello/index.tess). Not yet done:
 
 - Validators are called, but `JsonSchemaValidator` accepts every request.
-- Execution ids and correlation ids (LSN-007), tracing (OBS-003) and metrics (OBS-004).
+- Correlation ids (LSN-007), tracing (OBS-003) and metrics (OBS-004). Each request that matches a route runs in a session of its own, whose id is in its log context and in its records as `session.id`, and the listener emits the events of the [logger SPEC, section 6.4](../logger/SPEC.md#64-events-of-the-standard-components).
 - Debug points (CORE-011).
 - Distinct responses for workflow outcomes ([OQ-12](../../../SPEC.md#oq-12-workflow-outcomes-and-errors)) and replying before a workflow finishes (RSP-003).

@@ -24,8 +24,7 @@ export type ProjectAuthor = {
  * global config. The framework starts and stops them.
  */
 export class Project implements IProject {
-  private sinks: readonly unknown[] = [];
-  private logger: Record<string, unknown> | undefined;
+  private logger: unknown;
   private connectors: readonly IConnector[] = [];
   private workflows: readonly IWorkflow[] = [];
   private listeners: readonly IListener[] = [];
@@ -63,21 +62,16 @@ export class Project implements IProject {
     return this.config?.getValues() ?? {};
   }
 
-  /** The sinks the app log can be delivered to. Not used yet. */
-  setSinks(sinks: readonly unknown[] | undefined): void {
-    this.sinks = sinks ?? [];
-  }
-
-  getSinks(): readonly unknown[] {
-    return this.sinks;
-  }
-
-  /** The app log's settings. Not used yet. */
-  setLogger(logger: Record<string, unknown> | undefined): void {
+  /**
+   * The script's `Logger` block, a component of kind `logger` (LOG-028). It
+   * configures the app log itself when it is built, so the project only holds
+   * it.
+   */
+  setLogger(logger: unknown): void {
     this.logger = logger;
   }
 
-  getLogger(): Record<string, unknown> | undefined {
+  getLogger(): unknown {
     return this.logger;
   }
 

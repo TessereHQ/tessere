@@ -38,6 +38,17 @@ await locator.close();
 
 Neither `ServiceLocator` nor `Builder` knows about particular components. The service locator creates each one as its package's `manifest.yaml` says, so a distribution can add components without changing the framework.
 
+### Events
+
+A component reports what happens to the application through events, which its manifest declares under `events`, each with a level and a message. A type that names `$events` in its `construct.args` gets an emitter of its own, which accepts only those events. The framework delivers every event to the subscribers that `services.yaml` names, such as the logger, which writes them to the app log:
+
+```yaml
+events:
+  subscribers: ['@Logger']
+```
+
+A subscriber is a shared service with a `receive(event)` method (`IEventSubscriber` in `@tessere/core`). It is called synchronously, so it can read the log context of the code that emitted the event. A subscriber that throws doesn't affect the component or the other subscribers. When you construct a `ServiceLocator` in code, pass the subscribers as `subscribers`.
+
 ### Creating components in code
 
 The service locator also creates components without a script. It checks the values against the type's schema first. A string where the schema expects a number, an integer or a boolean is converted if it is written exactly as that value, such as `"8080"`:

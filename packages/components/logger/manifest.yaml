@@ -1,0 +1,37 @@
+# Manifest of @tessere/logger: the types it provides to scripts (CORE-016).
+types:
+  # A script's app log (LOG-028): from which level it is written, how each
+  # record is written, and the sinks it is delivered to. Without this block, or
+  # for what it leaves out, the app log follows the distribution's settings
+  # and the system log (LOG-027, LOG-030).
+  Logger:
+    kind: logger
+    export: AppLog
+    description: Configures the app log, its sinks and its minimum level.
+    id: none
+    schema:
+      type: object
+      properties:
+        # trace, debug, info, warn, error or fatal, in any case, so that it can
+        # come from an environment variable through the project's config, as
+        # in level = {{ config.logLevel }}.
+        level: { type: string, x-tessere: { expression: instantiation } }
+        # What a sink writes for each app record (LOG-031), replacing the
+        # distribution's layout: an object whose values are evaluated for each
+        # record, or one expression that gives the object. It reads log, the log
+        # record Tessere builds; session and request, of the request it belongs
+        # to; workflow, of the workflow and step it belongs to; and config.
+        # Outside a request or a workflow, session, request and workflow are
+        # undefined.
+        layout:
+          type: object
+          x-tessere: { expression: runtime, scope: [log, session, request, workflow] }
+        # The sinks the app log is delivered to. Any type of kind sink, from any
+        # package, such as ConsoleSink from @tessere/sink-console.
+        Sinks:
+          type: array
+          items: { x-tessere: { component: { kind: sink } } }
+      additionalProperties: false
+    construct:
+      # The distribution's logger, which the block configures.
+      args: [level, layout, Sinks, '@Logger']
