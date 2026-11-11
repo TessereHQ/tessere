@@ -101,18 +101,17 @@ export class HttpListener implements IListener {
     if (this.server !== null) {
       throw new Error(`The HTTP listener '${this.id}' is already started`);
     }
-    // Register each route with Fastify. A request that matches one is handled
-    // by `handle`, with what it needs to run the route's workflow.
+    // Register each route with Fastify. `handle` gives the response to a
+    // request that matches one, and Fastify's reply sends it.
     const server = Fastify({ logger: false });
     for (const route of this.routes) {
       server.route({
         method: route.getMethod(),
         url: route.getPattern(),
-        handler: (request, reply) =>
-          this.handle(route, toHttpRequest(request), reply, {
-            workflowResolver,
-            config,
-          }),
+        handler: async (request, reply) =>
+          // The reply is the Fastify reply object that sends the response to the client.
+          // The handle method returns the response that should be sent.
+          send(reply, await this.handle(route, toHttpRequest(request), { workflowResolver, config })),
       });
     }
 
@@ -127,6 +126,7 @@ export class HttpListener implements IListener {
       });
       return send(reply, statusResponse(404));
     });
+
     server.setErrorHandler((error, request, reply) => {
       const status = (error as { statusCode?: unknown }).statusCode;
       // Errors Fastify raises for a bad request, such as a body that is not
@@ -187,15 +187,14 @@ export class HttpListener implements IListener {
     this.logger.info('The HTTP listener stopped', { listener: this.id });
   }
 
-  // Handles a request that matched a route: validate it, map it to the
-  // workflow's parameters, run the workflow, and turn its result into a
-  // response with the first responder that matches.
+  // The response to a request that matched a route: validate the request, map
+  // it to the workflow's parameters, run the workflow, and turn its result
+  // into a response with the first responder that matches.
   private async handle(
     route: Route,
     request: HttpRequest,
-    reply: FastifyReply,
     run: { workflowResolver: WorkflowResolver; config: Config },
-  ): Promise<FastifyReply> {
+  ): Promise<HttpResponse> {
     const { config } = run;
     const event = { listener: this.id, route: route.getId() };
 
@@ -203,7 +202,7 @@ export class HttpListener implements IListener {
     for (const validator of route.getValidators()) {
       if (!(await validator.validate(request.body))) {
         this.logger.info('A validator rejected the request', event);
-        return send(reply, statusResponse(400));
+        return statusResponse(400);
       }
     }
 
@@ -219,7 +218,7 @@ export class HttpListener implements IListener {
         ...event,
         error: messageOf(error),
       });
-      return send(reply, statusResponse(400));
+      return statusResponse(400);
     }
 
     // Run the workflow through the resolver the framework gave at start, so
@@ -236,14 +235,14 @@ export class HttpListener implements IListener {
           workflow,
           problems: error.problems,
         });
-        return send(reply, statusResponse(400));
+        return statusResponse(400);
       }
       this.logger.error('The workflow failed', {
         ...event,
         workflow,
         error: messageOf(error),
       });
-      return send(reply, statusResponse(500));
+      return statusResponse(500);
     }
 
     // Respond with the first responder whose `condition` holds, with `config`,
@@ -251,10 +250,10 @@ export class HttpListener implements IListener {
     const context: ExpressionContext = { config, request, result };
     for (const responder of route.getResponders()) {
       if (await responder.matches(context)) {
-        return send(reply, await responder.respond(context));
+        return responder.respond(context);
       }
     }
     this.logger.warn('No responder matches the workflow result', event);
-    return send(reply, statusResponse(500));
+    return statusResponse(500);
   }
 }

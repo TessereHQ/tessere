@@ -1,6 +1,6 @@
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines } from '@tessere/core';
-import { linkManifests, propertyOf, selectorsOf } from './Manifest';
+import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
 import type {
   ComponentSelector,
   ExpressionTiming,
@@ -8,7 +8,7 @@ import type {
   ManifestSchema,
   ManifestType,
   TypeTable,
-} from './Manifest';
+} from '@tessere/manifest';
 import {
   EnvPlaceholder,
   Expression,

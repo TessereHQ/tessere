@@ -1,6 +1,6 @@
 import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { resolve } from 'node:path';
+import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
 import { linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
@@ -89,6 +89,7 @@ async function loadComponent(file: string, entry: ServiceDefinition['components'
 
   const entryPoint = createRequire(file).resolve(name);
   const module = (await import(pathToFileURL(entryPoint).href)) as Module;
+
   return { name, manifest, module };
 }
 
@@ -225,15 +226,15 @@ export class ServiceLocator implements IServiceLocator {
    * names: the component packages, and the shared services, which are created
    * here.
    *
-   * @param path The `services.yaml` file. Packages are found from its folder,
+   * @param servicesFile The `services.yaml` file. Packages are found from its folder,
    *   as Node.js finds them for a file there.
    * @param env The environment variables that `%env(NAME)%` reads.
    * @throws Error if the definition, a package or a manifest is not valid.
    */
-  static async create(path: string, env: Environment = process.env): Promise<ServiceLocator> {
+  static async create(servicesFile: string, env: Environment = process.env): Promise<ServiceLocator> {
     // Read the service definition. `require` resolves package names as
     // Node.js would for a file in the definition's folder.
-    const file = resolve(path);
+    const file = resolvePath(servicesFile);
     const definition = parse(await readFile(file, 'utf8')) as ServiceDefinition;
     const require = createRequire(file);
 

@@ -17,6 +17,7 @@ Requires Node.js 24 or later.
 A service starts in three steps:
 
 ```ts
+import { once } from 'node:events';
 import { Builder, Processor, ServiceLocator } from '@tessere/framework';
 
 // 1. Set up the service locator from a distribution's service definition:
@@ -30,7 +31,7 @@ const project = await new Builder(locator).build(model);
 // 3. Start the listeners. Stop them again on Ctrl+C or SIGTERM.
 const processor = new Processor(project, logger);
 await processor.start();
-await Processor.waitForSignal();
+await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
 await processor.stop();
 await locator.close();
 ```

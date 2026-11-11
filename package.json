@@ -24,6 +24,7 @@
     "packages/runtime"
   ],
   "scripts": {
+    "dev": "npx tsc -b --watch",
     "build": "node scripts/build.mjs",
     "clean": "node scripts/clean.mjs",
     "lint": "node scripts/lint.mjs",

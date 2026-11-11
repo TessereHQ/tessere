@@ -1,4 +1,4 @@
-import type { ManifestSchema } from './Manifest';
+import type { ManifestSchema } from '@tessere/manifest';
 import { ListValue, ObjectValue, Template } from './Node';
 import type { AttributeValue } from './Node';
 

@@ -123,7 +123,7 @@ The root node is the model. A value that is not plain data is an object with a `
 - **CORE-025** (MUST) The service model MUST be a tree of nodes, one for each component block, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order. A data child (CORE-028) has no type or kind of its own, and MUST be recorded as an attribute holding an object.
 - **CORE-026** (MUST) An attribute value MUST be one of: a JSON value; a reference, to the node it resolves to; a placeholder, with its source (`env` or `secret`) and name; an expression, with its source text and the indicator of its engine; or a template, as a list of strings and expressions. Values from secrets MUST be marked as secret.
 - **CORE-036** (MUST) A value that is not plain JSON MUST be marked by the key `$__value__` (exported as `SERVICE_MODEL_VALUE_KEY`), naming what it is. Tessere reserves that key, so that plain data is never mistaken for a marked value: an object in a script MUST NOT use it (DSL-036), and nor MUST a manifest's `default` (CORE-031).
-- **CORE-027** (MUST) Nodes produced by the DSL component MUST carry their source location (DSL-014). Nodes built by hand MAY omit it.
+- **CORE-027** (MUST) Nodes, expressions and placeholders produced by the DSL component MUST carry their source location (DSL-014), so that an error found when the service starts or runs can point at the script. Those built by hand MAY omit it. Plain values carry none: an error in one names its block and the attribute.
 
 ## Status
 

@@ -18,7 +18,7 @@ export const SERVICE_MODEL_VALUE_KEY = '$__value__';
  * `%env(NAME, "default")%` or `%secret(NAME)%` (DSL-052).
  */
 export type ServiceModelPlaceholder = {
-  $__value__: 'placeholder';
+  [SERVICE_MODEL_VALUE_KEY]: 'placeholder';
   source: 'env' | 'secret';
   name: string;
   /**
@@ -28,10 +28,12 @@ export type ServiceModelPlaceholder = {
   default?: string;
   /** True for a value from a secret, which must not be logged (NFR-002). */
   secret: boolean;
+  /** Where the script reads it, for the error if it is not set (CORE-027). */
+  location?: SourceLocation;
 };
 
 export type ServiceModelExpression = {
-  $__value__: 'expression';
+  [SERVICE_MODEL_VALUE_KEY]: 'expression';
   /** The text of the expression. */
   source: string;
   /** The indicator of the expression's engine (DSL-098). */
@@ -41,13 +43,13 @@ export type ServiceModelExpression = {
 
 /** A string made of text and expressions, which produces a string (DSL-091). */
 export type ServiceModelTemplate = {
-  $__value__: 'template';
+  [SERVICE_MODEL_VALUE_KEY]: 'template';
   parts: (string | ServiceModelExpression)[];
 };
 
 /** A reference to another definition, by the node it resolves to. */
 export type ServiceModelReference = {
-  $__value__: 'reference';
+  [SERVICE_MODEL_VALUE_KEY]: 'reference';
   id: string;
   target: ServiceModelNode;
 };

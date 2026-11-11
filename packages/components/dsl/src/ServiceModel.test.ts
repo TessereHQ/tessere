@@ -7,8 +7,8 @@ import type {
   ServiceModelObject,
   ServiceModelReference,
 } from '@tessere/core';
+import type { Manifest } from '@tessere/manifest';
 import { Dsl } from './Dsl';
-import type { Manifest } from './Manifest';
 
 function check(source: string): ExpressionCheck {
   return {
@@ -298,12 +298,16 @@ describe('values', () => {
     });
   });
 
-  it('records an environment placeholder', async () => {
+  // Where `build` puts the value of its first attribute.
+  const location = { file: 'main.tess', importChain: [], line: 2, column: 11 };
+
+  it('records an environment placeholder, and where it is', async () => {
     expect((await build('secret = %env(A)%')).attributes.secret).toEqual({
       $__value__: 'placeholder',
       source: 'env',
       name: 'A',
       secret: false,
+      location,
     });
   });
 
@@ -314,6 +318,7 @@ describe('values', () => {
       name: 'A',
       default: 'fallback',
       secret: false,
+      location,
     });
   });
 
@@ -323,6 +328,7 @@ describe('values', () => {
       source: 'secret',
       name: 'A',
       secret: true,
+      location,
     });
   });
 });

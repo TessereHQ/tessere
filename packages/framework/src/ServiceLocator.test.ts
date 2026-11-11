@@ -1,3 +1,6 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, relative } from 'node:path';
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
@@ -248,5 +251,56 @@ describe('new ServiceLocator', () => {
     expect(wiring.rootType).toBe('Server');
     expect(wiring.manifests).toEqual([{ types }]);
     expect(wiring.engines).toBe(engines);
+  });
+});
+
+describe('ServiceLocator.create', () => {
+  // A distribution in a temporary folder: a services.yaml, and one component
+  // package, installed next to it, that provides the root type and an engine.
+  async function distribution(): Promise<string> {
+    const folder = await mkdtemp(join(tmpdir(), 'tessere-locator-'));
+    const component = join(folder, 'node_modules', 'test-component');
+    await mkdir(component, { recursive: true });
+    await writeFile(
+      join(component, 'package.json'),
+      JSON.stringify({
+        name: 'test-component',
+        type: 'module',
+        main: 'index.js',
+        tessere: { manifest: 'manifest.yaml' },
+      }),
+    );
+    await writeFile(
+      join(component, 'manifest.yaml'),
+      'types:\n  Root:\n    kind: root\n    export: Root\n    id: none\n    schema: { type: object }\n',
+    );
+    await writeFile(
+      join(component, 'index.js'),
+      'export class Root {}\nexport class Engine {\n  check() {}\n  compile() {}\n}\n',
+    );
+    await writeFile(
+      join(folder, 'services.yaml'),
+      [
+        'root: Root',
+        'components: [test-component]',
+        'services:',
+        "  Engine: { class: 'test-component#Engine' }",
+        'expressions:',
+        '  default: js',
+        "  engines: { js: '@Engine' }",
+      ].join('\n'),
+    );
+    return folder;
+  }
+
+  it('reads a service definition given by a relative path', async () => {
+    const folder = await distribution();
+    try {
+      const locator = await ServiceLocator.create(relative(process.cwd(), join(folder, 'services.yaml')), {});
+      expect(locator.wiring.rootType).toBe('Root');
+      expect(locator.getType('Root').kind).toBe('root');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
   });
 });

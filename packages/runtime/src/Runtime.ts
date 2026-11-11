@@ -15,17 +15,11 @@ export type RuntimeOptions = {
   read?: SourceReader;
 };
 
-/** A service that started. */
-export interface IRunningService {
-  readonly project: IProject;
-  /** Stops the listeners, then flushes the shared services, such as the log. */
-  stop(): Promise<void>;
-}
-
 export type StartResult = {
+  /** The project that started. Null if the script has errors. */
+  project: IProject | null;
+  /** The diagnostics from parsing and validating the script. */
   diagnostics: DslResult['diagnostics'];
-  /** Null if the script has errors. */
-  service: IRunningService | null;
 };
 
 function isProject(value: unknown): value is IProject {
@@ -47,10 +41,17 @@ function isProject(value: unknown): value is IProject {
  *    distribution's manifests, which gives a service model.
  * 3. `start` has the framework's `Builder` turn the service model into
  *    instances, and its `Processor` start the project's listeners.
+ * 4. `close` stops them again, and flushes the shared services.
+ *
+ * A runtime runs one service at a time, since the service uses the runtime's
+ * shared services, such as the logger.
  */
 export class Runtime {
+  // Runs the service that started, until `close`.
+  private processor: Processor | undefined;
+
   private constructor(
-    private readonly locator: ServiceLocator,
+    private readonly serviceLocator: ServiceLocator,
     private readonly env: Environment,
     private readonly read: SourceReader,
   ) {}
@@ -58,21 +59,19 @@ export class Runtime {
   /**
    * Creates a runtime for a distribution.
    *
-   * @param services The path of the distribution's service definition. The
+   * @param servicesFile The path of the distribution's service definition. The
    *   Standard Distribution's is `@tessere/runtime/services.yaml`.
    */
-  static async create(services: string, options: RuntimeOptions = {}): Promise<Runtime> {
+  static async create(servicesFile: string, options: RuntimeOptions = {}): Promise<Runtime> {
     const env = options.env ?? process.env;
-    return new Runtime(
-      await ServiceLocator.create(services, env),
-      env,
-      options.read ?? ((path) => readFile(path, 'utf8')),
-    );
+    const serviceLocator = await ServiceLocator.create(servicesFile, env);
+
+    return new Runtime(serviceLocator, env, options.read ?? ((path) => readFile(path, 'utf8')));
   }
 
   /** Parses and validates a script (CLI-001). */
   validate(script: string): Promise<DslResult> {
-    const { manifests, engines, rootType } = this.locator.wiring;
+    const { manifests, engines, rootType } = this.serviceLocator.wiring;
     return new Dsl({
       read: this.read,
       manifests,
@@ -83,48 +82,53 @@ export class Runtime {
 
   /**
    * Validates a script and, if it has no errors, builds and starts it
-   * (RT-015, CLI-002).
+   * (RT-015, CLI-002). It runs until `close`.
    *
    * @throws BuildError if a component cannot be built, or Error if a listener
-   *   cannot start.
+   *   cannot start or the runtime already runs a service.
    */
   async start(script: string): Promise<StartResult> {
+    if (this.processor !== undefined) {
+      throw new Error('The runtime is already running a service');
+    }
+
     // Parse and validate. A script with errors has no service model.
     const { diagnostics, model } = await this.validate(script);
-    if (model === null) return { diagnostics, service: null };
+    if (model === null) return { diagnostics, project: null };
 
     // Build the instances. The root block, `Project`, must give an IProject,
     // since that is what the Processor runs (CORE-038).
-    const project = await new Builder(this.locator, this.env).build(model);
+    const project = await new Builder(this.serviceLocator, this.env).build(model);
     if (!isProject(project)) {
-      throw new Error(`The root type '${this.locator.wiring.rootType}' does not implement IProject`);
+      throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
     }
+
     // Start the listeners. If one fails, the log is still flushed.
     const processor = new Processor(project, this.logger());
     try {
       await processor.start();
     } catch (error) {
-      await this.locator.close();
+      await this.serviceLocator.close();
       throw error;
     }
-    return {
-      diagnostics,
-      service: {
-        project,
-        stop: async () => {
-          await processor.stop();
-          await this.locator.close();
-        },
-      },
-    };
+    this.processor = processor;
+
+    return { diagnostics, project };
   }
 
-  /** Flushes the shared services, such as the log. */
-  close(): Promise<void> {
-    return this.locator.close();
+  /**
+   * Stops the service that started, if any, letting requests in flight finish,
+   * then flushes the shared services, such as the log.
+   */
+  async close(): Promise<void> {
+    if (this.processor !== undefined) {
+      await this.processor.stop();
+      this.processor = undefined;
+    }
+    await this.serviceLocator.close();
   }
 
   private logger(): ILogger {
-    return this.locator.getService('Logger') as ILogger;
+    return this.serviceLocator.getService('Logger') as ILogger;
   }
 }

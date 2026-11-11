@@ -238,11 +238,13 @@ export class Parser {
     if (this.is(TokenType.LITERAL_EXPRESSION)) return this.parseExpression();
     if (this.is(TokenType.LITERAL_STRING)) return this.parseString();
     if (this.is(TokenType.PLACEHOLDER_ENV)) {
+      const start = this.location();
       const { name, defaultValue } = this.parsePlaceholder();
-      return new EnvPlaceholder(name, defaultValue);
+      return new EnvPlaceholder(name, defaultValue, start);
     }
     if (this.is(TokenType.PLACEHOLDER_SECRET)) {
-      return new SecretPlaceholder(this.parsePlaceholder().name);
+      const start = this.location();
+      return new SecretPlaceholder(this.parsePlaceholder().name, start);
     }
     if (this.is(TokenType.ID_REFERENCE)) {
       const reference = new IdReference(this.value().slice(1), this.location());

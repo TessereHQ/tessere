@@ -401,8 +401,10 @@ index.tess:42:15: error DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'
 `tessere run` validates first and refuses to start a script with errors. A problem that only shows when the service starts names the block and its place too. For example, with `greeting = %env(GREETING)%`, without a default, and `GREETING` not set:
 
 ```
-Cannot evaluate config.greeting in Config at examples/tutorial/index.tess:13:3: The environment variable 'GREETING' is not set
+Cannot evaluate config.greeting in Config at examples/tutorial/index.tess:13:3: The environment variable 'GREETING', read at examples/tutorial/index.tess:15:16, is not set
 ```
+
+The first place is the `Config` block, the second the `%env(GREETING)%` itself.
 
 ## 5. Logs
 
@@ -419,23 +421,22 @@ At `debug` the workflow logs each step it starts. Where the system log goes is s
 The runtime is also a library. This is what `tessere run` does:
 
 ```ts
+import { once } from 'node:events';
 import { fileURLToPath } from 'node:url';
-import { Processor } from '@tessere/framework';
 import { Runtime } from '@tessere/runtime';
 
 // The Standard Distribution's service definition, which ships with the
 // runtime package.
 const services = fileURLToPath(import.meta.resolve('@tessere/runtime/services.yaml'));
 const runtime = await Runtime.create(services);
-const { diagnostics, service } = await runtime.start('examples/hello/index.tess');
+const { diagnostics, project } = await runtime.start('examples/hello/index.tess');
 for (const diagnostic of diagnostics) console.error(String(diagnostic));
 
-if (service === null) {
-  await runtime.close(); // the script has errors
-} else {
-  await Processor.waitForSignal(); // Ctrl+C or SIGTERM
-  await service.stop();
+if (project !== null) {
+  await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]); // Ctrl+C or SIGTERM
 }
+// Stops the service, if it started, and flushes the log.
+await runtime.close();
 ```
 
 `runtime.validate(path)` only checks the script. To put the pieces together yourself, for example with your own distribution, use `ServiceLocator`, `Builder` and `Processor` from `@tessere/framework`; see its [README](../packages/framework/README.md).

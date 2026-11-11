@@ -22,5 +22,7 @@ const { selected, rest } = parseArgs();
 const roots = selected.flatMap((pkg) => ['--roots', resolve(root, pkg.path)]);
 
 build(selected);
-// Jest needs VM modules to load ES modules.
-run('jest/bin/jest.js', [...roots, ...rest], ['--experimental-vm-modules']);
+// Jest needs VM modules to load ES modules. They are still experimental, so
+// Node warns on every run; the warning is hidden, which hides other
+// experimental-feature warnings too, since Node cannot single this one out.
+run('jest/bin/jest.js', [...roots, ...rest], ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning']);

@@ -7,6 +7,7 @@ import type {
   ServiceModelReference,
   ServiceModelTemplate,
   ServiceModelValue,
+  SourceLocation,
 } from '@tessere/core';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import { propertyOf } from '@tessere/manifest';
@@ -38,10 +39,15 @@ function scopeOf(schema: ManifestSchema | undefined): readonly string[] {
   return schema?.['x-tessere']?.scope ?? [];
 }
 
+// A place in a script as editors and terminals link it: file:line:column,
+// counted from one.
+function placeOf({ file, line, column }: SourceLocation): string {
+  return `${file ?? '(script)'}:${line + 1}:${column + 1}`;
+}
+
 function describe(node: ServiceModelNode): string {
   const id = node.id === undefined ? '' : ` '${node.id}'`;
-  const source = node.source;
-  const where = source === undefined ? '' : ` at ${source.file ?? '(script)'}:${source.line + 1}:${source.column + 1}`;
+  const where = node.source === undefined ? '' : ` at ${placeOf(node.source)}`;
   return `${node.type}${id}${where}`;
 }
 
@@ -290,8 +296,7 @@ class Build {
     try {
       return engine.compile(expression.source, names);
     } catch (error) {
-      const at = expression.location;
-      const where = at === undefined ? '' : ` at ${at.file ?? '(script)'}:${at.line + 1}:${at.column + 1}`;
+      const where = expression.location === undefined ? '' : ` at ${placeOf(expression.location)}`;
       throw new Error(`Cannot compile the expression${where}: ${messageOf(error)}`, {
         cause: error,
       });
@@ -302,13 +307,14 @@ class Build {
   // A variable that is set but empty is a value, so it does not take the
   // default. Secrets are read from the environment for now, like env
   // placeholders.
-  private placeholder({ source, name, default: fallback }: ServiceModelPlaceholder): string {
+  private placeholder({ source, name, default: fallback, location }: ServiceModelPlaceholder): string {
     const value = this.env[name] ?? fallback;
     if (value === undefined) {
+      const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
       throw new Error(
         source === 'env'
-          ? `The environment variable '${name}' is not set`
-          : `The secret '${name}' is not set. Secrets are read from environment variables for now`,
+          ? `The environment variable '${name}'${read} is not set`
+          : `The secret '${name}'${read} is not set. Secrets are read from environment variables for now`,
       );
     }
     return value;

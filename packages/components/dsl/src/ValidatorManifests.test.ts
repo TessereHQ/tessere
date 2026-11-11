@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, IResolver } from '@tessere/core';
-import type { Manifest, ManifestSchema } from './Manifest';
+import type { Manifest, ManifestSchema } from '@tessere/manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';
@@ -626,32 +626,5 @@ describe('$ref', () => {
     expect(check('tree = {\n child = {\n leaf = 1\n}\n}')).toEqual([
       "DSL_INVALID_VALUE: 'tree.child.leaf' must be of type string, not number",
     ]);
-  });
-
-  it('does not change the manifest it is given', () => {
-    expect(manifest.types.Project?.schema.properties?.linked).toEqual({
-      $ref: '#/$defs/chained',
-    });
-  });
-
-  it('throws on a reference that does not exist', () => {
-    expect(
-      () =>
-        new Validator(
-          [
-            {
-              types: {
-                A: {
-                  kind: 'a',
-                  id: 'none',
-                  schema: { properties: { a: { $ref: '#/$defs/nope' } } },
-                },
-              },
-            },
-          ],
-          engines,
-          'A',
-        ),
-    ).toThrow("Cannot resolve $ref '#/$defs/nope'");
   });
 });

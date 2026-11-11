@@ -34,6 +34,9 @@
       "path": "../components/logger"
     },
     {
+      "path": "../components/manifest"
+    },
+    {
       "path": "../components/project"
     },
     {

@@ -4,7 +4,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
 import { Dsl, ParserLoader, Validator } from '@tessere/dsl';
-import type { Manifest } from '@tessere/dsl';
+import type { Manifest } from '@tessere/manifest';
 import { ExpressionEngine as JavaScriptExpressionEngine } from '@tessere/expression-javascript';
 import { ExpressionEngine as MustacheExpressionEngine } from '@tessere/expression-mustache';
 import { parse } from 'yaml';
@@ -127,7 +127,7 @@ describe('examples/extended', () => {
 
     it('marks secrets and keeps placeholders unresolved', async () => {
       const config = (await buildModel()).children.Config as ServiceModelNode;
-      expect(config.attributes.key_a).toEqual({
+      expect(config.attributes.key_a).toMatchObject({
         $__value__: 'placeholder',
         source: 'secret',
         name: 'SECRET',
