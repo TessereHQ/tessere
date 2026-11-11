@@ -2,7 +2,7 @@
 
 This document holds the rules that apply to every component. It is part of the Tessere specification: read [section 3 of the top-level SPEC.md](../../SPEC.md#3-components) first, which explains what a component is and holds the requirements every component must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
 
-Each folder here is a separately published package named `@tessere/<folder>`. A component that provides types for the service wiring MUST publish a component manifest, `manifest.yaml` at the package root (CORE-016, see the [manifest SPEC](manifest/SPEC.md)). The DSL, CLI, logger and manifest components provide no types, so they have none. Each component MUST have its own `SPEC.md` (NFR-011) with its details, including how it implements the requirements of the Core interfaces such as debugging (DBG-011), and its status. See [workflow/SPEC.md](workflow/SPEC.md) for an example.
+Each folder here is a separately published package named `@tessere/<folder>`. A component that provides types for the service wiring MUST publish a component manifest, `manifest.yaml` at the package root (CORE-016, see the [manifest SPEC](manifest/SPEC.md)). The DSL, CLI, console, manifest and expression engine components provide no types, so they have none. Each component MUST have its own `SPEC.md` (NFR-011) with its details, including how it implements the requirements of the Core interfaces such as debugging (DBG-011), and its status. See [workflow/SPEC.md](workflow/SPEC.md) for an example.
 
 ## Naming
 

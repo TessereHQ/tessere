@@ -22,5 +22,39 @@ types:
           additionalProperties: false
       required: [Config]
       additionalProperties: false
+    # One event for each call, and one for each retry. The url is without its
+    # query string, which can hold secrets.
+    events:
+      call.completed:
+        level: debug
+        message: The call was answered
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            url: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The call failed and is tried again
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            url: { type: string }
+            attempt: { type: integer, description: The attempt that failed, from 1 }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The call failed
+        description: A call failed for good, or timed out.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            url: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, description, Config, $events]

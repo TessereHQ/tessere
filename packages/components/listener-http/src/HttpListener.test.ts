@@ -1,8 +1,20 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { afterEach, describe, expect, it } from '@jest/globals';
-import type { Config, ExpressionContext, ILogger, IResolver, WorkflowRequest, WorkflowResolver } from '@tessere/core';
+import type {
+  Config,
+  ExpressionContext,
+  IEventEmitter,
+  ILogContextStore,
+  ILogger,
+  IResolver,
+  LogContext,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
 import { WorkflowParamsError } from '@tessere/core';
 import type { HttpRequest, IHandler, IValidator } from './Http';
 import { HttpListener } from './HttpListener';
+import type { HttpListenerConfig } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
 import type { HttpMethod } from './Route';
@@ -27,6 +39,44 @@ class Logs implements ILogger {
       this.entries.push({ level, message, event });
     };
   }
+}
+
+// A log context store as the logger's: on AsyncLocalStorage.
+class ContextStore implements ILogContextStore {
+  private readonly storage = new AsyncLocalStorage<LogContext>();
+
+  get(): LogContext {
+    return this.storage.getStore() ?? {};
+  }
+
+  run<T>(context: LogContext, fn: () => T): T {
+    return this.storage.run({ ...this.get(), ...context }, fn);
+  }
+}
+
+type Emitted = { name: string; data: unknown; context: LogContext };
+
+// Records what is emitted, with the log context of the moment.
+class Events implements IEventEmitter {
+  readonly emitted: Emitted[] = [];
+
+  constructor(private readonly store: ILogContextStore) {}
+
+  emit(name: string, data?: unknown): void {
+    this.emitted.push({ name, data, context: this.store.get() });
+  }
+
+  // The events emitted so far, other than `request.received`, which precedes
+  // the outcome of every request that matches a route.
+  outcomes(): Emitted[] {
+    return this.emitted.filter(({ name }) => name !== 'request.received');
+  }
+}
+
+function listenerOf(id: string, description: string | undefined, config: HttpListenerConfig, logs = new Logs()) {
+  const store = new ContextStore();
+  const events = new Events(store);
+  return { listener: new HttpListener(id, description, config, logs, store, events), events };
 }
 
 type Read = (context: ExpressionContext) => unknown;
@@ -102,12 +152,13 @@ async function serve(
   url: string;
   port: number;
   logs: Logs;
+  events: Events;
   calls: Calls;
   listener: HttpListener;
 }> {
   const logs = new Logs();
   const calls: Calls = { workflows: [] };
-  const listener = new HttpListener(
+  const { listener, events } = listenerOf(
     'my-listener',
     undefined,
     {
@@ -126,7 +177,7 @@ async function serve(
   running.push(listener);
   const started = logs.entries.find(({ message }) => message === 'The HTTP listener started');
   const { port } = started?.event as { port: number };
-  return { url: `http://127.0.0.1:${port}`, port, logs, calls, listener };
+  return { url: `http://127.0.0.1:${port}`, port, logs, events, calls, listener };
 }
 
 function post(url: string, body: unknown): Promise<Response> {
@@ -316,30 +367,78 @@ describe('a request that matches a route', () => {
   });
 });
 
+describe('events', () => {
+  it('reports a request that was answered, in a log context with a session id', async () => {
+    const { url, events, logs } = await serve([route()]);
+    const before = logs.entries.length;
+    expect((await post(`${url}/things?token=secret`, {})).status).toBe(200);
+    expect(events.emitted).toEqual([
+      {
+        name: 'request.received',
+        data: { route: 'my-route', method: 'POST', path: '/things' },
+        context: { sessionId: expect.any(String) },
+      },
+      {
+        name: 'request.completed',
+        data: {
+          route: 'my-route',
+          responder: 'ok',
+          method: 'POST',
+          path: '/things',
+          statusCode: 200,
+          duration: expect.any(Number),
+        },
+        context: events.emitted[0]?.context,
+      },
+    ]);
+    // Nothing about the request goes to the system log (LOG-021).
+    expect(logs.entries.slice(before)).toEqual([]);
+  });
+
+  it('reports how long the request took', async () => {
+    const { url, events } = await serve([route()], async () => {
+      await new Promise((resolve) => setTimeout(resolve, 30));
+      return {};
+    });
+    await post(`${url}/things`, {});
+    const { duration } = events.outcomes()[0]?.data as { duration: number };
+    expect(duration).toBeGreaterThanOrEqual(25);
+  });
+
+  it('gives each request its own session id', async () => {
+    const { url, events } = await serve([route()]);
+    await post(`${url}/things`, {});
+    await post(`${url}/things`, {});
+    const ids = new Set(events.emitted.map(({ context }) => context.sessionId));
+    expect(ids.size).toBe(2);
+  });
+});
+
 describe('default responses', () => {
-  it('replies 404 to a request that matches no route, and logs it', async () => {
-    const { url, logs, calls } = await serve([route()]);
+  it('replies 404 to a request that matches no route, and reports it', async () => {
+    const { url, events, calls } = await serve([route()]);
     const response = await fetch(`${url}/other?secret=1`);
     expect(response.status).toBe(404);
     expect(await response.json()).toEqual({ message: 'Not Found' });
     expect(calls.workflows).toEqual([]);
-    expect(logs.entries).toContainEqual({
-      level: 'info',
-      message: 'No route matches the request',
-      event: { listener: 'my-listener', method: 'GET', path: '/other' },
-    });
+    expect(events.emitted).toMatchObject([
+      { name: 'request.unmatched', data: { method: 'GET', path: '/other', statusCode: 404 } },
+    ]);
   });
 
   it('replies 400 without starting the workflow when a validator rejects', async () => {
-    const { url, calls } = await serve([route({ validators: [validator(true), validator(false)] })]);
+    const { url, events, calls } = await serve([route({ validators: [validator(true), validator(false)] })]);
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: 'Bad Request' });
     expect(calls.workflows).toEqual([]);
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.rejected', data: { route: 'my-route', reason: 'validator', statusCode: 400 } },
+    ]);
   });
 
   it('replies 400 without starting the workflow when the mapping fails', async () => {
-    const { url, logs, calls } = await serve([
+    const { url, events, calls } = await serve([
       route({
         handler: handler('my-workflow', ({ request }) => {
           const body = (request as HttpRequest).body as {
@@ -352,35 +451,28 @@ describe('default responses', () => {
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(400);
     expect(calls.workflows).toEqual([]);
-    expect(logs.entries).toContainEqual(
-      expect.objectContaining({
-        level: 'info',
-        message: 'The request cannot be mapped to workflow parameters',
-      }),
-    );
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.rejected', data: { reason: 'mapping', problems: [expect.any(String)] } },
+    ]);
   });
 
   it('replies 400 when the workflow rejects its parameters', async () => {
-    const { url, logs } = await serve([route()], () => {
+    const { url, events } = await serve([route()], () => {
       throw new WorkflowParamsError('my-workflow', ["'name' is required"]);
     });
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: 'Bad Request' });
-    expect(logs.entries).toContainEqual({
-      level: 'info',
-      message: 'The request produced invalid workflow parameters',
-      event: {
-        listener: 'my-listener',
-        route: 'my-route',
-        workflow: 'my-workflow',
-        problems: ["'name' is required"],
+    expect(events.outcomes()).toMatchObject([
+      {
+        name: 'request.rejected',
+        data: { route: 'my-route', reason: 'parameters', problems: ["'name' is required"], statusCode: 400 },
       },
-    });
+    ]);
   });
 
   it('replies 400 to a body that is not valid JSON', async () => {
-    const { url, calls } = await serve([route()]);
+    const { url, events, calls } = await serve([route()]);
     const response = await fetch(`${url}/things`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -389,40 +481,42 @@ describe('default responses', () => {
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: 'Bad Request' });
     expect(calls.workflows).toEqual([]);
+    expect(events.emitted).toMatchObject([
+      {
+        name: 'request.malformed',
+        data: { method: 'POST', path: '/things', statusCode: 400, error: expect.any(String) },
+      },
+    ]);
   });
 
-  it('replies 500 without details when the workflow fails, and logs them', async () => {
-    const { url, logs } = await serve([route()], () => {
+  it('replies 500 without details when the workflow fails, which reports the error itself', async () => {
+    const { url, events, logs } = await serve([route()], () => {
       throw new Error('password=hunter2');
     });
+    const before = logs.entries.length;
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(500);
     expect(await response.text()).toBe('{"message":"Internal Server Error"}');
-    expect(logs.entries).toContainEqual({
-      level: 'error',
-      message: 'The workflow failed',
-      event: {
-        listener: 'my-listener',
-        route: 'my-route',
-        workflow: 'my-workflow',
-        error: 'password=hunter2',
-      },
-    });
+    expect(events.outcomes()).toEqual([
+      expect.objectContaining({
+        name: 'request.failed',
+        data: expect.objectContaining({ reason: 'workflow', workflow: 'my-workflow', statusCode: 500 }),
+      }),
+    ]);
+    expect(JSON.stringify(events.emitted)).not.toContain('hunter2');
+    expect(logs.entries.slice(before)).toEqual([]);
   });
 
-  it('replies 500 when no responder matches, and warns', async () => {
-    const { url, logs } = await serve([route({ responders: [responder('never', { condition: () => false })] })]);
+  it('replies 500 when no responder matches', async () => {
+    const { url, events } = await serve([route({ responders: [responder('never', { condition: () => false })] })]);
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(500);
-    expect(logs.entries).toContainEqual({
-      level: 'warn',
-      message: 'No responder matches the workflow result',
-      event: { listener: 'my-listener', route: 'my-route' },
-    });
+    expect(events.outcomes()).toMatchObject([{ name: 'request.failed', data: { reason: 'responder' } }]);
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('responder');
   });
 
-  it('replies 500 without details when a responder fails', async () => {
-    const { url, logs } = await serve([
+  it('replies 500 without details when a responder fails, and reports which one', async () => {
+    const { url, events } = await serve([
       route({
         responders: [
           responder('broken', {
@@ -436,19 +530,38 @@ describe('default responses', () => {
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(500);
     expect(await response.json()).toEqual({ message: 'Internal Server Error' });
-    expect(logs.entries).toContainEqual(
-      expect.objectContaining({
-        level: 'error',
-        event: expect.objectContaining({ error: 'internal detail' }),
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { reason: 'responder', responder: 'broken', error: 'internal detail' } },
+    ]);
+  });
+
+  it('replies 500 when something fails unexpectedly, with the error in the system log', async () => {
+    const throwing: IValidator = { validate: () => Promise.reject(new Error('validator bug')) };
+    const { url, events, logs } = await serve([route({ validators: [throwing] })]);
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { route: 'my-route', reason: 'internal' } },
+    ]);
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('error');
+    expect(logs.entries).toContainEqual({
+      level: 'error',
+      message: 'A request failed unexpectedly',
+      event: expect.objectContaining({
+        listener: 'my-listener',
+        route: 'my-route',
+        error: 'validator bug',
+        stack: expect.any(String),
       }),
-    );
+    });
   });
 });
 
 describe('lifecycle', () => {
   it('exposes its id, description, type and config', () => {
     const config = { port: 8080 };
-    const listener = new HttpListener('a', 'An API', config, new Logs());
+    const { listener } = listenerOf('a', 'An API', config);
     expect(listener.getId()).toBe('a');
     expect(listener.getDescription()).toBe('An API');
     expect(listener.getType()).toBe('HttpListener');
@@ -457,7 +570,7 @@ describe('lifecycle', () => {
 
   it('rejects start when it cannot listen', async () => {
     const { port } = await serve([route()]);
-    const second = new HttpListener('second', undefined, { port, host: '127.0.0.1' }, new Logs());
+    const { listener: second } = listenerOf('second', undefined, { port, host: '127.0.0.1' });
     await expect(second.start(() => Promise.resolve({}), {})).rejects.toThrow(
       `The HTTP listener 'second' cannot listen on 127.0.0.1:${port}`,
     );
@@ -471,7 +584,7 @@ describe('lifecycle', () => {
   });
 
   it('rejects two routes with the same method and path', async () => {
-    const listener = new HttpListener('twice', undefined, { port: 0, host: '127.0.0.1' }, new Logs());
+    const { listener } = listenerOf('twice', undefined, { port: 0, host: '127.0.0.1' });
     listener.setRoutes([route(), route()]);
     await expect(listener.start(() => Promise.resolve({}), {})).rejects.toThrow();
   });

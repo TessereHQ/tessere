@@ -2,7 +2,8 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it } from '@jest/globals';
-import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
+import type { ComponentEvent, ExpressionEngines, IEventEmitter, IExpressionEngine } from '@tessere/core';
+import { LogLevel } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import type { ComponentPackage } from './ServiceLocator';
 import { ServiceLocator } from './ServiceLocator';
@@ -102,6 +103,37 @@ function locator(
 
 const config = { port: 8080 };
 
+// A type that emits events: one with a fixed level and message, and one whose
+// level and message are the block's.
+const emitting: ManifestType = {
+  kind: 'step',
+  export: 'Thing',
+  id: 'required',
+  schema: {
+    type: 'object',
+    properties: {
+      level: { enum: ['debug', 'info', 'warn'] },
+      message: { type: 'string' },
+    },
+  },
+  events: {
+    'thing.happened': { level: 'warn', message: 'The thing happened' },
+    'outcome.logged': { level: { attribute: 'level' }, message: { attribute: 'message' } },
+  },
+  construct: { args: ['$id', '$events'] },
+};
+
+function subscribed(type: ManifestType = emitting): { locator: ServiceLocator; received: ComponentEvent[] } {
+  const received: ComponentEvent[] = [];
+  const locator = new ServiceLocator({
+    root: 'Emitting',
+    components: [{ name: 'test', manifest: { types: { Emitting: type } }, module: { Thing } }],
+    engines,
+    subscribers: [{ receive: (event) => received.push(event) }],
+  });
+  return { locator, received };
+}
+
 describe('ServiceLocator.instantiate', () => {
   it('passes construct.args, then calls methods, with shared services', async () => {
     const resolver = { resolve: () => Promise.resolve(1) };
@@ -142,6 +174,47 @@ describe('ServiceLocator.instantiate', () => {
     await expect(locator().instantiate('Nope', { properties: {} })).rejects.toThrow(
       "The distribution has no type 'Nope'",
     );
+  });
+});
+
+describe('ServiceLocator.instantiate gives $events an emitter (FW-012)', () => {
+  async function emitter(properties: Record<string, unknown> = { level: 'info', message: 'Noted' }) {
+    const { locator, received } = subscribed();
+    const thing = (await locator.instantiate('Emitting', { id: 'a', properties })) as Thing;
+    return { events: thing.args[1] as IEventEmitter, received };
+  }
+
+  it("delivers the events the type declares, with the instance's type and id", async () => {
+    const { events, received } = await emitter();
+    events.emit('thing.happened', { n: 1 });
+    expect(received).toHaveLength(1);
+    expect({ ...received[0], data: received[0]?.data }).toEqual({
+      name: 'thing.happened',
+      type: 'Emitting',
+      component: 'a',
+      level: LogLevel.WARN,
+      message: 'The thing happened',
+      data: { n: 1 },
+    });
+  });
+
+  it("takes an event's level and message from the block, for an attribute", async () => {
+    const { events, received } = await emitter({ level: 'debug', message: 'Stock level' });
+    events.emit('outcome.logged');
+    expect(received[0]).toMatchObject({ level: LogLevel.DEBUG, message: 'Stock level' });
+  });
+
+  it('rejects a block that does not give an attribute an event needs', async () => {
+    await expect(emitter({ level: 'info' })).rejects.toThrow(
+      "The message of the event 'outcome.logged' is the attribute 'message', which is not given",
+    );
+  });
+
+  it('throws for an event the type does not declare', async () => {
+    const { events } = await emitter();
+    expect(() => {
+      events.emit('thing.vanished');
+    }).toThrow("The type 'Emitting' does not declare the event 'thing.vanished'");
   });
 });
 
@@ -246,6 +319,38 @@ describe('new ServiceLocator', () => {
     ).toThrow("The default expression engine 'mus'");
   });
 
+  it.each<[string, Partial<ManifestType>, string]>([
+    ['events without $events', { construct: { args: ['$id'] } }, 'its construct does not name $events'],
+    ['$events without events', { events: {} }, 'its construct names $events, but it declares no events'],
+    ['a badly formed name', { events: { Happened: { level: 'info', message: 'M' } } }, "the event name 'Happened'"],
+    [
+      'a level that is not one',
+      { events: { 'a.b': { level: 'loud' as 'info', message: 'M' } } },
+      "'loud', which is not a level",
+    ],
+    ['no message', { events: { 'a.b': { level: 'info', message: '' } } }, "the event 'a.b' has no message"],
+    [
+      'an attribute the type lacks',
+      { events: { 'a.b': { level: { attribute: 'nope' }, message: 'M' } } },
+      "the attribute 'nope', which the type does not have",
+    ],
+    [
+      'a level attribute that is not an enum of levels',
+      { events: { 'a.b': { level: { attribute: 'message' }, message: 'M' } } },
+      "the attribute 'message', which is not an enum of levels",
+    ],
+    [
+      'an attribute that can be an expression',
+      {
+        schema: { type: 'object', properties: { message: { type: 'string', 'x-tessere': { expression: 'runtime' } } } },
+        events: { 'a.b': { level: 'info', message: { attribute: 'message' } } },
+      },
+      "the attribute 'message', which can be an expression",
+    ],
+  ])('rejects a type with %s', (_, change, message) => {
+    expect(() => subscribed({ ...emitting, ...change })).toThrow(message);
+  });
+
   it('exposes the service wiring', () => {
     const { wiring } = locator();
     expect(wiring.rootType).toBe('Server');
@@ -257,7 +362,7 @@ describe('new ServiceLocator', () => {
 describe('ServiceLocator.create', () => {
   // A distribution in a temporary folder: a services.yaml, and one component
   // package, installed next to it, that provides the root type and an engine.
-  async function distribution(): Promise<string> {
+  async function distribution(subscribers = "['@Subscriber']"): Promise<string> {
     const folder = await mkdtemp(join(tmpdir(), 'tessere-locator-'));
     const component = join(folder, 'node_modules', 'test-component');
     await mkdir(component, { recursive: true });
@@ -276,7 +381,11 @@ describe('ServiceLocator.create', () => {
     );
     await writeFile(
       join(component, 'index.js'),
-      'export class Root {}\nexport class Engine {\n  check() {}\n  compile() {}\n}\n',
+      [
+        'export class Root {}',
+        'export class Engine {\n  check() {}\n  compile() {}\n}',
+        'export class Subscriber {\n  receive() {}\n}',
+      ].join('\n'),
     );
     await writeFile(
       join(folder, 'services.yaml'),
@@ -285,9 +394,11 @@ describe('ServiceLocator.create', () => {
         'components: [test-component]',
         'services:',
         "  Engine: { class: 'test-component#Engine' }",
+        "  Subscriber: { class: 'test-component#Subscriber' }",
         'expressions:',
         '  default: js',
         "  engines: { js: '@Engine' }",
+        `events: { subscribers: ${subscribers} }`,
       ].join('\n'),
     );
     return folder;
@@ -299,6 +410,18 @@ describe('ServiceLocator.create', () => {
       const locator = await ServiceLocator.create(relative(process.cwd(), join(folder, 'services.yaml')), {});
       expect(locator.wiring.rootType).toBe('Root');
       expect(locator.getType('Root').kind).toBe('root');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["['@Nope']", "The event subscriber '@Nope' is not a shared service of the distribution"],
+    ["['@Engine']", "The event subscriber '@Engine' does not implement IEventSubscriber"],
+  ])('rejects the subscribers %s', async (subscribers, message) => {
+    const folder = await distribution(subscribers);
+    try {
+      await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

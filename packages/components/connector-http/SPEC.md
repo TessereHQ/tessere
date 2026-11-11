@@ -14,4 +14,4 @@ To be specified: how the connector implements the debug points of the Core conne
 
 ## Status
 
-`src/` contains a placeholder `HttpConnector` class only.
+`HttpConnector` makes HTTP calls with `fetch`, retrying idempotent methods as its `retryCount` and `retryDelay` say, and emits the events of the [logger SPEC, section 6.4](../logger/SPEC.md#64-events-of-the-standard-components). The rest of this document is still to be specified.

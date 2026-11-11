@@ -2,10 +2,11 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExpressionEngines, IExpressionEngine } from '@tessere/core';
+import type { ExpressionEngines, IEventSubscriber, IExpressionEngine } from '@tessere/core';
 import { linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
+import { declarationsOf, EventEmitter, eventProblems, isSubscriber } from './Events';
 import type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
 
 /**
@@ -21,6 +22,8 @@ export type ServiceDefinition = {
   services?: Record<string, { class: string; args?: unknown[] }>;
   /** The expression engines, by the indicator that selects them in a script. */
   expressions: { default: string; engines: Record<string, string> };
+  /** The shared services that receive every event, as `@Name` (CORE-041). */
+  events?: { subscribers?: string[] };
 };
 
 /** A component package: its manifest, and the module that implements it. */
@@ -40,6 +43,8 @@ export type ServiceLocatorOptions = {
   /** The shared services, by name, already created. */
   services?: Readonly<Record<string, unknown>>;
   engines: ExpressionEngines;
+  /** What receives the events components emit, such as the logger (CORE-041). */
+  subscribers?: readonly IEventSubscriber[];
 };
 
 type Module = Readonly<Record<string, unknown>>;
@@ -166,16 +171,18 @@ export class ServiceLocator implements IServiceLocator {
   readonly wiring: ServiceWiring;
   private readonly types = new Map<string, ResolvedType>();
   private readonly services: Readonly<Record<string, unknown>>;
+  private readonly subscribers: readonly IEventSubscriber[];
   private readonly checker = new ValuesChecker();
 
   /**
    * @throws Error if two packages provide the same type, a type's class is
-   *   not exported, a type needs a shared service that is not given, or an
-   *   engine is missing.
+   *   not exported, a type needs a shared service that is not given, a type's
+   *   events are not declared correctly, or an engine is missing.
    */
   constructor(options: ServiceLocatorOptions) {
-    const { root, components, services = {}, engines } = options;
+    const { root, components, services = {}, engines, subscribers = [] } = options;
     this.services = services;
+    this.subscribers = subscribers;
     this.wiring = {
       rootType: root,
       manifests: components.map(({ manifest }) => manifest),
@@ -197,10 +204,15 @@ export class ServiceLocator implements IServiceLocator {
     }
 
     // Check that every type can be built, so that a broken distribution fails
-    // before any script is built: its class is exported, and every shared
-    // service it names exists (CORE-024).
+    // before any script is built: its class is exported, every shared service
+    // it names exists (CORE-024), and its events are declared correctly
+    // (CORE-039).
     const check = (resolved: ResolvedType, name: string): void => {
       this.implementation(resolved, name);
+      const problems = eventProblems(resolved.type);
+      if (problems.length > 0) {
+        throw new Error(`The type '${name}' of '${resolved.package.name}' cannot emit events: ${problems.join('; ')}`);
+      }
       const { construct } = resolved.type;
       const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
       for (const arg of args) {
@@ -260,11 +272,25 @@ export class ServiceLocator implements IServiceLocator {
       engines[indicator] = engine;
     }
 
+    // Each event subscriber is a shared service, named `@Name` (CORE-041).
+    const subscribers = (definition.events?.subscribers ?? []).map((service) => {
+      const name = service.replace(/^@/, '');
+      if (!Object.hasOwn(services, name)) {
+        throw new Error(`The event subscriber '${service}' is not a shared service of the distribution`);
+      }
+      const subscriber = services[name];
+      if (!isSubscriber(subscriber)) {
+        throw new Error(`The event subscriber '${service}' does not implement IEventSubscriber`);
+      }
+      return subscriber;
+    });
+
     return new ServiceLocator({
       root: definition.root,
       components,
       services,
       engines: { default: definition.expressions.default, engines },
+      subscribers,
     });
   }
 
@@ -297,13 +323,19 @@ export class ServiceLocator implements IServiceLocator {
     const properties = this.checker.check(type, values.properties);
 
     // Construct the instance with the arguments `construct` lists, then call
-    // the methods it lists, in order (CORE-020).
+    // the methods it lists, in order (CORE-020). `$events` is the instance's
+    // own emitter (FW-012), created once.
+    let emitter: EventEmitter | undefined;
     const argument = (arg: string): unknown => {
       if (arg === '$id') return id;
       if (arg === '$attributes') {
         return Object.fromEntries(
           Object.entries(properties).filter(([property]) => !isComponent(type.schema, property)),
         );
+      }
+      if (arg === '$events') {
+        emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers);
+        return emitter;
       }
       if (arg.startsWith('@')) return this.getService(arg.slice(1));
       return properties[arg];

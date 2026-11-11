@@ -4,7 +4,16 @@ A runtime for microservices.
 
 Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
 
-> The packages are scaffolding for now: they contain placeholder exports only.
+> Tessere is in early development. The Standard Distribution runs HTTP services today, and many of the other packages are still scaffolding.
+
+## Documentation
+
+- [Tutorial](docs/tutorial.md): run a first service, and build a script step by step.
+- [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
+- [Reference](docs/reference.md): every command, block, attribute and event.
+- [Internals](docs/internals.md): how Tessere is built, and how to write components and distributions.
+- [Examples](examples): scripts to run and to start from.
+- [Specification](SPEC.md): the whole design, as requirements.
 
 ## Packages
 

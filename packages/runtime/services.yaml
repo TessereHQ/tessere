@@ -12,6 +12,7 @@ components:
   - '@tessere/listener-http'
   - '@tessere/connector-http'
   - '@tessere/validator-jsonschema'
+  - '@tessere/logger'
   - '@tessere/sink-console'
 
 services:
@@ -19,9 +20,14 @@ services:
   # sinks the system stream is delivered to.
   LogContext:
     class: '@tessere/logger#LogContextStore'
+
+  # Where the system log goes.
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args: ['system-console', 'Writes the system log to stdout.', true, 'stdout', 'json']
+    args: ['Writes the system log to stdout.', true, 'stdout', 'json']
+
+  # The logger (LOG-013): the system log's level, the store of the log context,
+  # and the system log's sinks.
   Logger:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
@@ -39,3 +45,9 @@ expressions:
   engines:
     js: '@JavaScriptExpressions'
     mus: '@MustacheExpressions'
+
+# The shared services that receive the events components emit (CORE-041). The
+# logger writes them to the app log, which goes with the system log until a
+# script configures its own (LOG-026, LOG-027).
+events:
+  subscribers: ['@Logger']

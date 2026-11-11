@@ -36,4 +36,4 @@ To be specified: the image build, its entrypoint and default command, and its sc
 
 ## Status
 
-`validate` and `run` work end to end for [examples/hello](../../examples/hello/index.tess): an HTTP route, a workflow with a data step, and a responder. `Runtime.test.ts` runs it on a free port. Not yet done: the other commands (CLI-003 to CLI-009), connectors in a running service (the HTTP connector still has its earlier constructor), the app log, and the Docker image (RT-001 to RT-005, RT-013).
+`validate` and `run` work end to end for [examples/hello](../../examples/hello/index.tess): an HTTP route, a workflow with a data step, and a responder. `Runtime.test.ts` runs it on a free port. The app log works: by default with the system log, or as a script's `Logger` block configures it. Not yet done: the other commands (CLI-003 to CLI-009) and the Docker image (RT-001 to RT-005, RT-013).

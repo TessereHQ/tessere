@@ -27,8 +27,88 @@ types:
           items: { x-tessere: { component: { type: Route } } }
       required: [Config, Routes]
       additionalProperties: false
+    # Each request ends in exactly one of the five outcomes, so at info a
+    # request gives one record. All of them carry method, path, statusCode and
+    # duration; the path is without its query string, which can hold secrets.
+    events:
+      request.received:
+        level: debug
+        message: The request was received
+        description: A request matched a route, before anything else happens.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            path: { type: string }
+      request.completed:
+        level: info
+        message: The request was answered
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            responder: { type: string }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.unmatched:
+        level: info
+        message: No route matches the request
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.malformed:
+        level: info
+        message: The request cannot be read
+        description: Such as a body that is not valid JSON.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+            error: { type: string }
+      request.rejected:
+        level: info
+        message: The request was rejected
+        description: A validator rejected the request, or it does not give valid workflow parameters.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            reason: { enum: [validator, mapping, parameters] }
+            problems: { type: array, items: { type: string } }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.failed:
+        level: error
+        message: The request failed
+        description: >-
+          The request was answered with a 500: the workflow failed, no responder matches or one failed, or something
+          failed unexpectedly, whose error is in the system log.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            reason: { enum: [workflow, responder, internal] }
+            workflow: { type: string }
+            responder: { type: string }
+            error: { type: string }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, description, Config, '@Logger', '@LogContext', $events]
       # Collections can be injected after construction with method calls.
       calls:
         - method: setRoutes

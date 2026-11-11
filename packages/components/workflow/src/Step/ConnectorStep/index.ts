@@ -1,4 +1,4 @@
-import type { IConnector, IResolver } from '@tessere/core';
+import type { IConnector, IResolver, LogLevelName } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
@@ -15,8 +15,9 @@ export class ConnectorStep extends AbstractStep {
     description: string | undefined,
     private readonly connector: IConnector,
     private readonly options: IResolver | undefined,
+    logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description);
+    super(id, TYPE, description, logLevel);
   }
 
   async run(context: StepContext): Promise<StepOutcome> {

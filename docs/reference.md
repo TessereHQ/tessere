@@ -1,0 +1,693 @@
+# Tessere Reference
+
+The details of everything a script author uses: the `tessere` command, the script language, expressions, every block of the Standard Distribution, log records and events, and diagnostics. For an introduction to each topic, see the [User Guide](user-guide.md).
+
+> Tessere is in early development. This reference describes the Standard Distribution as it is today, and marks what is planned as **Not available yet**. Each block's authoritative definition is the `manifest.yaml` of its package, linked from its section.
+
+## Contents
+
+- [The tessere command](#the-tessere-command)
+- [Script syntax](#script-syntax)
+- [Values](#values)
+- [Expressions](#expressions)
+- [Blocks](#blocks)
+- [Log records](#log-records)
+- [Events](#events)
+- [Diagnostics](#diagnostics)
+
+## The tessere command
+
+```
+tessere <command> [arguments] [options]
+```
+
+| Command    | Arguments                 | What it does                                                                               | Exit code                                                     |
+| ---------- | ------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `validate` | `--script`, `-s` `<file>` | Checks the script and the files it imports, and prints each problem                        | 0 if there are no errors, 1 otherwise                         |
+| `run`      | `--script`, `-s` `<file>` | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM` | 0 after it stops, 1 if the script has errors or doesn't start |
+
+| Option            | What it does     |
+| ----------------- | ---------------- |
+| `--quiet`, `-q`   | Only show errors |
+| `--nocolor`, `-c` | Don't use colors |
+
+Without arguments, `tessere` shows its commands. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
+
+When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
+
+### Environment
+
+| Name           | What it is                                                                                                                                                  |
+| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOG_LEVEL`    | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info` |
+| Any other name | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                 |
+
+A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
+
+> **Not available yet.** `tessere components`, which lists the blocks a distribution offers; `tessere test`, `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
+
+## Script syntax
+
+A script is a main file, which holds the root block, and the files it imports, each holding one or more blocks. Files are UTF-8 text, and by convention end in `.tess`.
+
+```ebnf
+script     = block ;                  (* the main file *)
+imported   = block { NL block } ;     (* an imported file *)
+block      = Name [ "(" Id ")" ] body ;
+body       = "{" [ entry { NL entry } ] "}" ;
+entry      = attribute | block | collection ;
+attribute  = Name "=" value ;
+collection = Name "[" [ member { NL member } ] "]" ;
+member     = block | import ;
+import     = "import" String ;
+
+value      = String | Number | Boolean | Null | list | object | Reference
+           | EnvPlaceholder | SecretPlaceholder | Expression ;
+list       = "[" [ value { "," value } ] "]" ;
+object     = "{" [ pair { NL pair } ] "}" ;
+pair       = ( Key | String ) "=" value ;
+```
+
+| Terminal            | Form                                                                            |
+| ------------------- | ------------------------------------------------------------------------------- |
+| `NL`                | One or more newlines                                                            |
+| `Name`              | A letter or `_`, then letters, digits or `_`                                    |
+| `Id`, `Key`         | A `Name` that may also contain `-` after the first character                    |
+| `String`            | `" ... "` or `' ... '`                                                          |
+| `Number`            | Integer, float or exponent, optionally negative, or `0x`, `0b` or `0o` prefixed |
+| `Boolean`           | `true` or `false`                                                               |
+| `Null`              | `null`                                                                          |
+| `Reference`         | `@` followed by an `Id`                                                         |
+| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
+| `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
+| `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
+
+- **Names.** A name that starts with a capital letter is a block's type, a child block or a collection. One that starts with a lower-case letter or `_` is an attribute.
+- **Newlines.** Entries, pairs and members are separated by newlines. Newlines may also follow `=` or an opening `{` or `[`, and precede a closing `}` or `]`.
+- **Commas** separate the items of a list, and only those. A comma must be followed by another item, so a trailing comma is an error.
+- **Comments.** `// ...` to the end of a line, and `/* ... */`, may appear between any tokens.
+- **Reserved words.** `true`, `false` and `null` can't be used as names, ids or keys.
+- **Quoted keys.** A key in an object can be quoted to hold any other text, such as `"@timestamp"` or `"application/json"`. A quoted key can't contain an expression. The key `"$__value__"` is reserved.
+- **Imports.** `import "path"` inserts the blocks of another file into a collection, at that position. The path is relative to the importing file. A file can't be imported in a cycle.
+
+## Values
+
+| Value       | Form                                                      | Allowed                                                      |
+| ----------- | --------------------------------------------------------- | ------------------------------------------------------------ |
+| String      | `"text"` or `'text'`                                      | Everywhere                                                   |
+| Number      | `8080`, `-1.5`, `1e3`, `0x1F`                             | Everywhere                                                   |
+| Boolean     | `true`, `false`                                           | Everywhere                                                   |
+| Null        | `null`                                                    | Everywhere                                                   |
+| List        | `[value, value]`                                          | Everywhere                                                   |
+| Object      | `{` one `key = value` per line `}`                        | Everywhere                                                   |
+| Reference   | `@id`                                                     | Where an attribute takes one, such as a handler's `workflow` |
+| Placeholder | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%` | Only in the project's `Config`                               |
+| Expression  | `{{ ... }}`, `(mus){{ ... }}`                             | Where an attribute takes one ([Blocks](#blocks) says which)  |
+| Template    | `"text {{ ... }} text"`                                   | Where an expression is allowed                               |
+
+Whether a value has the type an attribute expects is checked when you validate, and again when the service starts, for values that are only known then. When the service starts, a string where a number, an integer or a boolean is expected is converted if it is written exactly as JSON writes one: `"8080"` becomes `8080` and `"true"` becomes `true`, but `" 8080"`, `"0x1F"`, `"01"` and `"yes"` stay strings, and fail.
+
+### Placeholders
+
+| Placeholder              | Gives                                                                                 |
+| ------------------------ | ------------------------------------------------------------------------------------- |
+| `%env(NAME)%`            | The environment variable `NAME`. The service doesn't start if it isn't set            |
+| `%env(NAME, "default")%` | The variable, or the default, a string, if it isn't set. An empty variable is a value |
+| `%secret(NAME)%`         | A secret: for now, the environment variable `NAME`. It can't have a default           |
+
+Placeholders are read when the service starts. A placeholder is a whole value, never part of a string. To build a string from one, read it from another key with a template: `auth = "Bearer {{ config.api_token }}"`.
+
+> **Not available yet.** Secrets from mounted files or secrets managers.
+
+### References
+
+`@id` refers to a block, by its id, in one of the project's collections. Each attribute that takes a reference says what it must point to:
+
+| Attribute                 | Points to                                  |
+| ------------------------- | ------------------------------------------ |
+| `Handler.workflow`        | A workflow, in the project's `Workflows`   |
+| `ConnectorStep.connector` | A connector, in the project's `Connectors` |
+
+A reference gives the block itself: every reference to a block, and the block, are the same instance.
+
+## Expressions
+
+| Engine     | Indicator         | Gives     |
+| ---------- | ----------------- | --------- |
+| JavaScript | `js`, the default | Any value |
+| Mustache   | `mus`             | A string  |
+
+`{{ ... }}` uses the default engine, and `(mus){{ ... }}` selects Mustache. A template, a string with expressions in it, always uses the default engine and gives a string. To write `{{` in a string without starting an expression, write `\{{`.
+
+### When expressions are evaluated
+
+| Timing          | Evaluated                                                  | Examples                                                                    |
+| --------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
+| **At start**    | Once, when the service starts, before the block is created | `Config`, `HttpListener`'s `Config`, `HttpConnector`'s `Config`, `logLevel` |
+| **Per request** | By the listener, for each request                          | `Handler.params`, `HttpResponder`'s `condition`, `headers` and `body`       |
+| **Per step**    | By the workflow, each time the step runs                   | `DataStep.source`, `HaltStep.condition`, `ConnectorStep.options`            |
+
+The project's `Config` is evaluated first, from top to bottom, so that every other expression can read `config`.
+
+### Names in scope
+
+| Where                           | Names                         |
+| ------------------------------- | ----------------------------- |
+| The project's `Config`          | `config`, with the keys above |
+| Other values evaluated at start | `config`                      |
+| A route's `Handler`             | `config`, `request`           |
+| A route's `Responders`          | `config`, `request`, `result` |
+| A workflow's `Steps`            | `config`, `params`, `state`   |
+
+| Name      | What it is                                                       |
+| --------- | ---------------------------------------------------------------- |
+| `config`  | The project's `Config`: every key, by name                       |
+| `request` | The incoming request ([Route](#route) describes an HTTP request) |
+| `result`  | The result of the workflow the route started                     |
+| `params`  | The workflow's parameters, with defaults applied                 |
+| `state`   | The value of each step that has run so far, under the step's id  |
+
+The names are read-only. Using a name that isn't in scope is a `DSL_UNKNOWN_NAME` error, and reading a key of `config` that isn't defined is a `DSL_UNKNOWN_CONFIG_KEY` error.
+
+### JavaScript
+
+An expression is a single JavaScript expression, whose result is its value, or a body of statements, whose `return` gives the value. A body that doesn't return gives `undefined`, and is reported as a warning.
+
+```
+total = {{ params.items.length * 2 }}
+
+adults = {{
+  const adults = params.users.filter((user) => user.age >= 18)
+  return util.lodash.groupBy(adults, "country")
+}}
+```
+
+The source is read as one expression if it can be, and as a body of statements otherwise, so an object literal can be written on its own: `{{ { accepted: true } }}`.
+
+What an expression can use:
+
+- The names in scope, read-only.
+- `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt` and `parseFloat`, and `Object` and `Array` with their data helpers, such as `Object.keys`.
+- `util.lodash`: [lodash](https://lodash.com), without the functions that compile strings to code, run later or differ between runs.
+- `util.jsonpath(data, path)`: a [JSONPath](https://www.npmjs.com/package/jsonpath-plus) query, which returns a list of matches.
+- `util.date(value)`: a [Day.js](https://day.js.org) date in UTC. It needs a value, because the current time would differ between runs.
+- `util.base64.encode(text)` and `util.base64.decode(text)`: Base64 for strings.
+- `util.uuid()`: a random UUID.
+
+What an expression can't use: `function`, `class`, `new`, `this`, `async`, `import`, `delete`, loops other than `for...of` and `for...in`, and any name that isn't in scope, such as `process` or `eval`. It can only assign to its own local variables. The properties `constructor`, `prototype` and `__proto__` are refused, also when the key is only known when the expression runs.
+
+An expression evaluated per request or per step must give the same result for the same input, so `util.uuid()` is an error there. It is allowed in values evaluated at start, such as `Config`.
+
+These limits guard against mistakes. They are not a security boundary: scripts are written by the people who run the service.
+
+### Mustache
+
+```
+body = (mus){{
+  <ul>
+    {{#params.users}}<li>{{name}}</li>{{/params.users}}
+  </ul>
+}}
+```
+
+A Mustache template always gives a string. `{{name}}` escapes HTML, which suits HTML and XML; `{{{name}}}` doesn't escape. Partials are not supported, and the properties `constructor`, `prototype` and `__proto__` are refused. Only the names at the top level of a template are checked against the names in scope, since a tag inside a section can read the section's value.
+
+## Blocks
+
+Each section below describes one block: the package that provides it, where it goes, whether it takes an id, and its entries.
+
+In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
+
+| Block                                       | Package                         | Goes in                              |
+| ------------------------------------------- | ------------------------------- | ------------------------------------ |
+| [Project](#project)                         | `@tessere/project`              | The root of the script               |
+| [Config](#config)                           | `@tessere/config`               | `Project`                            |
+| [Logger](#logger)                           | `@tessere/logger`               | `Project`                            |
+| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`         | `Logger.Sinks`                       |
+| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project.Listeners`                  |
+| [Route](#route)                             | `@tessere/listener-http`        | `HttpListener.Routes`                |
+| [Handler](#handler)                         | `@tessere/project`              | `Route`                              |
+| [HttpResponder](#httpresponder)             | `@tessere/listener-http`        | `Route.Responders`                   |
+| [JsonSchemaValidator](#jsonschemavalidator) | `@tessere/validator-jsonschema` | `Route.Validators`                   |
+| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project.Connectors`                 |
+| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project.Workflows`                  |
+| [Field](#field)                             | `@tessere/workflow`             | `Workflow.Params`, `Workflow.Result` |
+| [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                     |
+| [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                     |
+| [ConnectorStep](#connectorstep)             | `@tessere/workflow`             | `Workflow.Steps`                     |
+| [LogStep](#logstep)                         | `@tessere/workflow`             | `Workflow.Steps`                     |
+
+### Project
+
+The root block of every script. It holds the service's configuration, its app log, and its connectors, listeners and workflows. It takes no id. [Manifest](../packages/components/project/manifest.yaml)
+
+| Attribute     | Value                                                                      | Required | Expression |
+| ------------- | -------------------------------------------------------------------------- | -------- | ---------- |
+| `title`       | String                                                                     | Yes      | —          |
+| `description` | String                                                                     |          | —          |
+| `version`     | String                                                                     |          | —          |
+| `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
+| `license`     | String                                                                     |          | —          |
+
+| Entry        | Holds                                               | Required          |
+| ------------ | --------------------------------------------------- | ----------------- |
+| `Config`     | The project's [Config](#config)                     |                   |
+| `Logger`     | The app log's settings, a [Logger](#logger)         |                   |
+| `Connectors` | Connectors, such as [HttpConnector](#httpconnector) |                   |
+| `Listeners`  | Listeners, such as [HttpListener](#httplistener)    | Yes, at least one |
+| `Workflows`  | Workflows, [Workflow](#workflow)                    |                   |
+
+Connectors and workflows are referred to by their id, from anywhere in the script.
+
+### Config
+
+The project's configuration: the values the service depends on, under keys you choose. It is the only block where placeholders are allowed, and it takes no id. [Manifest](../packages/components/config/manifest.yaml)
+
+```
+Config {
+  port = %env(PORT, "8080")%
+  api_token = %secret(API_TOKEN)%
+  region = "eu-west-1"
+  auth = "Bearer {{ config.api_token }}"
+}
+```
+
+Each attribute is a key, named like any attribute. Its value can be plain data, a placeholder, or an expression or template evaluated at start, which reads `config` with the keys above it. The keys are evaluated once, from top to bottom. Every expression in the script can read them as `config.<key>`.
+
+### Logger
+
+The app log's settings: from which level it is written, and where to. Without this block, or for what it leaves out, the app log goes with the system log. It takes no id. [Manifest](../packages/components/logger/manifest.yaml)
+
+| Attribute | Value                                                             | Default                | Expression |
+| --------- | ----------------------------------------------------------------- | ---------------------- | ---------- |
+| `level`   | `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case | The system log's level | At start   |
+| `layout`  | An object: what a sink writes for each record                     |                        | Per record |
+
+| Entry   | Holds                                          | Default                |
+| ------- | ---------------------------------------------- | ---------------------- |
+| `Sinks` | Log sinks, such as [ConsoleSink](#consolesink) | The system log's sinks |
+
+An empty `level`, such as from an environment variable that is set but empty, also keeps the system log's level.
+
+> **Not available yet.** `layout`. A script whose `Logger` gives one doesn't start.
+
+### ConsoleSink
+
+Writes log records to standard output or standard error. It takes no id. [Manifest](../packages/components/sink-console/manifest.yaml)
+
+| Attribute     | Value                | Default  | Expression |
+| ------------- | -------------------- | -------- | ---------- |
+| `description` | String               |          | —          |
+| `enabled`     | Boolean              | `true`   | At start   |
+| `output`      | `stdout` or `stderr` | `stdout` | —          |
+| `format`      | `json` or `pretty`   | `json`   | —          |
+
+`json` writes each record as one JSON object, on a line of its own ([Log records](#log-records)). `pretty` writes a line for reading in a terminal: the time, the level, the stream and the message; where the record comes from, with the names a layout reads, such as `workflow.stepId`; and the event, as JSON:
+
+```
+2026-11-11T09:30:12.418Z DEBUG app    The step completed (component=greet session.id=495c… workflow.id=greet workflow.stepId=text) {"name":"step.completed",…}
+```
+
+`enabled = false` turns the sink off, such as `enabled = {{ config.env !== "prod" }}`.
+
+### HttpListener
+
+Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                          | Required          |
+| -------- | ------------------------------ | ----------------- |
+| `Config` | The listener's settings, below | Yes               |
+| `Routes` | [Route](#route) blocks         | Yes, at least one |
+
+`Config`:
+
+| Attribute      | Value                                                                             | Required | Default   | Expression |
+| -------------- | --------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `port`         | Integer, 1 to 65535                                                               | Yes      |           | At start   |
+| `host`         | The address to listen on                                                          |          | `0.0.0.0` | At start   |
+| `drainTimeout` | Seconds that requests in progress get to finish when the service stops, 0 or more |          | `10`      | At start   |
+
+A request that matches a route runs through it in order: its validators check it, its handler maps it to the workflow's parameters, the workflow runs, and the first responder whose condition holds sends the response. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
+
+| Status | When                                                                                                                                |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
+| 404    | No route matches the request                                                                                                        |
+| 400    | The body isn't valid JSON, a validator rejects the request, the handler's `params` can't be evaluated, or the workflow rejects them |
+| 500    | The workflow fails, a responder fails, or no responder matches                                                                      |
+
+Each request ends in exactly one of the events `request.completed`, `request.unmatched`, `request.malformed`, `request.rejected` or `request.failed` ([Events](#httplistener-events)).
+
+### Route
+
+One route of an [HttpListener](#httplistener): which requests it matches, the workflow it starts, and how it responds. Only valid inside an `HttpListener`. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Attribute | Value                                                                             | Required |
+| --------- | --------------------------------------------------------------------------------- | -------- |
+| `method`  | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`                                         | Yes      |
+| `path`    | Starts with `/`. Path parameters are written in braces, as in `/orders/{orderId}` | Yes      |
+
+| Entry        | Holds                                                           | Required          | Names in scope                |
+| ------------ | --------------------------------------------------------------- | ----------------- | ----------------------------- |
+| `Validators` | Validators, such as [JsonSchemaValidator](#jsonschemavalidator) |                   |                               |
+| `Handler`    | One [Handler](#handler)                                         | Yes               | `config`, `request`           |
+| `Responders` | Responders, such as [HttpResponder](#httpresponder)             | Yes, at least one | `config`, `request`, `result` |
+
+A path parameter matches one segment of the path, or part of one, as in `/files/{name}.{ext}`. The rest of the path is matched as written.
+
+`request`, an HTTP request:
+
+| Field     | What it holds                                                                     |
+| --------- | --------------------------------------------------------------------------------- |
+| `method`  | The method, such as `"POST"`                                                      |
+| `path`    | The path as requested, without the query string                                   |
+| `params`  | The values of the path parameters, by name, as strings                            |
+| `query`   | The query string's parameters; one given more than once is a list                 |
+| `headers` | The headers, with lower-case names; one given more than once is a list            |
+| `body`    | The parsed body: an object or a list for JSON, a string for text, `null` for none |
+
+### Handler
+
+Starts a workflow for a request, with parameters mapped from it. It takes no id. [Manifest](../packages/components/project/manifest.yaml)
+
+| Attribute  | Value                                                        | Required | Expression  |
+| ---------- | ------------------------------------------------------------ | -------- | ----------- |
+| `workflow` | A reference to a [Workflow](#workflow)                       | Yes      | —           |
+| `params`   | An object, whose keys are the ids of the workflow's `Params` |          | Per request |
+
+```
+Handler {
+  workflow = @place-order
+  params = {
+    item = {{ request.body.item }}
+    quantity = {{ request.body.quantity }}
+  }
+}
+```
+
+When `params` is an object, validation checks that each key is one of the workflow's `Params`, and that every parameter that is required and has no default is given. `params` can also be one expression for the whole object, such as `params = {{ request.body }}`, which is checked only when it runs. Either way, the workflow checks the parameters it is given.
+
+### HttpResponder
+
+Turns a workflow's result into an HTTP response. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Attribute    | Value                                       | Default               | Expression  |
+| ------------ | ------------------------------------------- | --------------------- | ----------- |
+| `condition`  | Any value, taken as true or false           | The responder matches | Per request |
+| `statusCode` | Integer, 100 to 599                         | `200`                 | —           |
+| `headers`    | An object of header names and string values |                       | Per request |
+| `body`       | Any value                                   | No body               | Per request |
+
+A route tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last. A `body` that is an object or a list is sent as JSON, and a string as plain text.
+
+### JsonSchemaValidator
+
+Rejects requests whose body doesn't match a JSON Schema. It takes an id. [Manifest](../packages/components/validator-jsonschema/manifest.yaml)
+
+| Attribute | Value                      | Required | Expression |
+| --------- | -------------------------- | -------- | ---------- |
+| `schema`  | An object: any JSON Schema | Yes      | —          |
+
+> **Not available yet.** The validator accepts every request.
+
+### HttpConnector
+
+Calls an HTTP API, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. [Manifest](../packages/components/connector-http/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute | Value                                                             | Required | Default | Expression          |
+| --------- | ----------------------------------------------------------------- | -------- | ------- | ------------------- |
+| `baseUrl` | A URL, which every call's path is added to                        | Yes      |         | At start            |
+| `timeout` | Integer, 1 or more                                                |          | `30`    | —                   |
+| `headers` | An object of header names and string values, sent with every call |          |         | At start, per value |
+
+> **Known issue.** `timeout` is meant to be in seconds, but the connector currently reads it as milliseconds, so by default a call that takes longer than 30 milliseconds fails. Until this is fixed, set it to the milliseconds you want, such as `timeout = 10000`.
+
+A [ConnectorStep](#connectorstep)'s `options` give the request:
+
+| Field     | Value                                                                               | Required |
+| --------- | ----------------------------------------------------------------------------------- | -------- |
+| `method`  | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` or `TRACE`               | Yes      |
+| `path`    | Added to `baseUrl`, with a `/` between them                                         | Yes      |
+| `query`   | An object of names and string values, added to the URL                              |          |
+| `headers` | An object of header names and values. They replace the connector's of the same name |          |
+| `body`    | Any value, encoded by the request's `content-type` header                           |          |
+
+| `content-type`                      | The body is sent as    |
+| ----------------------------------- | ---------------------- |
+| `application/json`                  | JSON                   |
+| `application/x-www-form-urlencoded` | A form, from an object |
+| Anything else, or none              | Text                   |
+
+Without a `content-type`, an object is sent as the text `[object Object]`, so give one wherever a call has a body.
+
+The step stores the response:
+
+| Field        | What it holds                                                                     |
+| ------------ | --------------------------------------------------------------------------------- |
+| `status`     | The status code, such as `200`                                                    |
+| `statusText` | The status text, such as `"OK"`                                                   |
+| `headers`    | The response's headers, with lower-case names                                     |
+| `data`       | The body: parsed if its content type is JSON, otherwise text, `""` if it is empty |
+
+A response with an error status, such as 404 or 500, is a response like any other: the step doesn't fail. A call that can't be made, such as to a host that doesn't answer or one that takes longer than the timeout, fails the step.
+
+> **Not available yet.** Retrying failed calls. The connector can retry calls whose method is idempotent, but a script can't turn it on yet.
+
+### Workflow
+
+A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers refer to. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                | Expression |
+| ------------- | ---------------------------------------------------- | ---------- |
+| `description` | String                                               | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | At start   |
+
+| Entry    | Holds                                                                                                     | Required          | Names in scope              |
+| -------- | --------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------- |
+| `Params` | [Field](#field) blocks: the parameters                                                                    |                   |                             |
+| `Result` | [Field](#field) blocks: the fields of the result                                                          |                   |                             |
+| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [ConnectorStep](#connectorstep), [LogStep](#logstep) | Yes, at least one | `config`, `params`, `state` |
+
+How a workflow runs:
+
+1. It checks the parameters against `Params`, and applies their defaults. A parameter that is missing, has the wrong type, or isn't declared is rejected, and the workflow doesn't start: an HTTP listener answers 400.
+2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id.
+3. Its result is the value of the last step that produced one, or the result of a [HaltStep](#haltstep) that ended it. If the workflow declares a `Result`, the result is checked against it, and a result that doesn't match fails the workflow.
+
+A step that fails ends the workflow, which fails with the step's error.
+
+`logLevel` sets the app log's level while the workflow runs, for everything emitted meanwhile, including by the connectors its steps call. A step's own `logLevel` replaces it while that step runs.
+
+> The rule for the result is provisional, until it is specified how a workflow builds its result.
+
+> **Not available yet.** Branches, loops, error handling, calling another workflow (a `WorkflowStep` exists, but scripts can't use it yet) and durable workflows.
+
+### Field
+
+A parameter of a workflow, or a field of its result. Only valid inside a `Workflow`. Its id is the name of the parameter or field. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                                  | Required | Default | Expression |
+| ------------- | ---------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `type`        | `string`, `number`, `integer`, `boolean`, `object`, `array` or `email` | Yes      |         | —          |
+| `description` | String                                                                 |          |         | —          |
+| `required`    | Boolean                                                                |          | `true`  | —          |
+| `default`     | Any value, used when the field isn't given                             |          |         | —          |
+
+`email` is a string that holds an email address. A field with a `default` doesn't need to be given, whether or not it is required.
+
+### DataStep
+
+Computes a value, and stores it in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute  | Value                                                | Required | Expression |
+| ---------- | ---------------------------------------------------- | -------- | ---------- |
+| `logLevel` | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
+| `source`   | Any value                                            | Yes      | Per step   |
+
+### HaltStep
+
+Ends the workflow early when a condition holds. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute   | Value                                                | Required | Default | Expression |
+| ----------- | ---------------------------------------------------- | -------- | ------- | ---------- |
+| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |         | At start   |
+| `condition` | Any value, taken as true or false                    | Yes      |         | Per step   |
+| `handler`   | Any value: the workflow's result                     |          | `null`  | Per step   |
+
+When the condition holds, the workflow ends, and its result is the value of `handler`. Otherwise the step stores `false` and the workflow goes on.
+
+### ConnectorStep
+
+Calls a connector, and stores its response in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                        | Required | Expression |
+| ------------- | ------------------------------------------------------------ | -------- | ---------- |
+| `description` | String                                                       |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`         |          | At start   |
+| `connector`   | A reference to a connector                                   | Yes      | —          |
+| `options`     | An object: the request, whose fields depend on the connector |          | Per step   |
+
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response.
+
+### LogStep
+
+Writes one record to the app log, with a level, a message and data of the author's choosing. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                | Required | Default              | Expression |
+| ------------- | ---------------------------------------------------- | -------- | -------------------- | ---------- |
+| `description` | String                                               |          |                      | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |                      | At start   |
+| `level`       | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | Yes      |                      | —          |
+| `message`     | A string that isn't empty                            | Yes      |                      | —          |
+| `data`        | Any value: the record's data                         |          |                      | Per step   |
+| `condition`   | Any value, taken as true or false                    |          | The step always logs | Per step   |
+
+If its condition holds, or it has none, the step emits the event `outcome.logged` with its level, message and data. The record is written if its level is at or above the level that applies where the step runs. `level` and `message` are plain values, so that they are known before the service runs. The step produces no value: it leaves the state and the workflow's result as they were.
+
+### Blocks not in the Standard Distribution yet
+
+These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
+
+| Package                       | Blocks                          |
+| ----------------------------- | ------------------------------- |
+| `@tessere/listener-openapi`   | `OpenApiListener`               |
+| `@tessere/listener-grpc`      | `GrpcListener`, `GrpcResponder` |
+| `@tessere/listener-graphql`   | `GraphqlListener`               |
+| `@tessere/listener-kafka`     | `KafkaListener`                 |
+| `@tessere/listener-postgres`  | `PostgresListener`              |
+| `@tessere/listener-mongodb`   | `MongodbListener`               |
+| `@tessere/connector-grpc`     | `GrpcConnector`                 |
+| `@tessere/connector-graphql`  | `GraphqlConnector`              |
+| `@tessere/connector-kafka`    | `KafkaConnector`                |
+| `@tessere/connector-amqp`     | `AmqpConnector`                 |
+| `@tessere/connector-postgres` | `PostgresConnector`             |
+| `@tessere/connector-mongodb`  | `MongodbConnector`              |
+| `@tessere/connector-redis`    | `RedisConnector`                |
+| `@tessere/sink-splunk`        | `SplunkSink`                    |
+
+## Log records
+
+A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:
+
+| Field       | What it holds                                                                                                                |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `timestamp` | When the record was written, ISO 8601 in UTC                                                                                 |
+| `level`     | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`                                                                         |
+| `stream`    | `system`, the system log, or `app`, the app log                                                                              |
+| `message`   | A message for people                                                                                                         |
+| `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details |
+| `component` | The id of the block that reported the record, if known                                                                       |
+| `session`   | The request the record belongs to: `id`, which is unique to the request                                                      |
+| `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                        |
+
+A field that doesn't apply is left out, such as `workflow` outside a workflow.
+
+An app record's level is its event's ([Events](#events)). It is written if that level is at or above the level that applies where the event was emitted, which is the first of:
+
+1. the `logLevel` of the step that is running;
+2. the `logLevel` of the workflow;
+3. the `Logger` block's `level`;
+4. the system log's level, `LOG_LEVEL`.
+
+App records go to the `Logger` block's `Sinks`, or without them to the system log's. System records go to the sinks the distribution sets, from `LOG_LEVEL`; a script can't change them.
+
+> **Not available yet.** A correlation id in `session`, read from the request, and layouts, which shape what a sink writes for each record.
+
+## Events
+
+The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component.
+
+### HttpListener events
+
+Each request ends in exactly one of the outcomes after `request.received`. All of them have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets.
+
+| Event               | Level   | When                                                                        | Further data                                                          |
+| ------------------- | ------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
+| `request.received`  | `debug` | A request matched a route, before anything else happens                     | `route`. No `statusCode` or `duration` yet                            |
+| `request.completed` | `info`  | A responder answered the request                                            | `route`, `responder`                                                  |
+| `request.unmatched` | `info`  | No route matches the request (404)                                          |                                                                       |
+| `request.malformed` | `info`  | The request can't be read, such as a body that isn't valid JSON (400)       | `error`                                                               |
+| `request.rejected`  | `info`  | A validator rejected the request, or it doesn't give valid parameters (400) | `route`; `reason`: `validator`, `mapping` or `parameters`; `problems` |
+| `request.failed`    | `error` | The request was answered with a 500                                         | `route`; `reason`: `workflow`, `responder` or `internal`              |
+
+For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `responder`, no responder matched or one failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
+
+### Workflow events
+
+The workflow also emits the events of its steps.
+
+| Event                | Level   | When                 | Data                                                                         |
+| -------------------- | ------- | -------------------- | ---------------------------------------------------------------------------- |
+| `workflow.started`   | `debug` | The workflow started | `params`, with defaults applied                                              |
+| `workflow.completed` | `debug` | The workflow ended   | `result`, `duration`                                                         |
+| `workflow.failed`    | `error` | The workflow failed  | `step`, if a step failed; `error`, with its `code` and `message`; `duration` |
+| `step.started`       | `debug` | A step started       | `type`, the step's type                                                      |
+| `step.completed`     | `debug` | A step ended         | `output`, what it produced; `duration`; `halted`, if it ended the workflow   |
+| `step.failed`        | `warn`  | A step failed        | `error`, with its `code` and `message`; `duration`                           |
+
+### LogStep events
+
+| Event            | Level              | When                                 | Data              |
+| ---------------- | ------------------ | ------------------------------------ | ----------------- |
+| `outcome.logged` | The step's `level` | The step ran, and its condition held | The step's `data` |
+
+### HttpConnector events
+
+The `url` is without its query string, which can hold secrets.
+
+| Event            | Level   | When                                 | Data                                      |
+| ---------------- | ------- | ------------------------------------ | ----------------------------------------- |
+| `call.completed` | `debug` | The other system answered            | `method`, `url`, `statusCode`, `duration` |
+| `call.retried`   | `info`  | A call failed and is tried again     | `method`, `url`, `attempt`, `error`       |
+| `call.failed`    | `warn`  | A call failed for good, or timed out | `method`, `url`, `error`, `duration`      |
+
+The other blocks of the Standard Distribution emit no events of their own.
+
+## Diagnostics
+
+`tessere validate` and `tessere run` print each problem they find in a script:
+
+```
+index.tess:30:24: error DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'. Available: greet
+```
+
+That is the file, line and column; the severity, `error` or `warning`; the code; and a message, often with the alternatives. A problem in an imported file also names the files that imported it. Errors stop a script from running, and warnings don't.
+
+| Code                       | Raised when                                                                                                                                              |
+| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DSL_SYNTAX`               | The text doesn't match the grammar                                                                                                                       |
+| `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle                                                                                  |
+| `DSL_UNKNOWN_TYPE`         | A block's type doesn't exist in the distribution                                                                                                         |
+| `DSL_TYPE_NOT_ACCEPTED`    | A block's type isn't accepted where it is written                                                                                                        |
+| `DSL_ID_REQUIRED`          | A block's type requires an id and none is given, or takes none and one is                                                                                |
+| `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child block or collection isn't declared by the block's type                                                                               |
+| `DSL_MISSING_REQUIRED`     | A required attribute, child block or collection is missing                                                                                               |
+| `DSL_INVALID_VALUE`        | A value doesn't match what its attribute accepts                                                                                                         |
+| `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object                                                                                             |
+| `DSL_DUPLICATE_ID`         | An id isn't unique where it must be                                                                                                                      |
+| `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or one of the wrong kind                                                                                                      |
+| `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
+| `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
+| `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |
+| `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects what is in it                                                                                   |
+| `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body without a `return`                                                                              |
+
+Some problems only show when the service starts. They name the block and its place in the script:
+
+```
+Cannot evaluate config.greeting in Config at index.tess:13:3: The environment variable 'GREETING', read at index.tess:15:16, is not set
+Cannot build HttpListener 'api' at index.tess:19:5: Config.port must be an integer, not 'abc'
+```

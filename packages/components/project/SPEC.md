@@ -18,4 +18,4 @@ To be specified: how the component implements the debug points of the Core inter
 
 ## Status
 
-`Project` holds the components of a script and its global config, and implements `IProject` (CORE-038); the framework runs it. It stores its `Sinks` and `Logger` but does not use them yet. `Handler` maps an event to a workflow's parameters through one resolver for its `params`, and meets the handler contract of `@tessere/listener-http`.
+`Project` holds the components of a script and its global config, and implements `IProject` (CORE-038); the framework runs it. It holds its `Logger`, a component child of kind `logger` provided by `@tessere/logger`, which configures the app log, with its own sinks, when it is built (LOG-028). `Handler` maps an event to a workflow's parameters through one resolver for its `params`, and meets the handler contract of `@tessere/listener-http`.
