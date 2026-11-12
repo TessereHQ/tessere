@@ -9,15 +9,38 @@ types:
       type: object
       properties:
         description: { type: string }
-        # A data child: written as Config { ... } in a script.
+        # A data child: written as Config { ... } in a script. Each value may be
+        # an expression evaluated when the service starts, so that it can come
+        # from the project's config, such as retryCount = {{ Number(config.retries) }}.
         Config:
           type: object
           properties:
             baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
-            timeout: { type: integer, minimum: 1, default: 30 }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 30
+              description: Seconds a call may take before it fails.
+              x-tessere: { expression: instantiation }
             headers:
               type: object
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
+            # A call that fails, such as one that times out or can't connect, is
+            # tried again only if its method is safe to repeat: GET, HEAD,
+            # OPTIONS, TRACE, PUT and DELETE. A response, whatever its status,
+            # is never tried again.
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: How many times a call that fails is tried again.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: number
+              minimum: 0
+              default: 0
+              description: Seconds to wait before each retry, such as 0.5.
+              x-tessere: { expression: instantiation }
           required: [baseUrl]
           additionalProperties: false
       required: [Config]

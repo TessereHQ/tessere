@@ -9,14 +9,20 @@ import {
   getFetchBody,
   shouldRetry,
   sleep,
+  withBodyContentType,
 } from './util';
 
 export const TYPE = 'HTTP';
 
-const DEFAULT_TIMEOUT_MS = 5000;
+// Seconds a call may take when the config gives no timeout, as the manifest's
+// default.
+const DEFAULT_TIMEOUT = 30;
 
 /** The events an HTTP connector emits, one for each call and each retry. */
 export type HttpConnectorEvent = 'call.completed' | 'call.retried' | 'call.failed';
+
+// A call as its events report it.
+type Call = { method: HttpConnectorMethod; url: string };
 
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
@@ -57,10 +63,16 @@ export type HttpConnectorResponse = {
 
 export type HttpConnectorConfig = Config & {
   baseUrl: string;
+  /** Seconds a call may take before it fails. 30 if not given. */
   timeout?: number;
   headers?: HttpConnectorHeaders;
   keepAlive?: boolean;
+  /**
+   * How many times a call that fails is tried again, if its method is safe to
+   * repeat. 0 if not given.
+   */
   retryCount?: number;
+  /** Seconds to wait before each retry, such as 0.5. 0 if not given. */
   retryDelay?: number;
 };
 
@@ -133,9 +145,9 @@ export class HttpConnector implements IConnector {
       );
     }
 
-    if (retryDelay !== undefined && (!Number.isInteger(retryDelay) || retryDelay < 0)) {
+    if (retryDelay !== undefined && (!Number.isFinite(retryDelay) || retryDelay < 0)) {
       throw new HttpConnectorConfigError(
-        'HttpConnector retryDelay must be a non-negative integer',
+        'HttpConnector retryDelay must be a non-negative number of seconds',
         this.getId(),
         'retryDelay',
         retryDelay,
@@ -182,28 +194,33 @@ export class HttpConnector implements IConnector {
 
     const maxAttempts = this.retryCount + 1;
     const canRetry = shouldRetry(request.method);
-    // A timeout of 0 would abort every request at once, so it means the default.
-    const timeout = this.config.timeout === 0 ? DEFAULT_TIMEOUT_MS : (this.config.timeout ?? DEFAULT_TIMEOUT_MS);
+    // In seconds. A timeout of 0 would abort every request at once, so it
+    // means the default.
+    const { timeout: seconds } = this.config;
+    const timeout = (seconds === undefined || seconds === 0 ? DEFAULT_TIMEOUT : seconds) * 1000;
 
     // What the events report: the URL without its query string.
-    const call = { method: request.method, url: `${this.baseUrl}${path}` };
+    const call: Call = { method: request.method, url: `${this.baseUrl}${path}` };
     const start = performance.now();
+
+    // The request is the same for every attempt. One that cannot be built,
+    // such as a body that does not fit its content type, fails at once, since
+    // trying it again would fail the same way.
+    let init: RequestInit;
+    try {
+      const headers = withBodyContentType(mergeHeaders(this.headers, request.headers), request.body);
+      const body = getFetchBody(request.body, headers);
+      init = { method: request.method, headers: getFetchHeaders(headers), ...(body !== undefined ? { body } : {}) };
+    } catch (error: unknown) {
+      throw this.failed(call, start, request, error, 0);
+    }
 
     let lastError: unknown;
     let attempts = 0;
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       attempts = attempt;
       try {
-        const headers = mergeHeaders(this.headers, request.headers);
-        const fetchHeaders = getFetchHeaders(headers);
-        const body = getFetchBody(request.body, headers);
-
-        const fetchResponse = await fetch(url, {
-          method: request.method,
-          headers: fetchHeaders,
-          ...(body !== undefined ? { body } : {}),
-          signal: AbortSignal.timeout(timeout),
-        });
+        const fetchResponse = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
 
         const data = await parseResponseBody(fetchResponse);
 
@@ -227,12 +244,23 @@ export class HttpConnector implements IConnector {
         this.events.emit('call.retried', { ...call, attempt, error: messageOf(error) });
 
         if (this.retryDelay > 0) {
-          await sleep(this.retryDelay);
+          await sleep(this.retryDelay * 1000);
         }
       }
     }
 
-    this.events.emit('call.failed', { ...call, error: messageOf(lastError), duration: since(start) });
-    throw new HttpConnectorRequestError('Failed to execute HTTP request', this.getId(), request, lastError, attempts);
+    throw this.failed(call, start, request, lastError, attempts);
+  }
+
+  // Reports a call that failed for good, and gives the error to throw for it.
+  private failed(
+    call: Call,
+    start: number,
+    request: HttpConnectorRequest,
+    error: unknown,
+    attempts: number,
+  ): HttpConnectorRequestError {
+    this.events.emit('call.failed', { ...call, error: messageOf(error), duration: since(start) });
+    return new HttpConnectorRequestError('Failed to execute HTTP request', this.getId(), request, error, attempts);
   }
 }

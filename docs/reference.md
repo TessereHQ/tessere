@@ -427,13 +427,13 @@ Calls an HTTP API, for the [ConnectorSteps](#connectorstep) that refer to it. It
 
 `Config`:
 
-| Attribute | Value                                                             | Required | Default | Expression          |
-| --------- | ----------------------------------------------------------------- | -------- | ------- | ------------------- |
-| `baseUrl` | A URL, which every call's path is added to                        | Yes      |         | At start            |
-| `timeout` | Integer, 1 or more                                                |          | `30`    | —                   |
-| `headers` | An object of header names and string values, sent with every call |          |         | At start, per value |
-
-> **Known issue.** `timeout` is meant to be in seconds, but the connector currently reads it as milliseconds, so by default a call that takes longer than 30 milliseconds fails. Until this is fixed, set it to the milliseconds you want, such as `timeout = 10000`.
+| Attribute    | Value                                                             | Required | Default | Expression          |
+| ------------ | ----------------------------------------------------------------- | -------- | ------- | ------------------- |
+| `baseUrl`    | A URL, which every call's path is added to                        | Yes      |         | At start            |
+| `timeout`    | Seconds a call may take before it fails, 1 or more                |          | `30`    | At start            |
+| `headers`    | An object of header names and string values, sent with every call |          |         | At start, per value |
+| `retryCount` | How many times a call that fails is tried again, 0 or more        |          | `0`     | At start            |
+| `retryDelay` | Seconds to wait before each retry, 0 or more, such as `0.5`       |          | `0`     | At start            |
 
 A [ConnectorStep](#connectorstep)'s `options` give the request:
 
@@ -443,28 +443,32 @@ A [ConnectorStep](#connectorstep)'s `options` give the request:
 | `path`    | Added to `baseUrl`, with a `/` between them                                         | Yes      |
 | `query`   | An object of names and string values, added to the URL                              |          |
 | `headers` | An object of header names and values. They replace the connector's of the same name |          |
-| `body`    | Any value, encoded by the request's `content-type` header                           |          |
+| `body`    | Any value, sent as its content type says, below                                     |          |
 
-| `content-type`                      | The body is sent as    |
-| ----------------------------------- | ---------------------- |
-| `application/json`                  | JSON                   |
-| `application/x-www-form-urlencoded` | A form, from an object |
-| Anything else, or none              | Text                   |
+The content type is the `content-type` of the step's `headers`, or else of the connector's:
 
-Without a `content-type`, an object is sent as the text `[object Object]`, so give one wherever a call has a body.
+| `content-type`                                                            | The body is sent as                                                                           |
+| ------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| None                                                                      | A string as text. Anything else as JSON, with the header `content-type: application/json`     |
+| `application/json`, or a `+json` type, such as `application/problem+json` | JSON                                                                                          |
+| `application/x-www-form-urlencoded`                                       | A form, from an object                                                                        |
+| Anything else                                                             | The body as it is, which must then be text: any other value fails the call, without making it |
 
 The step stores the response:
 
-| Field        | What it holds                                                                     |
-| ------------ | --------------------------------------------------------------------------------- |
-| `status`     | The status code, such as `200`                                                    |
-| `statusText` | The status text, such as `"OK"`                                                   |
-| `headers`    | The response's headers, with lower-case names                                     |
-| `data`       | The body: parsed if its content type is JSON, otherwise text, `""` if it is empty |
+| Field        | What it holds                                                                                              |
+| ------------ | ---------------------------------------------------------------------------------------------------------- |
+| `status`     | The status code, such as `200`                                                                             |
+| `statusText` | The status text, such as `"OK"`                                                                            |
+| `headers`    | The response's headers, with lower-case names                                                              |
+| `data`       | The body: parsed if its content type is JSON, including `+json` types, otherwise text, `""` if it is empty |
 
-A response with an error status, such as 404 or 500, is a response like any other: the step doesn't fail. A call that can't be made, such as to a host that doesn't answer or one that takes longer than the timeout, fails the step.
+A response with an error status, such as 404 or 500, is a response like any other: the step doesn't fail, and the call isn't tried again. A call that can't be completed, such as to a host that doesn't answer, over a connection that drops, or one that takes longer than the timeout, fails:
 
-> **Not available yet.** Retrying failed calls. The connector can retry calls whose method is idempotent, but a script can't turn it on yet.
+- If its method is safe to repeat, `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE`, it is tried again up to `retryCount` times, after waiting `retryDelay` seconds each time. Each retry emits `call.retried`. `POST` and `PATCH` are never tried again.
+- If it still fails, it emits `call.failed`, and the step fails.
+
+A request that can't be sent at all, such as a body that doesn't fit its content type, fails at once, without being tried again.
 
 ### Workflow
 
