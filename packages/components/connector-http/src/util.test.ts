@@ -9,8 +9,10 @@ import {
   getHeaderValue,
   getFetchHeaders,
   getFetchBody,
+  isJsonContentType,
   shouldRetry,
   sleep,
+  withBodyContentType,
 } from './util';
 import { HttpConnectorMethod } from '.';
 
@@ -157,10 +159,22 @@ describe('HttpConnector util', () => {
       expect(result).toBe('hello');
     });
 
-    it('should stringify objects as text when no content-type is set', () => {
-      const result = serializeBody({ key: 'value' }, undefined);
+    it('should send a body that is not text as JSON when no content-type is set', () => {
+      expect(serializeBody({ key: 'value' }, undefined)).toBe('{"key":"value"}');
+      expect(serializeBody([1, 2], undefined)).toBe('[1,2]');
+      expect(serializeBody(42, undefined)).toBe('42');
+      expect(serializeBody(null, undefined)).toBe('null');
+    });
 
-      expect(result).toBe('[object Object]');
+    it('should JSON.stringify body for a +json content-type', () => {
+      expect(serializeBody({ a: 1 }, 'application/problem+json')).toBe('{"a":1}');
+      expect(serializeBody({ a: 1 }, 'Application/Vnd.Api+JSON; charset=utf-8')).toBe('{"a":1}');
+    });
+
+    it('should refuse a body that is not text for a content-type that is neither JSON nor a form', () => {
+      expect(() => serializeBody({ key: 'value' }, 'application/xml')).toThrow(
+        "The body of a request whose content-type is 'application/xml' must be text",
+      );
     });
 
     it('should JSON.stringify body when content-type is application/json', () => {
@@ -228,6 +242,38 @@ describe('HttpConnector util', () => {
     });
   });
 
+  describe('isJsonContentType', () => {
+    it('should accept application/json and +json types, with parameters and in any case', () => {
+      expect(isJsonContentType('application/json')).toBe(true);
+      expect(isJsonContentType('application/json; charset=utf-8')).toBe(true);
+      expect(isJsonContentType('Application/JSON')).toBe(true);
+      expect(isJsonContentType('application/problem+json')).toBe(true);
+    });
+
+    it('should refuse other types, including ones that only mention json', () => {
+      expect(isJsonContentType('text/plain')).toBe(false);
+      expect(isJsonContentType('application/jsonl')).toBe(false);
+      expect(isJsonContentType('text/plain; note=json')).toBe(false);
+    });
+  });
+
+  describe('withBodyContentType', () => {
+    it('should say that a body that is not text is JSON when no content-type is given', () => {
+      expect(withBodyContentType({ accept: 'text/html' }, { key: 'value' })).toEqual({
+        accept: 'text/html',
+        'content-type': 'application/json',
+      });
+    });
+
+    it('should leave the headers of a text body, of no body, or with a content-type as they are', () => {
+      const headers = { accept: 'text/html' };
+      expect(withBodyContentType(headers, 'hello')).toBe(headers);
+      expect(withBodyContentType(headers, undefined)).toBe(headers);
+      const typed = { 'content-type': 'application/xml' };
+      expect(withBodyContentType(typed, { key: 'value' })).toBe(typed);
+    });
+  });
+
   describe('getFetchHeaders', () => {
     it('should convert string and array values to fetch Headers', () => {
       const fetchHeaders = getFetchHeaders({
@@ -258,6 +304,15 @@ describe('HttpConnector util', () => {
       } as unknown as Response;
       const result = await parseResponseBody(response);
       expect(result).toEqual({ key: 'value' });
+    });
+
+    it('should parse JSON response body when content-type is a +json type', async () => {
+      const response = {
+        headers: new Headers({ 'content-type': 'application/problem+json' }),
+        text: jest.fn<() => Promise<string>>().mockResolvedValue('{"title":"Not Found"}'),
+      } as unknown as Response;
+      const result = await parseResponseBody(response);
+      expect(result).toEqual({ title: 'Not Found' });
     });
 
     it('should parse JSON when content-type includes charset', async () => {

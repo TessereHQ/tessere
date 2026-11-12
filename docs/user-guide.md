@@ -509,14 +509,13 @@ Connectors [
       baseUrl = {{ config.warehouse_url }}
       headers = {
         Authorization = "Bearer {{ config.warehouse_token }}"
-        content-type = "application/json"
       }
     }
   }
 ]
 ```
 
-`baseUrl` is the address every call starts from, and `headers` are sent with every call. Both are evaluated when the service starts.
+`baseUrl` is the address every call starts from, and `headers` are sent with every call. `timeout`, which isn't shown, is how many seconds a call may take, 30 by default. These settings are evaluated when the service starts.
 
 A `ConnectorStep` names the connector, and gives the request in `options`:
 
@@ -542,13 +541,21 @@ HaltStep(unknown_item) {
 }
 ```
 
-A call that can't be made, such as to an address that doesn't answer, fails the step, and so the workflow.
+A call that can't be completed, such as to an address that doesn't answer, fails the step, and so the workflow. To try such calls again, give the connector's `Config` a `retryCount`, how many times to try again, and a `retryDelay`, how many seconds to wait before each retry:
 
-To send a body, give `body` in `options`, and a `content-type` header in the connector's or the step's `headers`. With `application/json`, the body is sent as JSON. Without a content type, it is sent as text, so an object would arrive as `[object Object]`.
+```
+Config {
+  baseUrl = {{ config.warehouse_url }}
+  retryCount = 2
+  retryDelay = 0.5
+}
+```
 
-> **Known issue.** The connector's `timeout` is meant to be in seconds, with a default of 30, but the connector currently reads it as milliseconds, so by default a call that takes longer than 30 milliseconds fails. Until this is fixed, set `timeout` in the connector's `Config` to the milliseconds you want, such as `timeout = 10000`.
+Only calls whose method is safe to repeat are tried again: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`. A `POST` or a `PATCH` never is, since repeating one could, for example, place an order twice. A response, whatever its status, is never tried again.
 
-> **Not available yet.** Retrying failed calls from a script, and connectors for other systems, such as databases and message queues, are planned.
+To send a body, give `body` in `options`. An object or a list is sent as JSON, with the header `content-type: application/json`, unless the connector's or the step's `headers` give another content type. A form type, `application/x-www-form-urlencoded`, sends an object as a form. Any other type needs the body to be text, such as XML built with a template.
+
+> **Not available yet.** Connectors for other systems, such as databases and message queues, are planned.
 
 ## Logging
 
@@ -665,18 +672,18 @@ What helps today:
 
 ## Troubleshooting
 
-| What you see                                                                        | What to do                                                                                                                                 |
-| ----------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                   | Check the id. The message lists the ids that are available                                                                                 |
-| `DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'`                          | Check the name and its case. The message lists what the block accepts                                                                      |
-| `DSL_UNKNOWN_NAME`                                                                  | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter              |
-| `DSL_UNKNOWN_CONFIG_KEY`                                                            | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                      |
-| `The environment variable 'X', read at ..., is not set`                             | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                       |
-| `Config.port must be an integer, not 'abc'`                                         | A value, often from an environment variable, doesn't fit what the block expects                                                            |
-| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use` | Stop the other service on that port, or set another port                                                                                   |
-| Requests get 400                                                                    | The app log's `request.rejected` record says why, in its `reason` and `problems`, such as a parameter that is missing or of the wrong type |
-| Requests get 500                                                                    | The app log's `request.failed` record gives the `reason`: the workflow failed, no responder matched, or something failed unexpectedly      |
-| A connector sends `[object Object]`                                                 | Give a `content-type` header, such as `application/json`, in the connector's or the step's `headers`                                       |
+| What you see                                                                                             | What to do                                                                                                                                 |
+| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                                        | Check the id. The message lists the ids that are available                                                                                 |
+| `DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'`                                               | Check the name and its case. The message lists what the block accepts                                                                      |
+| `DSL_UNKNOWN_NAME`                                                                                       | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter              |
+| `DSL_UNKNOWN_CONFIG_KEY`                                                                                 | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                      |
+| `The environment variable 'X', read at ..., is not set`                                                  | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                       |
+| `Config.port must be an integer, not 'abc'`                                                              | A value, often from an environment variable, doesn't fit what the block expects                                                            |
+| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use`                      | Stop the other service on that port, or set another port                                                                                   |
+| Requests get 400                                                                                         | The app log's `request.rejected` record says why, in its `reason` and `problems`, such as a parameter that is missing or of the wrong type |
+| Requests get 500                                                                                         | The app log's `request.failed` record gives the `reason`: the workflow failed, no responder matched, or something failed unexpectedly      |
+| A `call.failed` record with `The body of a request whose content-type is 'application/xml' must be text` | A connector step's body is an object, but its content type is for text. Build the text, such as with a template, or send JSON              |
 
 The Reference lists [every diagnostic code](reference.md#diagnostics).
 

@@ -84,13 +84,13 @@ describe('HttpConnector', () => {
         'X-Api-Key': 'api-key',
       };
       const { connector } = createConnector({
-        timeout: 10000,
+        timeout: 10,
         headers,
         keepAlive: true,
       });
       const config = connector.getConfig();
 
-      expect(config.timeout).toBe(10000);
+      expect(config.timeout).toBe(10);
       expect(config.headers).toEqual(headers);
       expect(config.keepAlive).toBe(true);
     });
@@ -113,10 +113,14 @@ describe('HttpConnector', () => {
       }).toThrow(HttpConnectorConfigError);
     });
 
-    it('should throw when retryDelay is fractional', () => {
+    it('should accept a fractional retryDelay, which is in seconds', () => {
+      expect(createConnector({ retryDelay: 0.5 }).connector.getConfig().retryDelay).toBe(0.5);
+    });
+
+    it('should throw when retryDelay is not a finite number', () => {
       expect(() => {
-        createConnector({ retryDelay: 100.8 });
-      }).toThrow(HttpConnectorConfigError);
+        createConnector({ retryDelay: Number.NaN });
+      }).toThrow('HttpConnector retryDelay must be a non-negative number of seconds');
     });
   });
 
@@ -124,7 +128,7 @@ describe('HttpConnector', () => {
     it('should return the connector configuration', () => {
       const config: HttpConnectorConfig = {
         baseUrl: 'http://localhost:3000',
-        timeout: 3000,
+        timeout: 3,
         headers: { 'X-Custom': 'value' },
         keepAlive: true,
         retryCount: 0,
@@ -230,6 +234,51 @@ describe('HttpConnector', () => {
       const headers = init?.headers as Headers;
       expect(headers.get('content-type')).toBeNull();
       expect(init?.body).toBe('hello world');
+    });
+
+    it('should send a body that is not text as JSON, and say so, when no content-type is set', async () => {
+      const { connector } = createConnector();
+      mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
+
+      await connector.do({
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: { key: 'value' },
+      });
+
+      const call = mockFetch.mock.calls[0];
+      if (call === undefined) {
+        throw new Error('Expected fetch to have been called');
+      }
+      const [, init] = call;
+      const headers = init?.headers as Headers;
+      expect(headers.get('content-type')).toBe('application/json');
+      expect(init?.body).toBe(JSON.stringify({ key: 'value' }));
+    });
+
+    it('should fail a call whose body is not text, for a content-type that is neither JSON nor a form', async () => {
+      const { connector, events } = createConnector();
+
+      const request: HttpConnectorRequest = {
+        method: HttpConnectorMethod.POST,
+        path: '/data',
+        body: { key: 'value' },
+        headers: { 'content-type': 'application/xml' },
+      };
+      const failure = connector.do(request);
+
+      await expect(failure).rejects.toThrow(HttpConnectorRequestError);
+      await expect(failure).rejects.toHaveProperty(
+        'reason.message',
+        "The body of a request whose content-type is 'application/xml' must be text",
+      );
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(events.emitted).toMatchObject([
+        {
+          name: 'call.failed',
+          data: { error: "The body of a request whose content-type is 'application/xml' must be text" },
+        },
+      ]);
     });
 
     it('should serialize body as JSON when content-type is application/json', async () => {
@@ -504,13 +553,13 @@ describe('HttpConnector', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('should wait retryDelay milliseconds between retries', async () => {
+    it('should wait retryDelay seconds between retries', async () => {
       jest.useFakeTimers();
 
       try {
         const { connector } = createConnector({
           retryCount: 1,
-          retryDelay: 100,
+          retryDelay: 0.1,
         });
         mockFetch.mockRejectedValueOnce(new Error('Transient network failure')).mockResolvedValueOnce(
           createMockResponse({
@@ -640,11 +689,17 @@ describe('HttpConnector', () => {
       }
     });
 
-    it('should pass an AbortSignal for timeout', async () => {
-      const { connector } = createConnector({ timeout: 10000 });
+    it('should pass an AbortSignal that times the call out after the timeout, in seconds', async () => {
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
+      const { connector } = createConnector({ timeout: 10 });
       mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
 
-      await connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+      try {
+        await connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+        expect(timeout).toHaveBeenCalledWith(10_000);
+      } finally {
+        timeout.mockRestore();
+      }
 
       const call = mockFetch.mock.calls[0];
       if (call === undefined) {
@@ -654,18 +709,17 @@ describe('HttpConnector', () => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
     });
 
-    it('should use default timeout of 5000ms when not configured', async () => {
-      const { connector } = createConnector();
+    it('should time a call out after 30 seconds when no timeout is configured, or 0', async () => {
+      const timeout = jest.spyOn(AbortSignal, 'timeout');
       mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
 
-      await connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
-
-      const call = mockFetch.mock.calls[0];
-      if (call === undefined) {
-        throw new Error('Expected fetch to have been called');
+      try {
+        await createConnector().connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+        await createConnector({ timeout: 0 }).connector.do({ method: HttpConnectorMethod.GET, path: '/test' });
+        expect(timeout.mock.calls).toEqual([[30_000], [30_000]]);
+      } finally {
+        timeout.mockRestore();
       }
-      const [, init] = call;
-      expect(init?.signal).toBeInstanceOf(AbortSignal);
     });
 
     it('should handle empty response body', async () => {
@@ -774,6 +828,22 @@ describe('HttpConnector', () => {
           },
         },
       ]);
+    });
+
+    it('does not try again a request that cannot be built, such as a body that does not fit its content type', async () => {
+      const { connector, events } = createConnector({ retryCount: 2 });
+
+      const failure = connector.do({
+        method: HttpConnectorMethod.PUT,
+        path: '/users/1',
+        body: { name: 'John' },
+        headers: { 'content-type': 'text/plain' },
+      });
+
+      await expect(failure).rejects.toThrow(HttpConnectorRequestError);
+      await expect(failure).rejects.toHaveProperty('attempts', 0);
+      expect(mockFetch).not.toHaveBeenCalled();
+      expect(events.emitted.map(({ name }) => name)).toEqual(['call.failed']);
     });
 
     it('reports each retry, then a call that failed for good', async () => {

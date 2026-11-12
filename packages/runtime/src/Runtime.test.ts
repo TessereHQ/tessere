@@ -296,6 +296,95 @@ describe('Runtime.start', () => {
     }
   });
 
+  it("tries a call that failed again, as its connector's Config says", async () => {
+    // Drops the first connection, as a network failure would, and answers the next.
+    let received = 0;
+    const flaky = createHttpServer((request, response) => {
+      received += 1;
+      if (received === 1) {
+        request.socket.destroy();
+        return;
+      }
+      response.setHeader('content-type', 'application/json');
+      response.end(JSON.stringify({ received }));
+    });
+    await new Promise<void>((resolve) => flaky.listen(0, '127.0.0.1', resolve));
+    const address = flaky.address();
+    const flakyPort = typeof address === 'object' && address !== null ? address.port : 0;
+    const port = await freePort();
+    const script = `Project {
+  title = "Retries"
+  Config {
+    retries = "1"
+  }
+  Connectors [
+    HttpConnector(flaky) {
+      Config {
+        baseUrl = "http://127.0.0.1:${flakyPort}"
+        retryCount = {{ Number(config.retries) }}
+        retryDelay = 0.01
+      }
+    }
+  ]
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(call) {
+          method = "GET"
+          path = "/call"
+          Handler {
+            workflow = @call
+          }
+          Responders [
+            HttpResponder(ok) {
+              body = {{ result.data }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(call) {
+      Steps [
+        ConnectorStep(flaky) {
+          connector = @flaky
+          options = {
+            method = "GET"
+            path = "/stock"
+          }
+        }
+      ]
+    }
+  ]
+}`;
+    try {
+      const runtime = await Runtime.create(services, {
+        env: { LOG_LEVEL: 'info' },
+        read: () => Promise.resolve(script),
+      });
+      const lines = await linesOn(process.stdout, async () => {
+        try {
+          const { diagnostics } = await runtime.start('retries.tess');
+          expect(diagnostics).toEqual([]);
+          const response = await fetch(`http://127.0.0.1:${port}/call`);
+          expect(await response.json()).toEqual({ received: 2 });
+        } finally {
+          await runtime.close();
+        }
+      });
+      const events = lines
+        .map((line) => JSON.parse(line) as { event?: { name?: string } })
+        .flatMap(({ event }) => (event?.name === undefined ? [] : [event.name]));
+      expect(events).toEqual(['call.retried', 'request.completed']);
+    } finally {
+      await new Promise((resolve) => flaky.close(resolve));
+    }
+  });
+
   it('runs one service at a time', async () => {
     const runtime = await helloOn(await freePort());
     running.push(runtime);

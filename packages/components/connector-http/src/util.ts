@@ -69,20 +69,43 @@ export const getHeaderValue = (headers: HttpConnectorHeaders, key: string): stri
   return value;
 };
 
+// Whether a content type is JSON: `application/json`, or a `+json` type such
+// as `application/problem+json`.
+export const isJsonContentType = (contentType: string): boolean => {
+  const type = (contentType.split(';')[0] ?? '').trim().toLowerCase();
+  return type === 'application/json' || type.endsWith('+json');
+};
+
+// The text of a request's body: JSON for a JSON content type, and for a body
+// that is not text when there is no content type; a form for a form content
+// type; and otherwise the body itself, which must then be text. It throws for
+// a body that is not, rather than send it as `[object Object]`.
 export const serializeBody = (body: unknown, contentType: string | undefined): string => {
   if (!contentType) {
-    return String(body);
+    return typeof body === 'string' ? body : JSON.stringify(body);
   }
 
-  if (contentType.includes('application/json')) {
+  if (isJsonContentType(contentType)) {
     return JSON.stringify(body);
   }
 
-  if (contentType.includes('application/x-www-form-urlencoded')) {
+  if (contentType.toLowerCase().includes('application/x-www-form-urlencoded')) {
     return new URLSearchParams(body as Record<string, string>).toString();
   }
 
-  return String(body);
+  if (typeof body !== 'string') {
+    throw new Error(`The body of a request whose content-type is '${contentType}' must be text`);
+  }
+  return body;
+};
+
+// The headers of a request, saying that its body is JSON if the body is not
+// text and the headers give no content type, since it is then sent as JSON.
+export const withBodyContentType = (headers: HttpConnectorHeaders, body: unknown): HttpConnectorHeaders => {
+  if (body === undefined || typeof body === 'string' || getHeaderValue(headers, 'content-type') !== undefined) {
+    return headers;
+  }
+  return { ...headers, 'content-type': 'application/json' };
 };
 
 export const getFetchBody = (body: unknown, headers: HttpConnectorHeaders): string | undefined => {
@@ -124,7 +147,7 @@ export const parseResponseBody = async (response: Response): Promise<unknown> =>
 
   const contentType = response.headers.get('content-type');
 
-  if (contentType?.includes('application/json')) {
+  if (contentType !== null && isJsonContentType(contentType)) {
     return JSON.parse(text);
   }
 
