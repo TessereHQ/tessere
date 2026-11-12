@@ -41,7 +41,7 @@
     "access": "public"
   },
   "dependencies": {
-    "@babel/core": "^7.29.7",
+    "@babel/core": "^8.1.0",
     "@babel/parser": "^7.29.11",
     "@tessere/core": "^0",
     "dayjs": "^1.11.23",
