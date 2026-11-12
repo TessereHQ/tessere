@@ -50,5 +50,10 @@
     "tsx": "^4.23.15",
     "typescript": "^5.9.3",
     "typescript-eslint": "^8.72.1"
+  },
+  "allowScripts": {
+    "@parcel/watcher": false,
+    "esbuild@0.28.2": true,
+    "unrs-resolver": false
   }
 }
