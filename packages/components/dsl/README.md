@@ -182,7 +182,7 @@ cannot contain an expression; write `\{{` for a literal `{{`. The key
 
 ## Syntax
 
-```
+```hcl
 // The root block. Its type, Project, is the root type named in the distribution's
 // service definition (services.yaml). What it may contain is declared in the
 // Project manifest (packages/components/project/manifest.yaml).

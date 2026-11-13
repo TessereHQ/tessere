@@ -39,7 +39,7 @@ A workflow knows nothing about HTTP: it takes parameters and returns a result, s
 
 A script is a text file, by convention `index.tess`, made of nested **blocks**:
 
-```
+```hcl
 Project {
   title = "Hello"
 
@@ -119,7 +119,7 @@ The distribution reads some variables of its own. The Standard Distribution read
 
 A block has a type, an id in parentheses if its type takes one, and a body in braces:
 
-```
+```hcl
 Workflow(greet) {
   description = "Greets someone by name."
 
@@ -174,7 +174,7 @@ Expressions read a step's value by its id, as `state.<id>`, so use `_` rather th
 
 Items in a list are separated by commas, without a comma after the last. An object is written like a block's body, with one `key = value` per line:
 
-```
+```hcl
 body = {
   message = {{ result.message }}
   tags = ["new", "priority"]
@@ -195,7 +195,7 @@ A key can contain `-`, as in `Content-Type`. Quote a key that holds anything els
 
 A collection can import blocks from another file:
 
-```
+```hcl
 Responders [
   HttpResponder(ok) {
     body = {{ result }}
@@ -223,7 +223,7 @@ Some problems can only show when the service starts, such as an environment vari
 
 The project's `Config` block holds the values a service depends on, such as ports, addresses and tokens. It is the only block that can read environment variables and secrets. Every other block reads `config`, so the values a service depends on are in one place:
 
-```
+```hcl
 Config {
   port = %env(PORT, "8080")%
   api_url = %env(API_URL)%
@@ -242,7 +242,7 @@ The keys are evaluated once, from top to bottom, when the service starts, so a k
 
 Some blocks have a `Config` child of their own, such as `HttpListener` and `HttpConnector`. It holds that block's settings, and can't read the environment: read the project's config there instead.
 
-```
+```hcl
 HttpListener(api) {
   Config {
     port = {{ Number(config.port) }}
@@ -258,7 +258,7 @@ Environment variables are strings. Where a block expects a number or a boolean, 
 
 An expression, written between `{{` and `}}`, computes a value:
 
-```
+```hcl
 params = {
   name = {{ request.params.name }}
   shout = {{ request.query.shout === "true" }}
@@ -267,7 +267,7 @@ params = {
 
 Expressions are JavaScript by default: one expression, whose result is the value, or several statements, whose `return` gives the value:
 
-```
+```hcl
 source = {{
   const adults = params.people.filter((person) => person.age >= 18)
   return { count: adults.length, names: adults.map((person) => person.name) }
@@ -313,7 +313,7 @@ An expression can't use `function`, `class`, `new`, `this`, `async`, `import` or
 
 A string with expressions inside it is a template, and always gives a string:
 
-```
+```hcl
 Authorization = "Bearer {{ config.api_token }}"
 ```
 
@@ -323,7 +323,7 @@ Inside a template, use the other kind of quote from the string's own: `"Hello, {
 
 For documents such as HTML or XML, choose the Mustache engine by writing `(mus)` before the braces. A Mustache expression always gives a string:
 
-```
+```hcl
 body = (mus){{
   <ul>
     {{#result.items}}<li>{{name}}</li>{{/result.items}}
@@ -337,7 +337,7 @@ body = (mus){{
 
 A listener receives requests and starts workflows. The Standard Distribution has one listener, `HttpListener`, for HTTP:
 
-```
+```hcl
 Listeners [
   HttpListener(api) {
     Config {
@@ -429,7 +429,7 @@ A route can list `Validators`, which check a request before its workflow starts,
 
 A workflow takes parameters, runs its steps in order and returns a result:
 
-```
+```hcl
 Workflow(place-order) {
   description = "Accepts an order if there is enough stock."
 
@@ -475,7 +475,7 @@ The steps run one after another. Each step that produces a value stores it in th
 | `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))    |
 | `LogStep`       | Writes a record to the app log, and produces no value ([Logging](#logging))                                            |
 
-```
+```hcl
 Steps [
   HaltStep(stranger) {
     condition = {{ params.name === "stranger" }}
@@ -502,7 +502,7 @@ If a step fails, for example because its expression throws or its connector can'
 
 A connector calls another system on a workflow's behalf. Connectors are declared once, in the project's `Connectors`, and used by any number of `ConnectorStep`s. The Standard Distribution has one, `HttpConnector`:
 
-```
+```hcl
 Connectors [
   HttpConnector(warehouse) {
     Config {
@@ -519,7 +519,7 @@ Connectors [
 
 A `ConnectorStep` names the connector, and gives the request in `options`:
 
-```
+```hcl
 ConnectorStep(stock) {
   connector = @warehouse
   options = {
@@ -534,7 +534,7 @@ ConnectorStep(stock) {
 
 The step stores the response under its id: `state.stock.status`, the status code, `state.stock.headers`, and `state.stock.data`, the body, which is parsed if it is JSON. A response with an error status, such as 404, doesn't fail the step, so check the status where it matters:
 
-```
+```hcl
 HaltStep(unknown_item) {
   condition = {{ state.stock.status === 404 }}
   handler = {{ ({ accepted: false, message: "No such item" }) }}
@@ -543,7 +543,7 @@ HaltStep(unknown_item) {
 
 A call that can't be completed, such as to an address that doesn't answer, fails the step, and so the workflow. To try such calls again, give the connector's `Config` a `retryCount`, how many times to try again, and a `retryDelay`, how many seconds to wait before each retry:
 
-```
+```hcl
 Config {
   baseUrl = {{ config.warehouse_url }}
   retryCount = 2
@@ -598,7 +598,7 @@ Until a script sets up its app log, both logs go to the same place, at the same 
 
 To give the app log a level and a destination of its own, add a `Logger` block to the project:
 
-```
+```hcl
 Logger {
   level = {{ config.app_log_level }}
 
@@ -617,7 +617,7 @@ Logger {
 
 `logLevel` on a `Workflow` or a step sets the app log's level while it runs, for everything it does, including the calls its connectors make:
 
-```
+```hcl
 ConnectorStep(stock) {
   logLevel = "debug"
   connector = @warehouse
@@ -631,7 +631,7 @@ The level replaces the app log's own while the step runs, so its records show wh
 
 A `LogStep` writes one record, with a level, a message and data that you choose. With a `condition`, it writes only when the condition holds:
 
-```
+```hcl
 LogStep(order_refused) {
   condition = {{ params.quantity > state.stock }}
   level = "warn"

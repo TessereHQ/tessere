@@ -16,7 +16,7 @@ Requires Node.js 24 or later.
 
 An `HttpListener` listens on a port and holds a list of routes. Each route matches a method and a path, starts a workflow, and turns the workflow's result into a response:
 
-```
+```hcl
 HttpListener(customer-api) {
   description = "The customer API"
 

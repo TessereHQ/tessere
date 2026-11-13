@@ -270,7 +270,7 @@ The records are still marked `app`, so they can be told apart, and a record look
 
 A script that wants its app log apart from the system log, somewhere else or at another level, says so in a `Logger` block: from which level, and in its `Sinks` collection, the sinks the app log is delivered to:
 
-```
+```hcl
 Project {
   title = "Orders"
 
@@ -300,7 +300,7 @@ For the author, `Logger` is a block like any other. What is specified here is wh
 
 At `info`, an app log shows requests and failures, not every step. An author who wants more for one workflow or one step raises the level there:
 
-```
+```hcl
 Workflow(place-order) {
   Steps [
     ConnectorStep(stock) {
@@ -323,7 +323,7 @@ While `stock` runs, events from `debug` up are written: `step.started` and `step
 
 `logLevel` shows everything a step does. To record exactly one thing, whatever the level of anything else, the author writes a log step. Its level, its message and its data are the author's:
 
-```
+```hcl
 // The result of one step, which would otherwise show only at debug.
 LogStep(stock_level) {
   level = "info"
@@ -382,7 +382,7 @@ Without a layout, a sink writes the record as Tessere builds it (section 2), as 
 
 In a script, the layout is the `Logger` block's `layout`:
 
-```
+```hcl
 Logger {
   level = "info"
   layout = {

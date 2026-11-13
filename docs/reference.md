@@ -173,7 +173,7 @@ The names are read-only. Using a name that isn't in scope is a `DSL_UNKNOWN_NAME
 
 An expression is a single JavaScript expression, whose result is its value, or a body of statements, whose `return` gives the value. A body that doesn't return gives `undefined`, and is reported as a warning.
 
-```
+```hcl
 total = {{ params.items.length * 2 }}
 
 adults = {{
@@ -202,7 +202,7 @@ These limits guard against mistakes. They are not a security boundary: scripts a
 
 ### Mustache
 
-```
+```hcl
 body = (mus){{
   <ul>
     {{#params.users}}<li>{{name}}</li>{{/params.users}}
@@ -263,7 +263,7 @@ Connectors and workflows are referred to by their id, from anywhere in the scrip
 
 The project's configuration: the values the service depends on, under keys you choose. It is the only block where placeholders are allowed, and it takes no id. [Manifest](../packages/components/config/manifest.yaml)
 
-```
+```hcl
 Config {
   port = %env(PORT, "8080")%
   api_token = %secret(API_TOKEN)%
@@ -378,7 +378,7 @@ Starts a workflow for a request, with parameters mapped from it. It takes no id.
 | `workflow` | A reference to a [Workflow](#workflow)                       | Yes      | —           |
 | `params`   | An object, whose keys are the ids of the workflow's `Params` |          | Per request |
 
-```
+```hcl
 Handler {
   workflow = @place-order
   params = {

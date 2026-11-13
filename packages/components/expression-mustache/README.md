@@ -14,7 +14,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-```
+```hcl
 body = (mus){{
   <ul>
     {{#params.users}}<li>{{name}}</li>{{/params.users}}

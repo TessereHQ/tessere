@@ -1,3 +1,7 @@
 # Store text files with LF line endings, which Prettier enforces, whatever the contributor's
 # core.autocrlf setting.
 * text=auto eol=lf
+
+# GitHub has no Tessere grammar. HCL is the closest: blocks, `name = value` attributes, lists
+# and `//` comments.
+*.tess linguist-language=HCL
