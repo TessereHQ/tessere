@@ -1,10 +1,10 @@
 import { jest } from '@jest/globals';
-import chalk from 'chalk';
+import chalk, { chalkStderr } from 'chalk';
 import Console from '.';
 
 // The tests compare plain text, whatever kind of terminal runs them.
 chalk.level = 0;
-chalk.stderr.level = 0;
+chalkStderr.level = 0;
 
 describe('console', () => {
   let mockInfo: jest.Spied<typeof console.info>;
@@ -317,12 +317,12 @@ describe('output streams', () => {
 
     afterEach(() => {
       chalk.level = 0;
-      chalk.stderr.level = 0;
+      chalkStderr.level = 0;
     });
 
     it('applies on both streams when both can show color', () => {
       chalk.level = 1;
-      chalk.stderr.level = 1;
+      chalkStderr.level = 1;
 
       output.write('<mark>a</mark>');
       output.writeError('<mark>b</mark>');
@@ -346,7 +346,7 @@ describe('output streams', () => {
     });
 
     it('is left out of stdout when only stderr can show color', () => {
-      chalk.stderr.level = 1;
+      chalkStderr.level = 1;
 
       output.write('<mark>a</mark>');
       output.writeError('<mark>b</mark>');
@@ -357,7 +357,7 @@ describe('output streams', () => {
 
     it('is left out when color is turned off', () => {
       chalk.level = 1;
-      chalk.stderr.level = 1;
+      chalkStderr.level = 1;
       const plain = new Console(false, false, colors);
 
       plain.write('<mark>a</mark>');

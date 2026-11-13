@@ -1,10 +1,10 @@
 import { Console as NodeConsole } from 'node:console';
-import chalk from 'chalk';
+import chalk, { chalkStderr, type ChalkInstance } from 'chalk';
 
 type ColorFn = (text: string) => string;
 type ColorMap = Record<string, ColorFn>;
 
-function colorsFrom(colors: chalk.Chalk): ColorMap {
+function colorsFrom(colors: ChalkInstance): ColorMap {
   return {
     command: colors.green,
     highlight: colors.yellow,
@@ -17,7 +17,7 @@ function colorsFrom(colors: chalk.Chalk): ColorMap {
 
 type Stream = {
   /** Says whether the stream can show color. */
-  chalk: chalk.Chalk;
+  chalk: ChalkInstance;
   defaultColors: ColorMap;
 };
 
@@ -25,8 +25,8 @@ type Stream = {
 // its own colors: redirecting stderr to a file must not put color codes in it.
 const stdout: Stream = { chalk, defaultColors: colorsFrom(chalk) };
 const stderr: Stream = {
-  chalk: chalk.stderr,
-  defaultColors: colorsFrom(chalk.stderr),
+  chalk: chalkStderr,
+  defaultColors: colorsFrom(chalkStderr),
 };
 
 // The global console's info() writes to stdout, so logs need their own. Color
