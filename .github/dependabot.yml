@@ -4,9 +4,17 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    # Minor and patch updates come grouped, to merge once CI passes. Major
+    # updates match no group, so each comes as its own pull request to review:
+    # close it to skip that version, or add an ignore rule below to stay on a
+    # major for longer.
     groups:
       dev-dependencies:
         dependency-type: development
+        update-types: ['minor', 'patch']
+      production-dependencies:
+        dependency-type: production
+        update-types: ['minor', 'patch']
     # typescript-eslint and madge do not support TypeScript 6 or later yet; upgrade it by hand.
     ignore:
       - dependency-name: typescript
