@@ -73,7 +73,6 @@ describe('HttpConnector', () => {
       expect(config.baseUrl).toBe('http://localhost:3000');
       expect(config.timeout).toBeUndefined();
       expect(config.headers).toBeUndefined();
-      expect(config.keepAlive).toBeUndefined();
       expect(config.retryCount).toBeUndefined();
       expect(config.retryDelay).toBeUndefined();
     });
@@ -86,13 +85,11 @@ describe('HttpConnector', () => {
       const { connector } = createConnector({
         timeout: 10,
         headers,
-        keepAlive: true,
       });
       const config = connector.getConfig();
 
       expect(config.timeout).toBe(10);
       expect(config.headers).toEqual(headers);
-      expect(config.keepAlive).toBe(true);
     });
 
     it('should throw when retryCount is negative', () => {
@@ -130,7 +127,6 @@ describe('HttpConnector', () => {
         baseUrl: 'http://localhost:3000',
         timeout: 3,
         headers: { 'X-Custom': 'value' },
-        keepAlive: true,
         retryCount: 0,
         retryDelay: 0,
       };

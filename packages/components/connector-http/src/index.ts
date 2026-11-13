@@ -66,7 +66,6 @@ export type HttpConnectorConfig = Config & {
   /** Seconds a call may take before it fails. 30 if not given. */
   timeout?: number;
   headers?: HttpConnectorHeaders;
-  keepAlive?: boolean;
   /**
    * How many times a call that fails is tried again, if its method is safe to
    * repeat. 0 if not given.
