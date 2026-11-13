@@ -12,11 +12,7 @@ npm install
 npm run build
 ```
 
-The `tessere` command is `packages/runtime/dist/bin.js`. To call it by name in this shell:
-
-```bash
-alias tessere="node $PWD/packages/runtime/dist/bin.js"
-```
+The `tessere` command is the [`tessere`](../tessere) script in the repository root, which runs `packages/runtime/dist/bin.js` with Node. The commands in this tutorial call it as `./tessere` from the repository root.
 
 Run `npm run build` again after changing any TypeScript, since packages use each other's `dist/` folders. Scripts (`.tess` files) need no build.
 
@@ -27,7 +23,7 @@ Run `npm run build` again after changing any TypeScript, since packages use each
 Start it:
 
 ```bash
-tessere run --script examples/hello/index.tess
+./tessere run --script examples/hello/index.tess
 ```
 
 In another terminal, call it:
@@ -45,7 +41,7 @@ curl localhost:8080/nope
 
 The service writes its log to stdout as JSON lines. Stop it with Ctrl+C: requests in progress finish first, then the log is flushed.
 
-To check a script without running it, use `tessere validate --script <file>`. It prints each problem with its line and column, and exits with 1 if there are errors.
+To check a script without running it, use `./tessere validate --script <file>`. It prints each problem with its line and column, and exits with 1 if there are errors.
 
 ## 3. What happened
 
@@ -203,7 +199,7 @@ A script is made of blocks. A block's type starts with a capital letter, and its
 
 Start with the project, its config and a listener:
 
-```
+```hcl
 Project {
   title = "Tutorial"
 
@@ -232,7 +228,7 @@ Project {
 
 A block's own configuration can read the project's config too, wherever its manifest allows an expression. To take the listener's port from the environment:
 
-```
+```hcl
 Config {
   greeting = %env(GREETING, "Hello")%
   port = %env(PORT, "8080")%
@@ -250,7 +246,7 @@ Environment variables are always strings, so convert one where the block expects
 
 ### 4.2 A route and its handler
 
-```
+```hcl
 Route(greet) {
   method = "GET"
   path = "/greet/{name}"
@@ -286,7 +282,7 @@ An expression that uses a name not in scope is an error when you validate.
 
 ### 4.3 A workflow's parameters and result
 
-```
+```hcl
 Workflow(greet) {
   description = "Greets someone by name."
 
@@ -320,7 +316,7 @@ The workflow checks its parameters before it runs any step. A missing or mistype
 
 ### 4.4 Steps and state
 
-```
+```hcl
 Steps [
   HaltStep(stranger) {
     condition = {{ params.name === "stranger" }}
@@ -351,7 +347,7 @@ The workflow's result is the value of the last step that ran: `reply`'s object, 
 
 ### 4.5 Responders
 
-```
+```hcl
 Responders [
   HttpResponder(refused) {
     condition = {{ result.refused }}
@@ -375,8 +371,8 @@ The first responder whose `condition` holds sends the response, so put the most 
 Stop the hello service first, since both use port 8080. Then validate and start the tutorial script:
 
 ```bash
-tessere validate --script docs/index.tess
-tessere run --script docs/index.tess
+./tessere validate --script docs/index.tess
+./tessere run --script docs/index.tess
 ```
 
 ```bash
@@ -385,7 +381,7 @@ curl 'localhost:8080/greet/Ada?shout=true'     # {"message":"HELLO, ADA!"}
 curl -i localhost:8080/greet/stranger          # 403 {"message":"I don't talk to strangers"}
 ```
 
-Now start it again with `GREETING=Hi tessere run --script docs/index.tess`, and the greeting becomes `Hi, Ada!`. Instead of setting `GREETING` on the command line, you can put it in a `.env` file in the folder you run `tessere` from:
+Now start it again with `GREETING=Hi ./tessere run --script docs/index.tess`, and the greeting becomes `Hi, Ada!`. Instead of setting `GREETING` on the command line, you can put it in a `.env` file in the folder you run `tessere` from:
 
 ```
 GREETING=Hi
@@ -444,7 +440,7 @@ Until a script sets up its app log, both streams share the console and one level
 At `debug`, the workflow also reports each step it starts and completes, with what the step produced:
 
 ```bash
-LOG_LEVEL=debug tessere run --script docs/index.tess
+LOG_LEVEL=debug ./tessere run --script docs/index.tess
 ```
 
 The script can do more:
@@ -452,7 +448,7 @@ The script can do more:
 - **A level for one workflow or step.** `logLevel = "debug"` on a `Workflow` or a step shows everything it does, including the calls its connectors make, while the rest of the service stays at `info`.
 - **A record of your own.** A `LogStep` writes one record with your level, message and data, if its `condition` holds:
 
-  ```
+  ```hcl
   LogStep(greeted) {
     level = "info"
     message = "Greeted someone"
@@ -464,7 +460,7 @@ The script can do more:
 
 - **An app log of its own.** A `Logger` block that says from which level the app log is written, and in its `Sinks` collection, where to. What it leaves out stays as the system log's:
 
-  ```
+  ```hcl
   Logger {
     level = "debug"
 

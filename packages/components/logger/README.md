@@ -33,7 +33,7 @@ Every record is one JSON object: `timestamp`, `level`, `stream`, `message` and `
 
 Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the project, with the level, and in its `Sinks` collection the sinks the app log is delivered to:
 
-```
+```hcl
 Project {
   title = "Orders"
 
@@ -60,7 +60,7 @@ Leave out `level` to keep the system log's level, or `Sinks` to keep its sinks. 
 
 `logLevel` on a `Workflow` or a step sets the app log's level while it runs, for everything it does, including the calls its connectors make. The innermost one wins:
 
-```
+```hcl
 ConnectorStep(stock) {
   logLevel = "debug"
   connector = @warehouse
@@ -71,7 +71,7 @@ ConnectorStep(stock) {
 
 A `LogStep` writes one record with your level, message and data, if its `condition` holds. Its record shows if its level is at or above the level that applies. It doesn't change the workflow's state or result:
 
-```
+```hcl
 LogStep(order_rejected) {
   condition = {{ state.check.approved === false }}
   level = "warn"

@@ -252,7 +252,7 @@ export class SmsConnector implements IConnector {
 
 A script can then use it like any other connector:
 
-```
+```hcl
 Connectors [
   SmsConnector(sms) {
     Config {

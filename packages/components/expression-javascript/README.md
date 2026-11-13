@@ -24,7 +24,7 @@ await resolver.resolve({ config: { env: 'PROD' } }); // true
 
 An expression is a single expression, whose result is its value, or a body of statements, whose `return` gives its value. A body that does not return produces `undefined`.
 
-```
+```hcl
 total = {{ params.items.length * 2 }}
 
 adults = {{

@@ -35,7 +35,7 @@ Requirements:
 
 This example is the script in [examples/extended/index.tess](../../../examples/extended/index.tess), shortened and adjusted to the rules in this document.
 
-```
+```hcl
 Project {
   title = "Customer registration"
   version = "1.0.0"
@@ -112,7 +112,7 @@ Project {
 
 Each import is replaced by the blocks in the imported file, at the position of the import. `register-customer.workflow.tess` holds the workflow:
 
-```
+```hcl
 Workflow(register-customer) {
     description = "Registers a new customer"
 
@@ -141,7 +141,7 @@ Workflow(register-customer) {
 
 And `server-error.responder.tess` holds a responder that any route can import:
 
-```
+```hcl
 HttpResponder(server-error) {
   statusCode = 500
   body = {

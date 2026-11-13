@@ -16,7 +16,7 @@ Requires Node.js 24 or later.
 
 Declare an `HttpConnector` once, in the project's `Connectors`, and call it from any number of steps with a `ConnectorStep`:
 
-```
+```hcl
 Connectors [
   HttpConnector(warehouse) {
     description = "The warehouse API"
@@ -33,7 +33,7 @@ Connectors [
 ]
 ```
 
-```
+```hcl
 ConnectorStep(stock) {
   connector = @warehouse
   options = {
@@ -89,7 +89,7 @@ How the body is sent depends on its content type, from the step's `headers` or e
 
 A response with an error status, such as 404 or 500, doesn't fail the step, so check `status` where it matters:
 
-```
+```hcl
 HaltStep(unknown_item) {
   condition = {{ state.stock.status === 404 }}
   handler = {{ ({ accepted: false, message: "No such item" }) }}
