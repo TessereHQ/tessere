@@ -901,7 +901,7 @@ Open: whether components use the OpenTelemetry API directly or a Core abstractio
 These requirements apply to every layer.
 
 - **NFR-002** (MUST) **Secrets.** Secrets MUST NOT be required in scripts, MUST NOT appear in logs or error responses, and SHOULD be redacted in snapshots shown to users and in the debugger.
-- **NFR-003** (MUST) **Expression safety.** Evaluating an expression MUST NOT be able to run arbitrary code or access anything outside the execution's state. Expression evaluation SHOULD be bounded in time and memory.
+- **NFR-003** (MUST) **Expression safety.** Evaluating an expression MUST NOT be able to run arbitrary code or access anything outside the execution's state. Script authors are trusted ([OQ-2](#oq-2-expression-language)): this protects against mistakes in scripts and against data from outside, not against a script's author. Expression evaluation SHOULD be bounded in time and memory.
 - **NFR-004** (MUST) **Secure defaults.** Debug ports, administrative endpoints and verbose error output MUST be off by default.
 
 Related requirements in the layers: CONN-004 and DSL-004 (secrets by reference), WF-024 (redaction), RSP-002 (no internal details in error responses), DBG-008 (debugger off in production), RT-004 (non-root images).
