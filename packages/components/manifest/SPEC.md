@@ -14,7 +14,7 @@ A type's `schema` describes a block of that type as a JSON object. Each property
 
 | Property                                                | Written in a script as           | Example                       |
 | ------------------------------------------------------- | -------------------------------- | ----------------------------- |
-| Lower-case name, any schema                             | An attribute                     | `timeout = 30`                |
+| Lower-case name, any schema                             | An attribute                     | `timeout = 30_000`            |
 | Upper-case name, `type: object`                         | A data child, holding attributes | `Config { port = 8080 }`      |
 | Upper-case name, `x-tessere.component`                  | A component child                | `Handler { ... }`             |
 | Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes [ Route(a) { ... } ]` |
@@ -37,7 +37,7 @@ types:
           type: object
           properties:
             baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
-            timeout: { type: integer, minimum: 1, default: 30 }
+            timeout: { type: integer, minimum: 1, default: 30000 }
             headers:
               type: object
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
@@ -67,7 +67,7 @@ types:
           properties:
             port: { type: integer, minimum: 1, maximum: 65535 }
             host: { type: string, default: '0.0.0.0' }
-            drainTimeout: { type: number, minimum: 0, default: 10 }
+            drainTimeout: { type: integer, minimum: 0, default: 10000 }
           required: [port]
         Routes:
           type: array

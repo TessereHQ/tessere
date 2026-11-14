@@ -16,7 +16,8 @@ types:
             headers:
               type: object
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
-            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
+            timeout:
+              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [endpoint]
           additionalProperties: false
       required: [Config]

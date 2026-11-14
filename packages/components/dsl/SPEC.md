@@ -52,7 +52,7 @@ Project {
 
       Config {
         baseUrl = {{ config.api_url }}
-        timeout = 30
+        timeout = 30_000
         headers = {
           Authorization = "Bearer {{ config.api_token }}"
         }
@@ -188,7 +188,7 @@ import     = "import" string ;
 
 A **block** configures one component instance. `HttpConnector(customer-api) { ... }` instantiates the type `HttpConnector` with the id `customer-api`. Inside a block's body:
 
-- An **attribute** (`timeout = 30`) sets a value.
+- An **attribute** (`timeout = 30_000`) sets a value.
 - A **child** (`Config { ... }`) is a block written once in its parent, without an id. Its name is both the child's name in the parent and its type.
 - A **collection** (`Routes [ ... ]`) holds any number of blocks, each with its own type.
 
@@ -207,7 +207,7 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 | Value         | Syntax                                                             | Notes                                                  |
 | ------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
 | String        | `"Customer registration"`, `'POST'`                                | Always quoted, with single or double quotes (DSL-053). |
-| Number        | `30`, `-1.5`, `2e3`                                                | As in JSON.                                            |
+| Number        | `30`, `-1.5`, `2e3`, `0x1F`, `30_000`                              | As in JavaScript (DSL-104).                            |
 | Boolean, null | `true`, `false`, `null`                                            | `null` explicitly sets a value to null.                |
 | List          | `["firstname", "email"]`                                           |                                                        |
 | Object        | `{ type = "string" }`                                              | Keys as in DSL-033. One entry per line (DSL-032).      |
@@ -217,6 +217,7 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 | Template      | `"Bearer {{ config.api_token }}"`                                  | A string containing expressions. Section 9.            |
 
 - **DSL-050** (MUST) Values MUST map to JSON types, so that they can be validated with JSON Schema (CORE-018).
+- **DSL-104** (MUST) A number literal MUST follow the rules of JavaScript numeric literals ([ECMAScript, Numeric Literals](https://tc39.es/ecma262/#sec-literals-numeric-literals)), apart from BigInt literals: a decimal integer, a decimal with a fraction or an exponent, or a hexadecimal (`0x`), binary (`0b`) or octal (`0o`) integer. A decimal number MAY start with `-`. Digits MAY be grouped with an underscore, the numeric separator, so that large values such as durations in milliseconds (NFR-014) are easy to read: `30_000`, `1_000.5`, `0xFF_FF`. An underscore MUST stand between two digits: a number MUST NOT end with one, have two in a row, have one next to `.`, the `e` of an exponent or a prefix such as `0x`, or have one after a leading `0`, so `30_`, `30__000`, `1_.5`, `0x_FF` and `0_1` MUST be errors. A number that runs directly into a letter or a second `.`, such as `30abc` or `1.5.2`, MUST be an error too. Separators MUST NOT change the value: `30_000` and `30000` MUST be the same number in the service model. Separators are for number literals in scripts only: a string converted to a number when the service starts, such as the value of `%env(...)%`, follows FW-003, so `"30_000"` is not converted.
 - **DSL-051** _Withdrawn._ Previously allowed strings without quotes (words such as `MIT` or `POST`). String literals are always quoted (DSL-053).
 - **DSL-053** (MUST) A string literal MUST be quoted, with single or double quotes, and MUST follow the rules of JavaScript string literals ([ECMAScript, String Literals](https://tc39.es/ecma262/#sec-literals-string-literals)), including their escape sequences and line continuations. Backtick template literals MUST NOT be used outside expressions. Inside a string literal, `\{{` MUST stand for a literal `{{`, so that it does not start an expression (DSL-091). Enum values are strings too, so they are quoted: `method = "POST"`.
 - **DSL-052** (MUST) A placeholder MUST be the whole value, and MUST be allowed only where the manifest permits it (`x-tessere.placeholders`, CORE-018). `%env(NAME)%` reads an environment variable, and `%secret(NAME)%` reads a secret through the configured secrets provider (FW-007). A value that is not set MUST fail the start of the service, naming it, unless the placeholder gives a default: `%env(NAME, "default")%` gives the default when the variable is not set. A variable that is set but empty is a value, and does not take the default. The default MUST be a string literal, since environment variables are strings, and MUST NOT contain an expression. `%secret(...)%` MUST NOT have a default, since the default would put the secret in the script. The DSL component MUST NOT resolve placeholders: it keeps them in the service model, and the runtime engine resolves them when it starts the service, so a script can be validated without its environment. A value from `%secret(...)%` MUST be marked as secret in the service model (NFR-002, WF-024).

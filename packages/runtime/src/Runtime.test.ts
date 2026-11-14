@@ -322,7 +322,7 @@ describe('Runtime.start', () => {
       Config {
         baseUrl = "http://127.0.0.1:${flakyPort}"
         retryCount = {{ Number(config.retries) }}
-        retryDelay = 0.01
+        retryDelay = 10
       }
     }
   ]

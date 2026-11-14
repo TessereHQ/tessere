@@ -104,7 +104,7 @@ Project {
 
       Config {
         baseUrl = "https://api.example.com"
-        timeout = 30
+        timeout = 30_000
         headers = {
           // Evaluated once, when the connector is instantiated: the manifest
           // marks these values as "instantiation" expressions.

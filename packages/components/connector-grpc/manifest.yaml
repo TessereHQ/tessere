@@ -21,7 +21,8 @@ types:
             proto: { type: string, description: Path to the service's .proto file. }
             service: { type: string }
             tls: { type: boolean, default: true }
-            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
+            timeout:
+              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [address, proto, service]
           additionalProperties: false
       required: [Config]

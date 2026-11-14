@@ -20,6 +20,7 @@ export enum TokenType {
   LITERAL_NUMBER_HEXADECIMAL,
   LITERAL_NUMBER_BINARY,
   LITERAL_NUMBER_OCTAL,
+  LITERAL_NUMBER_INVALID,
   LITERAL_BOOLEAN,
   LITERAL_NULL,
   LITERAL_EXPRESSION,
@@ -98,6 +99,15 @@ const NAME_PART = '_A-Za-z0-9\\u00C0-\\uFFFF';
 // Ids may also contain hyphens.
 const ID = `[${NAME_START}][-${NAME_PART}]*`;
 
+// Number literals follow JavaScript (DSL-104): digits may be grouped with an
+// underscore, which must stand between two digits, and not after a leading 0.
+const DIGITS = '\\d(?:_?\\d)*';
+const INTEGER_PART = `-?(?!0_)${DIGITS}`;
+const HEX_DIGITS = '[0-9a-fA-F](?:_?[0-9a-fA-F])*';
+// A number must not run into a name or another dot, so that `30__000` or
+// `1.5.2` is one invalid number rather than a number and something else.
+const NUMBER_END = `(?![${NAME_PART}.])`;
+
 // Spec rules are ordered by precedence!
 const spec: SpecRule[] = [
   // Line endings: treat CRLF as one newline, while also supporting LF and CR
@@ -141,23 +151,30 @@ const spec: SpecRule[] = [
   // Strings
   new SpecRule(/^["']/, TokenType.LITERAL_STRING),
 
-  // Number with exponent (e.g., 1.23e-4, 2E10)
-  new SpecRule(/^-?\d+(\.\d+)?([eE][+-]?\d+)/, TokenType.LITERAL_NUMBER_EXPONENT),
+  // Number with exponent (e.g., 1.23e-4, 2E10, 1e1_0)
+  new SpecRule(
+    new RegExp(`^${INTEGER_PART}(\\.${DIGITS})?[eE][+-]?${DIGITS}${NUMBER_END}`),
+    TokenType.LITERAL_NUMBER_EXPONENT,
+  ),
 
-  // Float: must have a decimal point
-  new SpecRule(/^-?\d+\.\d+/, TokenType.LITERAL_NUMBER_FLOAT),
+  // Float: must have a decimal point (e.g., 1.5, 1_000.25)
+  new SpecRule(new RegExp(`^${INTEGER_PART}\\.${DIGITS}${NUMBER_END}`), TokenType.LITERAL_NUMBER_FLOAT),
 
-  // Hexadecimal number (0xFF, 0XFF)
-  new SpecRule(/^0[xX][0-9a-fA-F]+/, TokenType.LITERAL_NUMBER_HEXADECIMAL),
+  // Hexadecimal number (0xFF, 0XFF, 0xFF_FF)
+  new SpecRule(new RegExp(`^0[xX]${HEX_DIGITS}${NUMBER_END}`), TokenType.LITERAL_NUMBER_HEXADECIMAL),
 
-  // Binary number (0b1010, 0B1010)
-  new SpecRule(/^0[bB][01]+/, TokenType.LITERAL_NUMBER_BINARY),
+  // Binary number (0b1010, 0B1010, 0b1010_0001)
+  new SpecRule(new RegExp(`^0[bB][01](?:_?[01])*${NUMBER_END}`), TokenType.LITERAL_NUMBER_BINARY),
 
-  // Octal number (0o77, 0O77)
-  new SpecRule(/^0[oO][0-7]+/, TokenType.LITERAL_NUMBER_OCTAL),
+  // Octal number (0o77, 0O77, 0o7_7)
+  new SpecRule(new RegExp(`^0[oO][0-7](?:_?[0-7])*${NUMBER_END}`), TokenType.LITERAL_NUMBER_OCTAL),
 
-  // Integer: no decimal point
-  new SpecRule(/^-?\d+/, TokenType.LITERAL_NUMBER_INTEGER),
+  // Integer: no decimal point (e.g., 42, 30_000)
+  new SpecRule(new RegExp(`^${INTEGER_PART}${NUMBER_END}`), TokenType.LITERAL_NUMBER_INTEGER),
+
+  // Anything else that starts as a number, such as 30__000, 30_ or 0x_FF: one
+  // token, so that the parser can say the number is invalid.
+  new SpecRule(new RegExp(`^-?\\d(?:[eE][+-]|[${NAME_PART}.])*`), TokenType.LITERAL_NUMBER_INVALID),
 
   // Hyphenated identifier: only valid as an id or object key, which the parser
   // enforces. Must precede LITERAL_BOOLEAN, or "true-x" would match as "true".

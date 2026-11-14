@@ -17,8 +17,12 @@ types:
           properties:
             port: { type: integer, minimum: 1, maximum: 65535, x-tessere: { expression: instantiation } }
             host: { type: string, default: '0.0.0.0', x-tessere: { expression: instantiation } }
-            # Seconds to let requests in flight finish when the service stops.
-            drainTimeout: { type: number, minimum: 0, default: 10, x-tessere: { expression: instantiation } }
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: Milliseconds to let requests in flight finish when the service stops.
+              x-tessere: { expression: instantiation }
           required: [port]
           additionalProperties: false
         Routes:

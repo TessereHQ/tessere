@@ -231,6 +231,20 @@ describe('Parser values', () => {
     expect(() => parseValue(source)).toThrow(message);
   });
 
+  it.each([
+    ['30__000', "Invalid number '30__000': an underscore can only separate two digits, as in 30_000"],
+    ['30_', "Invalid number '30_': an underscore can only separate two digits, as in 30_000"],
+    ['0x_FF', "Invalid number '0x_FF': an underscore can only separate two digits, as in 30_000"],
+    ['1.5.2', "Invalid number '1.5.2'"],
+    ['30abc', "Invalid number '30abc'"],
+  ])('rejects the number %s', (source, message) => {
+    expect(() => parseValue(source)).toThrow(message);
+  });
+
+  it('keeps a number with separators as it is written', () => {
+    expect(parseValue('30_000')).toBe('30_000');
+  });
+
   it('parses an id reference', () => {
     const value = parseValue('@my-workflow_2');
     expect(value).toBeInstanceOf(IdReference);

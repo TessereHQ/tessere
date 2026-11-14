@@ -17,8 +17,12 @@ Requires Node.js 24 or later.
 Declare an `HttpConnector` once, in the project's `Connectors`, and call it from any number of steps with a `ConnectorStep`:
 
 ```hcl
+Config {
+  warehouse_token = %env(WAREHOUSE_TOKEN)%
+}
+
 Connectors [
-  HttpConnector(warehouse) {
+  HttpConnector(warehouse_api) {
     description = "The warehouse API"
 
     Config {
@@ -27,7 +31,7 @@ Connectors [
         Authorization = "Bearer {{ config.warehouse_token }}"
       }
       retryCount = 2
-      retryDelay = 0.5
+      retryDelay = 500
     }
   }
 ]
@@ -35,7 +39,7 @@ Connectors [
 
 ```hcl
 ConnectorStep(stock) {
-  connector = @warehouse
+  connector = @warehouse_api
   options = {
     method = "GET"
     path = "/stock/{{ params.item }}"
@@ -47,13 +51,13 @@ The step stores the response under its id, so the steps after it read it as `sta
 
 ### Config
 
-| Attribute    | Default  | Meaning                                                   |
-| ------------ | -------- | --------------------------------------------------------- |
-| `baseUrl`    | required | The address that every call's path is added to            |
-| `headers`    | none     | Headers sent with every call, such as `Authorization`     |
-| `timeout`    | `30`     | How many seconds a call may take before it fails          |
-| `retryCount` | `0`      | How many times a call that fails is tried again           |
-| `retryDelay` | `0`      | How many seconds to wait before each retry, such as `0.5` |
+| Attribute    | Default  | Meaning                                                        |
+| ------------ | -------- | -------------------------------------------------------------- |
+| `baseUrl`    | required | The address that every call's path is added to                 |
+| `headers`    | none     | Headers sent with every call, such as `Authorization`          |
+| `timeout`    | `30000`  | How many milliseconds a call may take before it fails          |
+| `retryCount` | `0`      | How many times a call that fails is tried again                |
+| `retryDelay` | `0`      | How many milliseconds to wait before each retry, such as `500` |
 
 Each value can be an expression evaluated when the service starts, so that it can come from the project's config, as in `baseUrl = {{ config.warehouse_url }}`.
 
@@ -100,7 +104,7 @@ HaltStep(unknown_item) {
 
 A call fails when it can't be completed: the host doesn't answer, the connection drops, or the call takes longer than `timeout`.
 
-- If `retryCount` is above 0, and the method is safe to repeat, the call is tried again after `retryDelay` seconds, up to `retryCount` times. The methods that are safe to repeat are `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`. `POST` and `PATCH` are never tried again, since repeating them could, for example, place an order twice.
+- If `retryCount` is above 0, and the method is safe to repeat, the call is tried again after `retryDelay` milliseconds, up to `retryCount` times. The methods that are safe to repeat are `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`. `POST` and `PATCH` are never tried again, since repeating them could, for example, place an order twice.
 - If the call still fails, the step fails, and so does its workflow.
 
 A request that can't be sent at all, such as an object as the body of a call whose content type is `text/plain`, fails at once, without being tried again.

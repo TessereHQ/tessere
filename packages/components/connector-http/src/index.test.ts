@@ -83,12 +83,12 @@ describe('HttpConnector', () => {
         'X-Api-Key': 'api-key',
       };
       const { connector } = createConnector({
-        timeout: 10,
+        timeout: 10_000,
         headers,
       });
       const config = connector.getConfig();
 
-      expect(config.timeout).toBe(10);
+      expect(config.timeout).toBe(10_000);
       expect(config.headers).toEqual(headers);
     });
 
@@ -110,14 +110,20 @@ describe('HttpConnector', () => {
       }).toThrow(HttpConnectorConfigError);
     });
 
-    it('should accept a fractional retryDelay, which is in seconds', () => {
-      expect(createConnector({ retryDelay: 0.5 }).connector.getConfig().retryDelay).toBe(0.5);
+    it('should accept a retryDelay in milliseconds', () => {
+      expect(createConnector({ retryDelay: 500 }).connector.getConfig().retryDelay).toBe(500);
+    });
+
+    it('should throw when retryDelay is fractional', () => {
+      expect(() => {
+        createConnector({ retryDelay: 0.5 });
+      }).toThrow('HttpConnector retryDelay must be a non-negative integer of milliseconds');
     });
 
     it('should throw when retryDelay is not a finite number', () => {
       expect(() => {
         createConnector({ retryDelay: Number.NaN });
-      }).toThrow('HttpConnector retryDelay must be a non-negative number of seconds');
+      }).toThrow('HttpConnector retryDelay must be a non-negative integer of milliseconds');
     });
   });
 
@@ -125,7 +131,7 @@ describe('HttpConnector', () => {
     it('should return the connector configuration', () => {
       const config: HttpConnectorConfig = {
         baseUrl: 'http://localhost:3000',
-        timeout: 3,
+        timeout: 3000,
         headers: { 'X-Custom': 'value' },
         retryCount: 0,
         retryDelay: 0,
@@ -549,13 +555,13 @@ describe('HttpConnector', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
-    it('should wait retryDelay seconds between retries', async () => {
+    it('should wait retryDelay milliseconds between retries', async () => {
       jest.useFakeTimers();
 
       try {
         const { connector } = createConnector({
           retryCount: 1,
-          retryDelay: 0.1,
+          retryDelay: 100,
         });
         mockFetch.mockRejectedValueOnce(new Error('Transient network failure')).mockResolvedValueOnce(
           createMockResponse({
@@ -685,9 +691,9 @@ describe('HttpConnector', () => {
       }
     });
 
-    it('should pass an AbortSignal that times the call out after the timeout, in seconds', async () => {
+    it('should pass an AbortSignal that times the call out after the timeout, in milliseconds', async () => {
       const timeout = jest.spyOn(AbortSignal, 'timeout');
-      const { connector } = createConnector({ timeout: 10 });
+      const { connector } = createConnector({ timeout: 10_000 });
       mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
 
       try {
@@ -705,7 +711,7 @@ describe('HttpConnector', () => {
       expect(init?.signal).toBeInstanceOf(AbortSignal);
     });
 
-    it('should time a call out after 30 seconds when no timeout is configured, or 0', async () => {
+    it('should time a call out after 30000 milliseconds when no timeout is configured, or 0', async () => {
       const timeout = jest.spyOn(AbortSignal, 'timeout');
       mockFetch.mockResolvedValue(createMockResponse({ body: {} }));
 

@@ -14,7 +14,8 @@ types:
           properties:
             url: { type: string, format: uri, x-tessere: { expression: instantiation } }
             exchange: { type: string, default: '' }
-            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
+            timeout:
+              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [url]
           additionalProperties: false
       required: [Config]

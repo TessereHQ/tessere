@@ -166,7 +166,7 @@ The schema describes a block as an object, and each of its properties is one ent
 
 | Property                                                | Written as                       | Example                       |
 | ------------------------------------------------------- | -------------------------------- | ----------------------------- |
-| Lower-case name, any schema                             | An attribute                     | `timeout = 30`                |
+| Lower-case name, any schema                             | An attribute                     | `timeout = 30_000`            |
 | Upper-case name, `type: object`                         | A data child, holding attributes | `Config { port = 8080 }`      |
 | Upper-case name, `x-tessere.component`                  | A component child                | `Handler { ... }`             |
 | Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes [ Route(a) { ... } ]` |

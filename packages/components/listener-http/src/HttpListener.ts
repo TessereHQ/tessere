@@ -21,7 +21,7 @@ export type HttpListenerConfig = Config & {
   port: number;
   /** Undefined for `0.0.0.0`. */
   host?: string | undefined;
-  /** Seconds to let in-flight requests finish on stop. Undefined for 10. */
+  /** Milliseconds to let in-flight requests finish on stop. Undefined for 10000. */
   drainTimeout?: number | undefined;
 };
 
@@ -46,7 +46,7 @@ type Outcome = {
 };
 
 const DEFAULT_HOST = '0.0.0.0';
-const DEFAULT_DRAIN_TIMEOUT = 10;
+const DEFAULT_DRAIN_TIMEOUT = 10_000;
 
 // A response that names only the status, so it reveals nothing about the
 // service (RSP-002).
@@ -229,15 +229,15 @@ export class HttpListener implements IListener {
     const server = this.server;
     if (server === null) return;
     this.server = null;
-    const seconds = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
+    const drainTimeout = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
     // Closing stops new requests and waits for those in flight (LSN-002).
     const timer = setTimeout(() => {
       this.logger.warn('Closing requests still in flight after the drain timeout', {
         listener: this.id,
-        drainTimeout: seconds,
+        drainTimeout,
       });
       server.server.closeAllConnections();
-    }, seconds * 1000);
+    }, drainTimeout);
     try {
       await server.close();
     } finally {

@@ -95,7 +95,7 @@ pair       = ( Key | String ) "=" value ;
 | Value       | Form                                                      | Allowed                                                      |
 | ----------- | --------------------------------------------------------- | ------------------------------------------------------------ |
 | String      | `"text"` or `'text'`                                      | Everywhere                                                   |
-| Number      | `8080`, `-1.5`, `1e3`, `0x1F`                             | Everywhere                                                   |
+| Number      | `8080`, `-1.5`, `1e3`, `0x1F`, `30_000`                   | Everywhere                                                   |
 | Boolean     | `true`, `false`                                           | Everywhere                                                   |
 | Null        | `null`                                                    | Everywhere                                                   |
 | List        | `[value, value]`                                          | Everywhere                                                   |
@@ -106,6 +106,10 @@ pair       = ( Key | String ) "=" value ;
 | Template    | `"text {{ ... }} text"`                                   | Where an expression is allowed                               |
 
 Whether a value has the type an attribute expects is checked when you validate, and again when the service starts, for values that are only known then. When the service starts, a string where a number, an integer or a boolean is expected is converted if it is written exactly as JSON writes one: `"8080"` becomes `8080` and `"true"` becomes `true`, but `" 8080"`, `"0x1F"`, `"01"` and `"yes"` stay strings, and fail.
+
+A number can group its digits with underscores, as in JavaScript: `30_000` is the same as `30000`. An underscore can only stand between two digits, so `30_`, `30__000` and `1_.5` are errors. Only numbers written in a script take underscores: a value from `%env(...)%` such as `"30_000"` stays a string.
+
+Every amount of time is in milliseconds: a setting such as `timeout = 30_000` waits 30 seconds, and the `duration` of an event is in milliseconds too.
 
 ### Placeholders
 
@@ -325,11 +329,11 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 
 `Config`:
 
-| Attribute      | Value                                                                             | Required | Default   | Expression |
-| -------------- | --------------------------------------------------------------------------------- | -------- | --------- | ---------- |
-| `port`         | Integer, 1 to 65535                                                               | Yes      |           | At start   |
-| `host`         | The address to listen on                                                          |          | `0.0.0.0` | At start   |
-| `drainTimeout` | Seconds that requests in progress get to finish when the service stops, 0 or more |          | `10`      | At start   |
+| Attribute      | Value                                                                                  | Required | Default   | Expression |
+| -------------- | -------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `port`         | Integer, 1 to 65535                                                                    | Yes      |           | At start   |
+| `host`         | The address to listen on                                                               |          | `0.0.0.0` | At start   |
+| `drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more |          | `10000`   | At start   |
 
 A request that matches a route runs through it in order: its validators check it, its handler maps it to the workflow's parameters, the workflow runs, and the first responder whose condition holds sends the response. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
@@ -430,10 +434,10 @@ Calls an HTTP API, for the [ConnectorSteps](#connectorstep) that refer to it. It
 | Attribute    | Value                                                             | Required | Default | Expression          |
 | ------------ | ----------------------------------------------------------------- | -------- | ------- | ------------------- |
 | `baseUrl`    | A URL, which every call's path is added to                        | Yes      |         | At start            |
-| `timeout`    | Seconds a call may take before it fails, 1 or more                |          | `30`    | At start            |
+| `timeout`    | Milliseconds a call may take before it fails, 1 or more           |          | `30000` | At start            |
 | `headers`    | An object of header names and string values, sent with every call |          |         | At start, per value |
 | `retryCount` | How many times a call that fails is tried again, 0 or more        |          | `0`     | At start            |
-| `retryDelay` | Seconds to wait before each retry, 0 or more, such as `0.5`       |          | `0`     | At start            |
+| `retryDelay` | Milliseconds to wait before each retry, 0 or more, such as `500`  |          | `0`     | At start            |
 
 A [ConnectorStep](#connectorstep)'s `options` give the request:
 
@@ -465,7 +469,7 @@ The step stores the response:
 
 A response with an error status, such as 404 or 500, is a response like any other: the step doesn't fail, and the call isn't tried again. A call that can't be completed, such as to a host that doesn't answer, over a connection that drops, or one that takes longer than the timeout, fails:
 
-- If its method is safe to repeat, `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE`, it is tried again up to `retryCount` times, after waiting `retryDelay` seconds each time. Each retry emits `call.retried`. `POST` and `PATCH` are never tried again.
+- If its method is safe to repeat, `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` or `DELETE`, it is tried again up to `retryCount` times, after waiting `retryDelay` milliseconds each time. Each retry emits `call.retried`. `POST` and `PATCH` are never tried again.
 - If it still fails, it emits `call.failed`, and the step fails.
 
 A request that can't be sent at all, such as a body that doesn't fit its content type, fails at once, without being tried again.

@@ -43,7 +43,9 @@ export function literalValue(raw: string): Literal {
   if (raw === 'false') return false;
   if (raw === 'null') return null;
   if (raw.startsWith('"') || raw.startsWith("'")) return unquote(raw);
-  return raw.startsWith('-') ? -Number(raw.slice(1)) : Number(raw);
+  // Numeric separators group digits and do not change the value (DSL-104).
+  const digits = raw.replaceAll('_', '');
+  return digits.startsWith('-') ? -Number(digits.slice(1)) : Number(digits);
 }
 
 // The JSON form of a value, or undefined if part of it is only known later.

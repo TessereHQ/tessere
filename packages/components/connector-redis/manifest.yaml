@@ -15,7 +15,8 @@ types:
             url: { type: string, format: uri, x-tessere: { expression: instantiation } }
             database: { type: integer, minimum: 0, default: 0 }
             keyPrefix: { type: string }
-            timeout: { type: integer, minimum: 1, default: 30, description: 'Timeout per operation, in seconds.' }
+            timeout:
+              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [url]
           additionalProperties: false
       required: [Config]
