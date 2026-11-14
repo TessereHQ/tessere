@@ -3,17 +3,17 @@
  * for the executable scripts in this directory.
  *
  * Usage:
- *   import { build, clean, packages, parseArgs, run, runNpm } from './workspace.mjs';
+ *   import { build, clean, packages, parseArgs, run, runNpm, spawn } from './workspace.mjs';
  *
  * This is an imported helper module, not a command-line entry point, and accepts no CLI arguments
  * itself. It discovers packages from the root `tsconfig.json` references. `parseArgs` recognizes a
  * package by npm name (`@tessere/core`), folder name (`core`), or repository-relative path
  * (`packages/core`) and returns all unrecognized arguments for the caller to interpret.
  *
- * `run` executes a dependency's Node entry point, `runNpm` reuses the npm binary that invoked the
- * root script, `build` runs `tsc -b`, reports which packages it rebuilds, removes stale test output,
- * and adds `.js` extensions to relative imports in `dist/`, and `clean` removes
- * `dist/` and incremental build state.
+ * `run` executes a dependency's Node entry point and exits if it fails, `spawn` does the same but
+ * returns its exit status, `runNpm` reuses the npm binary that invoked the root script, `build` runs
+ * `tsc -b`, reports which packages it rebuilds, removes stale test output, and adds `.js` extensions
+ * to relative imports in `dist/`, and `clean` removes `dist/` and incremental build state.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
 import { spawnSync } from 'node:child_process';
@@ -60,14 +60,20 @@ export function fail(message) {
   process.exit(1);
 }
 
-// Runs a tool's Node entry point (a path inside node_modules) and exits if it fails.
-export function run(entry, args, nodeArgs = []) {
+// Runs a tool's Node entry point (a path inside node_modules) and returns its exit status.
+export function spawn(entry, args, nodeArgs = []) {
   const { status } = spawnSync(process.execPath, [...nodeArgs, resolve(root, 'node_modules', entry), ...args], {
     cwd: root,
     stdio: 'inherit',
   });
+  return status ?? 1;
+}
+
+// Runs a tool's Node entry point (a path inside node_modules) and exits if it fails.
+export function run(entry, args, nodeArgs = []) {
+  const status = spawn(entry, args, nodeArgs);
   if (status !== 0) {
-    process.exit(status ?? 1);
+    process.exit(status);
   }
 }
 

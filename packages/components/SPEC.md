@@ -30,3 +30,12 @@ Every duration a component exposes is in milliseconds (NFR-014). For components 
 - The component's `README.md` gives durations in milliseconds, in its tables and its examples. Examples write large values with numeric separators, such as `timeout = 30_000` (DSL-104).
 
 A component that has a specific need for another unit records the reason in its own `SPEC.md`, and names the setting with its unit, such as `ttlSeconds` (NFR-014).
+
+## Unit tests
+
+Each module of a component has its own unit tests, beside it in `src/` (NFR-015). For components this means:
+
+- A module is tested through its exports, with the inputs and results its callers use, rather than through the parser, the validator or the component that calls it. A pure function, such as one that reads a literal or checks a value against a schema, is tested with a table of cases covering each kind of input.
+- Other components and Core services a module needs are replaced by stand-ins written in the test, such as a fake expression engine or resolver, so that a failure points at the module.
+- A module that talks to an external system is tested against a local stand-in, such as a server on a free port, where that is practical. Where it is not, the module is covered by the component's integration or end-to-end tests instead.
+- A module that only declares types, or only wraps Node.js core functionality or a library without logic of its own, needs no tests of its own.

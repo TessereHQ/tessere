@@ -118,7 +118,7 @@ Use this order while implementing and verifying a change:
 1. **Build during development.** Run `npm run build <package>` for a quick type check and to refresh the package output consumed by other workspaces. For continuous feedback, run `npx tsc -b --watch` instead.
 2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
 3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, and detects circular runtime imports.
-4. **Run behavior tests.** Run `npm test`. It builds packages and type-checks tests without emitting them before Jest executes them.
+4. **Run behavior tests.** Run `npm run test:cov`. It builds packages and type-checks tests without emitting them before Jest executes them, then fails if a package's tests cover less than 80% of its code (NFR-016). `npm test` runs the same tests without measuring coverage, which is quicker while working.
 5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
 
 The final verification sequence is therefore:
@@ -126,11 +126,11 @@ The final verification sequence is therefore:
 ```bash
 npm run format
 npm run lint
-npm test
+npm run test:cov
 npm run test:packages
 ```
 
-`npm run lint`, `npm test`, and `npm run test:packages` each include the build work they require so every command is safe to run independently. Lint and test use TypeScript's incremental output; the package test intentionally starts from clean output to catch stale-file problems.
+`npm run lint`, `npm test`, `npm run test:cov`, and `npm run test:packages` each include the build work they require so every command is safe to run independently. Lint and test use TypeScript's incremental output; the package test intentionally starts from clean output to catch stale-file problems.
 
 ### Cleaning stale output
 
@@ -145,22 +145,23 @@ npm run build
 
 ### Command reference
 
-| Command                    | When to use it                      | Purpose                                                                                                                                  |
-| -------------------------- | ----------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                       |
-| `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                           |
-| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, and checks circular imports.                                                          |
-| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                |
-| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.              |
-| `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                               |
-| `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                |
-| `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                         |
-| `npm run publish:packages` | Only when releasing to npm          | Cleans and builds, then publishes workspaces to the npm registry. This is the only command in the table that changes an external system. |
-| `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`; it rarely needs to be invoked directly.                                                              |
+| Command                    | When to use it                      | Purpose                                                                                                                                                                                      |
+| -------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                           |
+| `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                               |
+| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, and checks circular imports.                                                                                                              |
+| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                    |
+| `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016). |
+| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.                                                                  |
+| `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                                                                                   |
+| `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                                                                    |
+| `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                                                                             |
+| `npm run publish:packages` | Only when releasing to npm          | Cleans and builds, then publishes workspaces to the npm registry. This is the only command in the table that changes an external system.                                                     |
+| `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`; it rarely needs to be invoked directly.                                                                                                                  |
 
 ### Selecting packages and passing options
 
-The build, clean, lint, circular, test, pack, and publish commands accept package selectors. Name a package by its folder (`core`), npm name (`@tessere/core`), or repository-relative path:
+The build, clean, lint, circular, test, test:cov, pack, and publish commands accept package selectors. Name a package by its folder (`core`), npm name (`@tessere/core`), or repository-relative path:
 
 ```bash
 npm run lint core
@@ -169,13 +170,14 @@ npm run build framework        # also builds the packages framework depends on
 npm run pack core -- --dry-run # cleanly build and inspect one package
 npm test core -- --watch       # flags for Jest go after --
 npm run lint core eslint       # only the named lint steps: eslint, prettier, circular
+npm run test:cov dsl           # coverage of one package
 ```
 
 Options for TypeScript, Jest, npm pack, or npm publish go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, and `circular`; with no step names it runs all three. `npm run format`, `npm run test:packages`, and `npm run prepare` always operate at repository level and do not accept package selectors.
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
-The pre-commit hook runs the last three verification commands (`lint`, `test`, and `test:packages`) in that order. It checks formatting but does not rewrite files, so run `npm run format` yourself first. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) uses the same order on every push to `main` and every pull request.
+The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order. It checks formatting but does not rewrite files, so run `npm run format` yourself first. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) uses the same order on every push to `main` and every pull request.
 
 ## TypeScript setup
 
@@ -206,7 +208,7 @@ Every package is published to npm separately. Installing `@tessere/runtime` inst
 Publishing is the final step, after the normal development workflow has passed. For a manual release, use this order:
 
 1. Update package versions and any internal dependency ranges.
-2. Run `npm run format`, `npm run lint`, `npm test`, and `npm run test:packages`.
+2. Run `npm run format`, `npm run lint`, `npm run test:cov`, and `npm run test:packages`.
 3. Run `npm run pack -- --dry-run` to review exactly what npm would include.
 4. Run `npm run publish:packages` to cleanly rebuild and publish the packages. This command changes the npm registry and requires access to the `tessere` organization.
 

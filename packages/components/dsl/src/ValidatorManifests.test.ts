@@ -4,7 +4,6 @@ import type { Manifest, ManifestSchema } from '@tessere/manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';
-import { unquote } from './Values';
 import { Validator } from './Validator';
 
 const engines: ExpressionEngines = {
@@ -490,22 +489,6 @@ describe('values', () => {
     expect(check('later = "a {{ config }}"')).toEqual([
       "DSL_INVALID_VALUE: 'later' must be of type integer, not string",
     ]);
-  });
-
-  it.each([
-    ['"\\n"', '\n'],
-    ['"\\t\\r\\b\\f\\v\\0"', '\t\r\b\f\v\0'],
-    ['"\\x41"', 'A'],
-    ['"\\u0041"', 'A'],
-    ['"\\u{1F600}"', '😀'],
-    ['"\\{{"', '{{'],
-    ['"\\\\"', '\\'],
-    ['"\\\'"', "'"],
-    ['"a\\\nb"', 'ab'],
-    ['"a\\\r\nb"', 'ab'],
-    ['"\\u{110000}"', '\\u{110000}'],
-  ])('reads the string %j', (raw, text) => {
-    expect(unquote(raw)).toBe(text);
   });
 });
 
