@@ -227,7 +227,9 @@ export class HttpListener implements IListener {
 
   async stop(): Promise<void> {
     const server = this.server;
-    if (server === null) return;
+    if (server === null) {
+      return;
+    }
     this.server = null;
     const drainTimeout = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
     // Closing stops new requests and waits for those in flight (LSN-002).

@@ -60,7 +60,9 @@ type ResolvedType = {
 const ENV = /^%env\(([A-Za-z_][A-Za-z0-9_-]*)\)%$/;
 
 function isEngine(value: unknown): value is IExpressionEngine {
-  if (typeof value !== 'object' || value === null) return false;
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
   const { check, compile } = value as Partial<IExpressionEngine>;
   return typeof check === 'function' && typeof compile === 'function';
 }
@@ -115,17 +117,25 @@ async function createServices(
   const argument = async (arg: unknown): Promise<unknown> => {
     if (Array.isArray(arg)) {
       const items: unknown[] = [];
-      for (const item of arg) items.push(await argument(item));
+      for (const item of arg) {
+        items.push(await argument(item));
+      }
       return items;
     }
-    if (typeof arg !== 'string') return arg;
+    if (typeof arg !== 'string') {
+      return arg;
+    }
     const variable = ENV.exec(arg);
-    if (variable !== null) return env[variable[1] ?? ''];
+    if (variable !== null) {
+      return env[variable[1] ?? ''];
+    }
     return arg.startsWith('@') ? create(arg.slice(1)) : arg;
   };
 
   const create = async (name: string): Promise<unknown> => {
-    if (services.has(name)) return services.get(name);
+    if (services.has(name)) {
+      return services.get(name);
+    }
     const definition = definitions[name];
     if (definition === undefined) {
       throw new Error(`The distribution has no shared service '${name}'`);
@@ -141,7 +151,9 @@ async function createServices(
         throw new Error(`The package '${specifier}' does not export '${exportName}'`);
       }
       const args: unknown[] = [];
-      for (const arg of definition.args ?? []) args.push(await argument(arg));
+      for (const arg of definition.args ?? []) {
+        args.push(await argument(arg));
+      }
       const instance: unknown = new (implementation as Implementation)(...args);
       services.set(name, instance);
       return instance;
@@ -154,7 +166,9 @@ async function createServices(
     }
   };
 
-  for (const name of Object.keys(definitions)) await create(name);
+  for (const name of Object.keys(definitions)) {
+    await create(name);
+  }
   return Object.fromEntries(services);
 }
 
@@ -226,7 +240,9 @@ export class ServiceLocator implements IServiceLocator {
         check({ type, package: resolved.package }, `${name}/${nested}`);
       }
     };
-    for (const [name, resolved] of this.types) check(resolved, name);
+    for (const [name, resolved] of this.types) {
+      check(resolved, name);
+    }
 
     if (!Object.hasOwn(engines.engines, engines.default)) {
       throw new Error(`The default expression engine '${engines.default}' is not one of the engines`);
@@ -327,7 +343,9 @@ export class ServiceLocator implements IServiceLocator {
     // own emitter (FW-012), created once.
     let emitter: EventEmitter | undefined;
     const argument = (arg: string): unknown => {
-      if (arg === '$id') return id;
+      if (arg === '$id') {
+        return id;
+      }
       if (arg === '$attributes') {
         return Object.fromEntries(
           Object.entries(properties).filter(([property]) => !isComponent(type.schema, property)),
@@ -337,7 +355,9 @@ export class ServiceLocator implements IServiceLocator {
         emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers);
         return emitter;
       }
-      if (arg.startsWith('@')) return this.getService(arg.slice(1));
+      if (arg.startsWith('@')) {
+        return this.getService(arg.slice(1));
+      }
       return properties[arg];
     };
     const implementation = this.implementation(resolved, name);

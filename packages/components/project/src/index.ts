@@ -129,7 +129,9 @@ export class Handler {
   }
 
   async getParams(context: ExpressionContext): Promise<WorkflowRequest> {
-    if (this.params === undefined) return {};
+    if (this.params === undefined) {
+      return {};
+    }
     return (await this.params.resolve(context)) as WorkflowRequest;
   }
 }

@@ -23,7 +23,9 @@ export type StartResult = {
 };
 
 function isProject(value: unknown): value is IProject {
-  if (typeof value !== 'object' || value === null) return false;
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
   const project = value as Partial<IProject>;
   return (
     typeof project.getListeners === 'function' &&
@@ -94,7 +96,9 @@ export class Runtime {
 
     // Parse and validate. A script with errors has no service model.
     const { diagnostics, model } = await this.validate(script);
-    if (model === null) return { diagnostics, project: null };
+    if (model === null) {
+      return { diagnostics, project: null };
+    }
 
     // Build the instances. The root block, `Project`, must give an IProject,
     // since that is what the Processor runs (CORE-038).

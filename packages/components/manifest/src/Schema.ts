@@ -13,14 +13,18 @@ const addFormats = (formats as unknown as { default?: typeof formats }).default 
 const NUMBER = /^-?(?:0|[1-9]\d*)(?:\.\d+)?(?:[eE][+-]?\d+)?$/;
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  if (typeof value !== 'object' || value === null) return false;
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
 
 function typesOf(schema: Readonly<Record<string, unknown>>): string[] {
   const type = schema.type;
-  if (typeof type === 'string') return [type];
+  if (typeof type === 'string') {
+    return [type];
+  }
   return Array.isArray(type) ? type.filter((t) => typeof t === 'string') : [];
 }
 
@@ -57,7 +61,9 @@ export function instanceSchema(
     result.additionalProperties =
       typeof additionalProperties === 'boolean' ? additionalProperties : instanceSchema(additionalProperties, inner);
   }
-  if (items !== undefined) result.items = instanceSchema(items, inner);
+  if (items !== undefined) {
+    result.items = instanceSchema(items, inner);
+  }
   return result;
 }
 
@@ -69,10 +75,14 @@ export function instanceSchema(
  * that the check then rejects them. Nothing else is converted.
  */
 export function coerce(schema: InstanceSchema, value: unknown): unknown {
-  if (typeof schema === 'boolean') return value;
+  if (typeof schema === 'boolean') {
+    return value;
+  }
   if (typeof value === 'string') {
     const types = typesOf(schema);
-    if (types.length === 0 || types.includes('string')) return value;
+    if (types.length === 0 || types.includes('string')) {
+      return value;
+    }
     if ((types.includes('integer') || types.includes('number')) && NUMBER.test(value)) {
       return Number(value);
     }
@@ -100,8 +110,12 @@ export function coerce(schema: InstanceSchema, value: unknown): unknown {
 
 // A value as an error message shows it.
 function show(value: unknown): string {
-  if (typeof value === 'string') return `'${value}'`;
-  if (value === undefined) return 'nothing';
+  if (typeof value === 'string') {
+    return `'${value}'`;
+  }
+  if (value === undefined) {
+    return 'nothing';
+  }
   try {
     return JSON.stringify(value);
   } catch {
@@ -116,7 +130,9 @@ function pathOf(pointer: string, name?: string): string {
     .split('/')
     .slice(1)
     .map((segment) => segment.replace(/~1/g, '/').replace(/~0/g, '~'));
-  if (name !== undefined) segments.push(name);
+  if (name !== undefined) {
+    segments.push(name);
+  }
   return segments.reduce(
     (path, segment) => (/^\d+$/.test(segment) ? `${path}[${segment}]` : path === '' ? segment : `${path}.${segment}`),
     '',
@@ -126,7 +142,9 @@ function pathOf(pointer: string, name?: string): string {
 function valueAt(data: unknown, pointer: string): unknown {
   let value = data;
   for (const segment of pointer.split('/').slice(1)) {
-    if (typeof value !== 'object' || value === null) return undefined;
+    if (typeof value !== 'object' || value === null) {
+      return undefined;
+    }
     value = (value as Record<string, unknown>)[segment.replace(/~1/g, '/').replace(/~0/g, '~')];
   }
   return value;

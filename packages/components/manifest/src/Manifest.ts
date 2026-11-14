@@ -100,7 +100,9 @@ const REF_PREFIX = '#/$defs/';
 
 function target(schema: ManifestSchema, defs: Readonly<Record<string, ManifestSchema>>): ManifestSchema {
   const { $ref: ref, ...siblings } = schema;
-  if (ref === undefined) return schema;
+  if (ref === undefined) {
+    return schema;
+  }
   const name = ref.startsWith(REF_PREFIX) ? ref.slice(REF_PREFIX.length) : '';
   const definition = Object.hasOwn(defs, name) ? defs[name] : undefined;
   if (definition === undefined) {
@@ -115,7 +117,9 @@ function linkSchema(
   defs: Readonly<Record<string, ManifestSchema>>,
   linked: Set<ManifestSchema>,
 ): void {
-  if (linked.has(schema)) return;
+  if (linked.has(schema)) {
+    return;
+  }
   linked.add(schema);
   const link = (child: ManifestSchema): ManifestSchema => {
     const resolved = target(child, defs);
@@ -126,7 +130,9 @@ function linkSchema(
   for (const [name, property] of Object.entries(properties)) {
     properties[name] = link(property);
   }
-  if (schema.items !== undefined) schema.items = link(schema.items);
+  if (schema.items !== undefined) {
+    schema.items = link(schema.items);
+  }
   if (typeof schema.additionalProperties === 'object') {
     schema.additionalProperties = link(schema.additionalProperties);
   }
@@ -140,7 +146,9 @@ function linkTypes(
   for (const type of Object.values(types)) {
     type.schema = target(type.schema, defs);
     linkSchema(type.schema, defs, linked);
-    if (type.types !== undefined) linkTypes(type.types, defs, linked);
+    if (type.types !== undefined) {
+      linkTypes(type.types, defs, linked);
+    }
   }
 }
 
@@ -165,7 +173,9 @@ export function linkManifests(manifests: readonly Manifest[]): TypeTable {
 
 /** The schema of a named entry, including one allowed by additionalProperties. */
 export function propertyOf(schema: ManifestSchema | undefined, name: string): ManifestSchema | undefined {
-  if (schema === undefined) return undefined;
+  if (schema === undefined) {
+    return undefined;
+  }
   if (schema.properties !== undefined && Object.hasOwn(schema.properties, name)) {
     return schema.properties[name];
   }

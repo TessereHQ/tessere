@@ -18,8 +18,11 @@ import { unquote } from './Values';
 // or -1 if there is none.
 function unescapedExpressionStart(raw: string): number {
   for (let i = 1; i < raw.length - 1; i++) {
-    if (raw.charAt(i) === '\\') i++;
-    else if (raw.startsWith('{{', i)) return i;
+    if (raw.charAt(i) === '\\') {
+      i++;
+    } else if (raw.startsWith('{{', i)) {
+      return i;
+    }
   }
   return -1;
 }
@@ -131,7 +134,9 @@ export class Parser {
     }
     const hadNewline = this.is(TokenType.NEW_LINE);
     this.skipNewlines();
-    if (this.is(close) || this.is(TokenType.NULL)) return;
+    if (this.is(close) || this.is(TokenType.NULL)) {
+      return;
+    }
     if (!hadNewline) {
       throw new UnexpectedTokenException(this.currentToken, this.source);
     }
@@ -139,7 +144,9 @@ export class Parser {
 
   private parseCommaSeparator(close: TokenType): void {
     this.skipNewlines();
-    if (this.is(close) || this.is(TokenType.NULL)) return;
+    if (this.is(close) || this.is(TokenType.NULL)) {
+      return;
+    }
     this.expect(TokenType.SEPARATOR_COMMA);
     const comma = this.currentToken;
     this.advance();
@@ -162,7 +169,9 @@ export class Parser {
 
   // An object key: a name in the form of an id, or any text quoted (DSL-036).
   private parseKey(): string {
-    if (!this.is(TokenType.LITERAL_STRING)) return this.parseId();
+    if (!this.is(TokenType.LITERAL_STRING)) {
+      return this.parseId();
+    }
     const raw = this.value();
     const offset = unescapedExpressionStart(raw);
     if (offset !== -1) {
@@ -235,8 +244,12 @@ export class Parser {
   }
 
   private parseValue(): AttributeValue {
-    if (this.is(TokenType.LITERAL_EXPRESSION)) return this.parseExpression();
-    if (this.is(TokenType.LITERAL_STRING)) return this.parseString();
+    if (this.is(TokenType.LITERAL_EXPRESSION)) {
+      return this.parseExpression();
+    }
+    if (this.is(TokenType.LITERAL_STRING)) {
+      return this.parseString();
+    }
     if (this.is(TokenType.PLACEHOLDER_ENV)) {
       const start = this.location();
       const { name, defaultValue } = this.parsePlaceholder();
@@ -251,8 +264,12 @@ export class Parser {
       this.advance();
       return reference;
     }
-    if (this.is(TokenType.LIST_OPEN)) return this.parseList();
-    if (this.is(TokenType.BLOCK_OPEN)) return this.parseObject();
+    if (this.is(TokenType.LIST_OPEN)) {
+      return this.parseList();
+    }
+    if (this.is(TokenType.BLOCK_OPEN)) {
+      return this.parseObject();
+    }
     if (this.is(TokenType.LITERAL_NUMBER_INVALID)) {
       const raw = this.value();
       const hint = raw.includes('_') ? ': an underscore can only separate two digits, as in 30_000' : '';
@@ -321,8 +338,12 @@ export class Parser {
         i += 2;
       } else if (raw.startsWith('{{', i)) {
         const length = this.tokenizer.measureExpression(raw.slice(i, end));
-        if (length === null) throw this.unterminatedTemplate(raw, i);
-        if (i > text) parts.push(raw.slice(text, i));
+        if (length === null) {
+          throw this.unterminatedTemplate(raw, i);
+        }
+        if (i > text) {
+          parts.push(raw.slice(text, i));
+        }
         parts.push(this.buildExpression(raw, null, i, i, i + length));
         i += length;
         text = i;
@@ -331,7 +352,9 @@ export class Parser {
       }
     }
 
-    if (parts.length > 0 && text < end) parts.push(raw.slice(text, end));
+    if (parts.length > 0 && text < end) {
+      parts.push(raw.slice(text, end));
+    }
     return parts;
   }
 
@@ -354,7 +377,9 @@ export class Parser {
   }
 
   private checkExpression(raw: string, selector: string | null, source: string, offset: number): void {
-    if (this.engines === undefined) return;
+    if (this.engines === undefined) {
+      return;
+    }
     const name = selector ?? this.engines.default;
     const engine = this.engines.engines[name];
     if (engine === undefined) {
@@ -366,7 +391,9 @@ export class Parser {
       );
     }
     const [error] = engine.check(source).errors;
-    if (error === undefined) return;
+    if (error === undefined) {
+      return;
+    }
 
     // The engine's position is relative to the expression's source.
     const { line, column } = this.positionAt(raw, offset);

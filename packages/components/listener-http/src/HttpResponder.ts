@@ -6,7 +6,9 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 }
 
 function headerValue(name: string, value: unknown): string {
-  if (typeof value === 'string') return value;
+  if (typeof value === 'string') {
+    return value;
+  }
   if (typeof value === 'number' || typeof value === 'boolean') {
     return String(value);
   }
@@ -57,7 +59,9 @@ export class HttpResponder implements IHttpResponder {
   }
 
   private async resolveHeaders(context: ExpressionContext): Promise<Record<string, string>> {
-    if (this.headers === undefined) return {};
+    if (this.headers === undefined) {
+      return {};
+    }
     const headers = await this.headers.resolve(context);
     if (!isRecord(headers)) {
       throw new Error(`The headers of responder '${this.id}' must be an object`);

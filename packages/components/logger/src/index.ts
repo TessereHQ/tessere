@@ -146,7 +146,9 @@ export class Logger implements ILogger, IEventSubscriber {
   receive(event: ComponentEvent): void {
     const context = this.contextStore.get();
     const minimum = context.logLevel ?? this.appLevel ?? this.level;
-    if (event.level < minimum) return;
+    if (event.level < minimum) {
+      return;
+    }
 
     // The data is read now, so a LogFactory is called with the values of this
     // moment; a promise it returns is awaited on delivery (LOG-008).
@@ -168,7 +170,9 @@ export class Logger implements ILogger, IEventSubscriber {
   }
 
   private write(level: LogLevel, message: string, input: LogInput): void {
-    if (level < this.level) return;
+    if (level < this.level) {
+      return;
+    }
     // The record is built now, with the context of the caller (LOG-008). A
     // LogFactory is called now too, but a promise it returns is awaited on
     // delivery.
@@ -209,7 +213,9 @@ export class Logger implements ILogger, IEventSubscriber {
     const batch = this.pending;
     this.pending = [];
     this.scheduled = false;
-    if (batch.length === 0) return;
+    if (batch.length === 0) {
+      return;
+    }
     const records = await Promise.all(
       batch.map(async ({ record, event }): Promise<LogRecord> => {
         const value: unknown = await Promise.resolve(event).catch((error: unknown) => ({

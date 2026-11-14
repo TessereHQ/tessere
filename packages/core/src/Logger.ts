@@ -33,7 +33,9 @@ export const LOG_LEVEL_NAMES: readonly LogLevelName[] = ['trace', 'debug', 'info
  * @throws Error if the name is not a level.
  */
 export function parseLogLevel(name: string | undefined): LogLevel {
-  if (name === undefined || name.trim() === '') return LogLevel.INFO;
+  if (name === undefined || name.trim() === '') {
+    return LogLevel.INFO;
+  }
   const level = name.trim().toLowerCase();
   if (!(LOG_LEVEL_NAMES as readonly string[]).includes(level)) {
     throw new Error(`'${name}' is not a log level. Use one of: ${LOG_LEVEL_NAMES.join(', ')}`);

@@ -262,7 +262,9 @@ export class Tokenizer {
       const character = token.value.charAt(i);
 
       if (character === '\r') {
-        if (token.value.charAt(i + 1) === '\n') i++;
+        if (token.value.charAt(i + 1) === '\n') {
+          i++;
+        }
         this.line++;
         this.cursor = 0;
       } else if (character === '\n') {
@@ -313,7 +315,9 @@ export class Tokenizer {
   private extractPlaceholder(source: string, start: number, type: TokenType): string {
     let i = start;
     const skipSpaces = () => {
-      while (source.charAt(i) === ' ' || source.charAt(i) === '\t') i++;
+      while (source.charAt(i) === ' ' || source.charAt(i) === '\t') {
+        i++;
+      }
     };
     const fail = (message: string) =>
       new UnexpectedTokenException(
@@ -345,8 +349,12 @@ export class Tokenizer {
     while (i < source.length) {
       const character = source.charAt(i);
 
-      if (character === delimiter) return source.slice(0, i + 1);
-      if (character === '\n' || character === '\r') break;
+      if (character === delimiter) {
+        return source.slice(0, i + 1);
+      }
+      if (character === '\n' || character === '\r') {
+        break;
+      }
       if (character === '\\' && i + 1 < source.length) {
         i += 2;
       } else {
@@ -371,7 +379,9 @@ export class Tokenizer {
     try {
       return this.extractExpression(text, 2).length;
     } catch (error) {
-      if (error instanceof UnexpectedTokenException) return null;
+      if (error instanceof UnexpectedTokenException) {
+        return null;
+      }
       throw error;
     }
   }
@@ -397,7 +407,9 @@ export class Tokenizer {
         i += length;
       } else if (source.startsWith('}}', i)) {
         const length = open.pop();
-        if (length === undefined) return source.slice(0, i + 2);
+        if (length === undefined) {
+          return source.slice(0, i + 2);
+        }
         i += source.startsWith('}'.repeat(length), i) ? length : 2;
       } else {
         i++;
@@ -427,8 +439,11 @@ export class Tokenizer {
       } else if (character === '}' && depth === 0 && source.charAt(i + 1) === '}') {
         return source.slice(0, i + 2);
       } else {
-        if (character === '{') depth++;
-        else if (character === '}' && depth > 0) depth--;
+        if (character === '{') {
+          depth++;
+        } else if (character === '}' && depth > 0) {
+          depth--;
+        }
         i++;
       }
     }
@@ -443,8 +458,12 @@ export class Tokenizer {
     while (i < source.length) {
       const character = source.charAt(i);
 
-      if (character === delimiter) return i + 1;
-      if (delimiter !== '`' && (character === '\n' || character === '\r')) break;
+      if (character === delimiter) {
+        return i + 1;
+      }
+      if (delimiter !== '`' && (character === '\n' || character === '\r')) {
+        break;
+      }
       i += character === '\\' ? 2 : 1;
     }
 

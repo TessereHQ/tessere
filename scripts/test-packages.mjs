@@ -62,7 +62,9 @@ try {
   for (const pkg of packages) {
     mkdirSync(join(root, pkg.path, 'dist'), { recursive: true });
     writeFileSync(join(root, pkg.path, 'dist', staleName), 'export {};\n');
-    for (const file of staleTests) writeFileSync(join(root, pkg.path, 'dist', file), '');
+    for (const file of staleTests) {
+      writeFileSync(join(root, pkg.path, 'dist', file), '');
+    }
   }
   execute([join(root, 'scripts/build.mjs')]);
   for (const pkg of packages) {
@@ -146,7 +148,9 @@ try {
 } finally {
   for (const pkg of packages) {
     rmSync(join(root, pkg.path, 'dist', staleName), { force: true });
-    for (const file of staleTests) rmSync(join(root, pkg.path, 'dist', file), { force: true });
+    for (const file of staleTests) {
+      rmSync(join(root, pkg.path, 'dist', file), { force: true });
+    }
   }
   rmSync(temporary, { recursive: true, force: true });
 }

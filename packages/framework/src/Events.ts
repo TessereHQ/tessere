@@ -71,12 +71,14 @@ export function eventProblems(type: ManifestType): string[] {
     if (!/^[a-z][a-z0-9]*(\.[a-z][a-z0-9]*)+$/.test(name)) {
       problems.push(`the event name '${name}' is not lower-case words separated by dots, such as 'request.completed'`);
     }
-    if (isAttribute(event.level)) checkAttribute(name, 'level', event.level);
-    else if (!(LOG_LEVEL_NAMES as readonly unknown[]).includes(event.level)) {
+    if (isAttribute(event.level)) {
+      checkAttribute(name, 'level', event.level);
+    } else if (!(LOG_LEVEL_NAMES as readonly unknown[]).includes(event.level)) {
       problems.push(`the event '${name}' has the level '${event.level}', which is not a level`);
     }
-    if (isAttribute(event.message)) checkAttribute(name, 'message', event.message);
-    else if (typeof event.message !== 'string' || event.message === '') {
+    if (isAttribute(event.message)) {
+      checkAttribute(name, 'message', event.message);
+    } else if (typeof event.message !== 'string' || event.message === '') {
       problems.push(`the event '${name}' has no message`);
     }
   }
@@ -94,7 +96,9 @@ export function declarationsOf(
   properties: Readonly<Record<string, unknown>>,
 ): Map<string, EventDeclaration> {
   const valueOf = (event: string, field: string, value: string | ManifestAttributeValue): string => {
-    if (!isAttribute(value)) return value;
+    if (!isAttribute(value)) {
+      return value;
+    }
     const given = properties[value.attribute];
     if (typeof given !== 'string') {
       throw new Error(`The ${field} of the event '${event}' is the attribute '${value.attribute}', which is not given`);
@@ -135,7 +139,9 @@ export class EventEmitter implements IEventEmitter {
       // A programming error in the component, for its tests to find (LOG-024).
       throw new Error(`The type '${this.type}' does not declare the event '${name}'`);
     }
-    if (this.subscribers.length === 0) return;
+    if (this.subscribers.length === 0) {
+      return;
+    }
 
     // Data given as a factory is built when a subscriber first reads it, and
     // only once (LOG-025). A factory that throws gives the error as the data,

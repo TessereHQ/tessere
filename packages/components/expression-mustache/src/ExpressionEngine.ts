@@ -51,7 +51,9 @@ function findRefused(source: string, tokens: TemplateToken[]): ExpressionDiagnos
       }
     }
     const refused = children === undefined ? null : findRefused(source, children);
-    if (refused !== null) return refused;
+    if (refused !== null) {
+      return refused;
+    }
   }
   return null;
 }

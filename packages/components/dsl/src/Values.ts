@@ -21,7 +21,9 @@ function cookEscape(match: string, escape: string): string {
     return String.fromCharCode(Number.parseInt(escape.slice(1), 16));
   }
   // A line continuation produces nothing.
-  if (/^[\r\n\u2028\u2029]/.test(escape)) return '';
+  if (/^[\r\n\u2028\u2029]/.test(escape)) {
+    return '';
+  }
   return SIMPLE_ESCAPES[escape] ?? escape;
 }
 
@@ -39,10 +41,18 @@ type Literal = string | number | boolean | null;
 
 /** The JSON value of a string, number, boolean or null as written. */
 export function literalValue(raw: string): Literal {
-  if (raw === 'true') return true;
-  if (raw === 'false') return false;
-  if (raw === 'null') return null;
-  if (raw.startsWith('"') || raw.startsWith("'")) return unquote(raw);
+  if (raw === 'true') {
+    return true;
+  }
+  if (raw === 'false') {
+    return false;
+  }
+  if (raw === 'null') {
+    return null;
+  }
+  if (raw.startsWith('"') || raw.startsWith("'")) {
+    return unquote(raw);
+  }
   // Numeric separators group digits and do not change the value (DSL-104).
   const digits = raw.replaceAll('_', '');
   return digits.startsWith('-') ? -Number(digits.slice(1)) : Number(digits);
@@ -50,7 +60,9 @@ export function literalValue(raw: string): Literal {
 
 // The JSON form of a value, or undefined if part of it is only known later.
 function plainValue(value: AttributeValue): unknown {
-  if (typeof value === 'string') return literalValue(value);
+  if (typeof value === 'string') {
+    return literalValue(value);
+  }
   if (value instanceof ListValue) {
     const items = value.items.map(plainValue);
     return items.includes(undefined) ? undefined : items;
@@ -64,10 +76,18 @@ function plainValue(value: AttributeValue): unknown {
 
 // The JSON type of a value, or undefined if that is only known later.
 function typeOf(value: AttributeValue): string | undefined {
-  if (value instanceof Template) return 'string';
-  if (value instanceof ListValue) return 'array';
-  if (value instanceof ObjectValue) return 'object';
-  if (typeof value !== 'string') return undefined;
+  if (value instanceof Template) {
+    return 'string';
+  }
+  if (value instanceof ListValue) {
+    return 'array';
+  }
+  if (value instanceof ObjectValue) {
+    return 'object';
+  }
+  if (typeof value !== 'string') {
+    return undefined;
+  }
   const literal = literalValue(value);
   return literal === null ? 'null' : typeof literal;
 }
@@ -161,7 +181,11 @@ export function valueProblem(value: AttributeValue, schema: ManifestSchema): str
     }
   }
 
-  if (typeof plain === 'number') return numberProblem(plain, schema);
-  if (typeof plain === 'string') return stringProblem(plain, schema);
+  if (typeof plain === 'number') {
+    return numberProblem(plain, schema);
+  }
+  if (typeof plain === 'string') {
+    return stringProblem(plain, schema);
+  }
   return value instanceof ListValue ? listProblem(value, schema) : null;
 }

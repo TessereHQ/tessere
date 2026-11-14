@@ -62,7 +62,9 @@ describe('Tokenizer', () => {
       throw new Error('Expected an exception');
     } catch (error) {
       expect(error).toBeInstanceOf(UnexpectedTokenException);
-      if (!(error instanceof UnexpectedTokenException)) throw error;
+      if (!(error instanceof UnexpectedTokenException)) {
+        throw error;
+      }
       expect(error.message).toContain('Unterminated string literal: broken at line 2, position 3');
       expect(error.getSnippet()).toBe('\n  "broken\n  ^');
       expect(error.getToken().value).toBe('"broken');

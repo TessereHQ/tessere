@@ -27,7 +27,9 @@ class FakeListener implements IListener {
   getConfig = () => ({});
 
   start(resolver: WorkflowResolver, config: Config): Promise<void> {
-    if (this.fails) return Promise.reject(new Error('port in use'));
+    if (this.fails) {
+      return Promise.reject(new Error('port in use'));
+    }
     this.resolver = resolver;
     this.config = config;
     return Promise.resolve();
@@ -48,7 +50,9 @@ function project(listeners: IListener[], workflows: IWorkflow[] = []): IProject 
     getWorkflows: () => workflows,
     getWorkflow: (id) => {
       const found = workflows.find((workflow) => workflow.getId() === id);
-      if (found === undefined) throw new Error(`No workflow '${id}'`);
+      if (found === undefined) {
+        throw new Error(`No workflow '${id}'`);
+      }
       return found;
     },
   };

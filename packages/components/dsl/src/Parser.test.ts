@@ -488,9 +488,13 @@ describe('Parser examples', () => {
 
   function find(nodes: Node[], name: string): Node | undefined {
     for (const node of nodes) {
-      if (node.name === name) return node;
+      if (node.name === name) {
+        return node;
+      }
       const nested = find(node.children, name);
-      if (nested !== undefined) return nested;
+      if (nested !== undefined) {
+        return nested;
+      }
     }
     return undefined;
   }
@@ -504,7 +508,9 @@ describe('Parser examples', () => {
     for (;;) {
       const token = tokenizer.getNextToken();
       expect(token.type).not.toBe(TokenType.UNKNOWN);
-      if (token.type === TokenType.NULL) break;
+      if (token.type === TokenType.NULL) {
+        break;
+      }
     }
     expect(tokenizer.isEOF()).toBe(true);
   });

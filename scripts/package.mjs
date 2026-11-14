@@ -30,7 +30,9 @@ if (command !== 'pack' && command !== 'publish') {
 const args = process.argv.slice(3);
 const optionIndex = args.findIndex((arg) => arg.startsWith('-'));
 const { selected, rest } = parseArgs(optionIndex === -1 ? args : args.slice(0, optionIndex));
-if (optionIndex !== -1) rest.push(...args.slice(optionIndex));
+if (optionIndex !== -1) {
+  rest.push(...args.slice(optionIndex));
+}
 const targets = selected.length ? selected : packages;
 
 clean(targets);

@@ -75,10 +75,14 @@ type StopSignal = 'SIGINT' | 'SIGTERM';
 function waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): Promise<StopSignal> {
   return new Promise((resolve) => {
     const handler = (signal: StopSignal) => {
-      for (const each of signals) process.off(each, handler);
+      for (const each of signals) {
+        process.off(each, handler);
+      }
       resolve(signal);
     };
-    for (const signal of signals) process.on(signal, handler);
+    for (const signal of signals) {
+      process.on(signal, handler);
+    }
   });
 }
 
@@ -88,8 +92,11 @@ function messageOf(error: unknown): string {
 
 function report(output: Console, diagnostics: readonly Diagnostic[]): void {
   for (const diagnostic of diagnostics) {
-    if (diagnostic.severity === 'error') output.writeError(String(diagnostic));
-    else output.writeLog(String(diagnostic));
+    if (diagnostic.severity === 'error') {
+      output.writeError(String(diagnostic));
+    } else {
+      output.writeLog(String(diagnostic));
+    }
   }
 }
 
@@ -103,7 +110,9 @@ class ValidateCommand implements IRuntimeCommand {
     await runtime.close();
     report(this.output, diagnostics);
     const errors = diagnostics.filter(({ severity }) => severity === 'error');
-    if (errors.length > 0) return 1;
+    if (errors.length > 0) {
+      return 1;
+    }
     this.output.write(`${String(parameters.script)} is valid`);
     return 0;
   }
@@ -130,7 +139,9 @@ class RunCommand implements IRuntimeCommand {
 
 async function main(): Promise<number> {
   const interpreter = new Interpreter(program);
-  if (!interpreter.init()) return 0;
+  if (!interpreter.init()) {
+    return 0;
+  }
 
   const command = interpreter.getCommand();
   if (command === null) {
@@ -149,7 +160,9 @@ async function main(): Promise<number> {
 
   // A .env file in the working folder sets environment variables for local
   // development, without overriding those already set.
-  if (existsSync('.env')) process.loadEnvFile('.env');
+  if (existsSync('.env')) {
+    process.loadEnvFile('.env');
+  }
 
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output),

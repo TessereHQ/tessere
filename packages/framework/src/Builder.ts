@@ -125,7 +125,9 @@ class Build {
     for (const [name, child] of Object.entries(node.children)) {
       const property = propertyOf(schema, name);
       const inner = [...scope, ...scopeOf(property), ...(Array.isArray(child) ? scopeOf(property?.items) : [])];
-      for (const each of [child].flat()) this.collectScopes(each, inner);
+      for (const each of [child].flat()) {
+        this.collectScopes(each, inner);
+      }
     }
   }
 
@@ -136,7 +138,9 @@ class Build {
     this.configNode = Object.values(root.children)
       .flat()
       .find((child) => child.kind === 'config');
-    if (this.configNode === undefined) return;
+    if (this.configNode === undefined) {
+      return;
+    }
     for (const [key, value] of Object.entries(this.configNode.attributes)) {
       try {
         this.config[key] = await this.convert(value, undefined, []);
@@ -149,7 +153,9 @@ class Build {
   }
 
   private async instance(node: ServiceModelNode): Promise<unknown> {
-    if (this.instances.has(node)) return this.instances.get(node);
+    if (this.instances.has(node)) {
+      return this.instances.get(node);
+    }
     if (this.building.has(node)) {
       throw new BuildError(`${describe(node)} depends on itself`);
     }
@@ -163,7 +169,9 @@ class Build {
       this.instances.set(node, instance);
       return instance;
     } catch (error) {
-      if (error instanceof BuildError) throw error;
+      if (error instanceof BuildError) {
+        throw error;
+      }
       throw new BuildError(`Cannot build ${describe(node)}: ${messageOf(error)}`, { cause: error });
     } finally {
       this.building.delete(node);
@@ -174,7 +182,9 @@ class Build {
   // child block built, a child list as an array. The project's config block
   // gets the values evaluated first (DSL-099).
   private async properties(node: ServiceModelNode): Promise<Record<string, unknown>> {
-    if (node === this.configNode) return { ...this.config };
+    if (node === this.configNode) {
+      return { ...this.config };
+    }
     const schema = this.schemaOf(node);
     const scope = this.scopes.get(node) ?? [];
     const properties: Record<string, unknown> = {};
@@ -184,7 +194,9 @@ class Build {
     for (const [name, child] of Object.entries(node.children)) {
       if (Array.isArray(child)) {
         const items: unknown[] = [];
-        for (const each of child) items.push(await this.instance(each));
+        for (const each of child) {
+          items.push(await this.instance(each));
+        }
         properties[name] = items;
       } else {
         properties[name] = await this.instance(child);
@@ -206,7 +218,9 @@ class Build {
     if (schema?.['x-tessere']?.expression === 'runtime') {
       return this.resolver(value, inner);
     }
-    if (value === null || typeof value !== 'object') return value;
+    if (value === null || typeof value !== 'object') {
+      return value;
+    }
     if (Array.isArray(value)) {
       const items: unknown[] = [];
       for (const item of value) {
@@ -238,14 +252,20 @@ class Build {
     }
     if (Array.isArray(value)) {
       const items: Evaluate[] = [];
-      for (const item of value) items.push(await this.compile(item, scope));
+      for (const item of value) {
+        items.push(await this.compile(item, scope));
+      }
       return async (context) => {
         const results: unknown[] = [];
-        for (const item of items) results.push(await item(context));
+        for (const item of items) {
+          results.push(await item(context));
+        }
         return results;
       };
     }
-    if (isMarked(value)) return this.compileMarked(value, scope);
+    if (isMarked(value)) {
+      return this.compileMarked(value, scope);
+    }
     const entries: [string, Evaluate][] = [];
     for (const [key, entry] of Object.entries(value)) {
       entries.push([key, await this.compile(entry, scope)]);

@@ -7,7 +7,9 @@ function tokenizeAll(source: string): Token[] {
   for (;;) {
     const token = tokenizer.getNextToken();
     tokens.push(token);
-    if (token.type === TokenType.NULL) return tokens;
+    if (token.type === TokenType.NULL) {
+      return tokens;
+    }
   }
 }
 
@@ -240,7 +242,9 @@ describe('Tokenizer original tests', () => {
       throw new Error('Expected an exception');
     } catch (error) {
       expect(error).toBeInstanceOf(UnexpectedTokenException);
-      if (!(error instanceof UnexpectedTokenException)) throw error;
+      if (!(error instanceof UnexpectedTokenException)) {
+        throw error;
+      }
       expect(error.message).toContain('Unterminated string literal');
       expect(error.message).toContain(`at line ${line + 1}, position ${cursor + 1}`);
       expect(error.getToken()).toMatchObject({

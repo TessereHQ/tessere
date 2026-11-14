@@ -168,7 +168,9 @@ describe('checking expressions', () => {
     try {
       new Parser(source, engines).parse();
     } catch (error) {
-      if (error instanceof UnexpectedTokenException) return error;
+      if (error instanceof UnexpectedTokenException) {
+        return error;
+      }
       throw error;
     }
     throw new Error('Expected a failure');

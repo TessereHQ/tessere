@@ -42,7 +42,11 @@ for (const name of rest) {
   }
 }
 
-if (rest.length === 0 || rest.includes('eslint')) build(selected);
+if (rest.length === 0 || rest.includes('eslint')) {
+  build(selected);
+}
 for (const [name, step] of Object.entries(steps)) {
-  if (rest.length === 0 || rest.includes(name)) step();
+  if (rest.length === 0 || rest.includes(name)) {
+    step();
+  }
 }

@@ -48,13 +48,18 @@ export class ConsoleSink implements ILogSink {
   }
 
   write(records: readonly LogRecord[]): Promise<void> {
-    if (!this.enabled || records.length === 0) return Promise.resolve();
+    if (!this.enabled || records.length === 0) {
+      return Promise.resolve();
+    }
     const text = records.map((record) => (this.format === 'json' ? JSON.stringify(record) : pretty(record))).join('\n');
     const stream = this.output === 'stdout' ? process.stdout : process.stderr;
     return new Promise((resolve, reject) => {
       stream.write(`${text}\n`, (error) => {
-        if (error) reject(error);
-        else resolve();
+        if (error) {
+          reject(error);
+        } else {
+          resolve();
+        }
       });
     });
   }

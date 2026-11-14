@@ -48,13 +48,17 @@ async function validate(edit: (source: string) => string): Promise<string[]> {
     return path === script ? edit(source) : source;
   };
   const [project] = await new ParserLoader(read, engines).load(script);
-  if (project === undefined) throw new Error('Expected a root block');
+  if (project === undefined) {
+    throw new Error('Expected a root block');
+  }
   return validator.validate(project).map(({ code }) => code);
 }
 
 function replacing(from: string, to: string): (source: string) => string {
   return (source) => {
-    if (!source.includes(from)) throw new Error(`Not in the example: ${from}`);
+    if (!source.includes(from)) {
+      throw new Error(`Not in the example: ${from}`);
+    }
     return source.replace(from, to);
   };
 }
@@ -93,7 +97,9 @@ describe('examples/extended', () => {
         engines,
         rootType: definition.root,
       }).process(script);
-      if (model === null) throw new Error(diagnostics.map(String).join('\n'));
+      if (model === null) {
+        throw new Error(diagnostics.map(String).join('\n'));
+      }
       return model;
     }
 
