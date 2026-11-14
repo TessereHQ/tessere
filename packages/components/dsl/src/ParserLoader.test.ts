@@ -24,7 +24,9 @@ async function failure(files: Record<string, string>, path = 'main.tess'): Promi
   try {
     await new ParserLoader(reader(files).read).load(path);
   } catch (error) {
-    if (error instanceof ParserLoaderException) return error;
+    if (error instanceof ParserLoaderException) {
+      return error;
+    }
     throw error;
   }
   throw new Error('Expected loading to fail');

@@ -20,8 +20,12 @@ type ResolvedType = {
 type Entry<T> = [string, T];
 
 function hasReservedKey(value: unknown): boolean {
-  if (Array.isArray(value)) return value.some(hasReservedKey);
-  if (typeof value !== 'object' || value === null) return false;
+  if (Array.isArray(value)) {
+    return value.some(hasReservedKey);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
   return Object.hasOwn(value, SERVICE_MODEL_VALUE_KEY) || Object.values(value).some(hasReservedKey);
 }
 
@@ -29,7 +33,9 @@ function hasReservedKey(value: unknown): boolean {
 // name, so a key such as `__proto__` cannot change an object's prototype.
 function defaultsOf(schema: ManifestSchema | undefined, present: ReadonlySet<string>): Entry<ServiceModelValue>[] {
   return Object.entries(schema?.properties ?? {}).flatMap(([name, property]) => {
-    if (property.default === undefined || present.has(name)) return [];
+    if (property.default === undefined || present.has(name)) {
+      return [];
+    }
     // Plain data with this key would be read as a marked value (CORE-036).
     if (hasReservedKey(property.default)) {
       throw new Error(
@@ -85,11 +91,17 @@ class Build {
   // point at a definition written later in the script.
   private createDefinitions(root: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
     for (const collection of root.children) {
-      if (collection.kind !== NodeKind.Collection) continue;
+      if (collection.kind !== NodeKind.Collection) {
+        continue;
+      }
       const items = propertyOf(schema, collection.name)?.items;
-      if (selectorsOf(items) === undefined) continue;
+      if (selectorsOf(items) === undefined) {
+        continue;
+      }
       for (const member of collection.children) {
-        if (member.id === null) continue;
+        if (member.id === null) {
+          continue;
+        }
         const node = this.createNode(member, this.resolve(member.name, scopes));
         this.nodes.set(member, node);
         this.definitions.set(member.id, node);
@@ -172,15 +184,21 @@ class Build {
   }
 
   private convert(value: AttributeValue, schema: ManifestSchema | undefined): ServiceModelValue {
-    if (typeof value === 'string') return literalValue(value);
-    if (value instanceof Expression) return this.expression(value);
+    if (typeof value === 'string') {
+      return literalValue(value);
+    }
+    if (value instanceof Expression) {
+      return this.expression(value);
+    }
     if (value instanceof Template) {
       return {
         $__value__: 'template',
         parts: value.parts.map((part) => (part instanceof Expression ? this.expression(part) : cook(part))),
       };
     }
-    if (value instanceof IdReference) return this.reference(value);
+    if (value instanceof IdReference) {
+      return this.reference(value);
+    }
     if (value instanceof EnvPlaceholder) {
       return {
         $__value__: 'placeholder',

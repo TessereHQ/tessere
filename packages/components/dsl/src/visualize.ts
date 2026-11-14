@@ -26,7 +26,9 @@ function displayNode(node: Node, depth: number, output: string[]): void {
   }
   if (node.children.length > 0) {
     output.push(`${indent}│  Children:`);
-    for (const child of node.children) displayNode(child, depth + 2, output);
+    for (const child of node.children) {
+      displayNode(child, depth + 2, output);
+    }
   }
 }
 
@@ -42,7 +44,9 @@ export function visualize(source: string): string {
   const nodes = new Parser(source).parse();
   output.push('', '=== AST Visualization ===', `Total nodes: ${nodes.length}`, '');
   nodes.forEach((node, index) => {
-    if (index > 0) output.push('');
+    if (index > 0) {
+      output.push('');
+    }
     displayNode(node, 0, output);
   });
   return output.join('\n');

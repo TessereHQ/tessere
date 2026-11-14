@@ -65,8 +65,11 @@ function checkFields(
   const checked: Record<string, unknown> = {};
   for (const field of fields) {
     const outcome = field.check(value[field.getId()]);
-    if (!outcome.ok) problems.push(outcome.problem);
-    else if (outcome.value !== undefined) checked[field.getId()] = outcome.value;
+    if (!outcome.ok) {
+      problems.push(outcome.problem);
+    } else if (outcome.value !== undefined) {
+      checked[field.getId()] = outcome.value;
+    }
   }
   return { value: checked, problems };
 }
@@ -235,8 +238,12 @@ export class Workflow implements IWorkflow {
       }
       const duration = since(start);
       this.events.emit('step.completed', () => {
-        if (outcome.kind === 'halt') return { output: outcome.result, duration, halted: true };
-        if (outcome.kind === 'value') return { output: outcome.value, duration };
+        if (outcome.kind === 'halt') {
+          return { output: outcome.result, duration, halted: true };
+        }
+        if (outcome.kind === 'value') {
+          return { output: outcome.value, duration };
+        }
         return { duration };
       });
       return outcome;

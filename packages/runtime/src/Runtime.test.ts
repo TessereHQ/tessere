@@ -97,7 +97,9 @@ describe('examples/hello', () => {
     const runtime = await helloOn(port);
     running.push(runtime);
     const { project } = await runtime.start(hello);
-    if (project === null) throw new Error('The service did not start');
+    if (project === null) {
+      throw new Error('The service did not start');
+    }
     expect(project.getTitle()).toBe('Hello');
     expect(project.getConfig()).toEqual({
       port: String(port),

@@ -18,6 +18,8 @@
 import { clean, fail, parseArgs } from './workspace.mjs';
 
 const { selected, rest } = parseArgs();
-if (rest.length) fail(`Unknown package "${rest[0]}".`);
+if (rest.length) {
+  fail(`Unknown package "${rest[0]}".`);
+}
 
 clean(selected);

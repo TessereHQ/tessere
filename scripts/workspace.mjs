@@ -45,8 +45,11 @@ export function parseArgs(args = process.argv.slice(2)) {
   const rest = [];
   for (const arg of args) {
     const pkg = findPackage(arg);
-    if (pkg) selected.push(pkg);
-    else rest.push(arg);
+    if (pkg) {
+      selected.push(pkg);
+    } else {
+      rest.push(arg);
+    }
   }
   return { selected, rest };
 }
@@ -63,7 +66,9 @@ export function run(entry, args, nodeArgs = []) {
     cwd: root,
     stdio: 'inherit',
   });
-  if (status !== 0) process.exit(status ?? 1);
+  if (status !== 0) {
+    process.exit(status ?? 1);
+  }
 }
 
 // Runs the npm version that invoked the root script, without relying on PATH.
@@ -75,7 +80,9 @@ export function runNpm(args) {
     cwd: root,
     stdio: 'inherit',
   });
-  if (status !== 0) process.exit(status ?? 1);
+  if (status !== 0) {
+    process.exit(status ?? 1);
+  }
 }
 
 // Asks `tsc -b --dry` which of the packages in a build it would recompile. Returns the packages in
@@ -89,7 +96,9 @@ function planBuild(targets) {
   const plan = [];
   for (const [line, project] of stdout.matchAll(/^.*project '(.+)'.*$/gim)) {
     const pkg = packages.find((pkg) => resolve(root, pkg.path, 'tsconfig.json') === project);
-    if (pkg) plan.push({ ...pkg, stale: line.includes('would build') });
+    if (pkg) {
+      plan.push({ ...pkg, stale: line.includes('would build') });
+    }
   }
   return plan;
 }
@@ -109,11 +118,15 @@ export function build(selected, tscArgs = []) {
   const names = (list) => list.map((pkg) => basename(pkg.path)).join(', ');
   const stale = plan.filter((pkg) => pkg.stale);
   const current = plan.filter((pkg) => !pkg.stale);
-  if (!plan.length) progress.info('Building packages...');
-  else if (!stale.length) progress.info(`All ${plan.length} packages are up to date.`);
-  else {
+  if (!plan.length) {
+    progress.info('Building packages...');
+  } else if (!stale.length) {
+    progress.info(`All ${plan.length} packages are up to date.`);
+  } else {
     progress.info(`Building ${stale.length} of ${plan.length} packages: ${names(stale)}`);
-    if (current.length) progress.info(`Up to date: ${names(current)}`);
+    if (current.length) {
+      progress.info(`Up to date: ${names(current)}`);
+    }
   }
 
   // Still run tsc when everything is up to date: it refreshes output timestamps, quickly.
@@ -138,7 +151,9 @@ export function build(selected, tscArgs = []) {
 function prepareOutput() {
   for (const { path } of packages) {
     const dist = join(root, path, 'dist');
-    if (!existsSync(dist)) continue;
+    if (!existsSync(dist)) {
+      continue;
+    }
     for (const entry of readdirSync(dist, { recursive: true })) {
       const file = join(dist, entry);
       if (/\.test\.(?:js|js\.map|d\.ts|d\.ts\.map)$/.test(entry)) {
@@ -146,25 +161,34 @@ function prepareOutput() {
         continue;
       }
       const ext = file.endsWith('.d.ts') ? '.d.ts' : extname(file);
-      if (ext !== '.js' && ext !== '.d.ts') continue;
+      if (ext !== '.js' && ext !== '.d.ts') {
+        continue;
+      }
 
       const text = readFileSync(file, 'utf8');
       let output = '';
       let last = 0;
       for (const { fileName, pos } of ts.preProcessFile(text, true, true).importedFiles) {
-        if (!/^\.\.?(\/|$)/.test(fileName)) continue;
+        if (!/^\.\.?(\/|$)/.test(fileName)) {
+          continue;
+        }
         // `pos` is at the opening quote, so find the specifier itself from there.
         const start = text.indexOf(fileName, pos);
         const target = resolve(dirname(file), fileName);
         let specifier;
-        if (existsSync(`${target}${ext}`)) specifier = `${fileName}.js`;
-        else if (existsSync(join(target, `index${ext}`))) {
+        if (existsSync(`${target}${ext}`)) {
+          specifier = `${fileName}.js`;
+        } else if (existsSync(join(target, `index${ext}`))) {
           specifier = `${fileName.replace(/\/$/, '')}/index.js`;
-        } else continue;
+        } else {
+          continue;
+        }
         output += text.slice(last, start) + specifier;
         last = start + fileName.length;
       }
-      if (last) writeFileSync(file, output + text.slice(last));
+      if (last) {
+        writeFileSync(file, output + text.slice(last));
+      }
     }
   }
 }

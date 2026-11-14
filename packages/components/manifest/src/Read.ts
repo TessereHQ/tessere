@@ -15,7 +15,9 @@ function packageRoot(entry: string, name: string): string {
       const parsed = JSON.parse(readFileSync(file, 'utf8')) as {
         name?: string;
       };
-      if (parsed.name === name) return folder;
+      if (parsed.name === name) {
+        return folder;
+      }
     }
     const parent = dirname(folder);
     if (parent === folder) {

@@ -6,7 +6,9 @@ import type { Command, ICommand, Parameters, Program } from '.';
 
 function requireCommand(interpreter: Interpreter): Command {
   const command = interpreter.getCommand();
-  if (command === null) throw new Error('Expected a command');
+  if (command === null) {
+    throw new Error('Expected a command');
+  }
   return command;
 }
 

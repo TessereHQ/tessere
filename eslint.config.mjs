@@ -19,6 +19,8 @@ export default defineConfig(
       },
     },
     rules: {
+      // Every control-statement body is a braced block, even a single statement.
+      curly: ['error', 'all'],
       // Reported, but not blocking: loose typing can be tightened over time.
       '@typescript-eslint/no-explicit-any': 'warn',
       '@typescript-eslint/no-unsafe-argument': 'warn',

@@ -169,9 +169,13 @@ function readPath(path: NodePath<t.Identifier>): string {
   let current: NodePath = path;
   for (;;) {
     const parent = current.parent;
-    if (!isMember(parent) || parent.object !== current.node) break;
+    if (!isMember(parent) || parent.object !== current.node) {
+      break;
+    }
     const key = staticKey(parent);
-    if (key === null || current.parentPath === null) break;
+    if (key === null || current.parentPath === null) {
+      break;
+    }
     parts.push(key);
     current = current.parentPath;
   }
@@ -180,7 +184,9 @@ function readPath(path: NodePath<t.Identifier>): string {
 
 function assignmentRoot(target: t.Node): string | null {
   let node = target;
-  while (isMember(node)) node = node.object;
+  while (isMember(node)) {
+    node = node.object;
+  }
   return t.isIdentifier(node) ? node.name : null;
 }
 
@@ -223,7 +229,9 @@ function checkIdentifier(
     return;
   }
   if (isBuiltin(node.name)) {
-    if (VARYING_PATHS.has(readPath(path))) analysis.deterministic = false;
+    if (VARYING_PATHS.has(readPath(path))) {
+      analysis.deterministic = false;
+    }
     return;
   }
   if (!analysis.names.has(node.name)) {
@@ -276,7 +284,9 @@ export function analyze(source: string): Analysis {
       } else if (path.isUpdateExpression()) {
         checkAssignment(path, path.node.argument);
       } else if (path.isReturnStatement()) {
-        if (path.getFunctionParent() === null) analysis.hasReturn = true;
+        if (path.getFunctionParent() === null) {
+          analysis.hasReturn = true;
+        }
       } else if (path.isObjectProperty()) {
         checkObjectProperty(path);
       } else if (isMember(node)) {

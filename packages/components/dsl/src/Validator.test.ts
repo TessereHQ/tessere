@@ -153,7 +153,9 @@ function validate(root: Node): Diagnostic[] {
 }
 
 function rootOf([root]: Node[]): Node {
-  if (root === undefined) throw new Error('Expected a root block');
+  if (root === undefined) {
+    throw new Error('Expected a root block');
+  }
   return root;
 }
 

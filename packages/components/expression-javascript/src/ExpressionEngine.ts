@@ -18,7 +18,9 @@ function checkKey(key: unknown): unknown {
 const frozen = new WeakSet();
 
 function isPlainData(value: object): boolean {
-  if (Array.isArray(value)) return true;
+  if (Array.isArray(value)) {
+    return true;
+  }
   const prototype: unknown = Object.getPrototypeOf(value);
   return prototype === Object.prototype || prototype === null;
 }
@@ -26,11 +28,17 @@ function isPlainData(value: object): boolean {
 // Enforces that the context is read-only, including through methods that
 // change their object in place, such as Array.prototype.sort.
 function freezeDeep(value: unknown): void {
-  if (typeof value !== 'object' || value === null) return;
-  if (frozen.has(value) || !isPlainData(value)) return;
+  if (typeof value !== 'object' || value === null) {
+    return;
+  }
+  if (frozen.has(value) || !isPlainData(value)) {
+    return;
+  }
   frozen.add(value);
   Object.freeze(value);
-  for (const child of Object.values(value)) freezeDeep(child);
+  for (const child of Object.values(value)) {
+    freezeDeep(child);
+  }
 }
 
 class Resolver implements IResolver {
@@ -91,7 +99,9 @@ export class ExpressionEngine implements IExpressionEngine {
         deterministic: analysis.deterministic,
       };
     } catch (error) {
-      if (!(error instanceof Rejection)) throw error;
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
       return {
         errors: [{ message: error.message, ...error.position }],
         warnings: [],
@@ -112,7 +122,9 @@ export class ExpressionEngine implements IExpressionEngine {
     try {
       analysis = analyze(source);
     } catch (error) {
-      if (!(error instanceof Rejection)) throw error;
+      if (!(error instanceof Rejection)) {
+        throw error;
+      }
       throw new ExpressionError(error.message, error.position.line, error.position.column);
     }
 

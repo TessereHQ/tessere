@@ -53,7 +53,9 @@ export class Diagnostic {
 
   toString(): string {
     const summary = `${this.severity} ${this.code}: ${this.message}`;
-    if (this.location === null) return summary;
+    if (this.location === null) {
+      return summary;
+    }
     const { file, importChain, line, column } = this.location;
     const imports = importChain.map((path) => `\n  imported from ${path}`);
     const position = `${file ?? '<script>'}:${line + 1}:${column + 1}`;
@@ -103,7 +105,9 @@ function isAccepted(selectors: readonly ComponentSelector[], name: string, type:
 }
 
 function formOf(name: string, property: ManifestSchema | undefined): Form {
-  if (!/^[A-Z]/.test(name)) return 'attribute';
+  if (!/^[A-Z]/.test(name)) {
+    return 'attribute';
+  }
   return property?.type === 'array' || property?.items !== undefined ? 'collection' : 'block';
 }
 
@@ -120,7 +124,9 @@ function written(form: Form, name: string): string {
 
 function enter(place: Place, schema: ManifestSchema | undefined): Place {
   const options = schema?.['x-tessere'];
-  if (options === undefined) return place;
+  if (options === undefined) {
+    return place;
+  }
   return {
     ...place,
     scope: [...place.scope, ...(options.scope ?? [])],
@@ -131,7 +137,9 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
 
 function findType(tables: readonly TypeTable[], name: string): ManifestType | undefined {
   for (const table of tables) {
-    if (Object.hasOwn(table, name)) return table[name];
+    if (Object.hasOwn(table, name)) {
+      return table[name];
+    }
   }
   return undefined;
 }
@@ -227,10 +235,14 @@ class Validation {
   // (DSL-062), so they are collected before any reference is checked.
   private collectDefinitions(): void {
     for (const collection of this.root.children) {
-      if (collection.kind !== NodeKind.Collection) continue;
+      if (collection.kind !== NodeKind.Collection) {
+        continue;
+      }
       const items = propertyOf(this.rootSchema, collection.name)?.items;
       for (const member of collection.children) {
-        if (member.id === null) continue;
+        if (member.id === null) {
+          continue;
+        }
         if (this.definitions.has(member.id)) {
           this.reportDuplicateId(member.id, member.location);
           continue;
@@ -256,7 +268,9 @@ class Validation {
   private visitBlock(node: Node, schema: ManifestSchema | undefined, place: Place): void {
     this.checkNames(node);
     // Ids directly in the root's collections are checked project-wide instead.
-    if (node !== this.root) this.checkSiblingIds(node.children);
+    if (node !== this.root) {
+      this.checkSiblingIds(node.children);
+    }
     if (!place.unresolved && schema !== undefined) {
       this.checkRequired(node, schema);
       this.checkKeysOf(node, schema);
@@ -292,8 +306,12 @@ class Validation {
       this.visitChild(child, property, inner);
       return;
     }
-    if (parent !== this.root) this.checkSiblingIds(child.children);
-    if (!inner.unresolved) this.checkItemCount(child, property);
+    if (parent !== this.root) {
+      this.checkSiblingIds(child.children);
+    }
+    if (!inner.unresolved) {
+      this.checkItemCount(child, property);
+    }
     const items = property?.items;
     const memberPlace = enter(inner, items);
     for (const member of child.children) {
@@ -311,7 +329,9 @@ class Validation {
     schema: ManifestSchema | undefined,
     place: Place,
   ): { property: ManifestSchema | undefined; inner: Place } {
-    if (place.unresolved) return { property: undefined, inner: place };
+    if (place.unresolved) {
+      return { property: undefined, inner: place };
+    }
     const unresolved = { ...place, unresolved: true };
     if (place.data && form !== 'attribute') {
       this.report(
@@ -399,9 +419,13 @@ class Validation {
     const accepted = new Set<string>();
     for (const table of place.types) {
       for (const [name, type] of Object.entries(table)) {
-        if (seen.has(name)) continue;
+        if (seen.has(name)) {
+          continue;
+        }
         seen.add(name);
-        if (isAccepted(selectors, name, type)) accepted.add(name);
+        if (isAccepted(selectors, name, type)) {
+          accepted.add(name);
+        }
       }
     }
     return accepted;
@@ -433,7 +457,9 @@ class Validation {
   private checkRequired(node: Node, schema: ManifestSchema): void {
     const present = new Set([...node.attributes, ...node.children].map(({ name }) => name));
     for (const name of schema.required ?? []) {
-      if (present.has(name)) continue;
+      if (present.has(name)) {
+        continue;
+      }
       this.report('DSL_MISSING_REQUIRED', `${node.name} is missing '${name}'`, node.location);
     }
   }
@@ -462,12 +488,18 @@ class Validation {
   private checkKeysOf(node: Node, schema: ManifestSchema): void {
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const keysOf = property['x-tessere']?.keysOf;
-      if (keysOf === undefined) continue;
+      if (keysOf === undefined) {
+        continue;
+      }
       const attributes = new Map(node.attributes.map((attribute) => [attribute.name, attribute]));
       const reference = attributes.get(keysOf.reference)?.value;
-      if (!(reference instanceof IdReference)) continue;
+      if (!(reference instanceof IdReference)) {
+        continue;
+      }
       const definition = this.definitions.get(reference.id);
-      if (definition === undefined) continue;
+      if (definition === undefined) {
+        continue;
+      }
       const attribute = attributes.get(name);
       if (attribute !== undefined && !(attribute.value instanceof ObjectValue)) {
         continue;
@@ -493,7 +525,9 @@ class Validation {
   ): void {
     const ids = members.flatMap(({ id }) => (id === null ? [] : [id]));
     for (const { name, location: keyLocation } of given) {
-      if (ids.includes(name)) continue;
+      if (ids.includes(name)) {
+        continue;
+      }
       this.report(
         'DSL_INVALID_VALUE',
         `'${name}' is not one of the ${source}. Available: ${listOf(ids)}`,
@@ -502,7 +536,9 @@ class Validation {
     }
     const keys = new Set(given.map(({ name }) => name));
     for (const member of members) {
-      if (member.id === null || keys.has(member.id)) continue;
+      if (member.id === null || keys.has(member.id)) {
+        continue;
+      }
       const attributes = new Map(member.attributes.map(({ name, value }) => [name, value]));
       if (attributes.get('required') === 'false' || attributes.has('default')) {
         continue;
@@ -514,8 +550,12 @@ class Validation {
   private checkSiblingIds(blocks: readonly Node[]): void {
     const seen = new Set<string>();
     for (const { id, location } of blocks) {
-      if (id === null) continue;
-      if (seen.has(id)) this.reportDuplicateId(id, location);
+      if (id === null) {
+        continue;
+      }
+      if (seen.has(id)) {
+        this.reportDuplicateId(id, location);
+      }
       seen.add(id);
     }
   }
@@ -539,7 +579,9 @@ class Validation {
       this.checkSchema(value, schema, place, path, location);
       if (this.isExpressionAllowed(place, path, location)) {
         for (const part of value.parts) {
-          if (part instanceof Expression) this.checkExpression(part, place);
+          if (part instanceof Expression) {
+            this.checkExpression(part, place);
+          }
         }
       }
     } else if (value instanceof IdReference) {
@@ -585,7 +627,9 @@ class Validation {
   // (DSL-036).
   private checkReservedKey(value: ObjectValue, location: SourceLocation | null): void {
     for (const entry of value.entries) {
-      if (entry.name !== SERVICE_MODEL_VALUE_KEY) continue;
+      if (entry.name !== SERVICE_MODEL_VALUE_KEY) {
+        continue;
+      }
       this.report(
         'DSL_NOT_ALLOWED',
         `'${SERVICE_MODEL_VALUE_KEY}' is reserved by Tessere and cannot be used as a key`,
@@ -602,12 +646,18 @@ class Validation {
   ): void {
     const keys = new Set(value.entries.map(({ name }) => name));
     for (const required of schema.required ?? []) {
-      if (keys.has(required)) continue;
+      if (keys.has(required)) {
+        continue;
+      }
       this.report('DSL_MISSING_REQUIRED', `'${path}' is missing '${required}'`, location);
     }
     for (const entry of value.entries) {
-      if (entry.name === SERVICE_MODEL_VALUE_KEY) continue;
-      if (isDeclared(schema, entry.name)) continue;
+      if (entry.name === SERVICE_MODEL_VALUE_KEY) {
+        continue;
+      }
+      if (isDeclared(schema, entry.name)) {
+        continue;
+      }
       const available = Object.keys(schema.properties ?? {});
       this.report(
         'DSL_INVALID_VALUE',
@@ -624,7 +674,9 @@ class Validation {
     path: string,
     location: SourceLocation | null,
   ): void {
-    if (place.unresolved || schema === undefined) return;
+    if (place.unresolved || schema === undefined) {
+      return;
+    }
     const problem = valueProblem(value, schema);
     if (problem !== null) {
       this.report('DSL_INVALID_VALUE', `'${path}' ${problem}`, location);
@@ -632,13 +684,17 @@ class Validation {
   }
 
   private isExpressionAllowed(place: Place, path: string, location: SourceLocation | null): boolean {
-    if (place.unresolved || place.timing !== undefined) return true;
+    if (place.unresolved || place.timing !== undefined) {
+      return true;
+    }
     this.report('DSL_NOT_ALLOWED', `An expression is not allowed in '${path}'`, location);
     return false;
   }
 
   private checkPlaceholder(place: Place, path: string, location: SourceLocation | null): void {
-    if (place.unresolved || place.placeholders) return;
+    if (place.unresolved || place.placeholders) {
+      return;
+    }
     this.report(
       'DSL_NOT_ALLOWED',
       `A placeholder is not allowed in '${path}'. Set it in Config and read it with {{ config.name }}`,
@@ -701,10 +757,15 @@ class Validation {
     const keys = new Set<string>();
     for (const read of reads) {
       const [root = '', key] = read.split('.');
-      if (root !== CONFIG) names.add(root);
-      else if (key !== undefined) keys.add(key);
+      if (root !== CONFIG) {
+        names.add(root);
+      } else if (key !== undefined) {
+        keys.add(key);
+      }
     }
-    if (!place.unresolved) this.checkNamesInScope(names, place, location);
+    if (!place.unresolved) {
+      this.checkNamesInScope(names, place, location);
+    }
     for (const key of keys) {
       this.checkConfigKey(key, place, location);
     }
@@ -715,7 +776,9 @@ class Validation {
     // only `config` is available to them (DSL-092).
     const scope = place.timing === 'instantiation' ? [] : [...new Set(place.scope)];
     for (const unknown of names) {
-      if (scope.includes(unknown)) continue;
+      if (scope.includes(unknown)) {
+        continue;
+      }
       this.report(
         'DSL_UNKNOWN_NAME',
         `The name '${unknown}' is not available here. Available: ${listOf([CONFIG, ...scope])}`,
@@ -725,7 +788,9 @@ class Validation {
   }
 
   private checkConfigKey(key: string, place: Place, location: SourceLocation | null): void {
-    if (place.configKeys.includes(key)) return;
+    if (place.configKeys.includes(key)) {
+      return;
+    }
     this.report(
       'DSL_UNKNOWN_CONFIG_KEY',
       this.configKeys.includes(key)

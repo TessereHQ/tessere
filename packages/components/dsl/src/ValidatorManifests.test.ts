@@ -173,12 +173,16 @@ const validator = new Validator([manifest], engines, 'Project');
 
 function diagnostics(source: string): string[] {
   const [root] = new Parser(source, engines).parse();
-  if (root === undefined) throw new Error('Expected a root block');
+  if (root === undefined) {
+    throw new Error('Expected a root block');
+  }
   return validator.validate(root).map(({ code, message }) => `${code}: ${message}`);
 }
 
 function rootOf(root: Node | undefined): Node {
-  if (root === undefined) throw new Error('Expected a root block');
+  if (root === undefined) {
+    throw new Error('Expected a root block');
+  }
   return root;
 }
 
