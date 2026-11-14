@@ -96,7 +96,7 @@ tessere run --script index.tess         # check it, then start the service
 `--script`, or `-s`, names the script's main file.
 
 - **`tessere validate`** reads the script and every file it imports, and checks them against the distribution's components. It prints each problem with its file, line and column, and exits with 1 if any is an error, so you can run it in CI. Warnings are printed, but don't fail the check.
-- **`tessere run`** validates first, and doesn't start a script with errors. Then it reads the configuration, creates the blocks and starts the listeners. The service runs until it receives Ctrl+C (`SIGINT`) or `SIGTERM`. Then its listeners stop accepting requests, requests in progress get time to finish, 10 seconds by default, and the logs are flushed.
+- **`tessere run`** validates first, and doesn't start a script with errors. Then it reads the configuration, creates the blocks and starts the listeners. The service runs until it receives Ctrl+C (`SIGINT`) or `SIGTERM`. Then its listeners stop accepting requests, requests in progress get time to finish, 10 seconds (`drainTimeout = 10000`) by default, and the logs are flushed.
 
 Two options work with every command: `--quiet` (`-q`) shows only errors, and `--nocolor` (`-c`) turns colors off.
 
@@ -374,7 +374,7 @@ Listeners [
 ]
 ```
 
-The listener's `Config` sets its `port`, and optionally its `host`, by default `0.0.0.0`, and its `drainTimeout`: how many seconds requests in progress get to finish when the service stops, by default 10.
+The listener's `Config` sets its `port`, and optionally its `host`, by default `0.0.0.0`, and its `drainTimeout`: how many milliseconds requests in progress get to finish when the service stops, by default 10000 (10 seconds).
 
 ### Routes
 
@@ -515,7 +515,7 @@ Connectors [
 ]
 ```
 
-`baseUrl` is the address every call starts from, and `headers` are sent with every call. `timeout`, which isn't shown, is how many seconds a call may take, 30 by default. These settings are evaluated when the service starts.
+`baseUrl` is the address every call starts from, and `headers` are sent with every call. `timeout`, which isn't shown, is how many milliseconds a call may take, 30 seconds by default, which you would write as `timeout = 30_000`: underscores can group the digits of any number. These settings are evaluated when the service starts.
 
 A `ConnectorStep` names the connector, and gives the request in `options`:
 
@@ -541,13 +541,13 @@ HaltStep(unknown_item) {
 }
 ```
 
-A call that can't be completed, such as to an address that doesn't answer, fails the step, and so the workflow. To try such calls again, give the connector's `Config` a `retryCount`, how many times to try again, and a `retryDelay`, how many seconds to wait before each retry:
+A call that can't be completed, such as to an address that doesn't answer, fails the step, and so the workflow. To try such calls again, give the connector's `Config` a `retryCount`, how many times to try again, and a `retryDelay`, how many milliseconds to wait before each retry:
 
 ```hcl
 Config {
   baseUrl = {{ config.warehouse_url }}
   retryCount = 2
-  retryDelay = 0.5
+  retryDelay = 500
 }
 ```
 

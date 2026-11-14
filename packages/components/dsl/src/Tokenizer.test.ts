@@ -268,3 +268,56 @@ describe('negative numbers', () => {
     expect(new Tokenizer('a-1').getNextToken().value).toBe('a-1');
   });
 });
+
+describe('numeric separators', () => {
+  it.each([
+    ['30_000', TokenType.LITERAL_NUMBER_INTEGER],
+    ['-1_000_000', TokenType.LITERAL_NUMBER_INTEGER],
+    ['1_000.000_5', TokenType.LITERAL_NUMBER_FLOAT],
+    ['1_0e1_0', TokenType.LITERAL_NUMBER_EXPONENT],
+    ['2.5_5E-1_0', TokenType.LITERAL_NUMBER_EXPONENT],
+    ['0xFF_FF', TokenType.LITERAL_NUMBER_HEXADECIMAL],
+    ['0b1010_0001', TokenType.LITERAL_NUMBER_BINARY],
+    ['0o7_7', TokenType.LITERAL_NUMBER_OCTAL],
+  ])('reads %s as one number', (source, type) => {
+    expect(new Tokenizer(source).getNextToken()).toMatchObject({ type, value: source });
+  });
+
+  it.each([
+    '30__000',
+    '30_',
+    '1_.5',
+    '1._5',
+    '1_e5',
+    '1e_5',
+    '1e+_5',
+    '0x_FF',
+    '0b_1',
+    '0_1',
+    '-0_1',
+    '1.',
+    '1.5.2',
+    '30abc',
+    '0xFFG',
+  ])('reads %s as one invalid number', (source) => {
+    expect(new Tokenizer(source).getNextToken()).toMatchObject({
+      type: TokenType.LITERAL_NUMBER_INVALID,
+      value: source,
+    });
+  });
+
+  it('reads an underscore before the digits as a name, as JavaScript does', () => {
+    expect(new Tokenizer('_30').getNextToken()).toMatchObject({ type: TokenType.IDENTIFIER, value: '_30' });
+  });
+
+  it('ends a number at a separator or a bracket', () => {
+    assertTokens('[1_0, 2_0]', [
+      [TokenType.LIST_OPEN, '['],
+      [TokenType.LITERAL_NUMBER_INTEGER, '1_0'],
+      [TokenType.SEPARATOR_COMMA, ','],
+      [TokenType.LITERAL_NUMBER_INTEGER, '2_0'],
+      [TokenType.LIST_CLOSE, ']'],
+      end,
+    ]);
+  });
+});

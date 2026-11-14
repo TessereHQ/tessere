@@ -27,7 +27,7 @@ Core defines no interfaces for routes, handlers, validators or responders (CORE-
 ### Starting and stopping
 
 - **LHTTP-001** (MUST) `start(workflowResolver, config)` MUST resolve once the listener accepts requests on its `host` and `port`. If it cannot listen, it MUST reject with an error that names the listener and the address, and MUST NOT end the process. Starting a listener that is already started MUST be rejected.
-- **LHTTP-009** (MUST) `stop()` MUST stop accepting requests and let requests in flight finish (LSN-002). After `drainTimeout` seconds (default 10), it MUST close the connections still open, log a warning, and resolve.
+- **LHTTP-009** (MUST) `stop()` MUST stop accepting requests and let requests in flight finish (LSN-002). After `drainTimeout` milliseconds (default 10000, NFR-014), it MUST close the connections still open, log a warning, and resolve.
 
 ### Routes
 

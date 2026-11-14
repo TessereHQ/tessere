@@ -18,3 +18,15 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Expression | `expression-<type>` | `expression-javascript`, `expression-mustache` |
 
 Other components use a single descriptive name. The standard workflow implementation is `workflow`; the DSL and the CLI are `dsl` and `cli`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the package that reads component manifests is `manifest`. The interfaces and types shared by components and the framework live in [`@tessere/core`](../core), outside this folder.
+
+## Units of time
+
+Every duration a component exposes is in milliseconds (NFR-014). For components this means:
+
+- A setting that takes a duration, such as `timeout`, `retryDelay` or `drainTimeout`, is in milliseconds, and its name carries no unit. Its manifest schema is `type: integer`, since a script sets whole milliseconds, and its `description` says the unit, such as `Milliseconds a call may take before it fails.` Its `default` is in milliseconds too: `default: 30000`, not `default: 30`.
+- A duration a component measures, such as the `duration` of an event, is in milliseconds and may have a fraction, such as `3.2`. Its schema is `{ type: number, description: Milliseconds }`.
+- The TypeScript type of a duration is `number`, and its doc comment says it is in milliseconds. The value is passed as it is to APIs that take milliseconds, such as `setTimeout` and `AbortSignal.timeout`, without converting it.
+- A unit of an external system, such as seconds in a protocol header or a client library option, is converted where the component talks to that system, and never reaches the script, the manifest or the events.
+- The component's `README.md` gives durations in milliseconds, in its tables and its examples. Examples write large values with numeric separators, such as `timeout = 30_000` (DSL-104).
+
+A component that has a specific need for another unit records the reason in its own `SPEC.md`, and names the setting with its unit, such as `ttlSeconds` (NFR-014).

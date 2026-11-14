@@ -194,6 +194,7 @@ export const shouldRetry = (method: HttpConnectorMethod): boolean => {
   return IDEMPOTENT_HTTP_METHODS.has(method);
 };
 
+/** Resolves after `delay` milliseconds. */
 export const sleep = async (delay: number): Promise<void> => {
   await new Promise((resolve) => {
     setTimeout(resolve, delay);

@@ -19,8 +19,8 @@ types:
             timeout:
               type: integer
               minimum: 1
-              default: 30
-              description: Seconds a call may take before it fails.
+              default: 30000
+              description: Milliseconds a call may take before it fails.
               x-tessere: { expression: instantiation }
             headers:
               type: object
@@ -36,10 +36,10 @@ types:
               description: How many times a call that fails is tried again.
               x-tessere: { expression: instantiation }
             retryDelay:
-              type: number
+              type: integer
               minimum: 0
               default: 0
-              description: Seconds to wait before each retry, such as 0.5.
+              description: Milliseconds to wait before each retry, such as 500.
               x-tessere: { expression: instantiation }
           required: [baseUrl]
           additionalProperties: false

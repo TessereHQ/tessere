@@ -183,10 +183,11 @@ Distributions and scripts build on these rules: a distribution reports its versi
 
 ### 1.8 Code conventions
 
-These rules apply to the code of every Tessere package, so that a developer can tell a contract from a data shape or a class by its name.
+These rules apply to the code of every Tessere package, so that a developer can tell a contract from a data shape or a class by its name, and read every amount of time the same way.
 
 - **NFR-012** (MUST) A TypeScript `interface` MUST declare a contract: it MUST declare at least one method, and its name MUST start with an `I`, such as `IListener`, `IWorkflow` or `IServiceLocator`. A shape that only describes data, such as `Manifest`, `LogRecord` or `HttpRequest`, MUST be declared as a `type`, without the prefix. A class that implements a contract MUST NOT carry the prefix either, such as `HttpListener` or `ServiceLocator`. ESLint enforces the rules for interfaces.
 - **NFR-013** (MUST) A comment on an exported declaration, or on a public member of one, MUST be a doc comment (`/** ... */`): it documents the package's API, and appears in its published types and in editor tooltips. Every other comment MUST be a line comment (`//`): on a declaration that is not exported, on a private or protected member, and inside a function body. A comment on an internal declaration describes it in prose, without doc tags such as `@param`.
+- **NFR-014** (MUST) Every duration Tessere exposes MUST be in milliseconds: a setting in a script or a manifest, such as a timeout, a delay or an interval; a property or parameter of a Core or component type; the data of an event or a log record; an option of a command; and a value an expression builtin takes or gives. A point in time given as a number MUST be milliseconds since the Unix epoch, as `Date.now()` gives. The name of a duration MUST NOT carry the unit (`timeout`, not `timeoutMs`), since milliseconds are the only unit. Where an external system or protocol uses another unit, such as seconds in an HTTP `Retry-After` header, the component MUST convert at its boundary rather than expose that unit. A package MAY deviate only for a specific need that milliseconds cannot meet; its `SPEC.md` MUST then give the reason, and the name MUST carry the unit, such as `ttlSeconds`. How components apply this is in [packages/components/SPEC.md](packages/components/SPEC.md#units-of-time).
 
 ## 2. Core
 

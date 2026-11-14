@@ -67,8 +67,8 @@ describe('examples/extended', () => {
   it.each([
     ['HttpListener(my-http-listener)', 'HttpLisener(my-http-listener)', 'DSL_UNKNOWN_TYPE'],
     ['HttpConnector(my-http-api-connector)', 'HttpConnector', 'DSL_ID_REQUIRED'],
-    ['timeout = 30', 'timeut = 30', 'DSL_UNKNOWN_ATTRIBUTE'],
-    ['timeout = 30', 'timeout = "soon"', 'DSL_INVALID_VALUE'],
+    ['timeout = 30_000', 'timeut = 30_000', 'DSL_UNKNOWN_ATTRIBUTE'],
+    ['timeout = 30_000', 'timeout = "soon"', 'DSL_INVALID_VALUE'],
     ['method = "POST"', 'method = "FETCH"', 'DSL_INVALID_VALUE'],
     ['title = "Title of this project"', 'title = %env(TITLE)%', 'DSL_NOT_ALLOWED'],
     ['license = "MIT"', 'license = {{ config.env }}', 'DSL_NOT_ALLOWED'],

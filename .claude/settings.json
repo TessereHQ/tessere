@@ -6,6 +6,9 @@
     "filesystem": {
       "denyRead": ["~/"],
       "allowRead": [".", "~/.nvm"]
-    }
+    },
+    "network": {
+      "allowLocalBinding": true
+    }    
   }
 }

@@ -56,11 +56,11 @@ HttpListener(customer-api) {
 
 ### Config
 
-| Attribute      | Default   | Meaning                                                                      |
-| -------------- | --------- | ---------------------------------------------------------------------------- |
-| `port`         | required  | The port to listen on.                                                       |
-| `host`         | `0.0.0.0` | The address to listen on.                                                    |
-| `drainTimeout` | `10`      | When the service stops, how many seconds requests in progress get to finish. |
+| Attribute      | Default   | Meaning                                                                           |
+| -------------- | --------- | --------------------------------------------------------------------------------- |
+| `port`         | required  | The port to listen on.                                                            |
+| `host`         | `0.0.0.0` | The address to listen on.                                                         |
+| `drainTimeout` | `10000`   | When the service stops, how many milliseconds requests in progress get to finish. |
 
 ### Routes
 

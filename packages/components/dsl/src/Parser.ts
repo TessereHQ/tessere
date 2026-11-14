@@ -253,6 +253,11 @@ export class Parser {
     }
     if (this.is(TokenType.LIST_OPEN)) return this.parseList();
     if (this.is(TokenType.BLOCK_OPEN)) return this.parseObject();
+    if (this.is(TokenType.LITERAL_NUMBER_INVALID)) {
+      const raw = this.value();
+      const hint = raw.includes('_') ? ': an underscore can only separate two digits, as in 30_000' : '';
+      throw new UnexpectedTokenException(this.currentToken, this.source, `Invalid number '${raw}'${hint}`);
+    }
     if (
       [
         TokenType.LITERAL_NUMBER_INTEGER,

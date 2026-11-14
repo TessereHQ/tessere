@@ -14,9 +14,9 @@ import {
 
 export const TYPE = 'HTTP';
 
-// Seconds a call may take when the config gives no timeout, as the manifest's
-// default.
-const DEFAULT_TIMEOUT = 30;
+// Milliseconds a call may take when the config gives no timeout, as the
+// manifest's default.
+const DEFAULT_TIMEOUT = 30_000;
 
 /** The events an HTTP connector emits, one for each call and each retry. */
 export type HttpConnectorEvent = 'call.completed' | 'call.retried' | 'call.failed';
@@ -63,7 +63,7 @@ export type HttpConnectorResponse = {
 
 export type HttpConnectorConfig = Config & {
   baseUrl: string;
-  /** Seconds a call may take before it fails. 30 if not given. */
+  /** Milliseconds a call may take before it fails. 30000 if not given. */
   timeout?: number;
   headers?: HttpConnectorHeaders;
   /**
@@ -71,7 +71,7 @@ export type HttpConnectorConfig = Config & {
    * repeat. 0 if not given.
    */
   retryCount?: number;
-  /** Seconds to wait before each retry, such as 0.5. 0 if not given. */
+  /** Milliseconds to wait before each retry, such as 500. 0 if not given. */
   retryDelay?: number;
 };
 
@@ -144,9 +144,9 @@ export class HttpConnector implements IConnector {
       );
     }
 
-    if (retryDelay !== undefined && (!Number.isFinite(retryDelay) || retryDelay < 0)) {
+    if (retryDelay !== undefined && (!Number.isInteger(retryDelay) || retryDelay < 0)) {
       throw new HttpConnectorConfigError(
-        'HttpConnector retryDelay must be a non-negative number of seconds',
+        'HttpConnector retryDelay must be a non-negative integer of milliseconds',
         this.getId(),
         'retryDelay',
         retryDelay,
@@ -193,10 +193,10 @@ export class HttpConnector implements IConnector {
 
     const maxAttempts = this.retryCount + 1;
     const canRetry = shouldRetry(request.method);
-    // In seconds. A timeout of 0 would abort every request at once, so it
-    // means the default.
-    const { timeout: seconds } = this.config;
-    const timeout = (seconds === undefined || seconds === 0 ? DEFAULT_TIMEOUT : seconds) * 1000;
+    // A timeout of 0 would abort every request at once, so it means the
+    // default.
+    const timeout =
+      this.config.timeout === undefined || this.config.timeout === 0 ? DEFAULT_TIMEOUT : this.config.timeout;
 
     // What the events report: the URL without its query string.
     const call: Call = { method: request.method, url: `${this.baseUrl}${path}` };
@@ -243,7 +243,7 @@ export class HttpConnector implements IConnector {
         this.events.emit('call.retried', { ...call, attempt, error: messageOf(error) });
 
         if (this.retryDelay > 0) {
-          await sleep(this.retryDelay * 1000);
+          await sleep(this.retryDelay);
         }
       }
     }

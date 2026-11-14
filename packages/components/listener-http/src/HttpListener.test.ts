@@ -627,7 +627,7 @@ describe('lifecycle', () => {
         arrived();
         return new Promise(() => undefined);
       },
-      { drainTimeout: 0.05 },
+      { drainTimeout: 50 },
     );
     const response = post(`${url}/things`, {});
     await inFlight;
