@@ -12,16 +12,43 @@
  *   npm test core workflow
  *   npm test core -- --watch
  *
- * Building first type-checks the tests and refreshes declarations imported across packages; Jest's
- * transform only strips types. Jest runs with Node's VM modules enabled for ES module support.
+ * Building first refreshes declarations imported across packages. Tests are type-checked without
+ * emitting files before Jest runs, since Jest's transform only strips types.
  */
-import { resolve } from 'node:path';
+import { resolve, sep } from 'node:path';
+import ts from 'typescript';
 import { build, parseArgs, root, run } from './workspace.mjs';
 
 const { selected, rest } = parseArgs();
 const roots = selected.flatMap((pkg) => ['--roots', resolve(root, pkg.path)]);
 
 build(selected);
+const formatHost = {
+  getCurrentDirectory: () => root,
+  getCanonicalFileName: (file) => file,
+  getNewLine: () => ts.sys.newLine,
+};
+const config = ts.getParsedCommandLineOfConfigFile(
+  resolve(root, 'tsconfig.tests.json'),
+  {},
+  {
+    ...ts.sys,
+    onUnRecoverableConfigFileDiagnostic: (diagnostic) => {
+      console.error(ts.formatDiagnosticsWithColorAndContext([diagnostic], formatHost));
+      process.exit(1);
+    },
+  },
+);
+const testRoots = selected.map((pkg) => resolve(root, pkg.path, 'src') + sep);
+const files = selected.length
+  ? config.fileNames.filter((file) => testRoots.some((dir) => file.startsWith(dir)))
+  : config.fileNames;
+const program = ts.createProgram(files, config.options);
+const diagnostics = [...config.errors, ...ts.getPreEmitDiagnostics(program)];
+if (diagnostics.length) {
+  console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, formatHost));
+  process.exit(1);
+}
 // Jest needs VM modules to load ES modules. They are still experimental, so
 // Node warns on every run; the warning is hidden, which hides other
 // experimental-feature warnings too, since Node cannot single this one out.

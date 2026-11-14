@@ -4,8 +4,8 @@
  * Usage:
  *   npm run test:packages
  *
- * This command accepts no arguments. It plants a stale file in every `dist/`, invokes the root
- * packaging script, and verifies that clean packaging removes those files. It also checks required
+ * This command accepts no arguments. It checks that builds remove stale test output, plants another
+ * stale file in every `dist/`, and verifies that clean packaging removes those files. It also checks required
  * files, including each component's manifest, and entry points, rejects test or unexpected files, installs the tarballs into a temporary
  * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
  *
@@ -15,7 +15,17 @@
  */
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';
-import { closeSync, lstatSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import {
+  closeSync,
+  lstatSync,
+  mkdirSync,
+  mkdtempSync,
+  openSync,
+  readFileSync,
+  readdirSync,
+  rmSync,
+  writeFileSync,
+} from 'node:fs';
 import { basename, join, resolve } from 'node:path';
 import { packages, root } from './workspace.mjs';
 
@@ -46,12 +56,21 @@ function npm(args, cwd = root) {
 mkdirSync(join(root, '.tmp'), { recursive: true });
 const temporary = mkdtempSync(join(root, '.tmp', 'package-check-'));
 const staleName = `${basename(temporary)}.js`;
+const staleTests = [`${basename(temporary)}.test.js`, `${basename(temporary)}.test.d.ts.map`];
 
 try {
-  // This file must disappear even when the package was already built and up to date.
   for (const pkg of packages) {
     mkdirSync(join(root, pkg.path, 'dist'), { recursive: true });
     writeFileSync(join(root, pkg.path, 'dist', staleName), 'export {};\n');
+    for (const file of staleTests) writeFileSync(join(root, pkg.path, 'dist', file), '');
+  }
+  execute([join(root, 'scripts/build.mjs')]);
+  for (const pkg of packages) {
+    const files = readdirSync(join(root, pkg.path, 'dist'), { recursive: true });
+    for (const path of files) {
+      assert(!/\.test\./.test(path), `${pkg.name} built a test file: ${path}`);
+    }
+    assert(files.includes(staleName), `${pkg.name} removed unrelated output during build`);
   }
 
   const manifests = JSON.parse(
@@ -127,6 +146,7 @@ try {
 } finally {
   for (const pkg of packages) {
     rmSync(join(root, pkg.path, 'dist', staleName), { force: true });
+    for (const file of staleTests) rmSync(join(root, pkg.path, 'dist', file), { force: true });
   }
   rmSync(temporary, { recursive: true, force: true });
 }

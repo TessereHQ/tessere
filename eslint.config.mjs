@@ -13,7 +13,7 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        // Finds each file's nearest tsconfig.json, so package sources and tests get full type information.
+        // Finds each source file's nearest package tsconfig.json.
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
@@ -53,6 +53,16 @@ export default defineConfig(
           caughtErrorsIgnorePattern: '^_',
         },
       ],
+    },
+  },
+
+  {
+    files: ['packages/**/src/**/*.test.ts'],
+    languageOptions: {
+      parserOptions: {
+        projectService: false,
+        project: './tsconfig.tests.json',
+      },
     },
   },
 
