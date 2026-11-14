@@ -3,7 +3,7 @@ dist/
 *.tsbuildinfo
 .tmp/
 .cache/
-coverage/
+reports/
 
 # Local environment variables, which `tessere` loads for development.
 .env

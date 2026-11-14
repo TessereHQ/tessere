@@ -32,6 +32,7 @@ Run from the repository root. Each of these acts on every package, or only on th
 - `npm run build`: build and type-check package sources into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on. Tests are excluded from package builds.
 - `npm run clean`: delete packages' `dist/` and `tsconfig.tsbuildinfo`.
 - `npm test`: build packages, type-check the selected tests without emitting them, then run Jest on `src/**/*.test.ts`. Jest itself only strips types. Test functions such as `describe` and `expect` are globals, but ES module tests must import `jest` from `@jest/globals`.
+- `npm run test:cov`: `npm test` with code coverage. Coverage is collected from every source file of the selected packages, so modules without tests show as uncovered. Writes a report for all selected packages to `reports/coverage/` (`index.html`, `lcov.info`, JSON) and one per package to `reports/coverage/packages/<folder>/`, and prints a summary per package. Fails if a package's tests cover less than 80% in any metric (NFR-016), or less than its floor if it is listed in `EXEMPTIONS` in `scripts/test.mjs`. `reports/` is ignored by Git.
 - `npm run lint`: build, then run ESLint with typescript-eslint's type-checked rules, `prettier --check`, and madge's circular-import check. Name steps to run only those: `npm run lint core eslint`. Lint uses package tsconfigs for sources and `tsconfig.tests.json` for tests, which is why it builds first.
 - `npm run circular`: only the madge check (configured in `.madgerc`). Type-only imports are ignored, since they are erased at compile time. Cycles between packages are already rejected by `tsc -b` project references.
 - `npm run format`: format every file with Prettier. Run it after editing, before `npm run lint`.
@@ -39,7 +40,7 @@ Run from the repository root. Each of these acts on every package, or only on th
 
 Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.
 
-A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm test` and `npm run test:packages`. The packaging check exercises the root packaging command and verifies stale-output cleanup, tarball contents, runtime imports and consumer types. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
+A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm run test:cov` and `npm run test:packages`. The packaging check exercises the root packaging command and verifies stale-output cleanup, tarball contents, runtime imports and consumer types. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
 
 ## Monorepo structure
 

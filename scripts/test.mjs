@@ -1,8 +1,9 @@
 /**
- * Builds packages, then runs their TypeScript tests with Jest.
+ * Builds packages, then runs their TypeScript tests with Jest, optionally measuring code coverage.
  *
  * Usage:
  *   npm test [<package> ...] [-- <jest-option> ...]
+ *   npm run test:cov [<package> ...] [-- <jest-option> ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no
  * selectors, Jest searches every package. Remaining arguments are passed to Jest.
@@ -11,13 +12,46 @@
  *   npm test
  *   npm test core workflow
  *   npm test core -- --watch
+ *   npm run test:cov dsl
  *
  * Building first refreshes declarations imported across packages. Tests are type-checked without
  * emitting files before Jest runs, since Jest's transform only strips types.
+ *
+ * With `--coverage`, which `test:cov` passes, coverage is collected from every source file of the
+ * selected packages, so that a module without tests counts as uncovered rather than being left out.
+ * Tests reach other packages through their `dist/`, so a package's coverage comes from its own
+ * tests. The report for all selected packages goes to `reports/coverage/`, and a report for each
+ * package to `reports/coverage/packages/<folder>/`, each as HTML (`index.html`), LCOV (`lcov.info`)
+ * and JSON (`coverage-final.json`, `coverage-summary.json`). A summary per package is printed, and
+ * the run fails if a package's tests cover less than the minimum below (NFR-016), or less than its
+ * floor while it is exempt.
  */
-import { resolve, sep } from 'node:path';
+import { existsSync, readFileSync, rmSync } from 'node:fs';
+import { basename, join, relative, resolve, sep } from 'node:path';
+import libCoverage from 'istanbul-lib-coverage';
+import libReport from 'istanbul-lib-report';
+import reports from 'istanbul-reports';
 import ts from 'typescript';
-import { build, parseArgs, root, run } from './workspace.mjs';
+import { build, packages, parseArgs, root, spawn } from './workspace.mjs';
+
+const REPORTERS = ['html', 'lcovonly', 'json', 'json-summary'];
+const METRICS = ['statements', 'branches', 'functions', 'lines'];
+// The share of each package's code, in percent, that its tests must cover in every metric (NFR-016).
+const MINIMUM = 80;
+// Packages below the minimum for now, by folder, with the floor that each metric below it must not
+// drop under. Raise a floor as tests are added, and remove the entry once the package reaches the
+// minimum; `test:cov` says when.
+const EXEMPTIONS = {
+  config: { statements: 0, functions: 0, lines: 0 },
+  core: { statements: 56, functions: 33, lines: 56 },
+  framework: { branches: 78 },
+  logger: { functions: 76 },
+  project: { statements: 0, branches: 0, functions: 0, lines: 0 },
+  runtime: { statements: 31, branches: 39, functions: 42, lines: 30 },
+  'sink-console': { functions: 77 },
+  'validator-jsonschema': { statements: 0, functions: 0, lines: 0 },
+};
+const reportDir = join(root, 'reports', 'coverage');
 
 const { selected, rest } = parseArgs();
 const roots = selected.flatMap((pkg) => ['--roots', resolve(root, pkg.path)]);
@@ -49,7 +83,105 @@ if (diagnostics.length) {
   console.error(ts.formatDiagnosticsWithColorAndContext(diagnostics, formatHost));
   process.exit(1);
 }
+const coverage = rest.includes('--coverage');
+const covered = selected.length ? selected : packages;
+const coverageArgs = coverage
+  ? [
+      '--coverageDirectory',
+      reportDir,
+      ...covered.flatMap((pkg) => ['--collectCoverageFrom', `${pkg.path}/src/**/*.ts`]),
+      '--collectCoverageFrom',
+      '!**/*.test.ts',
+      ...REPORTERS.flatMap((name) => ['--coverageReporters', name]),
+    ]
+  : [];
+if (coverage) {
+  rmSync(reportDir, { recursive: true, force: true });
+}
+
 // Jest needs VM modules to load ES modules. They are still experimental, so
 // Node warns on every run; the warning is hidden, which hides other
 // experimental-feature warnings too, since Node cannot single this one out.
-run('jest/bin/jest.js', [...roots, ...rest], ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning']);
+const status = spawn(
+  'jest/bin/jest.js',
+  [...roots, ...rest, ...coverageArgs],
+  ['--experimental-vm-modules', '--disable-warning=ExperimentalWarning'],
+);
+// Report coverage after failing tests too, as Jest does.
+const met = coverage && existsSync(join(reportDir, 'coverage-final.json')) ? reportPackages() : true;
+process.exit(status || (met ? 0 : 1));
+
+// Writes a report for each package from the coverage of all of them, prints a summary, and checks
+// each package against the minimum. Returns whether every package meets it.
+function reportPackages() {
+  const all = libCoverage.createCoverageMap(JSON.parse(readFileSync(join(reportDir, 'coverage-final.json'), 'utf8')));
+  const rows = [];
+  for (const pkg of covered) {
+    const dir = resolve(root, pkg.path) + sep;
+    const files = all.files().filter((file) => file.startsWith(dir));
+    if (!files.length) {
+      continue;
+    }
+    const map = libCoverage.createCoverageMap({});
+    for (const file of files) {
+      map.addFileCoverage(all.fileCoverageFor(file));
+    }
+    const context = libReport.createContext({
+      dir: join(reportDir, 'packages', basename(pkg.path)),
+      coverageMap: map,
+      defaultSummarizer: 'nested',
+    });
+    for (const name of REPORTERS) {
+      reports.create(name).execute(context);
+    }
+    rows.push([basename(pkg.path), map.getCoverageSummary()]);
+  }
+  rows.push(['All packages', all.getCoverageSummary()]);
+
+  const width = Math.max(...rows.map(([name]) => name.length));
+  const line = (name, cells) =>
+    [name.padEnd(width), ...cells.map((cell, i) => cell.padStart(Math.max(METRICS[i].length, 6)))].join('  ');
+  console.info();
+  console.info(
+    line(
+      'Coverage',
+      METRICS.map((metric) => metric[0].toUpperCase() + metric.slice(1)),
+    ),
+  );
+  for (const [name, summary] of rows) {
+    console.info(
+      line(
+        name,
+        METRICS.map((metric) => `${summary[metric].pct.toFixed(1)}%`),
+      ),
+    );
+  }
+  console.info();
+  console.info(
+    `Reports: ${relative(root, join(reportDir, 'index.html'))}, and per package in ${relative(root, join(reportDir, 'packages'))}/`,
+  );
+
+  const shortfalls = [];
+  const exemptionsMet = [];
+  for (const [name, summary] of rows.slice(0, -1)) {
+    for (const metric of METRICS) {
+      const required = EXEMPTIONS[name]?.[metric] ?? MINIMUM;
+      if (summary[metric].pct < required) {
+        shortfalls.push(`  ${name}: ${metric} ${summary[metric].pct.toFixed(1)}%, needs ${required}%`);
+      }
+    }
+    if (name in EXEMPTIONS && METRICS.every((metric) => summary[metric].pct >= MINIMUM)) {
+      exemptionsMet.push(name);
+    }
+  }
+  for (const name of exemptionsMet) {
+    console.info(`${name} now meets the ${MINIMUM}% minimum: remove its exemption in scripts/test.mjs.`);
+  }
+  if (shortfalls.length) {
+    console.error(`\nCoverage is below the minimum (NFR-016):\n${shortfalls.join('\n')}`);
+    if (rest.some((arg) => arg !== '--coverage')) {
+      console.error('Options that run only some tests lower the coverage measured.');
+    }
+  }
+  return shortfalls.length === 0;
+}

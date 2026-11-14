@@ -1,5 +1,6 @@
 #!/bin/sh
-# Runs lint, formatting checks, and unit tests before each commit.
+# Runs lint, formatting checks, unit tests with their coverage minimum, and the packaging check
+# before each commit.
 # Enabled by `npm install` (see scripts/install-hooks.mjs). Skip once with `git commit --no-verify`.
 set -e
 
@@ -10,5 +11,5 @@ if [ -s "$HOME/.nvm/nvm.sh" ]; then
 fi
 
 npm run lint
-npm test
+npm run test:cov
 npm run test:packages
