@@ -11,8 +11,8 @@
  * (`packages/core`) and returns all unrecognized arguments for the caller to interpret.
  *
  * `run` executes a dependency's Node entry point, `runNpm` reuses the npm binary that invoked the
- * root script, `build` runs `tsc -b`, reports which packages it rebuilds and adds `.js` extensions
- * to the relative imports in the emitted `dist/` files, and `clean` removes
+ * root script, `build` runs `tsc -b`, reports which packages it rebuilds, removes stale test output,
+ * and adds `.js` extensions to relative imports in `dist/`, and `clean` removes
  * `dist/` and incremental build state.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
@@ -101,7 +101,7 @@ export function build(selected, tscArgs = []) {
   const targets = selected.map((pkg) => pkg.path);
   if (tscArgs.length) {
     run('typescript/bin/tsc', ['-b', ...targets, ...tscArgs]);
-    addImportExtensions();
+    prepareOutput();
     return;
   }
 
@@ -126,22 +126,25 @@ export function build(selected, tscArgs = []) {
     console.error('Build failed.');
     process.exit(result.status ?? 1);
   }
-  addImportExtensions();
+  prepareOutput();
   if (stale.length || !plan.length) {
     progress.info(`Built in ${((performance.now() - start) / 1000).toFixed(1)}s.`);
   }
 }
 
-// Sources write relative imports without an extension (`moduleResolution: bundler`), and tsc emits
-// them unchanged. Node, and consumers type-checking with `nodenext`, need the file named, so point
-// each relative import in `dist/` at the emitted `x.js` or `x/index.js`. Imports that already name
-// an existing file are left alone, which makes this safe to repeat on unchanged output.
-function addImportExtensions() {
+// Remove test artifacts left by older builds. Sources write relative imports without an extension
+// (`moduleResolution: bundler`), so also point each import in `dist/` at the emitted `x.js` or
+// `x/index.js` for Node and consumers using `nodenext`. Both operations are safe to repeat.
+function prepareOutput() {
   for (const { path } of packages) {
     const dist = join(root, path, 'dist');
     if (!existsSync(dist)) continue;
     for (const entry of readdirSync(dist, { recursive: true })) {
       const file = join(dist, entry);
+      if (/\.test\.(?:js|js\.map|d\.ts|d\.ts\.map)$/.test(entry)) {
+        rmSync(file);
+        continue;
+      }
       const ext = file.endsWith('.d.ts') ? '.d.ts' : extname(file);
       if (ext !== '.js' && ext !== '.d.ts') continue;
 

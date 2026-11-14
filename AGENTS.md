@@ -29,10 +29,10 @@ Use `nvm use`, not `nvm install`, and use the installed matching version without
 
 Run from the repository root. Each of these acts on every package, or only on the packages named after it (by folder name such as `core`, npm name, or path), e.g. `npm run lint core`, `npm test workflow framework`. Flags for the underlying tool go after `--`: `npm test core -- --watch`.
 
-- `npm run build`: build packages into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on. This is also the type check: it fails on any type error. There is no separate no-output type check, because `tsc -b --noEmit` fails with TS6310 for packages that reference other packages.
+- `npm run build`: build and type-check package sources into their `dist/` with `tsc -b`, in dependency order. Naming a package also builds the packages it depends on. Tests are excluded from package builds.
 - `npm run clean`: delete packages' `dist/` and `tsconfig.tsbuildinfo`.
-- `npm test`: build (which type-checks the tests), then run Jest on `src/**/*.test.ts`. Jest itself only strips types, so a type error fails the build step, not Jest. Test functions such as `describe` and `expect` are globals, but ES module tests must import `jest` from `@jest/globals`.
-- `npm run lint`: build, then run ESLint with typescript-eslint's type-checked rules, `prettier --check`, and madge's circular-import check. Name steps to run only those: `npm run lint core eslint`. Lint rules use type information from each package's `tsconfig.json`, which is why it builds first.
+- `npm test`: build packages, type-check the selected tests without emitting them, then run Jest on `src/**/*.test.ts`. Jest itself only strips types. Test functions such as `describe` and `expect` are globals, but ES module tests must import `jest` from `@jest/globals`.
+- `npm run lint`: build, then run ESLint with typescript-eslint's type-checked rules, `prettier --check`, and madge's circular-import check. Name steps to run only those: `npm run lint core eslint`. Lint uses package tsconfigs for sources and `tsconfig.tests.json` for tests, which is why it builds first.
 - `npm run circular`: only the madge check (configured in `.madgerc`). Type-only imports are ignored, since they are erased at compile time. Cycles between packages are already rejected by `tsc -b` project references.
 - `npm run format`: format every file with Prettier. Run it after editing, before `npm run lint`.
 - `node --import tsx <file>`: run a TypeScript file directly. Prefer this to the `tsx` CLI, which opens an IPC socket that sandboxes may block.

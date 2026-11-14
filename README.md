@@ -118,7 +118,7 @@ Use this order while implementing and verifying a change:
 1. **Build during development.** Run `npm run build <package>` for a quick type check and to refresh the package output consumed by other workspaces. For continuous feedback, run `npx tsc -b --watch` instead.
 2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
 3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, and detects circular runtime imports.
-4. **Run behavior tests.** Run `npm test`. It builds and type-checks the tests before Jest executes them.
+4. **Run behavior tests.** Run `npm test`. It builds packages and type-checks tests without emitting them before Jest executes them.
 5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
 
 The final verification sequence is therefore:
@@ -150,7 +150,7 @@ npm run build
 | `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                       |
 | `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                           |
 | `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, and checks circular imports.                                                          |
-| `npm test`                 | After static checks                 | Builds, then runs `src/**/*.test.ts` with Jest.                                                                                          |
+| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                |
 | `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.              |
 | `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                               |
 | `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                |
@@ -180,6 +180,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test`, a
 ## TypeScript setup
 
 - **Shared options** live in [tsconfig.base.json](tsconfig.base.json): strict mode, `module: esnext` with `moduleResolution: bundler`, declaration files and source maps. Every package is a `composite` project, so `tsc -b` can build them separately and in order.
+- **Test files** are excluded from package builds. [tsconfig.tests.json](tsconfig.tests.json) supplies type information for ESLint and checks tests without emitting output during `npm test`.
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
 - **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
