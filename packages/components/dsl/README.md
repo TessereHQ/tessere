@@ -122,10 +122,15 @@ It reports:
 - An entry its manifest does not declare, a missing required one, one written in
   the wrong form or more than once, and a value that does not match its schema.
 - An expression, placeholder or reference where the manifest does not permit one.
-- Keys of an object that do not match the collection it is tied to, such as a
-  handler's `params` and its workflow's `Params`.
+- Keys of an object that do not match the schema it is tied to, such as the
+  `params` of a handler's `Workflow(@id)` and that workflow's `Params` schema.
 - An `@id` that is not defined directly in a collection of the root block, or
   is not of the kind the manifest expects, and ids repeated there.
+- An alias, such as `Handler(@check)`, that stands for no definition of its type
+  in an enclosing block's collections, has a body, or is not an entry of a
+  collection.
+- A name an expression declares that is already one it is given, such as
+  `const state = ...` in a step.
 - A name in an expression that is not in scope at that position. `config` is
   always in scope, and the rest comes from `x-tessere.scope` in the manifests.
 - An id repeated in one collection, or expression results that differ between
@@ -182,331 +187,98 @@ cannot contain an expression; write `\{{` for a literal `{{`. The key
 
 ## Syntax
 
+A complete service, [examples/hello/index.tess](../../../examples/hello/index.tess):
+
 ```hcl
-// The root block. Its type, Project, is the root type named in the distribution's
-// service definition (services.yaml). What it may contain is declared in the
-// Project manifest (packages/components/project/manifest.yaml).
+// The smallest service that does something: an HTTP route whose handler
+// runs a workflow and turns its result into a response.
+//
+// Run it with:   tessere run --script examples/hello/index.tess
+// Then call it:  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
 Project {
-  // Project attributes. String literals are always quoted, with single or double
-  // quotes, as in JavaScript.
-  title = "Title of this project"
-  description = "A brief description of the project."
-  version = "1.0.0"
-  authors = [
-    {
-      name = "Your Name"
-      email = "yourname@example.com"
-    },
-    {
-      name = "Your Name"
-      email = "yourname@example.com"
-    }
-  ]
-  license = "MIT"
+  title = "Hello"
 
-  // Project global config, a component of kind "config" provided by
-  // @tessere/config (packages/components/config/manifest.yaml). Only here are
-  // placeholders such as %env(...)% and %secret(...)% allowed, because only the
-  // Config manifest permits them. If a component, such as a listener, requires
-  // an environment variable, it reads it through the global config. The keys
-  // are the project's own: the Config manifest lets it hold any keys.
+  // Every expression can read these as config.
   Config {
-    env = %env(MODE, "DEV")%
-    key_a = %secret(SECRET)%
-    key_b = "a literal string value"
-    key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}
-    log_level = %env(APP_LOG_LEVEL)%
-    // Read by the distribution's log layouts (services.yaml).
-    service_name = "my-service"
-    splunk_token = %secret(SPLUNK_TOKEN)%
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
   }
 
-  // This is where an end-user can configure the application logger: from which
-  // level it is written, how each record is written, and where to. Without this
-  // block, the app log goes with the system log, in the layout the
-  // distribution gives it (services.yaml).
-  Logger {
-    level = {{ config.log_level }}
-
-    // How each app record is written, replacing the distribution's layout. The
-    // values are evaluated for each record that is written, and can read `log`,
-    // the log record Tessere builds; `session` and `request`, of the request it
-    // belongs to; `workflow`, of the workflow and step it belongs to; and
-    // `config`. Outside a request or a workflow, `session`, `request` and
-    // `workflow` are undefined, and a field whose value is undefined is left
-    // out.
-    layout = {
-      "@timestamp" = {{ log.timestamp }}
-      severity = {{ log.level.toLowerCase() }}
-      message = {{ log.message }}
-      environment = {{ config.env }}
-      event = {{ log.event.name }}
-      component = {{ log.component }}
-      session = {{ session?.id }}
-      workflow = {{ workflow?.id }}
-      step = {{ workflow?.stepId }}
-      request_id = {{ request?.headers["x-request-id"] }}
-      data = {{ log.event.data }}
-    }
-
-    // Sinks accepts any type of kind "sink" in the distribution, so sinks can be
-    // contributed as 3rd party components. This is different than Routes in an
-    // HttpListener, which accepts only the HttpListener's own Route. Nothing
-    // refers to a sink, so sinks have no id.
-    Sinks [
-      ConsoleSink {
-        enabled = {{ config.env !== 'PROD' }}
-      }
-
-      SplunkSink {
-        enabled = {{ config.env == 'PROD' }}
-        Config {
-          baseUrl = "https://location.of.my.splunk.hec:8181"
-          token = {{ config.splunk_token }}
-        }
-      }
-    ]
-  }
-
-  // Globally defined list of connectors. Connectors accepts any type of kind
-  // "connector" in the distribution.
-  Connectors [
-    /*
-    HttpConnector resolves to the type declared in the manifest of the
-    connector-http component (packages/components/connector-http/manifest.yaml).
-    The value between the parentheses is always the instance's id. The manifest
-    declares everything else: that the id is required, that description is
-    optional, and that Config is a required data child whose schema requires
-    baseUrl. Whether an
-    attribute is required is never marked in the script.
-
-    The manifest also declares how the instance is constructed: its id,
-    description and Config are passed to the HttpConnector constructor in that
-    order (construct.args).
-    */
-    HttpConnector(my-http-api-connector) {
-      description = "A connector for HTTP APIs"
-
-      Config {
-        baseUrl = "https://api.example.com"
-        timeout = 30_000
-        headers = {
-          // Evaluated once, when the connector is instantiated: the manifest
-          // marks these values as "instantiation" expressions.
-          x-custom = {{ config.key_b }}
-          Authorization = "Bearer {{ config.key_a }}"
-        }
-      }
-    }
-  ]
-
-  // Everything that applies to connectors also applies to listeners.
   Listeners [
-    HttpListener(my-http-listener) {
-      description = "A listener for HTTP requests"
-
+    HttpListener(api) {
       Config {
-        port = 8080
+        port = {{ config.port }}
       }
 
       Routes [
-        // Route is a nested type of HttpListener, so it resolves to
-        // HttpListener/Route, not to the Route of OpenApiListener.
-        Route(my-http-route) {
+        Route(hello) {
           method = "POST"
-          path = "/api/v1/resource"
+          path = "/hello"
 
-          Validators [
-            // JsonSchemaValidator is not a nested type of Route or
-            // HttpListener, so it resolves to the top-level type from the
-            // validator-jsonschema component.
-            JsonSchemaValidator(my-json-validator) {
-              schema = {
-                type = "object"
-                properties = {
-                  firstname = { type = "string" }
-                  lastname = { type = "string" }
-                  email = {
-                    type = "string"
-                    format = "email"
+          // Handlers run in order, until one of them answers. This one calls
+          // the workflow, with parameters mapped from the request.
+          Handlers [
+            Handler {
+              Workflow(@greet) {
+                params = {
+                  name = {{ request.body?.name }}
+                }
+              }
+
+              // Turns the workflow's result, `workflow`, into the response.
+              Responders [
+                Responder(greeting) {
+                  body = {
+                    message = {{ workflow.message }}
                   }
                 }
-                required = ["firstname", "lastname", "email"]
-              }
+              ]
             }
-          ]
-
-          // The Handler manifest requires workflow, a reference to a workflow.
-          // The keys of params are checked against that workflow's Params.
-          // Route declares that "request" is in scope inside its Handler.
-          Handler {
-            workflow = @my-workflow
-            params = {
-              firstname = {{ request.body.firstname }}
-              lastname = {{ request.body.lastname }}
-              email = {{ request.body.email }}
-            }
-          }
-
-          // Route declares that "result", the workflow result, is in scope
-          // inside its Responders. The first responder whose condition holds
-          // replies; a responder without a condition always matches.
-          Responders [
-            HttpResponder(my-http-responder) {
-              condition = {{ result.status == 'success' }}
-              statusCode = 200
-              body = {
-                message = {{ result.message }}
-              }
-            }
-
-            // An import is replaced by the blocks in the imported file, at
-            // this position, and they are validated as if written here. Each
-            // import inserts its own copy, so routes can share a responder.
-            import "./server-error.responder.tess"
-          ]
-        }
-      ]
-    }
-
-    // An example of a different type of listener.
-    GrpcListener(my-grpc-listener) {
-      description = "A listener for gRPC requests"
-
-      Config {
-        port = 50051
-        service_name = "my_service"
-      }
-    }
-
-    // An example of a different type of listener. Its Route is the nested
-    // type OpenApiListener/Route, which selects an operation by its id instead
-    // of a method and path.
-    OpenApiListener(my-openapi-listener) {
-      description = "A listener for OpenAPI requests"
-
-      Config {
-        port = 8082
-        openapi_spec = "/path/to/openapi.yaml"
-      }
-
-      Routes [
-        Route(createResource) {
-          Handler {
-            workflow = @my-workflow
-            params = {
-              firstname = {{ request.body.firstname }}
-              lastname = {{ request.body.lastname }}
-              email = {{ request.body.email }}
-            }
-          }
-
-          Responders [
-            HttpResponder(my-http-responder) {
-              condition = {{ result.status == 'success' }}
-              statusCode = 200
-              body = {
-                message = {{ result.message }}
-              }
-            }
-
-            import "./server-error.responder.tess"
           ]
         }
       ]
     }
   ]
 
-  // The same rules that apply to connectors and listeners also apply to
-  // workflows.
   Workflows [
-    Workflow(my-workflow) {
-      description = "A simple workflow"
-
-      // Field is a nested type of Workflow.
-      Params [
-        Field(firstname) {
-          type = "string"
-          description = "A parameter for the workflow"
+    Workflow(greet) {
+      // Workflow params and results are expressed in JSON Schema.
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            name = { type = "string" }
+          }
+          required = ["name"]
         }
+      }
 
-        Field(lastname) {
-          type = "string"
-          description = "Another parameter for the workflow"
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            message = { type = "string" }
+          }
+          required = ["message"]
         }
+      }
 
-        Field(email) {
-          type = "email"
-          description = "An email parameter for the workflow"
-        }
-      ]
-
-      Result [
-        Field(status) {
-          type = "string"
-          description = "The status of the workflow"
-        }
-
-        Field(message) {
-          type = "string"
-          description = "A message from the workflow"
-        }
-      ]
-
-      // Steps accepts any type of kind "step". Step ids use "_" rather than
-      // "-" because expressions refer to them (OQ-2).
+      // The result is the value of the last step.
       Steps [
-        ConnectorStep(resource_data) {
-          // While this step runs, the app log is written from debug up,
-          // whatever the Logger's level: the step's start and end, with what
-          // it produced, and the connector's call.
-          logLevel = "debug"
-          connector = @my-http-api-connector
-          options = {
-            method = "GET"
-            path = "/test"
-          }
-        }
-
-        // Writes one app record on purpose, with a level, a message and data of
-        // the author's choosing, if its condition holds. It produces no value,
-        // so it leaves the state and the workflow's result as they were.
-        LogStep(fetch_failed) {
-          condition = {{ state.resource_data.status !== 200 }}
-          level = "warn"
-          message = "The resource could not be fetched"
-          data = {
-            status = {{ state.resource_data.status }}
-          }
-        }
-
-        HaltStep(check) {
-          condition = {{ state.resource_data.status !== 200 }}
-          handler = {{
+        DataStep(message) {
+          source = {{
             return {
-              status: 'error',
-              message: 'Failed to fetch resource data'
+              message: `${config.greeting}, ${params.name}!`
             }
           }}
-        }
-
-        DataStep(new_data) {
-          source = {{ state.resource_data.data.key }}
-        }
-
-        ConnectorStep(update_data) {
-          connector = @my-http-api-connector
-          options = {
-            method = "POST"
-            path = "/submit"
-            body = {{ state.new_data }}
-          }
         }
       ]
     }
   ]
 }
 ```
+
+[examples/extended/index.tess](../../../examples/extended/index.tess) shows every part of the syntax, with comments on each: the execution flow of a request, reusable handlers and the aliases routes run them with, the calls of workflows, responders that replace the listener's own responses, workflows with JSON Schema parameters and results, and the app log's layout.
 
 ## License
 

@@ -9,6 +9,16 @@ types:
       type: object
       properties:
         description: { type: string }
+        # The session mapping (EXC-004): the attributes of the session each
+        # request is handled in, taken from the request, such as
+        # Session { tenant = {{ request.headers["x-tenant-id"] }} }. They are
+        # written with every record of the session, beside its id. Tessere
+        # gives a session only its id, so an attribute cannot be named id;
+        # anything else, such as a correlation id, is the script's to define.
+        # An attribute whose value is undefined is left out.
+        Session:
+          type: object
+          x-tessere: { expression: runtime, scope: [request] }
         Config:
           type: object
           # Each value may be an expression evaluated when the service starts,
@@ -25,16 +35,44 @@ types:
               x-tessere: { expression: instantiation }
           required: [port]
           additionalProperties: false
+        # Reusable handlers, which run only where a route refers to them, as
+        # Handler(@my-handler) (LHTTP-013). Each needs an id.
+        Handlers:
+          type: array
+          items: { x-tessere: { component: { type: Handler }, id: required } }
+          x-tessere: { scope: [request, session, workflow, vars] }
+        # Responders whose id is that of a response the listener sends itself,
+        # such as not-found, replace it (LHTTP-015). Others are reusable, where
+        # a handler refers to them, as Responder(@my-responder). Each needs an
+        # id.
+        Responders:
+          type: array
+          items: { x-tessere: { component: { type: Responder }, id: required } }
+          x-tessere: { scope: [request, session, workflow, vars] }
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          x-tessere: { scope: [request, session, workflow, vars] }
       required: [Config, Routes]
       additionalProperties: false
     # Each request ends in exactly one of the five outcomes, so at info a
     # request gives one record. All of them carry method, path, statusCode and
     # duration; the path is without its query string, which can hold secrets.
     events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a request
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the framework sets. The request is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            path: { type: string }
+            error: { type: string }
       request.received:
         level: debug
         message: The request was received
@@ -48,11 +86,14 @@ types:
       request.completed:
         level: info
         message: The request was answered
+        description: A handler's responder answered the request.
         data:
           type: object
           properties:
             route: { type: string }
-            responder: { type: string }
+            handler: { type: string, description: The handler that answered, if it has an id }
+            workflow: { type: string, description: The workflow that handler called }
+            responder: { type: string, description: The responder that answered, if it has an id }
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
@@ -60,9 +101,13 @@ types:
       request.unmatched:
         level: info
         message: No route matches the request
+        description: >-
+          The request was answered with a 404, or a 405 when a route matches its path with another method.
         data:
           type: object
           properties:
+            allow: { type: array, items: { type: string }, description: The methods the path allows, for a 405 }
+            responder: { type: string, description: The listener-level responder that answered, if one did }
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
@@ -82,12 +127,17 @@ types:
       request.rejected:
         level: info
         message: The request was rejected
-        description: A validator rejected the request, or it does not give valid workflow parameters.
+        description: >-
+          A handler cannot map the request to its workflow's parameters, or the parameters are not valid. It is
+          answered with a 400.
         data:
           type: object
           properties:
             route: { type: string }
-            reason: { enum: [validator, mapping, parameters] }
+            handler: { type: string }
+            workflow: { type: string }
+            responder: { type: string, description: The listener-level responder that answered, if one did }
+            reason: { enum: [mapping, parameters] }
             problems: { type: array, items: { type: string } }
             method: { type: string }
             path: { type: string }
@@ -97,13 +147,14 @@ types:
         level: error
         message: The request failed
         description: >-
-          The request was answered with a 500: the workflow failed, no responder matches or one failed, or something
-          failed unexpectedly, whose error is in the system log.
+          The request was answered with a 500: a workflow or a store failed, no handler answered, a responder failed,
+          or something failed unexpectedly, whose error is in the system log.
         data:
           type: object
           properties:
             route: { type: string }
-            reason: { enum: [workflow, responder, internal] }
+            handler: { type: string }
+            reason: { enum: [workflow, store, responder, internal] }
             workflow: { type: string }
             responder: { type: string }
             error: { type: string }
@@ -112,9 +163,12 @@ types:
             statusCode: { type: integer }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger', '@LogContext', $events]
-      # Collections can be injected after construction with method calls.
+      args: [$id, description, Config, Session, '@Logger', $events]
+      # Collections can be injected after construction with method calls. The
+      # listener-level handlers are not: routes refer to them.
       calls:
+        - method: setResponders
+          args: [Responders]
         - method: setRoutes
           args: [Routes]
     types:
@@ -129,28 +183,91 @@ types:
             method: { enum: [GET, POST, PUT, PATCH, DELETE] }
             # Path parameters are written in braces, as in /orders/{orderId}.
             path: { type: string, pattern: '^/' }
-            Validators:
-              type: array
-              items: { x-tessere: { component: { kind: validator } } }
-            # A component child: written as Handler { ... } in a script.
-            Handler:
-              x-tessere: { component: { kind: handler }, scope: [request] }
-            Responders:
+            # Run in order, until one answers (LHTTP-012): written here, or a
+            # listener-level handler, as Handler(@my-handler).
+            Handlers:
               type: array
               minItems: 1
-              items: { x-tessere: { component: { kind: responder } } }
-              x-tessere: { scope: [request, result] }
-          required: [method, path, Handler, Responders]
+              items: { x-tessere: { component: { type: Handler } } }
+          required: [method, path, Handlers]
           additionalProperties: false
         construct:
-          args: [$id, method, path, Validators, Handler, Responders]
+          args: [$id, method, path, Handlers]
+
+      # One step of handling a request (LHTTP-012): it calls a workflow, keeps
+      # its result as workflow, keeps what store gives in vars, and answers
+      # with the first of its responders whose condition holds. When none
+      # does, the next handler runs.
+      Handler:
+        kind: handler
+        export: Handler
+        id: optional
+        schema:
+          type: object
+          properties:
+            Workflow: { x-tessere: { component: { type: Workflow } } }
+            # Values to keep for the handlers after this one, in vars.
+            store:
+              type: object
+              x-tessere: { expression: runtime }
+            Responders:
+              type: array
+              items: { x-tessere: { component: { type: Responder } } }
+          required: [Workflow]
+          additionalProperties: false
+        construct:
+          args: [$id, Workflow, store, Responders]
+        types:
+          # The call of a workflow, by a reference id: Workflow(@my-workflow).
+          # It is not the workflow itself.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # The workflow's parameters. As an object, its keys are checked
+                # against the workflow's Params schema; it can also be one
+                # expression, for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params.schema }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+
+      # Inside an HttpListener, "Responder" means this type.
+      Responder:
+        kind: responder
+        export: HttpResponder
+        id: optional
+        schema:
+          type: object
+          properties:
+            # Without a condition, the responder always matches.
+            condition: { x-tessere: { expression: runtime } }
+            # Without one, 200, or the status of the response it replaces.
+            statusCode: { type: integer, minimum: 100, maximum: 599 }
+            # Each run-time value reaches the responder as one compiled
+            # expression for the whole value, including any data around the
+            # expressions.
+            headers:
+              type: object
+              additionalProperties: { type: string }
+              x-tessere: { expression: runtime }
+            body: { x-tessere: { expression: runtime } }
+          additionalProperties: false
+        construct:
+          args: [$id, condition, statusCode, headers, body]
 
   # A top-level type, so other HTTP-based listeners can use it too.
   HttpResponder:
     kind: responder
     export: HttpResponder
     description: Turns a workflow result into an HTTP response.
-    id: required
+    id: optional
     schema:
       type: object
       properties:

@@ -73,6 +73,7 @@ types:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          x-tessere: { scope: [request, session, workflow, vars] }
       required: [Config, Routes]
     construct:
       args: [$id, description, Config, '@Logger']
@@ -89,46 +90,45 @@ types:
           properties:
             method: { enum: [GET, POST, PUT, PATCH, DELETE] }
             path: { type: string, pattern: '^/' }
-            Validators:
-              type: array
-              items: { x-tessere: { component: { kind: validator } } }
-            Handler:
-              x-tessere: { component: { kind: handler }, scope: [request] }
-            Responders:
+            Handlers:
               type: array
               minItems: 1
-              items: { x-tessere: { component: { kind: responder } } }
-              x-tessere: { scope: [request, result] }
-          required: [method, path, Handler, Responders]
+              items: { x-tessere: { component: { type: Handler } } }
+          required: [method, path, Handlers]
         construct:
-          args: [$id, method, path, Validators, Handler, Responders]
-```
-
-The `Handler` a route accepts is a type of its own, provided here by `@tessere/project` so that every listener's routes can use it. Its schema declares that `workflow` is required and must reference a workflow, and that the keys of `params` must match that workflow's `Params`:
-
-```yaml
-# packages/components/project/manifest.yaml (excerpt)
-types:
-  Handler:
-    kind: handler
-    export: Handler
-    id: none
-    schema:
-      type: object
-      properties:
-        workflow: { x-tessere: { reference: workflow } }
-        params:
+          args: [$id, method, path, Handlers]
+      Handler:
+        kind: handler
+        export: Handler
+        id: optional
+        schema:
           type: object
-          x-tessere:
-            expression: runtime
-            keysOf: { reference: workflow, collection: Params }
-      required: [workflow]
-      additionalProperties: false
-    construct:
-      args: [workflow, params]
+          properties:
+            Workflow: { x-tessere: { component: { type: Workflow } } }
+            Responders:
+              type: array
+              items: { x-tessere: { component: { type: Responder } } }
+          required: [Workflow]
+        construct:
+          args: [$id, Workflow, store, Responders]
+        types:
+          # The call of a workflow: Workflow(@my-workflow) { params = ... }.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params.schema }
+            construct:
+              args: [$id, params]
 ```
 
-Core defines no interface for handlers ([CORE-019](../../core/SPEC.md#1-component-contract)): each listener declares the handler interface its routes need, and `Handler` implements them.
+A route's `Handler` is a nested type of the listener, as its `Route` is: core defines no interface for handlers ([CORE-019](../../core/SPEC.md#1-component-contract)), and the listener runs them. The id of a handler's `Workflow` is a reference to a workflow (DSL-107), and the keys of its `params` must match that workflow's `Params` schema. The scope of the listener's `Routes`, `[request, session, workflow, vars]`, applies to every expression inside them.
 
 These are excerpts. Each component package's own `manifest.yaml`, such as [listener-http/manifest.yaml](../listener-http/manifest.yaml), is authoritative. Together, the manifests of the packages in [examples/extended/services.yaml](../../../examples/extended/services.yaml) declare every type used by [examples/extended/index.tess](../../../examples/extended/index.tess).
 
@@ -138,7 +138,7 @@ Requirements:
   - `kind`: the kind of component (CORE-019).
   - `export`: the name of the package export that implements it.
   - `description`.
-  - `id`: whether an instance's id is `required`, `optional` or `none`.
+  - `id`: whether an instance's id is `required`, `optional` or `none`, or `{ reference: <kind> }` for an id that refers to a definition of that kind, written `Type(@id)` (DSL-107).
   - `schema`: a JSON Schema for the type's blocks (CORE-018, CORE-028).
   - `construct`: how an instance is built (CORE-020).
   - `events`: the events its instances emit (CORE-039).
@@ -146,14 +146,16 @@ Requirements:
 - **CORE-017** (MUST) A manifest MUST be data only. Tools MUST be able to read it without loading or running the component's code.
 - **CORE-018** (MUST) Schemas in manifests MUST be written in JSON Schema, draft 2020-12, restricted to the profile in CORE-029, so that component authors use a notation they know and its tooling. Tessere adds one keyword, `x-tessere`, and no others. Its value is an object whose options say how a value may be written in a script:
 
-  | Option         | Value                                                           | Meaning                                                                                                                                       |
-  | -------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
-  | `component`    | `{ kind: <kind> }` or `{ type: <TypeName> }`, or a list of them | The value is a component: a block whose type MUST be of that kind, or be that type (DSL-071). It is validated against its own type's schema.  |
-  | `reference`    | a kind, such as `connector`                                     | The value is a reference (`@id`) to a definition of that kind (DSL-060).                                                                      |
-  | `expression`   | `instantiation` or `runtime`                                    | The value, and any value nested in it, MAY be an expression or template, evaluated at that time (DSL-092).                                    |
-  | `scope`        | a list of names, such as `[request]`                            | Names in scope for run-time expressions anywhere inside the value, in addition to those of enclosing properties (DSL-092).                    |
-  | `placeholders` | `true`                                                          | The value, and any value nested in it, MAY be a placeholder such as `%env(NAME)%` (DSL-052).                                                  |
-  | `keysOf`       | `{ reference, collection }`                                     | The keys of this object MUST match the ids of the blocks in `collection` of the definition that the property `reference` refers to (DSL-063). |
+  | Option          | Value                                                           | Meaning                                                                                                                                                                                                                                                                           |
+  | --------------- | --------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+  | `component`     | `{ kind: <kind> }` or `{ type: <TypeName> }`, or a list of them | The value is a component: a block whose type MUST be of that kind, or be that type (DSL-071). It is validated against its own type's schema.                                                                                                                                      |
+  | `reference`     | a kind, such as `connector`                                     | The value is a reference (`@id`) to a definition of that kind (DSL-060).                                                                                                                                                                                                          |
+  | `expression`    | `instantiation` or `runtime`                                    | The value, and any value nested in it, MAY be an expression or template, evaluated at that time (DSL-092).                                                                                                                                                                        |
+  | `scope`         | a list of names, such as `[request]`                            | Names in scope for run-time expressions anywhere inside the value, in addition to those of enclosing properties (DSL-092).                                                                                                                                                        |
+  | `placeholders`  | `true`                                                          | The value, and any value nested in it, MAY be a placeholder such as `%env(NAME)%` (DSL-052).                                                                                                                                                                                      |
+  | `deterministic` | `true`                                                          | Expressions anywhere inside the value MUST give the same value on every run, as those of a durable workflow (DSL-102).                                                                                                                                                            |
+  | `id`            | `required`, on a collection's `items`                           | Every block in the collection, other than an alias, MUST have an id, whatever its type's id rule (DSL-109).                                                                                                                                                                       |
+  | `keysOf`        | `{ reference, schema }`                                         | The keys of this object MUST match the properties of the JSON Schema `schema` names, written `Child.attribute`, such as `Params.schema`, of the definition that the property `reference` refers to, or that the block's own id refers to for `reference: $id` (DSL-063, DSL-107). |
 
   For example, `x-tessere: { component: { kind: handler }, scope: [request] }` declares a component child of kind `handler`, with `request` in scope inside it.
 
@@ -165,12 +167,12 @@ Requirements:
 
 - **CORE-020** (MUST) `construct.args` MUST list the constructor arguments in order. Each entry MUST be one of:
   - A property of the type's schema, by its name, such as `description` or `Config`.
-  - A special value, whose name starts with `$`: `$id`, the instance's id; `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`; or `$events`, the instance's event emitter (CORE-039).
+  - A special value, whose name starts with `$`: `$id`, the instance's id, which for an id that is a reference is the id it refers to, without `@` (DSL-107); `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`; `$events`, the instance's event emitter (CORE-039); or `$context`, the service's executions, as `IExecutionContext` (EXC-002).
   - A shared service from the service definition, as `@Name` (CORE-024).
 
   The `$` prefix keeps special values apart from properties, so that a type can also have an attribute named `id`. A property that is not given, and has no default, MUST be passed as `undefined`. `construct.calls` MAY list methods to call, in order, after construction, with arguments named in the same way.
 
-- **CORE-037** (MUST) A property whose schema has `x-tessere.expression: runtime` MUST be passed to the component as one `IResolver` for the whole value, which produces the value with every expression, template and nested value in it evaluated against the context the component gives it (DSL-092, DSL-103). This MUST hold whether or not the value contains an expression, so that `body = { message = {{ result.message }} }` and `body = { message = "ok" }` both arrive as a resolver. A component evaluates such a value only through that resolver.
+- **CORE-037** (MUST) A property whose schema has `x-tessere.expression: runtime` MUST be passed to the component as one `IResolver` for the whole value, which produces the value with every expression, template and nested value in it evaluated against the context the component gives it (DSL-092, DSL-103). This MUST hold whether or not the value contains an expression, so that `body = { message = {{ workflow.message }} }` and `body = { message = "ok" }` both arrive as a resolver. A component evaluates such a value only through that resolver.
 
 - **CORE-039** (MUST) A type MAY declare the events its instances emit ([logger SPEC, section 6](../logger/SPEC.md#6-events)), under `events`, by name. Each MUST have:
   - `level`: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, the same for every occurrence (LOG-022).
@@ -211,7 +213,7 @@ Manifests are written by component authors, and they are checked when a componen
 - **CORE-031** (MUST) The Tessere project MUST provide a way to verify a component package's manifest, for component authors to run before they publish. Verification MUST validate the manifest against the meta-schema (CORE-030), and MUST also check the rules a schema cannot express:
   - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../../core/SPEC.md#1-component-contract)).
   - Property names follow CORE-028, and upper-case properties have one of the forms it allows.
-  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`, `$events`), or a shared service (CORE-020).
+  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$attributes`, `$events`, `$context`), or a shared service (CORE-020).
   - Every event has a name of the required form (LOG-023), a `level` and a `message`, each a valid value or an attribute that meets CORE-039; and a type names `$events` if and only if it declares events (CORE-039).
   - Every type named in `x-tessere.component` exists among the type's nested types or the package's top-level types, and every kind is defined by Core (CORE-019).
   - Every `$ref` resolves within the manifest (CORE-029).

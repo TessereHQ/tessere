@@ -3,41 +3,85 @@ import { describe, expect, it } from '@jest/globals';
 import type {
   ExpressionContext,
   IEventEmitter,
-  ILogContextStore,
   IResolver,
-  LogContext,
+  ExecutionScope,
+  ExecutionValues,
+  IExecutionContext,
   LogInput,
   LogLevelName,
+  ScopeKey,
+  Session,
 } from '@tessere/core';
-import { LogLevel, WorkflowParamsError } from '@tessere/core';
-import type { FieldType, IStep } from '.';
-import { DataStep, Field, HaltStep, LogStep, Workflow, WorkflowResultError, WorkflowStep } from '.';
+import { APP_LOG_LEVEL, LogLevel, WorkflowParamsError } from '@tessere/core';
+import type { IStep, JsonSchema, WorkflowResultSpec } from '.';
+import { DataStep, HaltStep, LogStep, Workflow, WorkflowResultError, WorkflowStep } from '.';
 
-// A log context store as the logger's: on AsyncLocalStorage.
-class ContextStore implements ILogContextStore {
-  private readonly storage = new AsyncLocalStorage<LogContext>();
+type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
 
-  get(): LogContext {
-    return this.storage.getStore() ?? {};
+// An execution context as the framework's, on AsyncLocalStorage, whose
+// executions the tests start with session ids of their own.
+class Sessions implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<Frame>();
+
+  session(): Session | undefined {
+    return this.frame().session;
   }
 
-  run<T>(context: LogContext, fn: () => T): T {
-    return this.storage.run({ ...this.get(), ...context }, fn);
+  values(): ExecutionValues {
+    return { config: {}, session: this.frame().session };
+  }
+
+  scope(): ExecutionScope {
+    return this.frame().scope;
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.frame().values.get(key) as T | undefined;
+  }
+
+  within<T>(scope: ExecutionScope, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, values: new Map(frame.values).set(key, value) }, fn);
+  }
+
+  start<T>(id: string, fn: () => T): T {
+    return this.storage.run({ session: { id }, scope: {}, values: new Map() }, fn);
+  }
+
+  private frame(): Frame {
+    return this.storage.getStore() ?? { scope: {}, values: new Map() };
   }
 }
 
-type Emitted = { name: string; data: unknown; context: LogContext };
+// What a subscriber reads of the session context, in one object.
+type Context = {
+  sessionId?: string | undefined;
+  workflowId?: string;
+  stepId?: string | undefined;
+  logLevel?: LogLevel | undefined;
+};
 
-// Records what is emitted, with its data built and the log context of the
+function contextOf(sessions: Sessions): Context {
+  return { sessionId: sessions.session()?.id, ...sessions.scope(), logLevel: sessions.get(APP_LOG_LEVEL) };
+}
+
+type Emitted = { name: string; data: unknown; context: Context };
+
+// Records what is emitted, with its data built and the session context of the
 // moment, as a subscriber sees them.
 class Events implements IEventEmitter {
   readonly emitted: Emitted[] = [];
 
-  constructor(private readonly store: ILogContextStore) {}
+  constructor(private readonly store: Sessions) {}
 
   emit(name: string, data?: LogInput): void {
     const built: unknown = typeof data === 'function' ? (data as () => unknown)() : data;
-    this.emitted.push({ name, data: built, context: this.store.get() });
+    this.emitted.push({ name, data: built, context: contextOf(this.store) });
   }
 
   names(): string[] {
@@ -49,18 +93,25 @@ function resolver(read: (context: ExpressionContext) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
-function field(id: string, type: FieldType, options: { required?: boolean; default?: unknown } = {}): Field {
-  return new Field(id, type, undefined, options.required, options.default);
+// A schema for an object with these properties, all of them required unless
+// `optional` names them.
+function object(properties: Record<string, JsonSchema>, optional: string[] = []): JsonSchema {
+  return {
+    type: 'object',
+    properties,
+    required: Object.keys(properties).filter((name) => !optional.includes(name)),
+  };
 }
 
-const store = new ContextStore();
+const store = new Sessions();
 
 function workflow(
-  steps: IStep[],
-  options: { params?: Field[]; result?: Field[]; events?: Events; logLevel?: LogLevelName } = {},
+  steps: IStep[] | undefined,
+  options: { params?: JsonSchema; result?: WorkflowResultSpec; events?: Events; logLevel?: LogLevelName } = {},
 ): Workflow {
   const events = options.events ?? new Events(store);
-  return new Workflow('greet', undefined, options.params, options.result, steps, store, events, options.logLevel);
+  const params = options.params === undefined ? undefined : { schema: options.params };
+  return new Workflow('greet', undefined, params, options.result, steps, store, events, options.logLevel);
 }
 
 describe('Workflow', () => {
@@ -78,7 +129,7 @@ describe('Workflow', () => {
           })),
         ),
       ],
-      { params: [field('name', 'string')] },
+      { params: object({ name: { type: 'string' } }) },
     );
     expect(await greet.run({ name: 'Ada' }, { word: 'Hello' })).toEqual({
       message: 'Hello, Ada!',
@@ -111,17 +162,37 @@ describe('Workflow', () => {
         ),
       ],
       {
-        params: [
-          field('name', 'string'),
-          field('tone', 'string', { default: 'friendly' }),
-          field('note', 'string', { required: false }),
-        ],
+        params: object(
+          {
+            name: { type: 'string' },
+            tone: { type: 'string', default: 'friendly' },
+            note: { type: 'string' },
+          },
+          ['tone', 'note'],
+        ),
       },
     );
-    expect(await echo.run({ name: 'Ada' }, {})).toEqual({
+    const given = { name: 'Ada' };
+    expect(await echo.run(given, {})).toEqual({
       name: 'Ada',
       tone: 'friendly',
     });
+    // The defaults are applied to a copy.
+    expect(given).toEqual({ name: 'Ada' });
+  });
+
+  it('takes a parameter that is not an object, as its schema says', async () => {
+    const echo = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(({ params }) => params),
+        ),
+      ],
+      { params: { type: 'string' } },
+    );
+    expect(await echo.run('abc', {})).toBe('abc');
+    await expect(echo.run(undefined, {})).rejects.toMatchObject({ problems: ['The parameters must be string'] });
   });
 
   it('rejects invalid parameters with every problem', async () => {
@@ -133,30 +204,68 @@ describe('Workflow', () => {
         ),
       ],
       {
-        params: [field('name', 'string'), field('age', 'integer'), field('email', 'email')],
+        params: {
+          ...object(
+            { name: { type: 'string' }, age: { type: 'integer' }, email: { type: 'string', format: 'email' } },
+            ['age', 'email'],
+          ),
+          additionalProperties: false,
+        },
       },
     );
-    const run = greet.run({ age: 1.5, email: 'nope', extra: true }, {});
+    const run = greet.run({ age: 1.5, email: 'nope', extra: true, address: { city: 1 } }, {});
     await expect(run).rejects.toBeInstanceOf(WorkflowParamsError);
-    await expect(run).rejects.toMatchObject({
-      problems: [
-        "'extra' is not declared",
+    const problems = await run.catch((error: unknown) => (error as WorkflowParamsError).problems);
+    expect([...(problems as string[])].sort()).toEqual(
+      [
         "'name' is required",
-        "'age' must be an integer",
-        "'email' must be an email",
-      ],
+        "'extra' is not declared",
+        "'address' is not declared",
+        "'age' must be integer",
+        '\'email\' must match format "email"',
+      ].sort(),
+    );
+  });
+
+  it('names a nested value by its path', async () => {
+    const greet = workflow(undefined, {
+      params: object({ address: object({ city: { type: 'string' } }) }),
+    });
+    await expect(greet.run({ address: { city: 1 } }, {})).rejects.toMatchObject({
+      problems: ["'address.city' must be string"],
+    });
+    await expect(greet.run({ address: {} }, {})).rejects.toMatchObject({
+      problems: ["'address.city' is required"],
     });
   });
 
-  it('rejects parameters that are not an object', async () => {
-    await expect(
-      workflow([
-        new DataStep(
-          'out',
-          resolver(() => 1),
-        ),
-      ]).run('x', {}),
-    ).rejects.toThrow("The parameters of workflow 'greet' are not valid: The parameters must be an object");
+  it('rejects parameters that are not an object when its schema wants one', async () => {
+    await expect(workflow(undefined, { params: object({}) }).run('x', {})).rejects.toThrow(
+      "The parameters of workflow 'greet' are not valid: The parameters must be object",
+    );
+  });
+
+  it('takes no parameters, or an empty object, without Params', async () => {
+    const none = workflow([
+      new DataStep(
+        'out',
+        resolver(({ params }) => params),
+      ),
+    ]);
+    expect(await none.run(undefined, {})).toEqual({});
+    expect(await none.run({}, {})).toEqual({});
+    expect(await none.run(null, {})).toEqual({});
+    await expect(none.run({ a: 1 }, {})).rejects.toMatchObject({ problems: ['The workflow takes no parameters'] });
+    await expect(none.run('x', {})).rejects.toMatchObject({ problems: ['The workflow takes no parameters'] });
+  });
+
+  it('refuses a schema that is not valid when it is built', () => {
+    expect(() => workflow(undefined, { params: { type: 'nonsense' } })).toThrow(
+      "The Params schema of workflow 'greet' is not valid",
+    );
+    expect(() => workflow(undefined, { result: { schema: { type: 'nonsense' } } })).toThrow(
+      "The Result schema of workflow 'greet' is not valid",
+    );
   });
 
   it('ends early with the result of a halt step whose condition holds', async () => {
@@ -194,7 +303,7 @@ describe('Workflow', () => {
     expect(await steps.run({}, {})).toEqual({ check: false });
   });
 
-  it('checks the result against its declared fields', async () => {
+  it('checks the result against its schema', async () => {
     const bad = workflow(
       [
         new DataStep(
@@ -203,16 +312,68 @@ describe('Workflow', () => {
         ),
       ],
       {
-        result: [field('message', 'string')],
+        result: { schema: object({ message: { type: 'string' } }) },
       },
     );
     await expect(bad.run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
+    await expect(bad.run({}, {})).rejects.toMatchObject({ problems: ["'message' must be string"] });
+  });
+
+  it('gives the result its resolver produces, from config, params and state, and nothing else', async () => {
+    const seen: unknown[] = [];
+    const greet = workflow(
+      [
+        new DataStep(
+          'greeting',
+          resolver(() => 'Hello'),
+        ),
+      ],
+      {
+        params: object({ name: { type: 'string' } }),
+        result: {
+          schema: object({ message: { type: 'string' }, tone: { type: 'string', default: 'plain' } }, ['tone']),
+          resolver: resolver((context) => {
+            seen.push(structuredClone(context));
+            const { params, state } = context as { params: { name: string }; state: { greeting: string } };
+            return { message: `${state.greeting}, ${params.name}!` };
+          }),
+        },
+      },
+    );
+    expect(await greet.run({ name: 'Ada' }, { c: 1 })).toEqual({ message: 'Hello, Ada!', tone: 'plain' });
+    expect(seen).toEqual([{ config: { c: 1 }, params: { name: 'Ada' }, state: { greeting: 'Hello' } }]);
+  });
+
+  it('goes straight to its resolver without steps, and gives null without either', async () => {
+    const check = workflow(undefined, {
+      params: { type: 'string' },
+      result: { schema: { type: 'boolean' }, resolver: resolver(({ params }) => params === 'ok') },
+    });
+    expect(await check.run('ok', {})).toBe(true);
+    expect(await check.run('no', {})).toBe(false);
+    expect(await workflow(undefined).run(undefined, {})).toBeNull();
+  });
+
+  it('ends with the result of a halt step without the resolver, but checks it', async () => {
+    const steps = (status: unknown): IStep[] => [
+      new HaltStep(
+        'check',
+        resolver(() => true),
+        resolver(() => ({ status })),
+      ),
+    ];
+    const result: WorkflowResultSpec = {
+      schema: object({ status: { type: 'string' } }),
+      resolver: resolver(() => ({ status: 'resolved' })),
+    };
+    expect(await workflow(steps('error'), { result }).run({}, {})).toEqual({ status: 'error' });
+    await expect(workflow(steps(1), { result }).run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
   });
 
   describe('events', () => {
-    it('emits the events of the workflow and of each step, in their log contexts', async () => {
+    it('emits the events of the workflow and of each step, in their scopes', async () => {
       const events = new Events(store);
-      await store.run({ sessionId: 's1' }, () =>
+      await store.start('s1', () =>
         workflow(
           [
             new DataStep(
@@ -306,7 +467,7 @@ describe('Workflow', () => {
             resolver(() => ({})),
           ),
         ],
-        { events, result: [field('message', 'string')] },
+        { events, result: { schema: object({ message: { type: 'string' } }) } },
       );
       await expect(bad.run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
       const failed = events.emitted.at(-1);
@@ -324,7 +485,7 @@ describe('Workflow', () => {
             resolver(() => 1),
           ),
         ],
-        { events, params: [field('name', 'string')] },
+        { events, params: object({ name: { type: 'string' } }) },
       );
       await expect(greet.run({}, {})).rejects.toBeInstanceOf(WorkflowParamsError);
       expect(events.emitted).toEqual([]);
@@ -332,9 +493,9 @@ describe('Workflow', () => {
   });
 
   describe('logLevel', () => {
-    it("sets the app log's level in the log context, the innermost one winning", async () => {
+    it("sets the app log's level for the code it runs, the innermost one winning", async () => {
       const levels: (LogLevel | undefined)[] = [];
-      const seen = () => resolver(() => levels.push(store.get().logLevel));
+      const seen = () => resolver(() => levels.push(store.get(APP_LOG_LEVEL)));
       await workflow([new DataStep('inherits', seen()), new DataStep('own', seen(), 'trace')], {
         logLevel: 'debug',
       }).run({}, {});
@@ -344,7 +505,7 @@ describe('Workflow', () => {
 
     it('keeps an enclosing level for a step that sets none', async () => {
       const events = new Events(store);
-      await store.run({ logLevel: LogLevel.WARN }, () =>
+      await store.withValue(APP_LOG_LEVEL, LogLevel.WARN, () =>
         workflow(
           [
             new DataStep(

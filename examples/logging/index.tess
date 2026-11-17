@@ -42,23 +42,26 @@ Project {
           method = "POST"
           path = "/orders"
 
-          Handler {
-            workflow = @place-order
-            params = {
-              item = {{ request.body.item }}
-              quantity = {{ request.body.quantity }}
-            }
-          }
+          Handlers [
+            Handler {
+              Workflow(@place-order) {
+                params = {
+                  item = {{ request.body?.item }}
+                  quantity = {{ request.body?.quantity }}
+                }
+              }
 
-          Responders [
-            HttpResponder(refused) {
-              condition = {{ !result.accepted }}
-              statusCode = 409
-              body = {{ result }}
-            }
-            HttpResponder(accepted) {
-              statusCode = 201
-              body = {{ result }}
+              Responders [
+                Responder(refused) {
+                  condition = {{ !workflow.accepted }}
+                  statusCode = 409
+                  body = {{ workflow }}
+                }
+                Responder(accepted) {
+                  statusCode = 201
+                  body = {{ workflow }}
+                }
+              ]
             }
           ]
         }
@@ -74,23 +77,27 @@ Project {
       // Logger's level.
       // logLevel = "debug"
 
-      Params [
-        Field(item) {
-          type = "string"
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            item = { type = "string" }
+            quantity = { type = "integer" }
+          }
+          required = ["item", "quantity"]
         }
-        Field(quantity) {
-          type = "integer"
-        }
-      ]
+      }
 
-      Result [
-        Field(accepted) {
-          type = "boolean"
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            accepted = { type = "boolean" }
+            message = { type = "string" }
+          }
+          required = ["accepted", "message"]
         }
-        Field(message) {
-          type = "string"
-        }
-      ]
+      }
 
       Steps [
         // How many of the item there are. A real service would ask another

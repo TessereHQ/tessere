@@ -528,18 +528,13 @@ describe('Parser examples', () => {
         'Connectors',
         'Listeners',
         'Routes',
-        'Validators',
+        'Handlers',
         'Responders',
         'Workflows',
-        'Params',
-        'Result',
         'Steps',
       ]),
     );
-    expect(collect(nodes, NodeKind.Import).map(({ path }) => path)).toEqual([
-      './server-error.responder.tess',
-      './server-error.responder.tess',
-    ]);
+    expect(collect(nodes, NodeKind.Import).map(({ path }) => path)).toEqual(['./server-error.responder.tess']);
 
     const config = nodes[0]?.children.find(({ name }) => name === 'Config');
     expect(config?.attributes.map(({ value }) => value.constructor)).toEqual([
@@ -550,6 +545,7 @@ describe('Parser examples', () => {
       EnvPlaceholder,
       String,
       SecretPlaceholder,
+      ObjectValue,
     ]);
     const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');
     expect(sinks?.kind).toBe(NodeKind.Collection);
@@ -557,7 +553,15 @@ describe('Parser examples', () => {
       ['ConsoleSink', null],
       ['SplunkSink', null],
     ]);
-    expect(find(nodes, 'Handler')?.attributes[0]?.value).toBeInstanceOf(IdReference);
+    // The listener's handlers, and the aliases of them in a route.
+    const handlers = collect(nodes, NodeKind.Instance).filter(({ name }) => name === 'Handler');
+    expect(handlers.slice(0, 4).map(({ id, reference, hasBody }) => [id, reference, hasBody])).toEqual([
+      ['validate-auth-header', false, true],
+      ['validate-request-id', false, true],
+      ['validate-auth-header', true, false],
+      ['validate-request-id', true, false],
+    ]);
+    expect(find(handlers, 'Workflow')).toMatchObject({ id: 'validate-auth-header', reference: true, hasBody: true });
   });
 
   it('parses the imported responder', () => {

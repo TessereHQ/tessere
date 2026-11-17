@@ -1,33 +1,28 @@
-import type { IHandler, IHttpResponder, IValidator } from './Http';
+import type { Handler } from './Handler';
 import { toRoutePattern } from './Path';
 
 /** The HTTP methods a route can match (LSN-005). */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
 /**
- * Ties a method and path to a workflow, with the mappings around it (LSN-003).
- * The script type `HttpListener/Route`.
+ * Ties a method and path to the handlers that answer it (LSN-003). The script
+ * type `HttpListener/Route`.
  */
 export class Route {
   private readonly pattern: string;
-  private readonly validators: readonly IValidator[];
 
   /**
    * @param path The path, with parameters written as `{name}` (LHTTP-002).
-   * @param validators Undefined when the script gives none (CORE-020).
-   * @param responders Tried in order; the first that matches replies.
+   * @param handlers Run in order until one answers (LHTTP-012).
    * @throws Error if the path is not valid.
    */
   constructor(
     private readonly id: string,
     private readonly method: HttpMethod,
     private readonly path: string,
-    validators: readonly IValidator[] | undefined,
-    private readonly handler: IHandler,
-    private readonly responders: readonly IHttpResponder[],
+    private readonly handlers: readonly Handler[],
   ) {
     this.pattern = toRoutePattern(path);
-    this.validators = validators ?? [];
   }
 
   getId(): string {
@@ -47,15 +42,7 @@ export class Route {
     return this.pattern;
   }
 
-  getValidators(): readonly IValidator[] {
-    return this.validators;
-  }
-
-  getHandler(): IHandler {
-    return this.handler;
-  }
-
-  getResponders(): readonly IHttpResponder[] {
-    return this.responders;
+  getHandlers(): readonly Handler[] {
+    return this.handlers;
   }
 }

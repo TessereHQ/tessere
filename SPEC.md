@@ -260,10 +260,12 @@ The listener and the workflow meet at a contract that the workflow defines:
 
 The listener does all protocol-specific work on both sides of that contract:
 
-1. It receives an event and matches it to a route.
-2. Using the route's parameter mapping, it extracts the values the workflow needs from the event and turns them into workflow parameters. The raw event is never passed to the workflow.
-3. It calls the `WorkflowResolver`, which the framework gives it at start-up, with the workflow id and the parameters. The workflow runs its steps; each step reads from and writes to the execution's state, and connector steps call external systems through connectors. When the workflow finishes, it returns its result.
-4. Using the route's result mapping, the listener turns the workflow result into a protocol response and replies to the caller.
+1. It receives an event and handles it in an execution that the framework starts for it ([4.4](#execution-context)), whose session id is the execution id, with what the listener's session mapping takes from the event. It matches the event to a route.
+2. Using a parameter mapping of the route, it extracts the values the workflow needs from the event and turns them into workflow parameters. The raw event is never passed to the workflow.
+3. It calls the `WorkflowResolver`, which the framework gives it at start-up, with the workflow id and the parameters. The workflow runs its steps; each step reads from and writes to the execution's state, and connector steps call external systems through connectors. When the workflow finishes, it returns its result, which the listener keeps on the execution as `workflow`.
+4. Using a result mapping of the route, the listener turns the workflow result into a protocol response and replies to the caller.
+
+How a listener organises these steps is its own: the framework knows nothing of routes, handlers or responders. The HTTP listener, for example, runs a route's handlers in order, each calling a workflow and answering only if one of its responders' conditions holds, so that steps 2 to 4 can repeat before one replies ([listener-http SPEC](packages/components/listener-http/SPEC.md#handling-a-request)).
 
 This keeps listeners and workflows decoupled:
 
@@ -273,8 +275,8 @@ This keeps listeners and workflows decoupled:
 
 Requirements for this boundary:
 
-- **CORE-009** (MUST) Core MUST define how a workflow declares its parameters and its result, and how it is executed: given a workflow id and parameters, it returns the result.
-- **CORE-010** (MUST) Only the workflow id, the parameters, the result and execution metadata (such as the execution id and correlation id) MUST cross the boundary between a listener and a workflow. Core MUST NOT define protocol-specific types in this boundary.
+- **CORE-009** (MUST) Core MUST define how a workflow is executed: given a workflow id and parameters, it returns the result. How a workflow declares its parameters and result is the workflow component's (WF-002, WF-008).
+- **CORE-010** (MUST) Only the workflow id, the parameters, the result and execution metadata (the execution the event is handled in, EXC-001, which the workflow runs in) MUST cross the boundary between a listener and a workflow. Core MUST NOT define protocol-specific types in this boundary.
 
 ### 2.4 Debugging
 
@@ -325,8 +327,8 @@ Execution semantics, the step types, state, error handling and the mechanics of 
 A workflow is made of steps. Each step has a type, such as calling a connector or branching on a condition, and step types are components in their own right, so a distribution can add its own.
 
 - **WF-001** (MUST) A workflow MUST have an id, a description and an ordered list of steps.
-- **WF-002** (MUST) A workflow MUST declare its parameters: each one's name and type, whether it is required, and an optional default. The parameters MUST be the workflow's only input, and MUST be available in the state. The engine MUST validate the parameters against the declaration before the first step runs, and MUST reject invalid parameters with an error that names each invalid parameter.
-- **WF-008** (MUST) A workflow MUST declare its result: the shape of what it returns. When the workflow finishes, the engine MUST build the result from the state and return it to the caller.
+- **WF-002** (MUST) A workflow MUST declare its parameters as a JSON Schema, draft 2020-12, in its `Params` block: usually an object whose properties are the parameters, each with its type, whether it is required, and an optional default, but any value a schema describes, such as one string. A workflow without `Params` takes no parameters. The parameters MUST be the workflow's only input, and MUST be available to its expressions as `params`. The engine MUST validate the parameters against the schema before the first step runs, applying its defaults, and MUST reject invalid parameters with an error that names each invalid parameter.
+- **WF-008** (MUST) A workflow MUST be able to declare its result in its `Result` block: the shape of what it returns, as a JSON Schema, and how it is built (WF-042). When the workflow finishes, the engine MUST build the result from the state, check it against the schema, if there is one, and return it to the caller. A result that does not match is a fault of the script, not of the caller, and MUST fail the workflow ([OQ-24](#oq-24-checking-results-in-production)).
 - **WF-009** (MUST) A workflow MUST be independent of the protocol that starts it. It MUST NOT receive or refer to protocol-specific concepts such as HTTP requests, headers or status codes, so that any listener able to supply its parameters can start it.
 - **WF-012** (MUST) Each step type MUST be implemented as a component, registered through the service locator, so that a distribution MAY add its own step types.
 - **WF-040** (MUST) Workflow implementations MUST implement the debugging requirements of the Core workflow interface (CORE-011), including stepping into nested steps and sub-workflows.
@@ -359,24 +361,24 @@ A listener receives events from outside, starts workflows and replies, following
 
 #### Lifecycle
 
-- **LSN-001** (MUST) A listener MUST start receiving events when `start(workflowResolver, config)` is called and MUST stop accepting new events when `stop()` is called. `config` is the project's global config, which the listener MUST pass as `config` to every expression it evaluates (DSL-103).
+- **LSN-001** (MUST) A listener MUST start receiving events when `start(context)` is called and MUST stop accepting new events when `stop()` is called. The framework gives it a `ListenerContext`: its `workflowResolver`, `config`, the project's global config, which the listener MUST pass as `config` to every expression it evaluates (DSL-103), and `execute`, which starts the execution of an event (EXC-003).
 - **LSN-002** (MUST) On `stop()`, a listener MUST let in-flight executions finish, up to a configurable drain timeout.
-- **LSN-007** (MUST) Listeners MUST assign each execution an id and propagate an incoming correlation or trace id when one is present (OBS-002).
+- **LSN-007** (MUST) A listener MUST handle each incoming event in an execution of its own, which it starts with the framework's `execute` (EXC-003), including an event it rejects, such as one that matches no route. The framework gives the session its id, the execution id of OBS-002. A listener MUST NOT give a session any other value of its own, such as a correlation id read from the event: it MUST let a script give a session mapping (EXC-004), through which the script carries an incoming correlation or trace id, if it wants one.
 
 #### Routes and mappings
 
 A route ties a kind of event to a workflow and defines the two mappings around it: from the event to the workflow's parameters, and from the workflow's result to a response.
 
-- **LSN-003** (MUST) A listener MUST match each incoming event to at most one route and start that route's workflow with the workflow parameters mapped from the event (LSN-008).
+- **LSN-003** (MUST) A listener MUST match each incoming event to at most one route, and start the route's workflows, through its `WorkflowResolver`, with the workflow parameters mapped from the event (LSN-008). Which workflows a route starts, and in which order, the listener type defines, such as the HTTP listener's handlers (LHTTP-012).
 - **LSN-004** (MUST) An event that matches no route MUST be rejected in a way appropriate to the protocol (for HTTP, a 404 response) and logged.
-- **LSN-008** (MUST) Each route MUST define a parameter mapping that produces the workflow's parameters (WF-002) from the event. A listener MUST NOT pass the raw event or any protocol-specific object to the workflow.
+- **LSN-008** (MUST) Each workflow a route starts MUST have a parameter mapping that produces the workflow's parameters (WF-002) from the event, and from what the execution holds, such as the result of a workflow the route started before. A listener MUST NOT pass the raw event or any protocol-specific object to the workflow.
 - **LSN-009** (MUST) If the parameter mapping cannot produce valid parameters, for example because a required value is missing or has the wrong type, the listener MUST reject the event in a way appropriate to the protocol (for HTTP, a 400 response) without starting the workflow.
 - **LSN-010** (MUST) All protocol-specific behavior, such as HTTP status codes and headers, MUST live in the listener and its route mappings, not in the workflow.
 
 #### Responses
 
-- **RSP-001** (MUST) Each route MUST define a result mapping that turns the workflow result (WF-008) into a protocol response, including, for HTTP, the status code, headers and body.
-- **RSP-002** (MUST) A route MUST have a default response for workflow errors that does not leak internal details such as stack traces or connector credentials. Routes SHOULD be able to map distinct workflow outcomes to distinct responses ([OQ-12](#oq-12-workflow-outcomes-and-errors)).
+- **RSP-001** (MUST) Each route MUST define result mappings that turn a workflow result (WF-008) into a protocol response, including, for HTTP, the status code, headers and body.
+- **RSP-002** (MUST) A listener MUST have a default response for workflow errors that does not leak internal details such as stack traces or connector credentials, which a script MAY replace with a response of its own (LHTTP-015). Routes SHOULD be able to map distinct workflow outcomes to distinct responses ([OQ-12](#oq-12-workflow-outcomes-and-errors)).
 - **RSP-003** (SHOULD) A workflow SHOULD be able to produce its result before it finishes and continue processing, so that the listener can reply early (for HTTP, for example `202 Accepted`). This is the common pattern for durable workflows.
 
 #### HTTP listener
@@ -434,13 +436,26 @@ The **service wiring** says which components (services, in dependency injection 
 Components are instantiated through the service locator, by the name they have in the service wiring, with the parameters they are configured with. In the runtime, the runtime engine does this for every component a script configures ([5.1](#51-the-runtime-package)); a developer using the framework as a library does it in TypeScript (FW-009).
 
 - **FW-003** (MUST) When a component is instantiated through the service locator, the framework MUST validate its parameters against the component's configuration schema (CORE-006), and MUST fail with a clear error, naming the component, if the name is not in the service wiring or the parameters are invalid. Before it validates them, it MUST convert a string where the schema expects a number, an integer or a boolean, if the string is written exactly as JSON writes that value, such as `"8080"` or `"true"` read from an environment variable (DSL-052). It MUST NOT convert anything else, so that `" 8080"`, `"0x1F"` or `"yes"` fail validation.
-- **FW-012** (MUST) The framework MUST deliver the events components emit ([logger SPEC, section 6](packages/components/logger/SPEC.md#6-events)). When it instantiates a component whose manifest names `$events` (CORE-020), it MUST give that instance an emitter that knows the instance's type and id and accepts only the events its type declares (CORE-039), and throws for any other. It MUST deliver each event to every subscriber the service wiring names (CORE-041), synchronously and in the async context of the code that emitted it, so that a subscriber can read the log context (LOG-006). A subscriber that throws MUST NOT affect the component or the other subscribers (LOG-024). Data given as a factory MUST be built only when a subscriber reads it, and at most once (LOG-025).
+- **FW-012** (MUST) The framework MUST deliver the events components emit ([logger SPEC, section 6](packages/components/logger/SPEC.md#6-events)). When it instantiates a component whose manifest names `$events` (CORE-020), it MUST give that instance an emitter that knows the instance's type and id and accepts only the events its type declares (CORE-039), and throws for any other. It MUST deliver each event to every subscriber the service wiring names (CORE-041), synchronously and in the async context of the code that emitted it, so that a subscriber can read the execution context (EXC-002, LOG-006). A subscriber that throws MUST NOT affect the component or the other subscribers (LOG-024). Data given as a factory MUST be built only when a subscriber reads it, and at most once (LOG-025).
 - **FW-010** (SHOULD) The framework SHOULD offer a typed TypeScript API for wiring up and configuring components, so that mistakes in code are found at compile time where possible.
 - **FW-008** _Withdrawn._ Previously required the framework to reload the script on change. Scripts belong to the runtime; see CLI-009.
 
 ### 4.4 Service lifecycle
 
 - **FW-005** (MUST) The framework MUST manage the service lifecycle: initialize components, start listeners, and on `SIGTERM` or `SIGINT` stop listeners (LSN-002), finish or checkpoint in-flight executions, and release resources (CONN-005) before exiting.
+
+#### Execution context
+
+Everything that handles one incoming event runs in an **execution context**: the listener's handling of the event, the workflows it runs, and the components they call, directly or asynchronously. The execution represents the event, so it belongs to the framework rather than to any component: the framework keeps the executions and is the only one to start them. A listener marks where an execution begins, with the starter the framework gives it, but never holds the store. Components read the execution through Core's `IExecutionContext`, so that what belongs to the event, such as the ids in a log record (LOG-006), is never passed from one component to another.
+
+An execution holds the **values** expressions read by name: `config`, the project's global config; `session`, the event's session; `workflow`, the result of the last workflow the listener ran; `vars`, the values the script stored for the rest of the execution; and the values its listener gives for the event, such as `request`. Which of them an expression may read is declared where the expression is written (DSL-092): workflow and step expressions read none of the event's (EXC-004).
+
+- **EXC-001** (MUST) Every incoming event that a listener handles MUST be handled in an execution. Its session MUST have an `id` that the framework makes, unique to it: the execution id of OBS-002. Beside the id, the session holds its attributes, which only its listener's session mapping gives (EXC-004). Tessere MUST NOT define any attribute, such as a correlation id.
+- **EXC-002** (MUST) The framework MUST keep the executions of a service in one store, with Node.js `AsyncLocalStorage`, and MUST give it to every component and shared service that names `$context` among its arguments (CORE-020, CORE-024), as `IExecutionContext`. Through it, code reads its session (`session`), the execution's values (`values`), where in the execution it runs (`scope`), and the values set for it under a key (`get`, EXC-006). It MUST NOT be able to start an execution, or set a value of one, through it. Every execution MUST have `config`, `session`, `workflow` and `vars`, and outside an execution `values` MUST give `config`. A value set during an execution MUST apply to everything that runs in it afterwards, while values read earlier MUST NOT change.
+- **EXC-003** (MUST) Only the framework MUST start executions. The `Processor` MUST give each listener it starts a starter, `execute` in its `ListenerContext` (LSN-001), which runs a function in a new execution, with a new session id, `config`, the event's values the listener gives, no `workflow` and empty `vars`. The event's values MUST NOT be named as the values every execution has. The function MUST receive the execution, through which the listener that started it, and only that listener, sets values such as `workflow`; `config` and `session` MUST be set only by the framework. An execution started inside another MUST start outside any workflow, without the other's values. A workflow that a listener runs outside an execution MUST run in an execution of its own, so that its records still name a session (OBS-002).
+- **EXC-004** (MUST) A listener type MUST let a script give a session mapping: a block `Session`, whose attributes are evaluated as one run-time expression, with `config` and the event's values in scope, such as `request`. The framework MUST evaluate it once for each event, inside the event's execution, and give the session what it gives beside its id. An attribute whose value is undefined MUST be left out, and an attribute named `id` MUST be left out and reported, since the id is the framework's. A mapping that fails, or does not give an object, MUST NOT fail the event: the session then has only its id. The listener MUST report a mapping that failed, or gave `id`, as an event in that execution, before anything else. The session MUST NOT be in scope for workflow or step expressions, since data reaches a workflow only through its parameters (WF-002, LSN-008).
+- **EXC-005** (MUST) The workflow component MUST add its workflow's id to the scope of the code the workflow runs, and each step's id while the step runs. A workflow that a step runs MUST replace the workflow id, and MUST name no step until one of its own steps runs. A scope MUST apply only to the code run in it, and MUST NOT change the execution's values.
+- **EXC-006** (MUST) A component MUST be able to keep a value for the code it runs, under a key (`ScopeKey`), which applies to everything that code calls, directly or asynchronously, unless the code sets another value under the same key. Core MUST define the keys that components share, such as the app log's level (`APP_LOG_LEVEL`, LOG-014), so that the component that sets a value and the one that reads it need not depend on each other.
 
 ### 4.5 Configuration and secrets
 
@@ -461,12 +476,12 @@ In debug mode, the framework collects the debug points that components trigger (
 Logging is provided by the logger component, which a distribution wires in as a shared service, not by the framework ([logger SPEC](packages/components/logger/SPEC.md)). The framework creates shared services and shuts them down with the service, so the logger can flush its sinks (LOG-012). It also delivers the events components emit to their subscribers (FW-012), of which the logger is one: that is how the app log is written (LOG-026).
 
 - **OBS-001** _Withdrawn._ Previously required the framework to provide an `ILogger` implementation that writes structured logs. The logger component does this (LOG-001 to LOG-033).
-- **OBS-002** (MUST) Every log entry produced during an execution MUST include the workflow id, execution id and, where applicable, step id and correlation id.
+- **OBS-002** (MUST) Every log entry produced during an execution MUST include the workflow id, the execution id (the id of its session, EXC-001) and, where applicable, the step id and the attributes its listener's session mapping gives (EXC-004), such as a correlation id that a script defines.
 - **OBS-005** (MUST) OpenTelemetry MUST be turned on or off with a single setting, and SHOULD be off by default. When on, it MUST be configurable through the standard OpenTelemetry environment variables (`OTEL_*`), such as the exporter endpoint ([Appendix B](#appendix-b-opentelemetry)).
 
 ### 4.8 Status
 
-`@tessere/framework` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names (FW-012). Connectors are not released on shutdown (CONN-005), and the debug session and telemetry integration do not exist yet. The typed TypeScript API (FW-010) does not exist either; library users build a service model by hand.
+`@tessere/framework` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names (FW-012). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. Connectors are not released on shutdown (CONN-005), and the debug session and telemetry integration do not exist yet. The typed TypeScript API (FW-010) does not exist either; library users build a service model by hand.
 
 ## 5. Runtime
 
@@ -665,7 +680,7 @@ _Resolved._ An expression is written in the language of an **expression engine**
 
 - **`js`** (`@tessere/expression-javascript`): JavaScript, parsed with Babel. Scripts are written during development by the people who run the service, in the same position as a developer writing code, so authors are trusted. The engine is therefore a guard rail rather than an isolation boundary, which is how it meets DSL-003 and NFR-003: only an allowed subset of the language is accepted, an expression can only use names that are in scope, and the properties that lead to the `Function` constructor or to an object's prototype are refused, statically and at run time. Validating data from outside remains the job of the route's validators and of the author.
 - **`mus`** (`@tessere/expression-mustache`): Mustache templates, for producing documents such as HTML and XML.
-- **Determinism (DUR-005):** the helpers offered to expressions leave out what differs between runs, such as `Math.random`, `new Date()` and lodash's `random`. The one exception is `util.uuid()`, which is refused except where an expression runs once, such as in `Config` (DSL-102).
+- **Determinism (DUR-005):** the helpers offered to expressions leave out what differs between runs, such as `Math.random`, `new Date()` and lodash's `random`. The one exception is `util.uuid()`, which is refused where an expression must give the same value on every run, as in a workflow's steps and result, which a durable workflow replays (DSL-102). Elsewhere, such as in a listener's `Session`, it is allowed.
 - **Ids that contain `-`:** JavaScript reads `-` as subtraction, so expressions use `state["resource-data"]` for them.
 - **Names in scope:** `config` everywhere, and whatever else the manifests declare (`x-tessere.scope`, CORE-018, DSL-092).
 
@@ -746,6 +761,8 @@ A workflow is protocol-agnostic (WF-009), but a listener often has to respond di
 
 Related: whether outcomes are also how sub-workflows report to their callers (WF-005), and how durable workflows that reply early (RSP-003) report their final outcome.
 
+_Partly resolved for HTTP:_ an HTTP handler's responders have conditions on the result, read as `workflow`, so a result with an outcome field, such as `status`, already selects a response (LHTTP-012). A workflow that fails, or rejects its parameters, still gets the listener's default response, which a script can replace (LHTTP-015), but not one per kind of failure.
+
 ### OQ-13. Shared abstractions and base classes in Core
 
 Core MAY hold shared abstractions and base classes (CORE-013, CORE-014). Which capabilities belong there, and in which form?
@@ -760,7 +777,7 @@ The first two follow CORE-013 and keep components independent of OpenTelemetry. 
 
 **Debugging.** Each kind of component must meet the debugging requirements of its Core interface (CORE-011). An abstract base class per kind of component, such as a base listener that already triggers the debugger on each incoming event, would let implementations inherit this behavior rather than build it (CORE-014). Whether this works depends on how much of the debugging behavior is independent of each component's technology.
 
-**Execution context.** The log context is kept with `AsyncLocalStorage` (LOG-006). Should the same store also hold the context that telemetry and debugging need, as a general execution context in Core rather than one for logging only? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)).
+**Execution context.** The framework keeps executions with `AsyncLocalStorage` (EXC-002), and a component can keep a value of its own for the code it runs, under a key (EXC-006), as the workflow does for the app log's level. Should telemetry and debugging keep their context there too, such as the current span or a paused execution, or in a store of their own? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)).
 
 **Other capabilities.** The same pattern may suit other functionality many components need. Candidates include configuration validation against a component's schema (CORE-006), retries with backoff (CONN-003), health reporting (CONN-006), and resolving secret references (CONN-004). Which of these belong in Core?
 
@@ -798,6 +815,8 @@ The runtime engine loads the service definition into the service locator, has th
 Related: whether a project is also what `tessere init` creates (CLI-006), how the runtime engine finds the files of a multi-file script (DSL-005), and whether one project can define several services ([OQ-7](#oq-7-services-per-image)).
 
 ### OQ-18. Reusing definitions
+
+_Resolved, for definitions in a collection:_ an alias, `Handler(@check)` or `Responder(@bad-request)` in a collection, stands for the definition of the same type with that id in a collection of an enclosing block, which is then one instance shared by both places (DSL-106, DSL-108). Still open: definitions outside collections, and how the debugger shows a definition that appears in several places.
 
 A file can be imported into a collection more than once, and each import inserts its own copy (DSL-085). This lets routes share a definition such as an error responder, as the example script does with `import "./server-error.responder.tess"`. References (`@id`), on the other hand, point only at definitions directly in the root block's collections (DSL-062). Should nested definitions, such as responders, validators or steps, also be reusable as one shared instance, referred to rather than copied? For example, a reference in a collection (`Responders [ @server-error ]`) to a definition in a shared collection of the project. Related: whether a component can be shared safely between routes at all, and how the debugger shows a definition that appears in several places.
 
@@ -843,9 +862,21 @@ Delivery is out of band, and retrying is up to each sink (LOG-008 to LOG-011). O
 
 Parked. In debug mode, log records could go to the VS Code extension, shown in its debug console, as well as or instead of the configured sinks. Proposed: a debug setting that, when on, sends all log records to the VS Code extension rather than to the configured sinks (DBG-012). Related: whether `tessere test` captures app records so that tests can check them (CLI-004). Events make this possible without changing components: the debug session would be one more subscriber (CORE-041).
 
+### OQ-24. Checking results in production
+
+A workflow's result is checked against its `Result` schema every time it finishes (WF-008). A result that does not match is a mistake in the script, which development and tests should find; in production the check should never fail, so it only costs time. Should a distribution or an operator be able to turn it off, for example with an environment variable, and should parameters stay checked regardless, since they come from outside? Related: whether `tessere test` reports results that do not match even where the check is off (CLI-004).
+
+### OQ-25. Conditions of reused responders
+
+A listener-level responder can be reused in a handler as an alias, `Responder(@bad-request)`, which stands for the definition with its own condition (DSL-106). Often the place that reuses a responder wants a condition of its own, as in "answer with `bad-request` when the workflow says the request is invalid". Should an alias of a responder be able to give a condition, and only a condition, at the place it is written, without becoming a copy of the definition? Related: whether other aliases could override anything at all, and how a debugger shows such a responder.
+
+### OQ-26. Helpers from the distribution
+
+Every JavaScript expression can use `util`, helpers such as `util.lodash`, `util.date` and `util.uuid()`, which the JavaScript engine provides and reserves the name of. They are the same in every distribution, and other engines do not have them. Should a distribution be able to provide its own helpers, such as an organization's formats or lookups, through a shared service that every expression reads as `util`, whatever its engine? Related: which helpers stay deterministic, so that a workflow's expressions can use them (DSL-102), and whether helpers belong on the execution context (EXC-002) or remain beside it.
+
 ### OQ-23. Ids of nested definitions
 
-Every responder type declares its id as required, but nothing refers to a responder by its id: references reach only definitions directly in the root block's collections (DSL-062), and a route picks its responder by order and condition. The id is one more name for the author to invent, and it is why the example script writes `my-http-responder` in two routes. Should responders, and other nested definitions that nothing refers to, such as validators, have an optional id or none at all? Steps keep theirs, because `state.<id>` depends on it. Sinks have none, since nothing refers to them. What an id still offers is a name for the definition in logs, the debugger and diagnostics, which would otherwise have to identify it by its position. Related: how ids are checked for uniqueness (DSL-061), and whether nested definitions can be shared ([OQ-18](#oq-18-reusing-definitions)).
+_Partly resolved:_ responder and handler types take an optional id, which a listener's collections of reusable definitions require (DSL-109), and aliases refer to by it (DSL-106). Every responder type declares its id as required, but nothing refers to a responder by its id: references reach only definitions directly in the root block's collections (DSL-062), and a route picks its responder by order and condition. The id is one more name for the author to invent, and it is why the example script writes `my-http-responder` in two routes. Should responders, and other nested definitions that nothing refers to, such as validators, have an optional id or none at all? Steps keep theirs, because `state.<id>` depends on it. Sinks have none, since nothing refers to them. What an id still offers is a name for the definition in logs, the debugger and diagnostics, which would otherwise have to identify it by its position. Related: how ids are checked for uniqueness (DSL-061), and whether nested definitions can be shared ([OQ-18](#oq-18-reusing-definitions)).
 
 ## Appendix A. Glossary
 
@@ -895,7 +926,7 @@ Tessere supports OpenTelemetry. For an end user it is a switch: turn it on, poin
 | Connectors ([3.3](#33-connectors))                       | A span per call; trace context injected where the protocol supports it; call, latency and error metrics. | OBS-003, OBS-004 |
 | All components                                           | No significant overhead when telemetry is off.                                                           | OBS-006          |
 | Framework ([4.7](#47-observability))                     | The on/off switch, configuration through `OTEL_*` variables.                                             | OBS-005          |
-| Logs ([logger SPEC](packages/components/logger/SPEC.md)) | Log records exported by a sink, `sink-otel`, with trace and span ids from the log context.               | LOG-018, OBS-002 |
+| Logs ([logger SPEC](packages/components/logger/SPEC.md)) | Log records exported by a sink, `sink-otel`, with trace and span ids from the execution context.         | LOG-018, OBS-002 |
 
 Open: whether components use the OpenTelemetry API directly or a Core abstraction ([OQ-13](#oq-13-shared-abstractions-and-base-classes-in-core)).
 

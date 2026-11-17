@@ -2,7 +2,7 @@
 
 This document specifies logging in Tessere: the logger component, the log records it produces, the events components emit for the app log, and how records are delivered to log sinks. It is part of the Tessere specification: read [Logging in section 1.5 of the top-level SPEC.md](../../../SPEC.md#15-capabilities-that-span-layers) first. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> Section 8, layouts, is a draft for review. The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts) to [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions).
+> The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts) to [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions).
 
 ## 1. Two streams
 
@@ -27,7 +27,7 @@ component ──┤                                                    ├──
                                    │
                                    └──► other subscribers, later: the debugger, a test run
      ▲
-log context (AsyncLocalStorage): session, workflow and step ids
+session context (from the framework): session, workflow and step
 ```
 
 - **LOG-001** (MUST) The logger MUST keep two streams, `system` and `app`, and MUST mark each record with the stream it belongs to.
@@ -35,7 +35,7 @@ log context (AsyncLocalStorage): session, workflow and step ids
 
 ## 2. Log records
 
-Core defines the record (`LogRecord`), its levels (`LogLevel`) and its context (`LogContext`), so that sinks depend only on Core (CORE-034).
+Core defines the record (`LogRecord`) and its levels (`LogLevel`), so that sinks depend only on Core (CORE-034).
 
 | Field       | Contents                                                                                                                                                |
 | ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -45,21 +45,21 @@ Core defines the record (`LogRecord`), its levels (`LogLevel`) and its context (
 | `message`   | A message for people                                                                                                                                    |
 | `event`     | An object with attributes specific to the message, such as an error or a step's state. For an app record, the event's name, type and data (section 7.1) |
 | `component` | The id of the component that wrote the record, if known                                                                                                 |
-| `session`   | The session the record belongs to (section 3): its `id`, and `correlationId`, the id it came in with, if any                                            |
+| `session`   | The session the record belongs to (section 3): its `id`, and beside it what its listener's session mapping gave, if anything                            |
 | `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running, if any                                                           |
 
 A field that does not apply is left out, such as `workflow` outside a workflow. The fields have the names a layout reads them by (section 8), so a record written without a layout shows the names to use in one.
 
-- **LOG-003** (MUST) Every record MUST hold a timestamp, a level, its stream, a message, its event (if any), the component that wrote it (if known), and the session and workflow it belongs to, from the log context of the code that wrote it (section 3). Its fields MUST have the names a layout reads them by (section 8).
+- **LOG-003** (MUST) Every record MUST hold a timestamp, a level, its stream, a message, its event (if any), the component that wrote it (if known), and the session and workflow it belongs to, from the session context of the code that wrote it (section 3). Its fields MUST have the names a layout reads them by (section 8).
 - **LOG-004** (MUST) The structure of the record Tessere builds MUST be the same in every distribution, so that layouts, sinks and tools can rely on it. Changing it MUST be treated as a breaking change of Core (CORE-003). What a sink writes is shaped by a layout (section 8), so that operators can build queries, dashboards and alerts in their organization's own standard.
 - **LOG-005** (SHOULD) Each system record SHOULD carry a stable event name in its event, such as `listener.started` or `sink.failed`, in the same way that errors carry stable codes (CORE-004). The event names, and the attributes of each, are to be specified here.
 
-## 3. Log context
+## 3. Execution context
 
-The ids that tie a record to a session, a workflow and a step are not passed around by components. The logger reads them from the async context of the code that writes the record, kept with Node.js `AsyncLocalStorage` by `LogContextStore` (which implements `ILogContextStore` from Core). A listener handles each incoming event, such as an HTTP request or a message, in a **session** of its own: it runs the handling in a context with the session's id, which is the execution id of OBS-002 and LSN-007, and with the correlation id the event came in with, if any. The workflow component extends that context with the workflow id, and with each step's id while the step runs. A workflow that a step runs replaces the workflow id, and its own steps the step id. Everything a step calls, directly or asynchronously, then logs with those ids. A record holds them as `session` and `workflow` (section 2).
+What ties a record to a session, a workflow and a step is not passed around by components, nor kept by the logger. It is the **execution** of the code that writes the record, which the framework keeps and starts ([SPEC, Execution context](../../../SPEC.md#execution-context)): a listener handles each incoming event, such as an HTTP request or a message, in an execution of its own, whose session has the execution id of OBS-002 as its `id` and, beside it, what the listener's session mapping took from the event (EXC-004). The workflow component adds the workflow's id to the execution's scope, and each step's id while the step runs (EXC-005). Everything a step calls, directly or asynchronously, then logs with those. The logger reads them through the execution context the framework gives it as `$context` (EXC-002), and a record holds them as `session` and `workflow` (section 2).
 
-- **LOG-006** (MUST) The logger MUST take each record's log context from the active async context, through `LogContextStore`, which MUST be implemented with `AsyncLocalStorage`. Components MUST NOT pass context ids to the logger themselves.
-- **LOG-007** (MUST) `LogContextStore.run` MUST extend the current context for the code it runs, without changing the context outside it, so that nested runs (a session, a workflow, a step) add to the ids of the enclosing ones. Listeners and the workflow component use it to meet OBS-002 and LSN-007.
+- **LOG-006** (MUST) The logger MUST take each record's session, workflow and step from the execution context of the code that writes it (EXC-002), when the record is written. Components MUST NOT pass them to the logger themselves.
+- **LOG-007** _Withdrawn._ Previously required the logger's `LogContextStore` to extend the log context for nested runs. The framework keeps executions and their scopes (EXC-002, EXC-005).
 
 ## 4. Delivery
 
@@ -168,16 +168,17 @@ An initial proposal, to be adjusted as the components are built. Each component'
 
 **`HttpListener`** (`@tessere/listener-http`). Each request ends in exactly one of the five outcomes, so at `info` a request gives one record. All of them carry `method`, `path`, `statusCode` and `duration`, in milliseconds.
 
-| Event               | Level | When                                                                   | Further data                                                          |
-| ------------------- | ----- | ---------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `request.received`  | debug | A request matched a route, before anything else happens                | `route`. No `statusCode` or `duration` yet                            |
-| `request.completed` | info  | A responder answered the request                                       | `route`, `responder`                                                  |
-| `request.unmatched` | info  | No route matches the request (404)                                     |                                                                       |
-| `request.malformed` | info  | The request cannot be read, such as a body that is not valid JSON      | `error`                                                               |
-| `request.rejected`  | info  | A validator rejected the request, or it does not give valid parameters | `route`; `reason`: `validator`, `mapping` or `parameters`; `problems` |
-| `request.failed`    | error | The request was answered with a 500                                    | `route`; `reason`: `workflow`, `responder` or `internal`; see below   |
+| Event               | Level | When                                                                       | Further data                                                                               |
+| ------------------- | ----- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `request.received`  | debug | A request matched a route, before anything else happens                    | `route`. No `statusCode` or `duration` yet                                                 |
+| `session.unmapped`  | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004) | `route`, if the request matches one; `error`. Emitted first. No `statusCode` or `duration` |
+| `request.completed` | info  | A handler's responder answered the request                                 | `route`, `handler` and `responder` if they have ids, `workflow`                            |
+| `request.unmatched` | info  | No route matches the request (404), or only with another method (405)      | `allow`, for a 405; `responder`, if one replaced the response                              |
+| `request.malformed` | info  | The request cannot be read, such as a body that is not valid JSON          | `error`                                                                                    |
+| `request.rejected`  | info  | A handler cannot map the request to valid parameters (400)                 | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`            |
+| `request.failed`    | error | The request was answered with a 500                                        | `route`; `reason`: `workflow`, `store`, `responder` or `internal`; see below               |
 
-The reasons a request fails: `workflow`, the workflow failed, with `workflow`, its id (the workflow reports the error itself, in `workflow.failed`); `responder`, no responder matches, or one failed, with `responder`, its id, and `error`; and `internal`, a fault the script did not cause, without details.
+The reasons a request fails: `workflow`, a handler's workflow failed, with `workflow`, its id (the workflow reports the error itself, in `workflow.failed`); `store`, a handler's store failed, with `error`; `responder`, no handler answered, or a responder failed, with `responder`, its id, and `error`; and `internal`, a fault the script did not cause, without details. A listener-level responder that replaces the response (LHTTP-015) is named as `responder`.
 
 **`JsonSchemaValidator`** (`@tessere/validator-jsonschema`). Not emitted yet: the validator accepts every request.
 
@@ -220,7 +221,7 @@ The app log is for the people who write and use the script. It lets an author fo
 
 ### 7.1 From events to records
 
-The logger subscribes to events (CORE-041). For each event at or above the minimum level that applies (LOG-027, LOG-028, LOG-014), it builds an app record, with the log context of the code that emitted it, and delivers it as it does system records (section 4).
+The logger subscribes to events (CORE-041). For each event at or above the minimum level that applies (LOG-027, LOG-028, LOG-014), it builds an app record, with the session context of the code that emitted it, and delivers it as it does system records (section 4).
 
 | Record field          | Contents                                                                      |
 | --------------------- | ----------------------------------------------------------------------------- |
@@ -229,7 +230,7 @@ The logger subscribes to events (CORE-041). For each event at or above the minim
 | `message`             | The event's message                                                           |
 | `event`               | `name`, the event's name; `type`, the type that declared it; `data`, its data |
 | `component`           | The id of the instance that emitted it                                        |
-| `session`, `workflow` | From the log context of the code that emitted it (section 3)                  |
+| `session`, `workflow` | From the session context of the code that emitted it (section 3)              |
 
 ```json
 {
@@ -256,7 +257,7 @@ The logger subscribes to events (CORE-041). For each event at or above the minim
 
 A layout reads the record's `session` and `workflow` under those names, and its other fields as `log` (section 8). Without a layout, a sink writes the record as it is.
 
-- **LOG-026** (MUST) The logger MUST write the app stream from events only: each event it accepts becomes one app record, built when the event is emitted (LOG-008), with the event's level and message, its name, type and data in the record's event, and the log context of the code that emitted it (LOG-006). Nothing else writes app records.
+- **LOG-026** (MUST) The logger MUST write the app stream from events only: each event it accepts becomes one app record, built when the event is emitted (LOG-008), with the event's level and message, its name, type and data in the record's event, and the session context of the code that emitted it (LOG-006). Nothing else writes app records.
 
 ### 7.2 One log by default
 
@@ -315,7 +316,7 @@ Workflow(place-order) {
 }
 ```
 
-While `stock` runs, events from `debug` up are written: `step.started` and `step.completed`, with the step's output, and also the connector's `call.completed`. The level applies to everything the step does, not only to the step's own events, because that is what following a step means. It travels with the log context (LOG-007). Like the `Logger` block's `level`, it can be an expression evaluated when the service starts, such as `{{ config.orderLogLevel }}`, so that it can be changed per environment.
+While `stock` runs, events from `debug` up are written: `step.started` and `step.completed`, with the step's output, and also the connector's `call.completed`. The level applies to everything the step does, not only to the step's own events, because that is what following a step means. The workflow component sets it for the code the workflow or step runs, under `APP_LOG_LEVEL` (EXC-006), and only the logger reads it. Like the `Logger` block's `level`, it can be an expression evaluated when the service starts, such as `{{ config.orderLogLevel }}`, so that it can be changed per environment.
 
 - **LOG-014** (MUST) Authors MUST be able to set the minimum level of the app log for one workflow or one step, with a `logLevel` attribute on the `Workflow` block or the step. It MUST replace the level of the app log for every event emitted while that workflow or step runs, including those of the components it calls, and the innermost one MUST win. The workflow component MUST emit events at defined points of every step: when it starts, when it ends, with its output, and when it fails, with the error (section 6.4). A step type MAY add events of its own.
 
@@ -355,19 +356,17 @@ Both streams are bound by NFR-002: secrets never appear in log records. How the 
 
 ## 8. Layouts
 
-> A draft for review. Nothing in this section is implemented yet.
+Tessere builds the same record for every entry, in every distribution (section 2). What a destination needs differs between organizations. Their logging standard, such as the Elastic Common Schema, names and nests fields its own way, and holds what they use to find a record again, such as the id a request came in with. Tessere cannot know these: a script's session mapping takes such values from the event (EXC-004). A **layout** says what a sink writes for each record: its fields, their names and their structure.
 
-Tessere builds the same record for every entry, in every distribution (section 2). What a destination needs differs between organizations. Their logging standard, such as the Elastic Common Schema, names and nests fields its own way, and holds what they use to find a record again, such as the id a request came in with. Tessere cannot know these. A **layout** says what a sink writes for each record: its fields, their names and their structure.
+A layout is written like a value in a script: an object whose values are data or expressions, at any depth, or one expression that gives the object. Its expressions are evaluated for each record that is written, with the execution's values of the moment the record was written, and `log`, which exists only for a layout. They read:
 
-A layout is written like a value in a script: an object whose values are data or expressions, at any depth, or one expression that gives the object. Its expressions are evaluated for each record that is written, and read:
-
-| Name       | What it is                                                                                                                                                                                                                                                                                                        |
-| ---------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `log`      | The log record Tessere built (section 2), apart from its session and workflow, which have names of their own: its `timestamp`, `level`, `stream`, `message`, `event` and `component`, the id of the component that wrote it. For an app record, `event` holds the event's `name`, `type` and `data` (section 7.1) |
-| `session`  | The session the record belongs to (section 3): the handling of one incoming event, such as an HTTP request or a message. `id` identifies it, and `correlationId` is the id the event came in with, if its listener reads one. Undefined outside a session                                                         |
-| `request`  | The request itself, as the listener gives it to its routes, such as an HTTP request's method, path, headers and body. Undefined outside a request                                                                                                                                                                 |
-| `workflow` | The workflow the record belongs to: its `id`, its `params`, and `stepId`, the step that is running. Undefined outside a workflow, and `stepId` outside a step                                                                                                                                                     |
-| `config`   | The project's config. Empty until the service is built                                                                                                                                                                                                                                                            |
+| Name       | What it is                                                                                                                                                                                                                                                                                                                                         |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `log`      | The log record Tessere built (section 2): its `timestamp`, `level`, `stream`, `message`, `event` and `component`, the id of the component that wrote it, and its `session` and `workflow`, with the `id` and `stepId` of the workflow and step it belongs to. For an app record, `event` holds the event's `name`, `type` and `data` (section 7.1) |
+| `session`  | The session the record belongs to (section 3), of the handling of one incoming event, such as an HTTP request or a message. `id` identifies it, and beside it is what its listener's session mapping took from the event (EXC-004), such as the id the event came in with. Undefined outside an execution                                          |
+| `workflow` | The result of the last workflow its listener ran for the execution, such as an HTTP handler's (LHTTP-012). Undefined before the first. The workflow and step the record belongs to are `log.workflow`                                                                                                                                              |
+| `vars`     | What the execution's handlers stored (LHTTP-012), such as the user a request is made for. Empty without                                                                                                                                                                                                                                            |
+| `config`   | The project's config. Empty until the service is built                                                                                                                                                                                                                                                                                             |
 
 Trace and span ids, for OpenTelemetry, are not among them yet: where they belong is decided with tracing (OBS-003). With a span for each step, for instance, they would change within a session.
 
@@ -378,7 +377,7 @@ Each stream has its own layout:
 | Set by      | The distribution, in its service definition | The script's `Logger` block, else the distribution's default |
 | Without one | The record as Tessere builds it             | The record as Tessere builds it                              |
 
-Without a layout, a sink writes the record as Tessere builds it (section 2), as in the example of section 7.1. It has the names a layout reads: `session` and `workflow`, and the fields of `log` at the top. It holds neither `request`, the workflow's `params` nor `config`, which can be large or hold personal data: a layout that wants them reads them.
+Without a layout, a sink writes the record as Tessere builds it (section 2), as in the example of section 7.1. It has the names a layout reads: `session` and `workflow`, and the fields of `log` at the top. It holds neither the workflow's `params` nor `config`, which can be large or hold personal data: a layout that wants them reads them. The request itself is not in a layout's scope: what of it the log needs, the script takes from it with the listener's session mapping, so that nothing else of the request reaches a log.
 
 In a script, the layout is the `Logger` block's `layout`:
 
@@ -391,8 +390,8 @@ Logger {
     message = {{ log.message }}
     event = {{ log.event.name }}
     session = {{ session?.id }}
-    step = {{ workflow?.stepId }}
-    request_id = {{ request?.headers["x-request-id"] }}
+    step = {{ log.workflow?.stepId }}
+    request_id = {{ session?.requestId }}
     data = {{ log.event.data }}
   }
 }
@@ -404,7 +403,7 @@ In a service definition, the layouts are arguments of the logger, next to the le
 Logger:
   class: '@tessere/logger#Logger'
   args:
-    - context: '@LogContext'
+    - context: $context
       system:
         level: '%env(LOG_LEVEL)%'
         sinks: ['@SystemConsole']
@@ -426,22 +425,20 @@ Logger:
 
 [examples/extended](../../../examples/extended) shows both in full: a distribution with a layout for each stream, and a script that replaces the app log's.
 
-- **LOG-029** (MUST) What a sink writes for a record MUST be what its stream's layout gives for it, if the stream has a layout, and the record as it is otherwise. A layout MUST be evaluated once for each record that is written, after its level is checked, with the values of the moment the record was written (LOG-008), and MUST NOT hold up the code that wrote it. A field whose value is undefined MUST be left out.
-- **LOG-030** (MUST) A distribution MUST be able to set the system log's layout, and a default layout for the app log, in its service definition, as arguments of its logger, with their values written as in a script. Their expressions MUST read only `log`, `session`, `request`, `workflow` and `config`, and reading any other name MUST be an error when the service definition is loaded. A script MUST NOT be able to change the system log's layout (LOG-020).
+- **LOG-029** (MUST) What a sink writes for a record MUST be what its stream's layout gives for it, if the stream has a layout, and the record as it is otherwise. A layout MUST be evaluated once for each record that is written, after its level is checked, with the execution's values of the moment the record was written (LOG-008, EXC-002), and MUST NOT hold up the code that wrote it. A field whose value is undefined, and an object left empty without such fields, MUST be left out.
+- **LOG-030** (MUST) A distribution MUST be able to set the system log's layout, and a default layout for the app log, in its service definition, as arguments of its logger, with their values written as in a script. Their expressions MUST read only `log`, `session`, `workflow`, `vars` and `config`, the names the logger's `scope` gives in the service definition (CORE-024), and reading any other name MUST be an error when the service definition is loaded. Not the request: what of it the log needs, the listener's session mapping takes from it. A script MUST NOT be able to change the system log's layout (LOG-020).
 - **LOG-031** (MUST) A script MUST be able to set the app log's layout with `layout` in its `Logger` block. It MUST replace the distribution's default as a whole.
 - **LOG-032** (MUST) A layout that fails for a record MUST NOT affect the execution, nor the other records: the record MUST be written as it is, with the error under `layoutFailed`.
 - **LOG-033** (MUST) A sink that writes records as data, such as the console's `json` format or Splunk, MUST write what the layout gives. A sink whose destination has a model of its own, such as OpenTelemetry (LOG-018), or that writes for people, such as the console's `pretty` format, MAY take what it needs from the record itself.
 
-A layout can read everything a request holds, including headers such as `Authorization`, so it can write a secret. NFR-002 still applies, and the guardrails of [OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails) are meant to apply to what a layout gives.
-
-This section needs two changes to Core. CORE-024: an argument of a shared service can be an object, whose values follow the same rules, and can hold expressions, written as in a script, which the service receives compiled. CORE-034: a sink receives what the layout gives for each record, as well as the record.
+A layout cannot read the request, but it can read what a session, a workflow's result or `vars` holds, so it can still write a secret a script put there. NFR-002 still applies, and the guardrails of [OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails) are meant to apply to what a layout gives.
 
 ## 9. Sinks
 
-A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-splunk`](../sink-splunk/SPEC.md) is scaffolding. Proposed sinks are `sink-file` and `sink-otel`.
+A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-splunk`](../sink-splunk/SPEC.md) is a stub that refuses every batch. Proposed sinks are `sink-file` and `sink-otel`.
 
 - **LOG-017** (MUST) Sinks MUST implement `ILogSink` (CORE-034) and MUST be components of kind `sink` (CORE-019).
-- **LOG-018** (MUST) Tessere's logging contracts MUST NOT depend on OpenTelemetry. Tessere MUST support OpenTelemetry logs through a sink, `sink-otel`, which maps records to the OpenTelemetry logs data model: levels to severity numbers, and the log context to trace and span ids.
+- **LOG-018** (MUST) Tessere's logging contracts MUST NOT depend on OpenTelemetry. Tessere MUST support OpenTelemetry logs through a sink, `sink-otel`, which maps records to the OpenTelemetry logs data model: levels to severity numbers, and the session context to trace and span ids.
 - **LOG-019** (MUST) A sink MUST report a failed delivery by rejecting the promise `write` returns, and MUST NOT write to the logger it delivers for.
 
 ## 10. Debugging
@@ -450,11 +447,10 @@ Whether, in debug mode, log records go to the VS Code extension instead of, or a
 
 ## Status
 
-`Logger` builds each record when it is called, with the fields and names of LOG-003, and its session and workflow from `LogContextStore` (LOG-006, LOG-007), and delivers the records in one batch per sink per turn of the event loop (LOG-008, LOG-009). A failing sink does not affect the others (LOG-010), and `flush` delivers what is pending and flushes the sinks of both streams (LOG-012).
+`Logger` builds each record when it is called, with the fields and names of LOG-003, and its session and workflow from the session context (LOG-006), and delivers the records in one batch per sink per turn of the event loop (LOG-008, LOG-009). A failing sink does not affect the others (LOG-010), and `flush` delivers what is pending and flushes the sinks of both streams (LOG-012).
 
-It writes both streams (LOG-001). It is the Standard Distribution's event subscriber (CORE-041) and writes the events at or above the level that applies as app records (LOG-026): to the system log's sinks and from its level by default (LOG-027), or as a script's `Logger` block configures them. That block is the package's `Logger` type, `AppLog`, of kind `logger` (LOG-028). The workflow component sets `logLevel` in the log context (LOG-014), which the logger reads and leaves out of records. The standard components emit the events of section 6.4, apart from `JsonSchemaValidator`. Gaps against the specification:
+It writes both streams (LOG-001). It is the Standard Distribution's event subscriber (CORE-041) and writes the events at or above the level that applies as app records (LOG-026): to the system log's sinks and from its level by default (LOG-027), or as a script's `Logger` block configures them. That block is the package's `Logger` type, `AppLog`, of kind `logger` (LOG-028). The workflow component sets the app log's level for the code a workflow or step runs (LOG-014, EXC-006), which the logger reads and leaves out of records. The standard components emit the events of section 6.4, apart from `JsonSchemaValidator`. Gaps against the specification:
 
 - System records carry no event names (LOG-005), nor the component that wrote them.
-- No listener reads a correlation id yet (LSN-007), so a record's `session` holds only its `id`.
-- Layouts (LOG-029 to LOG-033) do not exist, so records are written as Tessere builds them. The manifest declares the `Logger` block's `layout`, so that scripts can be checked against it, but a block that gives one fails to build. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
+- Layouts (LOG-029 to LOG-033) work: the logger takes the system log's layout and the app log's default from its settings in the service definition, compiled by the framework (CORE-024), and the `Logger` block's `layout` replaces the app log's. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
 - Nothing checks a manifest's event declarations before it is published (CORE-031); the service locator checks them when a distribution is loaded.

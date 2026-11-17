@@ -1,3 +1,6 @@
+import type { Session } from './ExecutionContext';
+import { ScopeKey } from './ExecutionContext';
+
 /**
  * A LogFactory produces a log event, or a promise of one, only when it is called. Pass one
  * instead of the event itself when building the event is costly and the level may be disabled.
@@ -55,24 +58,13 @@ export interface ILogger {
 /** The two streams of the log (LOG-001). */
 export type LogStream = 'system' | 'app';
 
-/** The ids of the code running now, which its records belong to (LOG-006, OBS-002). */
-export type LogContext = {
-  /** The session: the handling of one incoming event, such as an HTTP request (LSN-007). */
-  sessionId?: string;
-  /** The id the session's event came in with, if its listener reads one (LSN-007). */
-  correlationId?: string;
-  workflowId?: string;
-  /**
-   * The step that is running. Undefined in a workflow that a step runs, until
-   * one of its own steps runs.
-   */
-  stepId?: string | undefined;
-  /**
-   * The minimum level of the app log for the code running now, set by a
-   * workflow's or a step's `logLevel` (LOG-014). It is not written to records.
-   */
-  logLevel?: LogLevel;
-};
+/**
+ * The minimum level of the app log for the code running now, which a
+ * workflow's or a step's `logLevel` sets (LOG-014). The workflow sets it in
+ * the execution context, and only the logger reads it. It is not written to
+ * records.
+ */
+export const APP_LOG_LEVEL = new ScopeKey<LogLevel>('appLogLevel');
 
 /**
  * One log record (LOG-003). Its fields have the names a layout reads them by,
@@ -87,24 +79,29 @@ export type LogRecord = {
   event?: unknown;
   /** The id of the component that wrote the record, if known. */
   component?: string;
-  /** The session the record belongs to, from the log context. */
-  session?: { id: string; correlationId?: string };
+  /**
+   * The session the record belongs to (LOG-006): its id, and beside it the
+   * attributes its listener's session mapping gave, if any.
+   */
+  session?: Session;
   /** The workflow the record belongs to, and the step that was running. */
   workflow?: { id: string; stepId?: string };
 };
 
-/** Holds the log context across asynchronous calls (LOG-006, LOG-007). */
-export interface ILogContextStore {
-  /** The context of the code running now. */
-  get(): LogContext;
-  /** Runs `fn` with `context` added to the current context. */
-  run<T>(context: LogContext, fn: () => T): T;
-}
+/**
+ * One record as a sink receives it (LOG-029, LOG-033): the record, and what
+ * its stream's layout gave for it, which is the record itself for a stream
+ * without a layout.
+ */
+export type LogEntry = {
+  readonly record: LogRecord;
+  readonly output: unknown;
+};
 
 /** Delivers log records to a destination (LOG-017). */
 export interface ILogSink {
   /** Delivers a batch. Rejects if the delivery failed (LOG-019). */
-  write(records: readonly LogRecord[]): Promise<void>;
+  write(entries: readonly LogEntry[]): Promise<void>;
   /** Delivers anything still held, before the process exits (LOG-012). */
   flush(): Promise<void>;
 }

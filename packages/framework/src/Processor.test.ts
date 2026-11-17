@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
-import type { Config, ILogger, IListener, IProject, IWorkflow, WorkflowResolver } from '@tessere/core';
+import type { ILogger, IListener, IProject, IWorkflow, ListenerContext } from '@tessere/core';
 import { Processor } from './Processor';
+import { ExecutionContextStore } from './ExecutionContextStore';
 
 const quiet: ILogger = {
   trace: () => undefined,
@@ -12,13 +13,13 @@ const quiet: ILogger = {
 };
 
 class FakeListener implements IListener {
-  resolver: WorkflowResolver | undefined;
-  config: Config | undefined;
+  context: ListenerContext | undefined;
   stopped = false;
 
   constructor(
     private readonly id: string,
     private readonly fails = false,
+    private readonly failsToStop = false,
   ) {}
 
   getId = () => this.id;
@@ -26,16 +27,18 @@ class FakeListener implements IListener {
   getType = () => 'Fake';
   getConfig = () => ({});
 
-  start(resolver: WorkflowResolver, config: Config): Promise<void> {
+  start(context: ListenerContext): Promise<void> {
     if (this.fails) {
       return Promise.reject(new Error('port in use'));
     }
-    this.resolver = resolver;
-    this.config = config;
+    this.context = context;
     return Promise.resolve();
   }
 
   stop(): Promise<void> {
+    if (this.failsToStop) {
+      return Promise.reject(new Error('stuck'));
+    }
     this.stopped = true;
     return Promise.resolve();
   }
@@ -58,37 +61,119 @@ function project(listeners: IListener[], workflows: IWorkflow[] = []): IProject 
   };
 }
 
+// A workflow that records what it runs with, and the session it runs in.
+function recording(context: ExecutionContextStore): { workflow: IWorkflow; seen: unknown[] } {
+  const seen: unknown[] = [];
+  const workflow: IWorkflow = {
+    getId: () => 'w',
+    getDescription: () => undefined,
+    run: (params, config) => {
+      seen.push({ params, config, session: context.session() });
+      return Promise.resolve('done');
+    },
+  };
+  return { workflow, seen };
+}
+
+// A logger that keeps what it is given, by level.
+function recordingLogger(): { logger: ILogger; logged: [string, string, unknown][] } {
+  const logged: [string, string, unknown][] = [];
+  const at =
+    (level: string) =>
+    (message: string, event?: unknown): void => {
+      logged.push([level, message, event]);
+    };
+  return {
+    logger: {
+      trace: at('trace'),
+      debug: at('debug'),
+      info: at('info'),
+      warn: at('warn'),
+      error: at('error'),
+      fatal: at('fatal'),
+    },
+    logged,
+  };
+}
+
 describe('Processor', () => {
   it('starts each listener with a resolver over the workflows and the config', async () => {
     const listener = new FakeListener('l');
-    const seen: unknown[] = [];
-    const workflow: IWorkflow = {
-      getId: () => 'w',
-      getDescription: () => undefined,
-      run: (params, config) => {
-        seen.push({ params, config });
-        return Promise.resolve('done');
-      },
-    };
-    await new Processor(project([listener], [workflow]), quiet).start();
-    expect(listener.config).toEqual({ key: 'value' });
-    expect(await listener.resolver?.('w', { a: 1 })).toBe('done');
-    expect(seen).toEqual([{ params: { a: 1 }, config: { key: 'value' } }]);
+    const context = new ExecutionContextStore();
+    const { workflow, seen } = recording(context);
+    await new Processor(project([listener], [workflow]), quiet, context).start();
+    expect(listener.context?.config).toEqual({ key: 'value' });
+    expect(await listener.context?.workflowResolver('w', { a: 1 })).toBe('done');
+    expect(seen).toMatchObject([{ params: { a: 1 }, config: { key: 'value' } }]);
+  });
+
+  it('gives the config to the code that runs outside an execution', async () => {
+    const context = new ExecutionContextStore();
+    await new Processor(project([new FakeListener('l')]), quiet, context).start();
+    expect(context.values()).toEqual({ config: { key: 'value' } });
+  });
+
+  it('gives each listener a starter of executions in the store, which workflows run in', async () => {
+    const listener = new FakeListener('l');
+    const context = new ExecutionContextStore();
+    const { workflow, seen } = recording(context);
+    await new Processor(project([listener], [workflow]), quiet, context).start();
+    const { execute, workflowResolver } = listener.context ?? ({} as ListenerContext);
+    const session = { resolve: () => Promise.resolve({ tenant: 'acme' }) };
+    const values = await execute({ values: { request: { path: '/' } }, session }, async () => {
+      await workflowResolver('w', {});
+      return context.values();
+    });
+    expect(values).toMatchObject({
+      config: { key: 'value' },
+      request: { path: '/' },
+      session: { id: expect.any(String), tenant: 'acme' },
+    });
+    expect(seen).toMatchObject([{ session: values.session }]);
+  });
+
+  it('runs a workflow that a listener runs outside an execution in an execution of its own', async () => {
+    const listener = new FakeListener('l');
+    const context = new ExecutionContextStore();
+    const { workflow, seen } = recording(context);
+    await new Processor(project([listener], [workflow]), quiet, context).start();
+    await listener.context?.workflowResolver('w', {});
+    await listener.context?.workflowResolver('w', {});
+    const [first, second] = seen as { session?: { id: string } }[];
+    expect(first?.session).toEqual({ id: expect.any(String) });
+    expect(second?.session?.id).not.toBe(first?.session?.id);
   });
 
   it('stops the listeners it started when another cannot start', async () => {
     const first = new FakeListener('first');
     const broken = new FakeListener('broken', true);
-    await expect(new Processor(project([first, broken]), quiet).start()).rejects.toThrow('port in use');
+    await expect(new Processor(project([first, broken]), quiet, new ExecutionContextStore()).start()).rejects.toThrow(
+      'port in use',
+    );
     expect(first.stopped).toBe(true);
     expect(broken.stopped).toBe(false);
   });
 
   it('stops every listener', async () => {
     const listeners = [new FakeListener('a'), new FakeListener('b')];
-    const processor = new Processor(project(listeners), quiet);
+    const { logger, logged } = recordingLogger();
+    const processor = new Processor(project(listeners), logger, new ExecutionContextStore());
     await processor.start();
     await processor.stop();
     expect(listeners.map((listener) => listener.stopped)).toEqual([true, true]);
+    expect(logged.at(-1)).toEqual(['info', 'The service stopped all listeners', { project: 'P' }]);
+  });
+
+  it('keeps and names the listeners that fail to stop, and only those', async () => {
+    const listeners = [new FakeListener('a'), new FakeListener('b', false, true), new FakeListener('c')];
+    const { logger, logged } = recordingLogger();
+    const processor = new Processor(project(listeners), logger, new ExecutionContextStore());
+    await processor.start();
+    await processor.stop();
+    expect(listeners.map((listener) => listener.stopped)).toEqual([true, false, true]);
+    expect(logged.slice(-2)).toEqual([
+      ['error', 'A listener failed to stop', { listener: 'b', error: 'Error: stuck' }],
+      ['warn', 'The service could not stop all listeners', { project: 'P', listeners: ['b'] }],
+    ]);
   });
 });

@@ -20,7 +20,8 @@ import {
   Template,
 } from './Node';
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
-import { valueProblem } from './Values';
+import { aliasCandidates, findAliasTarget, isReferenceRule } from './Definitions';
+import { literalValue, valueProblem } from './Values';
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
 
@@ -80,6 +81,8 @@ type Place = {
   configKeys: readonly string[];
   /** Inside a data child, which holds only attributes (DSL-043). */
   data: boolean;
+  /** Expressions must give the same value on every run (DSL-102). */
+  deterministic: boolean;
   /**
    * Below something already reported as unknown or wrongly written. Nothing is
    * known about what is allowed here, so only what does not depend on the
@@ -132,8 +135,15 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
     scope: [...place.scope, ...(options.scope ?? [])],
     timing: options.expression ?? place.timing,
     placeholders: options.placeholders ?? place.placeholders,
+    deterministic: options.deterministic ?? place.deterministic,
   };
 }
+
+// What a collection says about each block it holds.
+type Member = { idRequired: boolean };
+
+// A block being visited, with the types its own entries resolve against.
+type Ancestor = { node: Node; types: readonly TypeTable[] };
 
 function findType(tables: readonly TypeTable[], name: string): ManifestType | undefined {
   for (const table of tables) {
@@ -175,6 +185,9 @@ export class Validator {
 class Validation {
   private readonly diagnostics: Diagnostic[] = [];
   private readonly definitions = new Map<string, Definition>();
+  // The blocks enclosing the one being visited, the root first, so that an
+  // alias can find the definition it stands for (DSL-108).
+  private readonly ancestors: Ancestor[] = [];
   private readonly rootPlace: Place;
   private readonly rootTypeFound: ManifestType | undefined;
   private config: Node | undefined;
@@ -195,6 +208,7 @@ class Validation {
       placeholders: false,
       configKeys: [],
       data: false,
+      deterministic: false,
       unresolved: type === undefined,
     };
   }
@@ -240,7 +254,7 @@ class Validation {
       }
       const items = propertyOf(this.rootSchema, collection.name)?.items;
       for (const member of collection.children) {
-        if (member.id === null) {
+        if (member.id === null || member.reference) {
           continue;
         }
         if (this.definitions.has(member.id)) {
@@ -266,6 +280,15 @@ class Validation {
   }
 
   private visitBlock(node: Node, schema: ManifestSchema | undefined, place: Place): void {
+    this.ancestors.push({ node, types: place.types });
+    try {
+      this.visitBody(node, schema, place);
+    } finally {
+      this.ancestors.pop();
+    }
+  }
+
+  private visitBody(node: Node, schema: ManifestSchema | undefined, place: Place): void {
     this.checkNames(node);
     // Ids directly in the root's collections are checked project-wide instead.
     if (node !== this.root) {
@@ -314,8 +337,9 @@ class Validation {
     }
     const items = property?.items;
     const memberPlace = enter(inner, items);
+    const idRequired = items?.['x-tessere']?.id === 'required';
     for (const member of child.children) {
-      this.visitChild(member, items, memberPlace);
+      this.visitChild(member, items, memberPlace, { idRequired });
     }
   }
 
@@ -368,8 +392,10 @@ class Validation {
   }
 
   // A component block is described by its own type; a data child, by the
-  // schema of the property it fills.
-  private visitChild(node: Node, property: ManifestSchema | undefined, place: Place): void {
+  // schema of the property it fills. A block written `Type(@id)` is an alias
+  // of another definition (DSL-106), unless its type's id is a reference
+  // (DSL-107), in which case it is a block of its own.
+  private visitChild(node: Node, property: ManifestSchema | undefined, place: Place, member?: Member): void {
     if (place.unresolved) {
       this.visitBlock(node, undefined, place);
       return;
@@ -387,7 +413,11 @@ class Validation {
       this.visitBlock(node, undefined, { ...place, unresolved: true });
       return;
     }
-    this.checkId(node, type);
+    if (node.reference && !isReferenceRule(type.id)) {
+      this.checkAlias(node, type, member);
+      return;
+    }
+    this.checkId(node, type, member);
     this.visitBlock(node, type.schema, {
       ...place,
       types: [type.types ?? {}, ...place.types],
@@ -431,11 +461,60 @@ class Validation {
     return accepted;
   }
 
-  private checkId(node: Node, type: ManifestType): void {
-    if (type.id === 'required' && node.id === null) {
+  private checkId(node: Node, type: ManifestType, member?: Member): void {
+    const { id } = type;
+    if (isReferenceRule(id)) {
+      if (node.reference && node.id !== null) {
+        this.checkTarget(node.id, id.reference, node.location);
+      } else {
+        this.report(
+          'DSL_ID_REQUIRED',
+          `${node.name} refers to a ${id.reference} by its id, as in ${node.name}(@my-id) { ... }`,
+          node.location,
+        );
+      }
+    } else if ((id === 'required' || member?.idRequired === true) && node.id === null) {
       this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id) { ... }`, node.location);
-    } else if (type.id === 'none' && node.id !== null) {
+    } else if (id === 'none' && node.id !== null) {
       this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
+    }
+  }
+
+  // An alias stands for a definition of the same type in a collection of a
+  // block enclosing it, the nearest first (DSL-106, DSL-108). It is only an
+  // entry of a collection, has no body of its own, and is never inside the
+  // definition it stands for.
+  private checkAlias(node: Node, type: ManifestType, member: Member | undefined): void {
+    const id = node.id ?? '';
+    const written = `${node.name}(@${id})`;
+    if (member === undefined) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `${written} stands for another definition, so it can only be an entry of a collection`,
+        node.location,
+      );
+      return;
+    }
+    if (node.hasBody) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `${written} stands for the definition it refers to, so it cannot have a body of its own`,
+        node.location,
+      );
+    }
+    const ancestors = this.ancestors.map((ancestor) => ancestor.node);
+    const target = findAliasTarget(ancestors, node);
+    const owner = target === undefined ? undefined : this.ancestors[target.owner];
+    if (target === undefined || owner === undefined || findType(owner.types, target.node.name) !== type) {
+      this.report(
+        'DSL_UNRESOLVED_REFERENCE',
+        `No ${node.name} here has the id '${id}'. Available: ${listOf(aliasCandidates(ancestors, node.name))}`,
+        node.location,
+      );
+      return;
+    }
+    if (ancestors.includes(target.node)) {
+      this.report('DSL_NOT_ALLOWED', `${written} is inside the definition it stands for`, node.location);
     }
   }
 
@@ -483,8 +562,11 @@ class Validation {
     }
   }
 
-  // An object can be tied to a collection of the definition another attribute
-  // refers to, such as a handler's params to its workflow's Params (DSL-063).
+  // An object can be tied to the parameters a JSON Schema of the definition
+  // another attribute refers to declares, such as a handler's params to its
+  // workflow's `Params { schema }` (DSL-063). A definition without the schema
+  // takes no parameters. A schema that is not of an object, and a value that
+  // is not written as an object, are left to be checked when they are used.
   private checkKeysOf(node: Node, schema: ManifestSchema): void {
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const keysOf = property['x-tessere']?.keysOf;
@@ -492,7 +574,13 @@ class Validation {
         continue;
       }
       const attributes = new Map(node.attributes.map((attribute) => [attribute.name, attribute]));
-      const reference = attributes.get(keysOf.reference)?.value;
+      // `$id` is the block's own id, when it is a reference (DSL-107).
+      const reference =
+        keysOf.reference === '$id'
+          ? node.reference && node.id !== null
+            ? new IdReference(node.id, node.location)
+            : undefined
+          : attributes.get(keysOf.reference)?.value;
       if (!(reference instanceof IdReference)) {
         continue;
       }
@@ -505,25 +593,43 @@ class Validation {
         continue;
       }
       const given = attribute?.value instanceof ObjectValue ? attribute.value.entries : [];
-      const members =
-        definition.node.children.find((child) => child.kind === NodeKind.Collection && child.name === keysOf.collection)
-          ?.children ?? [];
-      this.compareKeys(
-        given,
-        members,
-        `${keysOf.collection} of @${reference.id}`,
-        attribute?.location ?? node.location,
-      );
+      const location = attribute?.location ?? node.location;
+      const [childName = '', schemaName = ''] = keysOf.schema.split('.');
+      const child = definition.node.children.find((each) => each.kind === NodeKind.Instance && each.name === childName);
+      if (child === undefined) {
+        for (const { name: key, location: keyLocation } of given) {
+          this.report(
+            'DSL_INVALID_VALUE',
+            `'${key}' is not a parameter of @${reference.id}, which takes none`,
+            keyLocation ?? location,
+          );
+        }
+        continue;
+      }
+      const declared = child.attributes.find((each) => each.name === schemaName)?.value;
+      if (declared instanceof ObjectValue) {
+        this.compareKeys(given, declared, `${childName} of @${reference.id}`, location);
+      }
     }
   }
 
+  // Compares the keys given with the properties an object schema declares:
+  // each key must be one of them, and each required one without a default
+  // must be given.
   private compareKeys(
     given: readonly Attribute[],
-    members: readonly Node[],
+    declared: ObjectValue,
     source: string,
     location: SourceLocation | null,
   ): void {
-    const ids = members.flatMap(({ id }) => (id === null ? [] : [id]));
+    const entries = new Map(declared.entries.map(({ name, value }) => [name, value]));
+    const type = entries.get('type');
+    if (type !== undefined && (typeof type !== 'string' || literalValue(type) !== 'object')) {
+      return;
+    }
+    const properties = entries.get('properties');
+    const members = properties instanceof ObjectValue ? properties.entries : [];
+    const ids = members.map(({ name }) => name);
     for (const { name, location: keyLocation } of given) {
       if (ids.includes(name)) {
         continue;
@@ -534,16 +640,22 @@ class Validation {
         keyLocation ?? location,
       );
     }
+    const required = entries.get('required');
+    const names =
+      required instanceof ListValue
+        ? required.items.flatMap((item) => {
+            const value = typeof item === 'string' ? literalValue(item) : undefined;
+            return typeof value === 'string' ? [value] : [];
+          })
+        : [];
     const keys = new Set(given.map(({ name }) => name));
-    for (const member of members) {
-      if (member.id === null || keys.has(member.id)) {
+    for (const id of names) {
+      const member = members.find((each) => each.name === id)?.value;
+      const hasDefault = member instanceof ObjectValue && member.entries.some(({ name }) => name === 'default');
+      if (keys.has(id) || hasDefault) {
         continue;
       }
-      const attributes = new Map(member.attributes.map(({ name, value }) => [name, value]));
-      if (attributes.get('required') === 'false' || attributes.has('default')) {
-        continue;
-      }
-      this.report('DSL_MISSING_REQUIRED', `'${member.id}' is required by the ${source}`, location);
+      this.report('DSL_MISSING_REQUIRED', `'${id}' is required by the ${source}`, location);
     }
   }
 
@@ -708,21 +820,27 @@ class Validation {
       this.report('DSL_NOT_ALLOWED', `A reference is not allowed in '${path}'`, reference.location);
       return;
     }
-    const definition = this.definitions.get(reference.id);
+    this.checkTarget(reference.id, expected, reference.location);
+  }
+
+  // A reference resolves to a definition directly in the root's collections,
+  // of the kind expected (DSL-060, DSL-062).
+  private checkTarget(id: string, expected: string | undefined, location: SourceLocation | null): void {
+    const definition = this.definitions.get(id);
     if (definition === undefined) {
       const candidates = [...this.definitions]
         .filter(([, { kind }]) => expected === undefined || kind === expected)
-        .map(([id]) => id);
+        .map(([each]) => each);
       this.report(
         'DSL_UNRESOLVED_REFERENCE',
-        `Nothing is defined with the id '${reference.id}'. Available: ${listOf(candidates)}`,
-        reference.location,
+        `Nothing is defined with the id '${id}'. Available: ${listOf(candidates)}`,
+        location,
       );
     } else if (expected !== undefined && definition.kind !== undefined && definition.kind !== expected) {
       this.report(
         'DSL_UNRESOLVED_REFERENCE',
-        `'@${reference.id}' is a ${definition.kind}, but a ${expected} is expected here`,
-        reference.location,
+        `'@${id}' is a ${definition.kind}, but a ${expected} is expected here`,
+        location,
       );
     }
   }
@@ -737,7 +855,10 @@ class Validation {
       return;
     }
 
-    const { errors, warnings, reads, deterministic } = engine.check(expression.source);
+    // The names the expression will be compiled with (DSL-092).
+    const given = place.timing === 'instantiation' ? [] : place.scope;
+    const scope = place.unresolved ? undefined : [CONFIG, ...new Set(given)];
+    const { errors, warnings, reads, deterministic } = engine.check(expression.source, scope);
     for (const { message } of errors) {
       this.report('DSL_INVALID_EXPRESSION', `Invalid expression: ${message}`, location);
     }
@@ -745,10 +866,10 @@ class Validation {
       this.report('DSL_EXPRESSION_WARNING', message, location, 'warning');
     }
 
-    if (!place.unresolved && !deterministic && place.timing !== 'instantiation') {
+    if (!place.unresolved && !deterministic && place.deterministic && place.timing !== 'instantiation') {
       this.report(
         'DSL_NOT_ALLOWED',
-        'This expression can give a different value on every run, as util.uuid() does. It can only be used where an expression runs once, such as in Config',
+        'This expression can give a different value on every run, as util.uuid() does, which a workflow cannot: a durable workflow replays it',
         location,
       );
     }

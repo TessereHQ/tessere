@@ -119,7 +119,7 @@ export function declarationsOf(
  * The emitter of one instance (FW-012). It accepts the events the instance's
  * type declares, and delivers each one to every subscriber, synchronously and
  * in the async context of the code that emitted it, so that a subscriber can
- * read the log context.
+ * read the session context.
  */
 export class EventEmitter implements IEventEmitter {
   /**

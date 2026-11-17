@@ -117,16 +117,16 @@ const manifest: Manifest = {
       id: 'required',
       schema: {
         type: 'object',
-        properties: { Params: { type: 'array', items: component('field') } },
+        properties: {
+          Params: { type: 'object', properties: { schema: { type: 'object' } } },
+          Steps: { type: 'array', items: component('field') },
+        },
       },
       types: {
         Field: {
           kind: 'field',
           id: 'required',
-          schema: {
-            type: 'object',
-            properties: { required: {}, default: {} },
-          },
+          schema: { type: 'object' },
         },
       },
     },
@@ -142,7 +142,7 @@ const manifest: Manifest = {
             type: 'object',
             additionalProperties: { 'x-tessere': { expression: 'runtime' } },
             'x-tessere': {
-              keysOf: { reference: 'flow', collection: 'Params' },
+              keysOf: { reference: 'flow', schema: 'Params.schema' },
             },
           },
         },
@@ -217,7 +217,7 @@ describe('types', () => {
   });
 
   it('finds nested types of the enclosing block first', () => {
-    expect(check('Flows [\n Flow(f) {\n Params [\n Field(a) {}\n]\n}\n]\nHandlers []')).toEqual([]);
+    expect(check('Flows [\n Flow(f) {\n Steps [\n Field(a) {}\n]\n}\n]\nHandlers []')).toEqual([]);
   });
 
   it('does not find a nested type outside its parent', () => {
@@ -540,12 +540,24 @@ describe('where expressions, placeholders and references are allowed', () => {
 });
 
 describe('keysOf', () => {
-  function handler(params: string, fields: string): string {
+  // A handler of the flow `f`, whose Params schema has these properties, all
+  // of them required unless named in `optional`.
+  function handler(params: string, properties: string, optional: string[] = []): string {
+    const required = properties
+      .split('\n')
+      .map((line) => /^\s*([a-z]+) =/.exec(line)?.[1])
+      .filter((name): name is string => name !== undefined && !optional.includes(name));
     return project(`Flows [
       Flow(f) {
-        Params [
-          ${fields}
-        ]
+        Params {
+          schema = {
+            type = "object"
+            properties = {
+              ${properties}
+            }
+            required = [${required.map((name) => `"${name}"`).join(', ')}]
+          }
+        }
       }
     ]
     Handlers [
@@ -556,20 +568,20 @@ describe('keysOf', () => {
     ]`);
   }
 
-  const one = 'Field(a) {}';
+  const one = 'a = { type = "string" }';
 
-  it('accepts exactly the parameters the definition declares', () => {
+  it('accepts exactly the parameters the schema declares', () => {
     expect(diagnostics(handler('params = {\n a = 1\n}', one))).toEqual([]);
   });
 
-  it('rejects a key the definition does not declare', () => {
+  it('rejects a key the schema does not declare', () => {
     expect(diagnostics(handler('params = {\n a = 1\n b = 2\n}', one))).toEqual([
       "DSL_INVALID_VALUE: 'b' is not one of the Params of @f. Available: a",
     ]);
   });
 
   it('rejects a missing required key', () => {
-    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nField(c) {}`))).toEqual([
+    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { type = "string" }`))).toEqual([
       "DSL_MISSING_REQUIRED: 'c' is required by the Params of @f",
     ]);
   });
@@ -578,8 +590,45 @@ describe('keysOf', () => {
     expect(diagnostics(handler('', one))).toEqual(["DSL_MISSING_REQUIRED: 'a' is required by the Params of @f"]);
   });
 
-  it.each(['Field(c) { required = false }', 'Field(c) { default = 1 }'])('does not require a key for %s', (field) => {
-    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\n${field}`))).toEqual([]);
+  it('does not require a key that is optional, or has a default', () => {
+    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { type = "string" }`, ['c']))).toEqual([]);
+    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { default = 1 }`))).toEqual([]);
+  });
+
+  it('does not compare keys with a schema of something other than an object', () => {
+    const source = (params: string, type: string) =>
+      project(`Flows [
+      Flow(f) {
+        Params {
+          schema = {
+            type = "${type}"
+          }
+        }
+      }
+    ]
+    Handlers [
+      Handler(h) {
+        flow = @f
+        ${params}
+      }
+    ]`);
+    expect(diagnostics(source('params = {\n a = 1\n}', 'string'))).toEqual([]);
+    expect(diagnostics(source('', 'string'))).toEqual([]);
+  });
+
+  it('rejects every key for a definition without the schema, which takes no parameters', () => {
+    const source = project(`Flows [
+      Flow(f) {}
+    ]
+    Handlers [
+      Handler(h) {
+        flow = @f
+        params = {
+          a = 1
+        }
+      }
+    ]`);
+    expect(diagnostics(source)).toEqual(["DSL_INVALID_VALUE: 'a' is not a parameter of @f, which takes none"]);
   });
 
   it('does not compare keys when the reference did not resolve', () => {

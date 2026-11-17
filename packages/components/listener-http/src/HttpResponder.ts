@@ -16,33 +16,32 @@ function headerValue(name: string, value: unknown): string {
 }
 
 /**
- * Turns a workflow result into an HTTP response (RSP-001). The script type
+ * Turns what an execution holds, such as the result of a workflow, into an
+ * HTTP response (RSP-001). The script types `HttpListener/Responder`, and
  * `HttpResponder`, top-level so that other HTTP-based listeners can use it.
  */
 export class HttpResponder implements IHttpResponder {
-  private readonly statusCode: number;
-
   /**
-   * Each resolver is evaluated for each request, with `config`, `request` and
-   * `result` in its context.
+   * Each resolver is evaluated for each request, with the execution's values
+   * in its context, such as `request` and `workflow`.
    *
+   * @param id Undefined for a responder that nothing refers to.
    * @param condition Undefined to always match.
-   * @param statusCode Undefined for 200.
+   * @param statusCode Undefined for the status the listener answers with:
+   *   200, or that of the built-in response the responder replaces.
    * @param headers Produces an object of header names and values.
    * @param body Produces the body: an object or list is sent as JSON, a string
    *   as text.
    */
   constructor(
-    private readonly id: string,
+    private readonly id: string | undefined,
     private readonly condition: IResolver | undefined,
-    statusCode: number | undefined,
+    private readonly statusCode: number | undefined,
     private readonly headers: IResolver | undefined,
     private readonly body: IResolver | undefined,
-  ) {
-    this.statusCode = statusCode ?? 200;
-  }
+  ) {}
 
-  getId(): string {
+  getId(): string | undefined {
     return this.id;
   }
 
@@ -50,9 +49,9 @@ export class HttpResponder implements IHttpResponder {
     return this.condition === undefined ? true : Boolean(await this.condition.resolve(context));
   }
 
-  async respond(context: ExpressionContext): Promise<HttpResponse> {
+  async respond(context: ExpressionContext, statusCode = 200): Promise<HttpResponse> {
     return {
-      statusCode: this.statusCode,
+      statusCode: this.statusCode ?? statusCode,
       headers: await this.resolveHeaders(context),
       body: await this.body?.resolve(context),
     };
@@ -64,7 +63,9 @@ export class HttpResponder implements IHttpResponder {
     }
     const headers = await this.headers.resolve(context);
     if (!isRecord(headers)) {
-      throw new Error(`The headers of responder '${this.id}' must be an object`);
+      throw new Error(
+        `The headers of ${this.id === undefined ? 'a responder' : `responder '${this.id}'`} must be an object`,
+      );
     }
     return Object.fromEntries(Object.entries(headers).map(([name, value]) => [name, headerValue(name, value)]));
   }

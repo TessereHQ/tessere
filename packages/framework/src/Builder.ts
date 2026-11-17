@@ -153,6 +153,10 @@ class Build {
   }
 
   private async instance(node: ServiceModelNode): Promise<unknown> {
+    // An alias, such as Handler(@check), is the definition it stands for.
+    if (node.alias !== undefined) {
+      return this.instance(node.alias.target);
+    }
     if (this.instances.has(node)) {
       return this.instances.get(node);
     }

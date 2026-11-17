@@ -59,16 +59,15 @@ Each block has a **type**, such as `HttpListener`, which a component provides. T
 
 The types a script can use come from its **distribution**: Tessere packaged with a chosen set of components. The **Standard Distribution**, the npm package `@tessere/runtime`, provides the `tessere` command and these blocks:
 
-| Package                         | Blocks                                                                  |
-| ------------------------------- | ----------------------------------------------------------------------- |
-| `@tessere/project`              | `Project`, `Handler`                                                    |
-| `@tessere/config`               | `Config`                                                                |
-| `@tessere/listener-http`        | `HttpListener`, `Route`, `HttpResponder`                                |
-| `@tessere/validator-jsonschema` | `JsonSchemaValidator`                                                   |
-| `@tessere/workflow`             | `Workflow`, `Field`, `DataStep`, `HaltStep`, `ConnectorStep`, `LogStep` |
-| `@tessere/connector-http`       | `HttpConnector`                                                         |
-| `@tessere/logger`               | `Logger`                                                                |
-| `@tessere/sink-console`         | `ConsoleSink`                                                           |
+| Package                   | Blocks                                                           |
+| ------------------------- | ---------------------------------------------------------------- |
+| `@tessere/project`        | `Project`                                                        |
+| `@tessere/config`         | `Config`                                                         |
+| `@tessere/listener-http`  | `HttpListener`, `Route`, `Handler`, `Responder`, `HttpResponder` |
+| `@tessere/workflow`       | `Workflow`, `DataStep`, `HaltStep`, `ConnectorStep`, `LogStep`   |
+| `@tessere/connector-http` | `HttpConnector`                                                  |
+| `@tessere/logger`         | `Logger`                                                         |
+| `@tessere/sink-console`   | `ConsoleSink`                                                    |
 
 An organization that needs other components, such as a connector to its own systems, builds a distribution of its own ([Internals](internals.md#building-a-distribution)). Scripts are written the same way for every distribution, but a script can only use the blocks its distribution offers.
 
@@ -123,11 +122,14 @@ A block has a type, an id in parentheses if its type takes one, and a body in br
 Workflow(greet) {
   description = "Greets someone by name."
 
-  Params [
-    Field(name) {
-      type = "string"
+  Params {
+    schema = {
+      type = "object"
+      properties = {
+        name = { type = "string" }
+      }
     }
-  ]
+  }
 
   Steps [
     DataStep(message) {
@@ -140,7 +142,7 @@ Workflow(greet) {
 Inside a block, each entry goes on a line of its own:
 
 - `name = value` sets an **attribute**. Attribute names start with a lower-case letter or `_`.
-- A capitalized name with braces is a **child block**, such as `Config { ... }` or `Handler { ... }`.
+- A capitalized name with braces is a **child block**, such as `Config { ... }` or a handler's `Workflow(@greet) { ... }`.
 - A capitalized name with brackets is a **collection** of blocks, such as `Routes [ ... ]` or `Steps [ ... ]`.
 
 The block's type decides whether it takes an id, which attributes it accepts, which of them are required, and which blocks each collection accepts. The [Reference](reference.md#blocks) lists them for every block, and `tessere validate` names what a block accepts when you get one wrong:
@@ -176,7 +178,7 @@ Items in a list are separated by commas, without a comma after the last. An obje
 
 ```hcl
 body = {
-  message = {{ result.message }}
+  message = {{ workflow.message }}
   tags = ["new", "priority"]
 }
 ```
@@ -189,7 +191,9 @@ A key can contain `-`, as in `Content-Type`. Quote a key that holds anything els
 
 ### References
 
-`@id` refers to a block in one of the project's collections. In a handler, `workflow = @greet` refers to `Workflow(greet)`. In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a handler's `workflow` must refer to a workflow. A reference gives the block itself, not a copy.
+`@id` refers to a block in one of the project's collections. In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a step's `connector` must refer to a connector. A reference gives the block itself, not a copy.
+
+A reference can also be a block's id. In a handler, `Workflow(@greet) { params = ... }` calls `Workflow(greet)` with those parameters. And a block written with a reference and no body is an **alias**, which stands for a block of the same type in a collection of a block around it: in a route's `Handlers`, `Handler(@check-token)` runs the listener's handler `check-token`, written once and used by several routes.
 
 ### Splitting a script into files
 
@@ -197,14 +201,14 @@ A collection can import blocks from another file:
 
 ```hcl
 Responders [
-  HttpResponder(ok) {
-    body = {{ result }}
+  Responder(ok) {
+    body = {{ workflow }}
   }
   import "./server-error.responder.tess"
 ]
 ```
 
-The imported file's blocks are inserted at that position and checked as if they were written there. Each import inserts its own copy, so several routes can share a responder. An import path is relative to the file that imports it. An imported file holds one or more blocks, and may import other files, but not in a cycle.
+The imported file's blocks are inserted at that position and checked as if they were written there. Each import inserts its own copy, so several handlers can share a responder. An import path is relative to the file that imports it. An imported file holds one or more blocks, and may import other files, but not in a cycle.
 
 ### What validation checks
 
@@ -285,15 +289,16 @@ The [Reference](reference.md#blocks) says which attributes take an expression, a
 
 ### Names in scope
 
-| Where                                                                   | Names                         |
-| ----------------------------------------------------------------------- | ----------------------------- |
-| The project's `Config`                                                  | `config`, with the keys above |
-| Values evaluated when the service starts, such as a listener's `Config` | `config`                      |
-| A route's `Handler`                                                     | `config`, `request`           |
-| A route's `Responders`                                                  | `config`, `request`, `result` |
-| A workflow's `Steps`                                                    | `config`, `params`, `state`   |
+| Where                                                                   | Names                                              |
+| ----------------------------------------------------------------------- | -------------------------------------------------- |
+| The project's `Config`                                                  | `config`, with the keys above                      |
+| Values evaluated when the service starts, such as a listener's `Config` | `config`                                           |
+| A listener's `Session`                                                  | `config`, `request`                                |
+| A route's handlers, their workflow calls and responders                 | `config`, `request`, `session`, `workflow`, `vars` |
+| A workflow's `Steps` and `Result`                                       | `config`, `params`, `state`                        |
+| The `Logger`'s `layout`                                                 | `config`, `log`, `session`, `workflow`, `vars`     |
 
-`request` is the incoming request ([The request](#the-request)), `result` is the workflow's result, `params` its parameters, and `state` the values of the steps that have run so far, by step id. An expression that uses any other name is an error when you validate. These names are read-only: an expression can't change them.
+`request` is the incoming request ([The request](#the-request)), `session` its session, `workflow` the result of the last workflow a handler ran, `vars` what handlers stored, `params` a workflow's parameters, `state` the values of the steps that have run so far, by step id, and `log` the record a layout writes. An expression that uses any other name is an error when you validate. These names are read-only: an expression can't change them.
 
 ### What a JavaScript expression can use
 
@@ -326,7 +331,7 @@ For documents such as HTML or XML, choose the Mustache engine by writing `(mus)`
 ```hcl
 body = (mus){{
   <ul>
-    {{#result.items}}<li>{{name}}</li>{{/result.items}}
+    {{#workflow.items}}<li>{{name}}</li>{{/workflow.items}}
   </ul>
 }}
 ```
@@ -349,23 +354,26 @@ Listeners [
         method = "GET"
         path = "/customers/{customerId}"
 
-        Handler {
-          workflow = @get-customer
-          params = {
-            customerId = {{ request.params.customerId }}
-          }
-        }
-
-        Responders [
-          HttpResponder(found) {
-            condition = {{ result.found }}
-            body = {{ result.customer }}
-          }
-          HttpResponder(not-found) {
-            statusCode = 404
-            body = {
-              message = "No such customer"
+        Handlers [
+          Handler {
+            Workflow(@get-customer) {
+              params = {
+                customerId = {{ request.params.customerId }}
+              }
             }
+
+            Responders [
+              Responder(found) {
+                condition = {{ workflow.found }}
+                body = {{ workflow.customer }}
+              }
+              Responder(not-found) {
+                statusCode = 404
+                body = {
+                  message = "No such customer"
+                }
+              }
+            ]
           }
         ]
       }
@@ -382,7 +390,7 @@ A route matches a `method`, `GET`, `POST`, `PUT`, `PATCH` or `DELETE`, and a `pa
 
 ### The request
 
-The route's `Handler` and `Responders` read the incoming request as `request`:
+Everything a route runs reads the incoming request as `request`:
 
 | `request.` | What it holds                                                                 |
 | ---------- | ----------------------------------------------------------------------------- |
@@ -393,35 +401,97 @@ The route's `Handler` and `Responders` read the incoming request as `request`:
 | `headers`  | The headers, with lower-case names, such as `request.headers["content-type"]` |
 | `body`     | The body: parsed JSON, plain text, or `null` when there is none               |
 
-### The handler
+It can also read `session`, the request's session ([Finding a request's records](#finding-a-requests-records)), `workflow`, the result of the last workflow a handler ran, and `vars`, what handlers stored.
 
-The `Handler` names the workflow to start, with `workflow = @id`, and builds its parameters with `params`. Each key of `params` must be one of the workflow's parameters, and every parameter that is required and has no default must be given: `tessere validate` checks both. `params` can also be one expression for the whole object, such as `params = {{ request.body }}`, which validation can't check in the same way.
+### Handlers
 
-If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or the workflow rejects the parameters, the listener answers 400.
+A route's `Handlers` run in order. A handler calls a workflow, with `Workflow(@id)`, and builds its parameters with `params`. Each key of `params` must be one of the workflow's parameters, and every one that is required and has no default must be given: `tessere validate` checks both. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value for a workflow whose parameters aren't an object, which validation can't check in the same way.
+
+If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or the workflow rejects the parameters, the listener answers 400, and if the workflow fails, 500. Otherwise the workflow's result is `workflow`, and the handler tries its responders. If none of them matches, the next handler runs, so a first handler can check a request, such as its token, and answer only when the check fails:
+
+```hcl
+HttpListener(api) {
+  // Written once, with an id, and run where a route refers to it.
+  Handlers [
+    Handler(check-token) {
+      Workflow(@check-token) {
+        params = {
+          token = {{ request.headers.authorization }}
+        }
+      }
+      // What the handlers after this one need, kept in vars.
+      store = {
+        customerId = {{ workflow.customerId }}
+      }
+      Responders [
+        Responder {
+          condition = {{ !workflow.valid }}
+          statusCode = 401
+        }
+      ]
+    }
+  ]
+
+  Routes [
+    Route(get-orders) {
+      method = "GET"
+      path = "/orders"
+      Handlers [
+        Handler(@check-token)
+        Handler {
+          Workflow(@list-orders) {
+            params = {
+              customerId = {{ vars.customerId }}
+            }
+          }
+          Responders [
+            Responder {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  // ...
+}
+```
+
+When no handler answers, the listener answers 500.
 
 ### Responders
 
-When the workflow has finished, the route tries its `Responders` from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put one last as a fallback. Responders read `config`, `request` and `result`.
+A handler tries its `Responders` from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put one last as a fallback.
 
 A responder sets the response's `statusCode`, 200 by default, its `headers`, and its `body`. A body that is an object or a list is sent as JSON, and a string as plain text.
 
-A responder can live in a file of its own, and be imported into each route that needs it.
+A responder can live in a file of its own, and be imported into each handler that needs it, or be written once in the listener's `Responders`, with an id, and reused in a handler as `Responder(@id)`.
 
 ### Responses the listener sends itself
 
 The listener answers on its own in these cases, with a body such as `{ "message": "Not Found" }`. The details go to the log, never to the caller:
 
-| Status | When                                                                                                                             |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------- |
-| 404    | No route matches the request                                                                                                     |
-| 400    | The body isn't valid JSON, a validator rejects the request, or the handler can't build valid parameters for the workflow from it |
-| 500    | The workflow fails, a responder fails, or no responder matches                                                                   |
+| Status | When                                                                                         |
+| ------ | -------------------------------------------------------------------------------------------- |
+| 404    | No route matches the request                                                                 |
+| 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes |
+| 400    | The body isn't valid JSON, or a handler can't build valid parameters for its workflow        |
+| 500    | A workflow or a `store` fails, a responder fails, or no handler answers                      |
 
-### Validators
+To answer with your own response instead, give the listener a responder with the response's id: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the status:
 
-A route can list `Validators`, which check a request before its workflow starts, such as a `JsonSchemaValidator` with a JSON Schema for the body.
-
-> **Not available yet.** Validators are called, but `JsonSchemaValidator` accepts every request. Until it works, check what a workflow needs with its `Params`.
+```hcl
+HttpListener(api) {
+  Responders [
+    Responder(not-found) {
+      body = {
+        message = "There is nothing at this address"
+      }
+    }
+  ]
+  // ...
+}
+```
 
 > **Not available yet.** Listeners for other protocols, such as gRPC, GraphQL, Kafka and OpenAPI, are planned. Their packages exist, but don't work yet.
 
@@ -433,22 +503,28 @@ A workflow takes parameters, runs its steps in order and returns a result:
 Workflow(place-order) {
   description = "Accepts an order if there is enough stock."
 
-  Params [
-    Field(item) {
-      type = "string"
+  Params {
+    schema = {
+      type = "object"
+      properties = {
+        item = { type = "string" }
+        quantity = {
+          type = "integer"
+          default = 1
+        }
+      }
+      required = ["item"]
     }
-    Field(quantity) {
-      type = "integer"
-      required = false
-      default = 1
-    }
-  ]
+  }
 
-  Result [
-    Field(accepted) {
-      type = "boolean"
+  Result {
+    schema = {
+      type = "object"
+      properties = {
+        accepted = { type = "boolean" }
+      }
     }
-  ]
+  }
 
   Steps [
     ...
@@ -458,15 +534,15 @@ Workflow(place-order) {
 
 ### Parameters and result
 
-`Params` declares the parameters, and `Result` the fields of the result, each as a `Field` with a `type`: `string`, `number`, `integer`, `boolean`, `object`, `array` or `email`. A field is required unless it says `required = false`, and `default` gives a value for one that isn't given.
+`Params` declares the parameters, and `Result` the result, each with a `schema` in [JSON Schema](https://json-schema.org): usually an object with a property for each parameter or field, which `required` lists if it must be given, and `default` gives a value for when it isn't. The parameters can also be one value, such as a string, with a schema such as `{ type = "string" }`. A workflow without `Params` takes no parameters.
 
-The workflow checks its parameters before it runs any step: a missing one, one of the wrong type, or one it doesn't declare is rejected, and the HTTP listener answers 400. When the workflow ends, it checks its result in the same way. A result that doesn't match is a mistake in the script, so the listener answers 500.
+The workflow checks its parameters before it runs any step, and applies their defaults: parameters that don't match are rejected, and the HTTP listener answers 400. When the workflow ends, it checks its result in the same way. A result that doesn't match is a mistake in the script, so the listener answers 500.
+
+`Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one. A workflow can have a resolver and no steps at all.
 
 ### Steps and state
 
-The steps run one after another. Each step that produces a value stores it in the state under the step's id, so the steps after it read it as `state.<id>`. The workflow's result is the value of the last step that produced one.
-
-> This rule for the result is provisional: how a workflow builds its result is still to be specified.
+The steps run one after another. Each step that produces a value stores it in the state under the step's id, so the steps after it read it as `state.<id>`, and so does the `Result`'s `resolver`.
 
 | Step            | What it does                                                                                                           |
 | --------------- | ---------------------------------------------------------------------------------------------------------------------- |
@@ -584,6 +660,21 @@ As JSON, a record looks like this:
 
 `stream` says which log a record belongs to. `component` is the block that reported it, `session.id` ties together the records of one request, and `workflow`, where it applies, names the workflow and the step that was running.
 
+### Values of your own in every record
+
+Tessere gives each request's session only its `id`. To find a request's records by something you know, such as the id it came in with or the tenant it belongs to, give the listener a `Session` block, which takes those values from the request:
+
+```hcl
+HttpListener(api) {
+  Session {
+    requestId = {{ request.headers["x-request-id"] }}
+  }
+  // ...
+}
+```
+
+Every record of the request then holds them in its `session`, beside the `id`, as in `"session": { "id": "…", "requestId": "…" }`. Nothing else of the request reaches the log, so leave out anything that shouldn't be logged, such as an `authorization` header. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
+
 ### Levels
 
 Each record has a level: `trace`, `debug`, `info`, `warn`, `error` or `fatal`. A log is written from a minimum level up. In the Standard Distribution, `LOG_LEVEL` sets the system log's level, by default `info`. At `info`, the app log has one record for each request, and records of what went wrong. At `debug`, it also shows each workflow and each step, with what it produced.
@@ -647,7 +738,20 @@ Its record shows if its level is at or above the level that applies there. A log
 
 [examples/logging](../examples/logging) puts all of this together, and shows what each log contains.
 
-> **Not available yet.** Layouts, which shape each record into the fields your organization's logging standard asks for, are planned. A `Logger` block that gives a `layout` doesn't start yet.
+A `Logger` block's `layout` shapes each app record into the fields your organization's logging standard asks for. Its values are evaluated for each record, and read `log`, the record, with `log.workflow` the workflow and step it belongs to, `session`, `workflow`, `vars` and `config`. A field whose value is undefined is left out:
+
+```hcl
+Logger {
+  layout = {
+    "@timestamp" = {{ log.timestamp }}
+    message = {{ log.message }}
+    request_id = {{ session?.requestId }}
+    step = {{ log.workflow?.stepId }}
+  }
+}
+```
+
+A layout can't read the request itself: take what the log needs from it in the listener's `Session` block. The system log's layout is the distribution's.
 
 ## Running in production
 

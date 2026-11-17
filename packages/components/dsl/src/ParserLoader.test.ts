@@ -183,10 +183,12 @@ describe('ParserLoader', () => {
     const all = collect(nodes);
 
     expect(all.filter(({ kind }) => kind === NodeKind.Import)).toEqual([]);
-    const responders = all.filter(({ name }) => name === 'Responders');
-    expect(responders).toHaveLength(2);
-    for (const { children } of responders) {
-      expect(children.map(({ id }) => id)).toEqual(['my-http-responder', 'my-error-responder']);
-    }
+    // The OpenAPI route's responders, with the imported one spliced in.
+    const responders = all.filter(
+      ({ name, children }) => name === 'Responders' && children[0]?.name === 'HttpResponder',
+    );
+    expect(responders.map(({ children }) => children.map(({ id }) => id))).toEqual([
+      ['my-http-responder', 'my-error-responder'],
+    ]);
   });
 });

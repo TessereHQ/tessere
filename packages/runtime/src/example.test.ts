@@ -76,9 +76,16 @@ describe('examples/extended', () => {
     ['method = "POST"', 'method = "FETCH"', 'DSL_INVALID_VALUE'],
     ['title = "Title of this project"', 'title = %env(TITLE)%', 'DSL_NOT_ALLOWED'],
     ['license = "MIT"', 'license = {{ config.env }}', 'DSL_NOT_ALLOWED'],
-    ['firstname = {{ request.body.firstname }}', 'surname = {{ request.body.firstname }}', 'DSL_INVALID_VALUE'],
+    ['firstname = {{ request.body?.firstname }}', 'surname = {{ request.body?.firstname }}', 'DSL_INVALID_VALUE'],
+    ['Workflow(@my-workflow)', 'Workflow(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
+    ['Workflow(@my-workflow)', 'Workflow(@my-http-api-connector)', 'DSL_UNRESOLVED_REFERENCE'],
     ['workflow = @my-workflow', 'workflow = @nope', 'DSL_UNRESOLVED_REFERENCE'],
+    ['Handler(@validate-request-id)', 'Handler(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
+    ['Responder(bad-request) {', 'Responder {', 'DSL_ID_REQUIRED'],
     ['{{ state.new_data }}', '{{ request.body }}', 'DSL_UNKNOWN_NAME'],
+    ['{{ state.resource_data.status }}', '{{ session.id }}', 'DSL_UNKNOWN_NAME'],
+    ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
+    ['source = {{ state.resource_data.data.key }}', 'source = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
   ])('rejects %s changed to %s', async (from, to, code) => {
     await expect(validate(replacing(from, to))).resolves.toContain(code);
@@ -123,21 +130,43 @@ describe('examples/extended', () => {
     });
 
     it('qualifies nested types and splices imports', async () => {
-      const [listener] = collection(await buildModel(), 'Listeners');
+      const [listener, , openapi] = collection(await buildModel(), 'Listeners');
       const [route] = collection(listener, 'Routes');
       expect(route?.type).toBe('HttpListener/Route');
-      const responders = collection(route, 'Responders');
+      expect(collection(route, 'Handlers').map(({ type }) => type)).toEqual([
+        'HttpListener/Handler',
+        'HttpListener/Handler',
+        'HttpListener/Handler',
+      ]);
+      expect(collection(listener, 'Responders').map(({ type, id }) => [type, id])).toContainEqual([
+        'HttpListener/Responder',
+        'not-found',
+      ]);
+      const responders = collection(collection(openapi, 'Routes')[0], 'Responders');
       expect(responders.map(({ id }) => id)).toEqual(['my-http-responder', 'my-error-responder']);
       expect(responders[1]?.source?.file).toMatch(/server-error\.responder\.tess$/);
     });
 
-    it('points references at their definitions', async () => {
+    it("points a route's aliases at the listener's handlers, and calls at their workflows", async () => {
       const model = await buildModel();
       const [listener] = collection(model, 'Listeners');
-      const [route] = collection(listener, 'Routes');
+      const [auth, requestId, inline] = collection(collection(listener, 'Routes')[0], 'Handlers');
+      const [validateAuth, validateRequestId] = collection(listener, 'Handlers');
+      expect(auth?.alias?.target).toBe(validateAuth);
+      expect(requestId?.alias?.target).toBe(validateRequestId);
+      const call = inline?.children.Workflow as ServiceModelNode;
+      expect(call).toMatchObject({ type: 'HttpListener/Handler/Workflow', kind: 'call', id: 'my-workflow' });
+      const myWorkflow = collection(model, 'Workflows').find(({ id }) => id === 'my-workflow');
+      expect(call.target?.target).toBe(myWorkflow);
+    });
+
+    it('points references at their definitions', async () => {
+      const model = await buildModel();
+      const [, , openapi] = collection(model, 'Listeners');
+      const [route] = collection(openapi, 'Routes');
       const handler = route?.children.Handler as ServiceModelNode;
       const reference = handler.attributes.workflow as ServiceModelReference;
-      expect(reference.target).toBe(collection(model, 'Workflows')[0]);
+      expect(reference.target).toBe(collection(model, 'Workflows').find(({ id }) => id === 'my-workflow'));
     });
 
     it('marks secrets and keeps placeholders unresolved', async () => {
@@ -164,5 +193,19 @@ describe('examples/extended', () => {
         },
       });
     });
+  });
+});
+
+// The other scripts follow the extended example, and run on the Standard
+// Distribution, so each must keep matching its manifests.
+describe.each(['examples/hello/index.tess', 'examples/logging/index.tess', 'docs/index.tess'])('%s', (path) => {
+  it('matches the manifests of the Standard Distribution', async () => {
+    const definition = await readYaml<ServiceDefinition>('packages/runtime/services.yaml');
+    const validator = new Validator(await loadManifests(definition), engines, definition.root);
+    const [project] = await new ParserLoader((file) => readFile(file, 'utf8'), engines).load(join(root, path));
+    if (project === undefined) {
+      throw new Error('Expected a root block');
+    }
+    expect(validator.validate(project).map(String)).toEqual([]);
   });
 });

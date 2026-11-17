@@ -186,18 +186,32 @@ export class Parser {
     return unquote(raw);
   }
 
+  // A block: its type, an id or a reference in parentheses, and a body. A
+  // block whose id is a reference may leave out its body (DSL-105).
   private parseInstance(typeName: string, start: SourceLocation): Node {
     let id: string | null = null;
+    let reference = false;
     if (this.is(TokenType.PAREN_OPEN)) {
       this.advance();
-      id = this.parseId();
+      if (this.is(TokenType.ID_REFERENCE)) {
+        id = this.value().slice(1);
+        reference = true;
+        this.advance();
+      } else {
+        id = this.parseId();
+      }
       this.expect(TokenType.PAREN_CLOSE);
       this.advance();
     }
-    this.expect(TokenType.BLOCK_OPEN);
-    this.advance();
     const node = Node.createInstance(typeName, id);
     node.location = start;
+    node.reference = reference;
+    if (reference && !this.is(TokenType.BLOCK_OPEN)) {
+      node.hasBody = false;
+      return node;
+    }
+    this.expect(TokenType.BLOCK_OPEN);
+    this.advance();
     this.parseEntries(TokenType.BLOCK_CLOSE, 'newline', () => {
       this.parseBodyEntry(node);
     });

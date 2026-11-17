@@ -13,7 +13,23 @@ export type SchemaOptions = {
   expression?: ExpressionTiming;
   scope?: string[];
   placeholders?: boolean;
-  keysOf?: { reference: string; collection: string };
+  /**
+   * The keys of this object are checked against the parameters a JSON Schema
+   * declares (DSL-063): the schema in `schema`, a child's attribute written as
+   * `Child.attribute`, such as `Params.schema`, of the definition that the
+   * attribute `reference` refers to.
+   */
+  keysOf?: { reference: string; schema: string };
+  /**
+   * On a collection's `items`: every block written in the collection, other
+   * than an alias, needs an id, whatever its type's id rule (DSL-109).
+   */
+  id?: 'required';
+  /**
+   * Expressions anywhere inside the value must give the same value on every
+   * run (DSL-102), as those a durable workflow replays.
+   */
+  deterministic?: boolean;
 };
 
 /** The parts of a manifest's JSON Schema that Tessere reads (CORE-029). */
@@ -41,7 +57,14 @@ export type ManifestSchema = {
   'x-tessere'?: SchemaOptions;
 };
 
-export type IdRule = 'required' | 'optional' | 'none';
+export type IdRule = 'required' | 'optional' | 'none' | IdReferenceRule;
+
+/**
+ * An id that refers to a definition of a kind, written `Type(@id)`: the block
+ * is its own instance, built with the id of the definition it refers to
+ * (DSL-107), such as a handler's `Workflow(@my-workflow) { ... }`.
+ */
+export type IdReferenceRule = { reference: string };
 
 /** A method to call after construction, with its arguments (CORE-020). */
 export type ManifestCall = {
@@ -52,8 +75,8 @@ export type ManifestCall = {
 /** How an instance of a type is built (CORE-020). */
 export type ManifestConstruct = {
   /**
-   * Properties by name, `$id`, `$attributes`, `$events`, or shared services as
-   * `@Name`.
+   * Properties by name, `$id`, `$attributes`, `$events`, `$context`, or shared
+   * services as `@Name`.
    */
   args?: string[];
   calls?: ManifestCall[];

@@ -10,7 +10,7 @@ Every component exposes an id, a description, a type and its configuration (CORE
 
 Every component type has a kind, such as `listener` or `connector`, which its manifest declares:
 
-- **CORE-019** (MUST) Core MUST define the set of kinds. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field`, `step`, `sink` and `logger`. A kind MUST have a Core interface, which the type's export implements, only if the interface applies to every component of that kind, as `IListener` does to every listener and `IConnector` to every connector. A kind whose contract belongs to the components that use it, such as `route`, `handler`, `validator` and `responder`, whose shape depends on the listener, MUST NOT have a Core interface: each component that accepts it declares the interface it needs, even if other components declare a similar one.
+- **CORE-019** (MUST) Core MUST define the set of kinds. Component slots and references refer to kinds, so that, for example, `Connectors` accepts every connector type in the distribution. The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink` and `logger`. A kind MUST have a Core interface, which the type's export implements, only if the interface applies to every component of that kind, as `IListener` does to every listener and `IConnector` to every connector. A kind whose contract belongs to the components that use it, such as `route`, `handler`, `validator` and `responder`, whose shape depends on the listener, MUST NOT have a Core interface: each component that accepts it declares the interface it needs, even if other components declare a similar one.
 
 The root of a script is a component too:
 
@@ -26,20 +26,22 @@ The workflow contract defines only how a workflow is started and what it returns
 
 Steps and the state of an execution are not part of Core (CORE-019): they belong to the workflow implementation, which defines them in its own package. Execution semantics, step types, error handling and durability are specified by the workflow component ([packages/components/workflow/SPEC.md](../components/workflow/SPEC.md)).
 
-## 3. Listener and connector contracts
+## 3. Listener, session and connector contracts
 
-- **`IListener`** is started with `start(workflowResolver, config)` and stopped with `stop()`. Between the two, it receives events and starts workflows, as described in the [request flow](../../SPEC.md#23-request-flow). `config` is the project's global config, which every expression the listener evaluates reads as `config` (DSL-103). The framework starts a project's listeners and provides both (FW-005).
+- **`IListener`** is started with `start(context)` and stopped with `stop()`. Between the two, it receives events and starts workflows, as described in the [request flow](../../SPEC.md#23-request-flow). The framework starts a project's listeners (FW-005), each with a **`ListenerContext`**: `workflowResolver`; `config`, the project's global config, which every expression the listener evaluates reads as `config` (DSL-103); and `execute`, with which the listener handles each event in an execution of its own (EXC-003).
+- **`IExecutionContext`** is what a component reads the execution of the running code through: its session, its values and its scope, which the framework keeps and starts ([SPEC, Execution context](../../SPEC.md#execution-context)). A component receives it as `$context` (CORE-020).
 - **`IConnector`** performs one operation against another system per `do(request)` call and returns a response.
 
 Requirements:
 
+- **CORE-042** (MUST) Core MUST define the execution context contracts: the session (`Session`: its `id` and, beside it, its attributes, EXC-001); the values of an execution (`ExecutionValues`, and `EXECUTION_VALUES`, the names every execution has, EXC-002); where the running code is in its execution (`ExecutionScope`: the workflow and step ids, EXC-005); the key a component keeps a value under for the code it runs (`ScopeKey<T>`, EXC-006); what components read and scope executions through (`IExecutionContext`: `session`, `values`, `scope`, `get`, `within` and `withValue`, EXC-002), which cannot start an execution or set its values; and the starter the framework gives listeners (`ExecutionStarter`, with `ExecutionInput` and `Execution`, through which the listener that started an execution sets its values, EXC-003). These contracts MUST NOT depend on the logger, or on any other component.
 - **CORE-007** (SHOULD) Request and response types for connectors SHOULD be specific to each connector type rather than `unknown`, while still being usable through the generic `IConnector` contract.
 
 ## 4. Errors, logging and events
 
 - **CORE-004** (MUST) Errors raised by components for expected failure cases MUST extend `DomainError`, carry a stable machine-readable code, and be distinguishable from programming errors so that workflows can handle them (WF-030).
 - **CORE-005** (MUST) Components MUST write to the system log through `ILogger`, never directly to the console, and MUST NOT write to the app log themselves: they emit events (CORE-040), which the logger writes as app records (LOG-021). Expensive log events SHOULD be passed as a `LogFactory` so they are built only when the level is enabled.
-- **CORE-034** (MUST) Core MUST define the logging contracts that the logger and log sinks share ([logger SPEC](../components/logger/SPEC.md)): the log record (`LogRecord`), with its level (`LogLevel`), its stream (`LogStream`: `system` or `app`), the component that wrote it, and the session and workflow it belongs to (LOG-003); the log context (`LogContext`: the session, correlation, workflow and step ids of the code that is running, and the minimum level of the app log set for it, LOG-014); the store that holds the log context across asynchronous calls (`ILogContextStore`); and the sink interface (`ILogSink`). These contracts MUST NOT depend on OpenTelemetry (LOG-018).
+- **CORE-034** (MUST) Core MUST define the logging contracts that the logger and log sinks share ([logger SPEC](../components/logger/SPEC.md)): the log record (`LogRecord`), with its level (`LogLevel`), its stream (`LogStream`: `system` or `app`), the component that wrote it, and the session and workflow it belongs to (LOG-003); the key under which a workflow or step sets the minimum level of the app log for the code it runs (`APP_LOG_LEVEL`, LOG-014, EXC-006); and the sink interface (`ILogSink`), whose batches hold each record with what its stream's layout gave for it (`LogEntry`, LOG-029, LOG-033). These contracts MUST NOT depend on OpenTelemetry (LOG-018).
 
 - **CORE-040** (MUST) Core MUST define the event contracts that components, the framework and subscribers share ([logger SPEC, section 6](../components/logger/SPEC.md#6-events)):
   - `ComponentEvent`: one occurrence, with its `name`, the `type` that declared it, the id of the `component` that emitted it, its `level`, its `message` and its `data`.
@@ -77,16 +79,14 @@ components:
     exclude: [SapLegacyConnector]
 
 services:
-  # The system log (LOG-013): the logger, the store of its log context, and the
-  # sinks the system stream is delivered to.
-  LogContext:
-    class: '@tessere/logger#LogContextStore'
+  # The system log (LOG-013): the logger, with the service's executions
+  # (EXC-002), and the sinks the system stream is delivered to.
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
   Logger:
     class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
@@ -108,9 +108,9 @@ events:
 
 - **CORE-022** (MUST) A service definition MUST list the component packages it includes. The distribution's top-level types MUST be the union of the top-level types in their manifests. An entry MAY `exclude` types or `rename` them. Two packages that provide the same top-level type name MUST be an error unless one of them is excluded or renamed.
 - **CORE-023** (MUST) A service definition MUST name its root type: the type of a script's root block (DSL-072).
-- **CORE-024** (MUST) A service definition MAY declare shared services. Each MUST have a name, a `class` written as `<package>#<export>`, and constructor `args`, in which `@Name` refers to another shared service and `%env(NAME)%` to an environment variable. An argument MAY be a list, whose items follow the same rules. Shared services MUST be created once and injected wherever a manifest names them (CORE-020). A manifest that names a shared service the service definition does not declare MUST be an error when the service definition is loaded.
+- **CORE-024** (MUST) A service definition MAY declare shared services. Each MUST have a name, a `class` written as `<package>#<export>`, and constructor `args`, in which `@Name` refers to another shared service, `%env(NAME)%` to an environment variable, `$context` to the service's executions (EXC-002), and a whole value written `{{ ... }}`, or `(indicator){{ ... }}`, to an expression, which the service receives compiled, by the engine of the indicator or the default engine, with `config` and the names the service's `scope` lists in scope. An expression that is part of a longer string MUST be an error. An argument MAY be a list or an object, whose items and values follow the same rules, at any depth. Shared services MUST be created once and injected wherever a manifest names them (CORE-020). A manifest that names a shared service the service definition does not declare MUST be an error when the service definition is loaded.
 
-- **CORE-035** (MUST) A service definition MUST name the shared services that are its expression engines, each under an indicator, and which indicator is the default (DSL-098). Core MUST define the contract of an engine, `IExpressionEngine`: `check` reports problems with an expression, what it reads and whether its result can differ between runs, without evaluating it, and `compile` returns an `IResolver` that evaluates it against an `ExpressionContext`. An engine MUST declare how the end of its expressions is found (DSL-090). The DSL component and the runtime engine MUST use the same engines, so that a script that validates also compiles.
+- **CORE-035** (MUST) A service definition MUST name the shared services that are its expression engines, each under an indicator, and which indicator is the default (DSL-098). Core MUST define the contract of an engine, `IExpressionEngine`: `check` reports problems with an expression, what it reads and whether its result can differ between runs, without evaluating it, given the names in scope where they are known, so that it reports a declaration that hides one (DSL-110), and `compile` returns an `IResolver` that evaluates it against an `ExpressionContext`. An engine MUST declare how the end of its expressions is found (DSL-090). The DSL component and the runtime engine MUST use the same engines, so that a script that validates also compiles.
 
 - **CORE-041** (MUST) A service definition MAY name the shared services that subscribe to events, under `events.subscribers`. Each MUST implement `IEventSubscriber` (CORE-040). The framework delivers every event to each of them (FW-012). A distribution adds a subscriber, such as one that keeps an audit trail, without changing any component.
 
@@ -135,14 +135,14 @@ interface ServiceModelNode {
 
 The root node is the model. A value that is not plain data is an object with a `$__value__` property naming what it is (`reference`, `placeholder`, `expression` or `template`). A reference holds the node it resolves to, so a model is a graph in memory, and references need handling to serialize one.
 
-- **CORE-025** (MUST) The service model MUST be a tree of nodes, one for each component block, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order. A data child (CORE-028) has no type or kind of its own, and MUST be recorded as an attribute holding an object.
+- **CORE-025** (MUST) The service model MUST be a tree of nodes, one for each component block, each recording its qualified type, kind, id, attributes, and children and collections by name, with collections in order. A data child (CORE-028) has no type or kind of its own, and MUST be recorded as an attribute holding an object. An alias (DSL-106) MUST be recorded as a node of its type and id, without attributes or children, whose `alias` refers to the node of the definition it stands for, so that the model stays a tree and the framework builds that definition once for both. A block whose id is a reference (DSL-107) MUST record what it refers to as its `target`.
 - **CORE-026** (MUST) An attribute value MUST be one of: a JSON value; a reference, to the node it resolves to; a placeholder, with its source (`env` or `secret`) and name; an expression, with its source text and the indicator of its engine; or a template, as a list of strings and expressions. Values from secrets MUST be marked as secret.
 - **CORE-036** (MUST) A value that is not plain JSON MUST be marked by the key `$__value__` (exported as `SERVICE_MODEL_VALUE_KEY`), naming what it is. Tessere reserves that key, so that plain data is never mistaken for a marked value: an object in a script MUST NOT use it (DSL-036), and nor MUST a manifest's `default` (CORE-031).
 - **CORE-027** (MUST) Nodes, expressions and placeholders produced by the DSL component MUST carry their source location (DSL-014), so that an error found when the service starts or runs can point at the script. Those built by hand MAY omit it. Plain values carry none: an error in one names its block and the attribute.
 
 ## Status
 
-`src/` holds `IListener`, `IConnector`, `IWorkflow`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `LogContext`, `ILogContextStore`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
+`src/` holds `IListener` with `ListenerContext`, `IConnector`, `IWorkflow`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the execution context contracts (`Session`, `ExecutionValues`, `EXECUTION_VALUES`, `ExecutionScope`, `ScopeKey`, `IExecutionContext`, `ExecutionInput`, `Execution`, `ExecutionStarter`), the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `APP_LOG_LEVEL`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
 
 - `ConnectorRequest` and `ConnectorResponse` are `unknown` (CORE-007), and `IConnector.getDescription()` returns `string` while the other contracts return `string | undefined`.
 - There are no types for configuration schemas (CORE-006), debug points (CORE-011), or shared abstractions and base classes (CORE-013, CORE-014).

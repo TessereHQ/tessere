@@ -158,7 +158,7 @@ types:
 | `construct`   | The constructor's arguments, `args`, and methods to call after it, `calls` (CORE-020)              |
 | `types`       | Nested types, visible only inside blocks of this type, such as `HttpListener`'s `Route` (CORE-021) |
 
-The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `validator`, `responder`, `workflow`, `field`, `step`, `sink` and `logger`. Core defines them, so a new kind is a change to Core.
+The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink` and `logger`. Core defines them, so a new kind is a change to Core.
 
 #### The schema
 
@@ -330,19 +330,27 @@ this.logger.error('The HTTP listener cannot listen', { listener: this.id, port, 
 
 Never write to the console (CORE-005). The logger delivers records after the call returns, so logging never holds up the code that logs (LOG-008).
 
-### The log context
+### Execution context
 
-The logger reads the ids of the session, the workflow and the step from the async context of the code that writes a record, through `ILogContextStore`, which a component receives as `'@LogContext'` (LOG-006). Two kinds of component set it:
+Everything that handles one incoming event runs in an **execution**, which the framework keeps with `AsyncLocalStorage` and is the only one to start ([SPEC, Execution context](../SPEC.md#execution-context)). An execution holds the values expressions read: `config`; `session`, whose `id` the framework makes and beside which sit the attributes the listener's `Session` block gives (EXC-004); `workflow` and `vars`, which the listener sets as it goes; and the event's own values, such as `request`. Tessere defines no session attribute of its own, not even a correlation id: the script decides what a session holds. The logger ties every record to its session, workflow and step this way (LOG-006), so a component never passes them around.
 
-- **A listener** handles each incoming event in a session of its own, so that every record of that event shares one `session.id`:
+A component reads the execution through `IExecutionContext`, which it receives by naming `$context` in `construct.args`: `session()` is the session, `values()` the execution's values, `scope()` the workflow and step running, and `get(key)` a value set for the code running now. Two kinds of component do more than read it:
+
+- **A listener** starts each event's execution with the `execute` the `Processor` gives it in its `ListenerContext`, and handles the event inside it. It doesn't hold the store, so it can't start an execution any other way. The framework evaluates the session mapping in the new execution, and tells the listener if it failed; the listener sets its own values, such as `workflow`, through the execution it is given:
 
   ```ts
-  this.contextStore.run({ sessionId: randomUUID() }, () => this.handle(event));
+  return execute({ values: { request }, session: this.sessionMapping }, async (execution) => {
+    if (execution.sessionError !== undefined) {
+      this.events.emit('session.unmapped', { error: execution.sessionError });
+    }
+    execution.set('workflow', await workflowResolver(id, params));
+    // ...
+  });
   ```
 
-- **The workflow component** adds the workflow's id while a workflow runs, and each step's id while the step runs.
+- **The workflow component** adds the workflow's id to the scope while a workflow runs, and each step's id while the step runs, with `within(scope, fn)`. It also sets the app log's level that a workflow or step gives, with `withValue(APP_LOG_LEVEL, level, fn)`, which only the logger reads (LOG-014, EXC-006).
 
-Everything called inside `run`, directly or asynchronously, logs with those ids. A component that only calls out, such as a connector, needs nothing: its events carry the context of the step that called it.
+Everything called inside `execute`, `within` or `withValue`, directly or asynchronously, sees what they set, and a value set with `execution.set` applies to everything that runs afterwards. A component that only calls out, such as a connector, needs nothing: its events carry the session and scope of the step that called it. A component that needs to keep a value of its own for the code it runs defines a `ScopeKey<T>`, in Core if another component reads it.
 
 ### Errors
 
@@ -352,7 +360,7 @@ Throw an error that extends `DomainError`, with a stable `code`, for a failure t
 
 Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES module tests import `jest` from `@jest/globals`. The packages' tests show the common patterns:
 
-- **A log context store** on `AsyncLocalStorage`, and **a recording emitter** that keeps each event with the context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
+- **An execution context** on `AsyncLocalStorage`, as the framework's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
 - **A memory sink**, which keeps each batch it is given: see [logger's tests](../packages/components/logger/src/index.test.ts).
 - **Creating a type through the service locator**, to test the manifest and the class together: see [framework's tests](../packages/framework/src/ServiceLocator.test.ts).
 - **Running a script end to end** with the runtime: see [runtime's tests](../packages/runtime/src/Runtime.test.ts).
@@ -368,23 +376,24 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 
 `@tessere/core` defines what the other packages share. Its [SPEC](../packages/core/SPEC.md) has the requirements.
 
-| Contract            | Methods                                                                                        | Implemented by                                                   | Used by                             |
-| ------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ----------------------------------- |
-| `IListener`         | `getId`, `getDescription`, `getType`, `getConfig`, `start(workflowResolver, config)`, `stop()` | Listeners, such as `HttpListener`                                | `Processor`                         |
-| `IConnector`        | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`                               | Connectors, such as `HttpConnector`                              | `ConnectorStep`                     |
-| `IWorkflow`         | `getId`, `getDescription`, `run(params, config)`                                               | `Workflow`                                                       | The workflow resolver               |
-| `IProject`          | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`    | The root type, `Project`                                         | `Processor`                         |
-| `WorkflowResolver`  | `(workflowId, params) => Promise<result>`                                                      | `Processor`                                                      | Listeners                           |
-| `IResolver`         | `resolve(context)`                                                                             | Expression engines, and the builder for plain values             | Components with run-time values     |
-| `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                              | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder             |
-| `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                             | `Logger` in `@tessere/logger`                                    | Every component, for the system log |
-| `ILogContextStore`  | `get()`, `run(context, fn)`                                                                    | `LogContextStore` in `@tessere/logger`                           | Listeners, the workflow, the logger |
-| `ILogSink`          | `write(records)`, `flush()`                                                                    | Sinks, such as `ConsoleSink`                                     | The logger                          |
-| `IEventEmitter`     | `emit(name, data)`                                                                             | The framework, one per instance                                  | Components that declare events      |
-| `IEventSubscriber`  | `receive(event)`                                                                               | `Logger`, and any subscriber a distribution adds                 | The framework                       |
-| `DomainError`       | An `Error` subclass with a stable `code`                                                       | Components' expected errors                                      | Workflows, listeners                |
+| Contract            | Methods                                                                                          | Implemented by                                                   | Used by                             |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------- |
+| `IListener`         | `getId`, `getDescription`, `getType`, `getConfig`, `start(context)`, `stop()`                    | Listeners, such as `HttpListener`                                | `Processor`                         |
+| `IConnector`        | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`                                 | Connectors, such as `HttpConnector`                              | `ConnectorStep`                     |
+| `IWorkflow`         | `getId`, `getDescription`, `run(params, config)`                                                 | `Workflow`                                                       | The workflow resolver               |
+| `IProject`          | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`      | The root type, `Project`                                         | `Processor`                         |
+| `WorkflowResolver`  | `(workflowId, params) => Promise<result>`                                                        | `Processor`                                                      | Listeners                           |
+| `IResolver`         | `resolve(context)`                                                                               | Expression engines, and the builder for plain values             | Components with run-time values     |
+| `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                                | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder             |
+| `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                               | `Logger` in `@tessere/logger`                                    | Every component, for the system log |
+| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)` | `ExecutionContextStore` in `@tessere/framework`                  | The workflow, the logger            |
+| `ExecutionStarter`  | `(input, fn) => result`, where `fn` receives the `Execution`                                     | `Processor`                                                      | Listeners                           |
+| `ILogSink`          | `write(records)`, `flush()`                                                                      | Sinks, such as `ConsoleSink`                                     | The logger                          |
+| `IEventEmitter`     | `emit(name, data)`                                                                               | The framework, one per instance                                  | Components that declare events      |
+| `IEventSubscriber`  | `receive(event)`                                                                                 | `Logger`, and any subscriber a distribution adds                 | The framework                       |
+| `DomainError`       | An `Error` subclass with a stable `code`                                                         | Components' expected errors                                      | Workflows, listeners                |
 
-Kinds whose shape depends on the component that holds them, `route`, `handler`, `validator` and `responder`, have no Core interface (CORE-019). The listener declares the interface it needs: `@tessere/listener-http` declares `IHandler`, `IValidator` and `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), and `Handler` from `@tessere/project` implements `IHandler`, so that every listener's routes can share it. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
+Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the framework doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the OpenAPI listener's placeholder still uses. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
 
 ## Kinds of component
 
@@ -392,16 +401,16 @@ Kinds whose shape depends on the component that holds them, `route`, `handler`, 
 
 A listener receives events from outside, such as HTTP requests or Kafka messages, and starts workflows. It implements `IListener`:
 
-- `start(workflowResolver, config)` resolves once the listener is ready to receive events, and rejects if it can't start, such as when its port is in use. `config` is the project's config, which every expression the listener evaluates reads as `config`.
+- `start(context)` resolves once the listener is ready to receive events, and rejects if it can't start, such as when its port is in use. The `ListenerContext` holds `workflowResolver`, which runs a workflow by its id; `config`, the project's config, which every expression the listener evaluates reads as `config`; and `execute`.
 - `stop()` stops accepting events, and resolves once the events in progress have finished, within a timeout of the listener's.
 
 For each event, a listener:
 
-1. starts a session in the log context ([The log context](#the-log-context));
+1. handles the event in an execution it starts with `execute`, with the event's values and its `Session` mapping, which the framework evaluates ([Execution context](#execution-context)). A mapping that fails doesn't fail the event: its session has only its id, and the listener emits an event that says so;
 2. finds the route that matches the event, and rejects an event that matches none;
-3. evaluates the route's handler, which gives the workflow's id and its parameters, with the event in scope under a name the listener's manifest declares, such as `request`;
-4. runs the workflow through `workflowResolver`, and rejects the event if the workflow throws a `WorkflowParamsError`;
-5. turns the result into the protocol's response, through the route's responders;
+3. maps the event to a workflow's parameters, with the execution's values in scope, such as `request`;
+4. runs the workflow through `workflowResolver`, sets its result on the execution as `workflow`, and rejects the event if the workflow throws a `WorkflowParamsError`;
+5. turns the result into the protocol's response, through responders. The HTTP listener repeats steps 3 to 5 for each of a route's handlers, until one of a handler's responders answers;
 6. emits exactly one event that says how the event ended, such as `request.completed` or `request.failed`, and reports to the system log only a fault that the script didn't cause.
 
 What a route, a handler or a responder is depends on the protocol, so the listener's package declares those types and their interfaces. It can reuse `Handler` from `@tessere/project` if its handlers need nothing else.
@@ -467,14 +476,12 @@ components:
 
 # Shared services: created once, and injected wherever a manifest names them.
 services:
-  LogContext:
-    class: '@tessere/logger#LogContextStore'
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
   Logger:
     class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
@@ -492,13 +499,13 @@ events:
   subscribers: ['@Logger']
 ```
 
-| Key           | What it holds                                                                                                                                                                                                                     |
-| ------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `root`        | The type of a script's root block (CORE-023)                                                                                                                                                                                      |
-| `components`  | The component packages. The distribution's top-level types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)   |
-| `services`    | Shared services: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service and `%env(NAME)%` an environment variable. An argument can be a list of these (CORE-024) |
-| `expressions` | The expression engines, each a shared service under an indicator, and the indicator of the default (CORE-035)                                                                                                                     |
-| `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                |
+| Key           | What it holds                                                                                                                                                                                                                                                                 |
+| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `root`        | The type of a script's root block (CORE-023)                                                                                                                                                                                                                                  |
+| `components`  | The component packages. The distribution's top-level types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)                                               |
+| `services`    | Shared services: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service, `%env(NAME)%` an environment variable and `$context` the service's execution context. An argument can be a list of these (CORE-024) |
+| `expressions` | The expression engines, each a shared service under an indicator, and the indicator of the default (CORE-035)                                                                                                                                                                 |
+| `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                            |
 
 When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong.
 
@@ -508,9 +515,8 @@ When the definition is loaded, the service locator checks that each manifest's t
 
 The system log is the distribution's to configure: a script can't change it (LOG-020). In the definition above:
 
-- `LogContext` is the store of the log context, which the logger, the listeners and the workflow share.
 - `SystemConsole` is the system log's sink. Add others, such as a sink for your log platform, to the list in the logger's arguments.
-- `Logger` takes the system log's level, here from `LOG_LEVEL`, the context store and the sinks.
+- `Logger` takes the system log's level, here from `LOG_LEVEL`, `$context`, the service's execution context, which the framework provides, and the sinks.
 - Naming `@Logger` among the event subscribers writes the app log. Until a script configures its own, the app log goes to the system log's sinks, from its level (LOG-027).
 
 > **Not available yet.** Layouts, which shape what each sink writes into an organization's logging standard. [examples/extended/services.yaml](../examples/extended/services.yaml) shows the draft.

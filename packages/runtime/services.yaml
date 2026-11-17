@@ -16,21 +16,17 @@ components:
   - '@tessere/sink-console'
 
 services:
-  # The system log (LOG-013): the logger, the store of its log context, and the
-  # sinks the system stream is delivered to.
-  LogContext:
-    class: '@tessere/logger#LogContextStore'
-
-  # Where the system log goes.
+  # Where the system log goes (LOG-013).
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
 
-  # The logger (LOG-013): the system log's level, the store of the log context,
-  # and the system log's sinks.
+  # The logger (LOG-013): the system log's level, the service's executions,
+  # from the framework (EXC-002), which tie each record to its session,
+  # workflow and step (LOG-006), and the system log's sinks.
   Logger:
     class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
 
   # The expression engines scripts can use.
   JavaScriptExpressions:

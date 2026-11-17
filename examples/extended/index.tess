@@ -34,6 +34,15 @@ Project {
     // Read by the distribution's log layouts (services.yaml).
     service_name = "my-service"
     splunk_token = %secret(SPLUNK_TOKEN)%
+
+    // An object value is written with `=`, as every attribute is. A
+    // placeholder's default is a string, since environment variables are.
+    pg = {
+      host = %env(PG_HOST, "localhost")%
+      port = %env(PG_PORT, "5432")%
+      user = %env(PG_USER, "postgres")%
+      pass = %env(PG_PASS)%
+    }
   }
 
   // This is where an end-user can configure the application logger: from which
@@ -44,12 +53,16 @@ Project {
     level = {{ config.log_level }}
 
     // How each app record is written, replacing the distribution's layout. The
-    // values are evaluated for each record that is written, and can read `log`,
-    // the log record Tessere builds; `session` and `request`, of the request it
-    // belongs to; `workflow`, of the workflow and step it belongs to; and
-    // `config`. Outside a request or a workflow, `session`, `request` and
-    // `workflow` are undefined, and a field whose value is undefined is left
-    // out.
+    // values are evaluated for each record that is written, with the execution
+    // context of the code that wrote it, and `log`, the log record Tessere
+    // builds, which exists only here. They can read `log`, with the ids of the
+    // workflow and step the record belongs to as `log.workflow`; `session`, of
+    // the request it belongs to, with the attributes its listener's Session
+    // block gave beside its id; `workflow`, the result of the last workflow a
+    // handler ran; `vars`, what handlers stored; and `config`. They cannot read
+    // the request: what of it the log needs, the Session block takes from it.
+    // Outside a request, `session` is undefined, and a field whose value is
+    // undefined is left out.
     layout = {
       "@timestamp" = {{ log.timestamp }}
       severity = {{ log.level.toLowerCase() }}
@@ -58,9 +71,9 @@ Project {
       event = {{ log.event.name }}
       component = {{ log.component }}
       session = {{ session?.id }}
-      workflow = {{ workflow?.id }}
-      step = {{ workflow?.stepId }}
-      request_id = {{ request?.headers["x-request-id"] }}
+      workflow = {{ log.workflow?.id }}
+      step = {{ log.workflow?.stepId }}
+      correlation_id = {{ session?.correlationId }}
       data = {{ log.event.data }}
     }
 
@@ -113,16 +126,225 @@ Project {
         }
       }
     }
+
+    PostgresConnector(my-postgres-connector) {
+      description = "A connector to connect to a Postgres database"
+
+      Config {
+        host = {{ config.pg.host }}
+        port = {{ config.pg.port }}
+        database = "my_database"
+        user = {{ config.pg.user }}
+        password = {{ config.pg.pass }}
+      }
+    }
   ]
 
   // Everything that applies to connectors also applies to listeners.
   Listeners [
+    /*
+      The HttpListener listens for incoming http requests. Once an http request
+      is received by the HttpListener, the following execution flow will commense:
+
+      - HttpListener receives incoming http request.
+      - A new execution context is created by the framework and initialised with config and
+        the request. The util helpers are available to every expression as well.
+      - The HttpListener Session object is created by evaluating the Session directive.
+      - The session object is added the execution context.
+      - The top-level handlers and responders are reusable: each has an id that is unique
+        among them, and a route refers to a handler by it, as Handler(@validate-auth-header).
+      - The HttpListener will find the route that matches the incoming request.
+        If the incoming request didn't match a route, it responds with 404, or with 405 when
+        the path matches a route of another method: e.g. PUT /customers when only
+        GET /customers exists. The top-level responders not-found and method-not-allowed
+        replace these responses.
+      - When a matching route is found:
+        - The HttpListener will execute all route based defined handlers in order as defined.
+        - For a given handler:
+          - Execute the workflow which will add the workflow object (the result of the
+            workflow) to the execution context. This will override any existing workflow object
+            from a previous workflow execution. If the workflow rejects its params, the
+            request is answered with 400 (the bad-request responder, below), and if it fails,
+            with 500, without trying the handler's responders.
+          - Evaluate the handler's store, if any, and add what it gives to vars.
+          - Execute each responder in the list of responders by evaluating the condition of
+            each responder. If the condition evaluates to true then that repsonder is the
+            responder to provide the final response for the incoming request. A responder
+            without a condition evaluates automatically to true and therefore becomes the
+            provider of the response. If no responder matches, the next handler runs, and if
+            no handler is left, the request is answered with 500.
+      - The HttpListener provides the response to the consumer.
+      - The execution context is deleted.
+
+    */
     HttpListener(my-http-listener) {
       description = "A listener for HTTP requests"
 
       Config {
         port = 8080
       }
+
+      // The session directive allows us to provide data onto the session
+      // object of the execution context. Adding this is optional and it
+      // is up to the script author to set the attributes. I.e. in the logger
+      // layout we might expect specific session attibutes (such as correlationId)
+      // this is the place to set those attribute. The session object is recreated
+      // for each incoming request and runs before the handlers. Because of this
+      // it might be possible that certain sessions attributes remain empty. E.g.
+      // if the request did not contain the x-request-id (as per example below)
+      // then the correlationId on the session object remains undefined (or what-
+      // ever the expression evaluation retuned).
+      Session {
+        correlationId = {{ request.headers['x-request-id'] }}
+        traceId = {{ util.uuid() }}
+      }
+
+      // A list of handlers that are inert unless they are referrenced specifically
+      // inside the route handlers. For this reason, handlers defined at a listener 
+      // level must have IDs defined whereas the handlers defined within the context
+      // of a route do no have IDs (as nothing will be referring to them).
+      // I.e. these are reusable handlers.
+      // Handlers are executed in the order they are defined.
+      Handlers [
+        Handler(validate-auth-header) {
+          // A handler always executes a workflow and it uses the workflow result to
+          // match a responder. The way we reference the workflow is by writing
+          // Workflow(@workflow-id), don't confuse this with top-level workflow
+          // defintions. This Workflow is very specific to the HttpListener. It
+          // is essentially a shorthand way of triggering a workflow.
+          Workflow(@validate-auth-header) {
+            params = {
+              auth = {{ request.headers.authorization }}
+            }
+          }
+
+          // After a the workflow for a handler has run, it will loop over the 
+          // responders. If a responder has a condition defined then the condition
+          // will be evaluated. If the condition evaluates true then this responder
+          // will provide the response for this request. If none of the responders
+          // match, the listener will move execution flow to the next handler.
+          // Note that the execution context at this point will carry: config,
+          // request, session, workflow and vars. With workflow being the last
+          // workflow executed.
+          // Keep in mind that everytime a workflow executes, it will override any
+          // existing workflow that might already exist on the execution context.
+          // It is up to the script author to store workflow data needed in subsequent
+          // parts of the execution flow, with the handler's store directive:
+          // store = { authorized = {{ workflow }} }, read later as vars.authorized.
+          Responders [
+            Responder {
+              condition = {{ !workflow }}
+              statusCode = 401
+              body = {
+                message = "Unauthorized"
+              }
+            }
+          ]
+        }
+
+        Handler(validate-request-id) {
+          Workflow(@validate-request-id) {
+            params = {{ request.headers['x-request-id'] }}
+          }
+
+          Responders [
+            Responder {
+              // Keep in mind that we have just run a different workflow. The
+              // result of this workflow will override any existing workflow state
+              // on the execution context. Without an x-request-id header, the
+              // workflow rejects its params, which are then undefined rather
+              // than a string, so the request is answered by bad-request (below)
+              // instead of this responder.
+              condition = {{ !workflow }}
+              statusCode = 400
+              body = {
+                message = "Request requires a valid x-request-id header"
+              }
+            }
+          ]
+        }
+      ]
+
+      // These are listener scoped responders. They either override default HttpListener
+      // responses OR they define responses that can be reused within handlers, as
+      // Responder(@unauthorized).
+      Responders [
+        // This HttpListener has to respond in certain ways that don't necessarily have
+        // to be defined by the script author. However, a script author can choose to
+        // override these default responses by giving the overriding responder the id
+        // of the response, its reason phrase in kebab case: bad-request (400),
+        // not-found (404), method-not-allowed (405), payload-too-large (413),
+        // unsupported-media-type (415) and internal-server-error (500). They are
+        // optional, and the HttpListener sends a default without them. A responder
+        // without a statusCode keeps the status of the response it overrides. The
+        // responder can read config, request, session, workflow (undefined if no
+        // workflow has run yet) and vars, and the util helpers.
+        //
+        // The listener never sends a 401, 403 or 406 itself, so these three are
+        // reusable responders, which handlers refer to.
+        Responder(unauthorized) {
+          statusCode = 401
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+
+        Responder(forbidden) {
+          statusCode = 403
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+
+        Responder(not-found) {
+          statusCode = 404
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+
+        Responder(method-not-allowed) {
+          statusCode = 405
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+
+        Responder(not-acceptable) {
+          statusCode = 406
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+
+        // This is an example of a reusable responder. As bad-request is also the
+        // id of the listener's own 400, it overrides that too: for a body that is
+        // not valid JSON, and for params a workflow rejects.
+        Responder(bad-request) {
+          statusCode = 400
+          headers = {
+            // any headers we want to add for this response.
+          }
+          body = {
+            // the body we want to add for this response.
+          }
+        }
+      ]
 
       Routes [
         // Route is a nested type of HttpListener, so it resolves to
@@ -131,54 +353,51 @@ Project {
           method = "POST"
           path = "/api/v1/resource"
 
-          Validators [
-            // JsonSchemaValidator is not a nested type of Route or
-            // HttpListener, so it resolves to the top-level type from the
-            // validator-jsonschema component.
-            JsonSchemaValidator(my-json-validator) {
-              schema = {
-                type = "object"
-                properties = {
-                  firstname = { type = "string" }
-                  lastname = { type = "string" }
-                  email = {
-                    type = "string"
-                    format = "email"
+          // A list of handlers, think of handlers as middleware. The order in which the
+          // handlers are listed is the order in which handlers are executed.
+          Handlers [
+            // First execute these predefined listener based handlers. A handler
+            // written with a reference as its id and no body is an alias: it
+            // stands for the listener's handler with that id, which runs here.
+            Handler(@validate-auth-header)
+            Handler(@validate-request-id)
+
+            Handler {
+              Workflow(@my-workflow) {
+                params = {
+                  firstname = {{ request.body?.firstname }}
+                  lastname = {{ request.body?.lastname }}
+                  email = {{ request.body?.email }}
+                }
+              }
+
+              Responders [
+                Responder {
+                  condition = {{ workflow.status == 'success' }}
+                  statusCode = 200
+                  body = {
+                    message = {{ workflow.message }}
                   }
                 }
-                required = ["firstname", "lastname", "email"]
-              }
-            }
-          ]
 
-          // The Handler manifest requires workflow, a reference to a workflow.
-          // The keys of params are checked against that workflow's Params.
-          // Route declares that "request" is in scope inside its Handler.
-          Handler {
-            workflow = @my-workflow
-            params = {
-              firstname = {{ request.body.firstname }}
-              lastname = {{ request.body.lastname }}
-              email = {{ request.body.email }}
-            }
-          }
+                Responder {
+                  condition = {{ workflow.status != 'success' && workflow.errors }}
+                  statusCode = 400
+                  body = {
+                    message = "There was a problem with the request"
+                    errors = {{ workflow.errors }}
+                  }
+                }
 
-          // Route declares that "result", the workflow result, is in scope
-          // inside its Responders. The first responder whose condition holds
-          // replies; a responder without a condition always matches.
-          Responders [
-            HttpResponder(my-http-responder) {
-              condition = {{ result.status == 'success' }}
-              statusCode = 200
-              body = {
-                message = {{ result.message }}
-              }
+                Responder {
+                  // A responder without a condition will always match.
+                  statusCode = 500
+                  body = {
+                    message = "Oops, something went wrong..."
+                  }
+                }
+              ]
             }
-
-            // An import is replaced by the blocks in the imported file, at
-            // this position, and they are validated as if written here. Each
-            // import inserts its own copy, so routes can share a responder.
-            import "./server-error.responder.tess"
           ]
         }
       ]
@@ -235,38 +454,161 @@ Project {
   // The same rules that apply to connectors and listeners also apply to
   // workflows.
   Workflows [
+    Workflow(validate-auth-header) {
+      description = "Validate a valid bearer token"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            auth = {
+              type = "string"
+              description = "Bearer token string"
+            }
+          }
+        }
+      }
+
+      Result {
+        // This schema doesn't define an object with attributes but
+        // a boolean literal, meaning that the workflow state is a literal
+        // and when accessed from the execution context, the "workflow" is
+        // just that literal value.
+        schema = {
+          type = "boolean"
+          description = "If auth validates or not"
+        }
+
+        // The resolver has access to config, params and state, the values of
+        // the steps that ran, by their ids, and the util helpers. It cannot read
+        // the request or the session: a workflow gets only its params.
+        resolver = {{ /^Bearer\s[a-f0-9-]{36}$/.test(params.auth) }}
+      }
+
+      // This is a workflow without steps. When a resolver doesn't have steps
+      // it goes straight to resolving the Result.
+    }
+
+    Workflow(validate-request-id) {
+      description = "Validate a request ID"
+
+      // This is an example if params as a literal. As we can see in the resolver
+      // we use "params" directly as the parameter value.
+      Params {
+        schema = {
+          type = "string"
+          description = "The request Id"
+        }
+      }
+
+      Result {
+        schema = {
+          type = "boolean"
+          description = "If the request ID validated"
+        }
+
+        resolver = {{ /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params)  }}
+      }
+    }
+
     Workflow(my-workflow) {
       description = "A simple workflow"
 
-      // Field is a nested type of Workflow.
-      Params [
-        Field(firstname) {
-          type = "string"
-          description = "A parameter for the workflow"
+      // Workflow params are expressed in jsonschema.
+      Params {
+        schema = {
+          type = "object"
+          required = ["firstname", "email"]
+          properties = {
+            firstname = {
+              type = "string"
+              description = "A parameter for the workflow"
+            }
+
+            lastname = {
+              type = "string"
+              description = "Another parameter for the workflow"
+            }
+
+            email = {
+              type = "string"
+              format = "email"
+              description = "An email parameter for the workflow"
+            }
+          }
+        }
+      }
+
+      // Workflow results are expressed in jsonschema.
+      Result {
+        schema = {
+          type = "object"
+          required = ["status"]
+          properties = {
+            status = {
+              type = "string"
+              description = "The status of the workflow"
+            }
+
+            message = {
+              type = "string"
+              description = "A message from the workflow"
+            }
+
+            errors = {
+              type = "array"
+              items = {
+                type = "object"
+                properties = {
+                  type = {
+                    type = "string"
+                    description = "The error type"
+                  }
+
+                  code = {
+                    type = "string"
+                    description = "The error code"
+                  }
+
+                  description = {
+                    type = "string"
+                    description = "A description of the error"
+                  }
+                }
+              }
+            }
+          }
         }
 
-        Field(lastname) {
-          type = "string"
-          description = "Another parameter for the workflow"
-        }
+        // The resolver is where the final workflow result is created. The
+        // resolver can be a literal but also an expression. An expression
+        // reads config, params and `state`, the full calculated workflow
+        // state: the value of each step that ran, by its id. A HaltStep that
+        // ends the workflow gives its result itself, without the resolver.
+        // After the resolver has run, its output is validated against the
+        // Result schema. If it doesn't validate, it is an error of the script,
+        // which should be caught during development. In a PROD system this
+        // should never happen, so whether the validation can be turned off
+        // there is an open question (OQ-24 in SPEC.md).
+        resolver = {{
+          if (state.update_data?.status === 200) {
+            return {
+              status: 'success',
+              message: 'Successfully updated'
+            }
+          }
 
-        Field(email) {
-          type = "email"
-          description = "An email parameter for the workflow"
-        }
-      ]
+          // We assume that the API we called returned a status field for each
+          // error that looks like "NOT_FOUND-330". We want to turn this into
+          // a "type" and "code" field as is in line with our Result schema.
+          const errors = (state.update_data?.data?.errors ?? []).map(error => {
+            const [type, code] = error.status.split('-')
+            return { type, code, description: error.message }
+          })
 
-      Result [
-        Field(status) {
-          type = "string"
-          description = "The status of the workflow"
-        }
-
-        Field(message) {
-          type = "string"
-          description = "A message from the workflow"
-        }
-      ]
+          return { status: 'error', errors }
+        }}
+      }
 
       // Steps accepts any type of kind "step". Step ids use "_" rather than
       // "-" because expressions refer to them (OQ-2).

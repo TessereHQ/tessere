@@ -198,12 +198,14 @@ describe('Runtime.start', () => {
         Route(ping) {
           method = "GET"
           path = "/ping"
-          Handler {
-            workflow = @ping
-          }
-          Responders [
-            HttpResponder(pong) {
-              body = "pong"
+          Handlers [
+            Handler {
+              Workflow(@ping)
+              Responders [
+                Responder(pong) {
+                  body = "pong"
+                }
+              ]
             }
           ]
         }
@@ -260,12 +262,14 @@ describe('Runtime.start', () => {
         Route(call) {
           method = "GET"
           path = "/call"
-          Handler {
-            workflow = @call
-          }
-          Responders [
-            HttpResponder(ok) {
-              body = {{ result.data }}
+          Handlers [
+            Handler {
+              Workflow(@call)
+              Responders [
+                Responder(ok) {
+                  body = {{ workflow.data }}
+                }
+              ]
             }
           ]
         }
@@ -337,12 +341,14 @@ describe('Runtime.start', () => {
         Route(call) {
           method = "GET"
           path = "/call"
-          Handler {
-            workflow = @call
-          }
-          Responders [
-            HttpResponder(ok) {
-              body = {{ result.data }}
+          Handlers [
+            Handler {
+              Workflow(@call)
+              Responders [
+                Responder(ok) {
+                  body = {{ workflow.data }}
+                }
+              ]
             }
           ]
         }
@@ -412,7 +418,7 @@ describe('the app log', () => {
     message: string;
     event?: { name?: string };
     component?: string;
-    session?: { id: string };
+    session?: Record<string, unknown>;
     workflow?: { id: string; stepId?: string };
   };
 
@@ -506,5 +512,30 @@ describe('the app log', () => {
       workflow: { stepId: 'message' },
     });
     expect(JSON.stringify(records)).not.toContain('logLevel');
+  });
+
+  it("ties every record of a request to its session, with what the listener's session mapping gives", async () => {
+    const edit = (source: string): string =>
+      source.replace(
+        '    HttpListener(api) {',
+        `    HttpListener(api) {
+      Session {
+        caller = {{ request.body.name }}
+        absent = {{ request.headers["x-absent"] }}
+      }`,
+      );
+    const records = await recordsOn(process.stdout, () => greet(edit, 'debug'));
+    const app = records.filter(({ stream }) => stream === 'app');
+    expect(app.map(({ event }) => event?.name)).toEqual([
+      'request.received',
+      'workflow.started',
+      'step.started',
+      'step.completed',
+      'workflow.completed',
+      'request.completed',
+    ]);
+    const [first] = app;
+    expect(first?.session).toEqual({ id: expect.any(String), caller: 'Ada' });
+    expect(app.every(({ session }) => JSON.stringify(session) === JSON.stringify(first?.session))).toBe(true);
   });
 });

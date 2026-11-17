@@ -7,6 +7,7 @@ import { LogLevel } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import type { ComponentPackage } from './ServiceLocator';
 import { ServiceLocator } from './ServiceLocator';
+import { ExecutionContextStore } from './ExecutionContextStore';
 
 const engine: IExpressionEngine = {
   scan: 'code',
@@ -88,6 +89,20 @@ const types: Record<string, ManifestType> = {
     },
     construct: { args: ['$attributes'] },
   },
+  Reader: {
+    kind: 'step',
+    export: 'Thing',
+    id: 'none',
+    schema: { type: 'object' },
+    construct: { args: ['$context'] },
+  },
+  Call: {
+    kind: 'call',
+    export: 'Thing',
+    id: { reference: 'workflow' },
+    schema: { type: 'object' },
+    construct: { args: ['$id'] },
+  },
 };
 
 function locator(
@@ -154,6 +169,22 @@ describe('ServiceLocator.instantiate', () => {
     expect(settings.args).toEqual([{ a: 1, b: 'two' }]);
   });
 
+  it("gives $context the service's executions, the store it was given if any", async () => {
+    const own = locator();
+    expect(((await own.instantiate('Reader', { properties: {} })) as Thing).args).toEqual([own.context]);
+    expect(own.context).toBeInstanceOf(ExecutionContextStore);
+
+    const context = new ExecutionContextStore();
+    const given = new ServiceLocator({
+      root: 'Server',
+      components: [{ name: 'test', manifest: { types }, module: { Thing } }],
+      services: { Service: 'the service' },
+      engines,
+      context,
+    });
+    expect(((await given.instantiate('Reader', { properties: {} })) as Thing).args[0]).toBe(context);
+  });
+
   it('finds a nested type by its qualified name', async () => {
     const item = (await locator().instantiate('Server/Item', {
       properties: { n: 2 },
@@ -168,6 +199,9 @@ describe('ServiceLocator.instantiate', () => {
     await expect(locator().instantiate('Settings', { id: 'x', properties: {} })).rejects.toThrow(
       "The type 'Settings' cannot have an id",
     );
+    // An id that refers to a definition is required, and passed as it is.
+    await expect(locator().instantiate('Call', { properties: {} })).rejects.toThrow("The type 'Call' needs an id");
+    expect(((await locator().instantiate('Call', { id: 'w', properties: {} })) as Thing).args).toEqual(['w']);
   });
 
   it('names a type the distribution does not have', async () => {
@@ -362,7 +396,7 @@ describe('new ServiceLocator', () => {
 describe('ServiceLocator.create', () => {
   // A distribution in a temporary folder: a services.yaml, and one component
   // package, installed next to it, that provides the root type and an engine.
-  async function distribution(subscribers = "['@Subscriber']"): Promise<string> {
+  async function distribution(subscribers = "['@Subscriber']", extra: string[] = []): Promise<string> {
     const folder = await mkdtemp(join(tmpdir(), 'tessere-locator-'));
     const component = join(folder, 'node_modules', 'test-component');
     await mkdir(component, { recursive: true });
@@ -383,8 +417,22 @@ describe('ServiceLocator.create', () => {
       join(component, 'index.js'),
       [
         'export class Root {}',
-        'export class Engine {\n  check() {}\n  compile() {}\n}',
+        // An engine that compiles an expression to what it was compiled with,
+        // and refuses a name outside its scope.
+        [
+          'export class Engine {',
+          '  check() {}',
+          '  compile(source, scope) {',
+          "    const name = source.trim().split('.')[0];",
+          '    if (!scope.includes(name)) {',
+          "      throw new Error(`'${name}' is not available here`);",
+          '    }',
+          '    return { source: source.trim(), scope };',
+          '  }',
+          '}',
+        ].join('\n'),
         'export class Subscriber {\n  receive() {}\n}',
+        'export class Holder {\n  constructor(context) {\n    this.context = context;\n  }\n}',
       ].join('\n'),
     );
     await writeFile(
@@ -395,6 +443,8 @@ describe('ServiceLocator.create', () => {
         'services:',
         "  Engine: { class: 'test-component#Engine' }",
         "  Subscriber: { class: 'test-component#Subscriber' }",
+        "  Holder: { class: 'test-component#Holder', args: [$context] }",
+        ...extra,
         'expressions:',
         '  default: js',
         "  engines: { js: '@Engine' }",
@@ -410,6 +460,57 @@ describe('ServiceLocator.create', () => {
       const locator = await ServiceLocator.create(relative(process.cwd(), join(folder, 'services.yaml')), {});
       expect(locator.wiring.rootType).toBe('Root');
       expect(locator.getType('Root').kind).toBe('root');
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives a shared service objects of arguments, with expressions compiled in its scope, at any depth', async () => {
+    const folder = await distribution("['@Subscriber']", [
+      '  Shaped:',
+      "    class: 'test-component#Holder'",
+      '    scope: [log]',
+      '    args:',
+      "      - layout: { message: '{{ log.message }}', where: { env: '%env(TESSERE_X)%', engine: '(js){{ config.a }}' } }",
+      "        services: ['@Subscriber', $context]",
+      '        plain: 3',
+    ]);
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), { TESSERE_X: 'x' });
+      const { context: given } = locator.getService('Shaped') as { context: Record<string, unknown> };
+      expect(given).toEqual({
+        layout: {
+          message: { source: 'log.message', scope: ['config', 'log'] },
+          where: { env: 'x', engine: { source: 'config.a', scope: ['config', 'log'] } },
+        },
+        services: [locator.getService('Subscriber'), locator.context],
+        plain: 3,
+      });
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["'{{ request.path }}'", "'request' is not available here"],
+    ["'(nope){{ log.message }}'", "There is no expression engine 'nope'"],
+    ["'at {{ log.timestamp }}'", "'at {{ log.timestamp }}' must be an expression as a whole"],
+  ])('refuses the argument %s of a shared service when it is loaded', async (arg, message) => {
+    const folder = await distribution("['@Subscriber']", [
+      `  Shaped: { class: 'test-component#Holder', scope: [log], args: [{ field: ${arg} }] }`,
+    ]);
+    try {
+      await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives a shared service that names $context the store its components get', async () => {
+    const folder = await distribution();
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+      expect((locator.getService('Holder') as { context: unknown }).context).toBe(locator.context);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }

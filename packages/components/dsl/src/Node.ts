@@ -120,6 +120,10 @@ export class Node {
   public location: SourceLocation | null = null;
   public attributes: Attribute[] = [];
   public children: Node[] = [];
+  /** True for a block whose id is written as a reference: `Type(@id)`. */
+  public reference = false;
+  /** False for a reference block written without a body (DSL-105). */
+  public hasBody = true;
 
   constructor(public kind: NodeKind) {}
 

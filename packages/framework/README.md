@@ -28,8 +28,9 @@ const locator = await ServiceLocator.create('./services.yaml');
 //    @tessere/dsl produced from a script.
 const project = await new Builder(locator).build(model);
 
-// 3. Start the listeners. Stop them again on Ctrl+C or SIGTERM.
-const processor = new Processor(project, logger);
+// 3. Start the listeners, which handle each request in a session of the
+//    store the components were given. Stop them again on Ctrl+C or SIGTERM.
+const processor = new Processor(project, logger, locator.context);
 await processor.start();
 await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
 await processor.stop();
@@ -37,6 +38,18 @@ await locator.close();
 ```
 
 Neither `ServiceLocator` nor `Builder` knows about particular components. The service locator creates each one as its package's `manifest.yaml` says, so a distribution can add components without changing the framework.
+
+### Execution context
+
+Everything that handles one incoming request runs in an execution, which the framework keeps in an `ExecutionContextStore`, on `AsyncLocalStorage`. An execution holds the values expressions read: `config`; `session`, with the `id` the framework makes and what a listener's `Session` block takes from the request; `workflow` and `vars`, which the listener sets as it goes; and the request itself. The service locator creates the store, and gives it to every component and shared service that names `$context` in its arguments, as `IExecutionContext` from `@tessere/core`: the logger reads each record's session, workflow and step from it, and the workflow sets its scope in it. Only the `Processor` starts executions: it gives each listener `execute` in the `ListenerContext` it starts it with, and `workflowResolver`, which runs a workflow by its id. What a listener does with an event, such as running handlers, is its own.
+
+Give the `Processor` the store the components were given, `locator.context`, so that they read the executions the listeners start. When you construct a `ServiceLocator` in code, create the store first, give it to the shared services that need it, such as the logger, and pass it as `context`:
+
+```ts
+const context = new ExecutionContextStore();
+const logger = new Logger('info', context, [new ConsoleSink(undefined, true, 'stdout', 'json')]);
+const locator = new ServiceLocator({ root: 'Project', components, services: { Logger: logger }, engines, context });
+```
 
 ### Events
 
@@ -47,7 +60,7 @@ events:
   subscribers: ['@Logger']
 ```
 
-A subscriber is a shared service with a `receive(event)` method (`IEventSubscriber` in `@tessere/core`). It is called synchronously, so it can read the log context of the code that emitted the event. A subscriber that throws doesn't affect the component or the other subscribers. When you construct a `ServiceLocator` in code, pass the subscribers as `subscribers`.
+A subscriber is a shared service with a `receive(event)` method (`IEventSubscriber` in `@tessere/core`). It is called synchronously, so it can read the session context of the code that emitted the event. A subscriber that throws doesn't affect the component or the other subscribers. When you construct a `ServiceLocator` in code, pass the subscribers as `subscribers`.
 
 ### Creating components in code
 

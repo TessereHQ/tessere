@@ -107,8 +107,9 @@ export class Runtime {
       throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
     }
 
-    // Start the listeners. If one fails, the log is still flushed.
-    const processor = new Processor(project, this.logger());
+    // Start the listeners, which start their executions in the store the
+    // components were given. If one fails, the log is still flushed.
+    const processor = new Processor(project, this.logger(), this.serviceLocator.context);
     try {
       await processor.start();
     } catch (error) {

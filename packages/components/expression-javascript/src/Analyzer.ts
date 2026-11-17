@@ -105,7 +105,32 @@ export type Analysis = {
   reads: Set<string>;
   /** False when the expression may use a helper that differs between runs. */
   deterministic: boolean;
+  /**
+   * The names a body of statements declares at its top level with `let` or
+   * `const`, which must not be names the body is given (DSL-110).
+   */
+  declared: Map<string, Position>;
 };
+
+// The names a body declares at its top level, where a name it is given as a
+// parameter cannot be declared again.
+function topLevelDeclarations(file: t.File): Map<string, Position> {
+  const declared = new Map<string, Position>();
+  const add = (id: t.Identifier): void => {
+    const start = id.loc?.start ?? { line: 1, column: 0 };
+    if (!declared.has(id.name)) {
+      declared.set(id.name, { line: start.line - 1, column: start.column });
+    }
+  };
+  for (const statement of file.program.body) {
+    if (t.isVariableDeclaration(statement) && statement.kind !== 'var') {
+      for (const declaration of statement.declarations) {
+        Object.values(t.getBindingIdentifiers(declaration.id)).forEach(add);
+      }
+    }
+  }
+  return declared;
+}
 
 function reject(message: string, node: t.Node): never {
   const start = node.loc?.start ?? { line: 1, column: 0 };
@@ -258,6 +283,7 @@ export function analyze(source: string): Analysis {
     names: new Map(),
     reads: new Set(),
     deterministic: true,
+    declared: isExpression ? new Map<string, Position>() : topLevelDeclarations(file),
   };
 
   traverse(file, {

@@ -33,8 +33,13 @@ export type ExpressionCheck = {
 export interface IExpressionEngine {
   readonly scan: ExpressionScan;
 
-  /** Reports problems with an expression, without evaluating it. */
-  check(source: string): ExpressionCheck;
+  /**
+   * Reports problems with an expression, without evaluating it.
+   *
+   * @param scope The names the expression can read from its context, when
+   *   known, so that a declaration that hides one is reported (DSL-110).
+   */
+  check(source: string, scope?: readonly string[]): ExpressionCheck;
 
   /**
    * Compiles an expression once, to evaluate as often as needed.

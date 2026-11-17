@@ -2,6 +2,7 @@ export type Config = Record<string, unknown>;
 
 export * from './Error';
 export * from './Logger';
+export * from './ExecutionContext';
 export * from './Event';
 export * from './Connector';
 export * from './Listener';

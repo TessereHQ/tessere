@@ -46,7 +46,7 @@ export interface IEventEmitter<Name extends string = string> {
 /**
  * What receives the events components emit, such as the logger (CORE-041). It
  * is called synchronously, in the async context of the code that emitted the
- * event, so that it can read the log context.
+ * event, so that it can read the session context.
  */
 export interface IEventSubscriber {
   receive(event: ComponentEvent): void;
