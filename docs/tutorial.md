@@ -1,6 +1,6 @@
 # Tessere tutorial
 
-This tutorial runs a small Tessere service, follows a request through the code, and then builds a slightly larger service step by step. It covers what works today: an HTTP listener whose routes start workflows made of data and halt steps. Validators don't work yet ([section 7](#7-what-doesnt-work-yet)).
+This tutorial runs a small Tessere service, follows a request through the code, and then builds a slightly larger service step by step. It covers what works today: an HTTP listener whose routes run handlers that start workflows made of data and halt steps ([section 7](#7-what-doesnt-work-yet) lists what doesn't).
 
 ## 1. Set up
 
@@ -101,15 +101,17 @@ types:
     events: # what it reports, such as request.completed, and at which level
       ...
     construct: # how to build it
-      args: [$id, description, Config, '@Logger', '@LogContext', $events]
+      args: [$id, description, Config, Session, '@Logger', $events]
       calls:
+        - method: setResponders
+          args: [Responders]
         - method: setRoutes
           args: [Routes]
     types:
       Route: # only valid inside an HttpListener
         ...
         construct:
-          args: [$id, method, path, Validators, Handler, Responders]
+          args: [$id, method, path, Handlers]
 ```
 
 The DSL uses the `schema` to validate a script: which attributes a block accepts, which children it can have, and where expressions may appear. The service locator uses the `schema` again to check the values an instance is created from, and `export` and `construct` to create it. `events` lists what the type's instances report, each with a level its developer chose.
@@ -125,8 +127,15 @@ The DSL uses the `schema` to validate a script: which attributes a block accepts
   id: 'hello',
   attributes: { method: 'POST', path: '/hello' },
   children: {
-    Handler: { type: 'Handler', attributes: { workflow: <reference to greet>, params: <expression> }, ... },
-    Responders: [ { type: 'HttpResponder', id: 'greeting', ... } ],
+    Handlers: [
+      {
+        type: 'HttpListener/Handler',
+        children: {
+          Workflow: { type: 'HttpListener/Handler/Workflow', id: 'greet', target: <reference to greet>, attributes: { params: <expression> } },
+          Responders: [ { type: 'HttpListener/Responder', id: 'greeting', ... } ],
+        },
+      },
+    ],
   },
   source: { file: 'examples/hello/index.tess', line: 20, column: 8 },
 }
@@ -142,13 +151,11 @@ Neither knows any component. The builder turns each node into values: the block'
 | --------------------- | ------------------------------------- | -------------------- |
 | `$id`                 | the block's id                        | `'hello'`            |
 | `method`, `path`      | attributes                            | `'POST'`, `'/hello'` |
-| `Validators`          | a child list; not in the script       | `undefined`          |
-| `Handler`             | a child block, built first            | a `Handler` instance |
-| `Responders`          | a child list, each built first        | `[HttpResponder]`    |
+| `Handlers`            | a child list, each built first        | `[Handler]`          |
 | `@Logger` (elsewhere) | a shared service from `services.yaml` | the system logger    |
 | `$events` (elsewhere) | the service locator                   | the block's emitter  |
 
-So the route is built as `new Route('hello', 'POST', '/hello', undefined, handler, [responder])`.
+So the route is built as `new Route('hello', 'POST', '/hello', [handler])`, and the handler, before it, as `new Handler(undefined, call, undefined, [responder])`, where `call` is `new WorkflowCall('greet', params)`: the id of the workflow it calls, and its parameters.
 
 Before that, the service locator checks the values against the schema, so a component always gets what its manifest declares. A string where the schema expects a number, an integer or a boolean is converted first, if it is written exactly as that value, such as `"8080"` from an environment variable. Anything else that doesn't fit stops the start, naming the block, the property and the value:
 
@@ -159,31 +166,34 @@ Cannot build HttpListener 'api' at index.tess:19:5: Config.port must be an integ
 The builder evaluates values in two ways:
 
 - **When the service starts.** The project's `Config` block is evaluated first, top to bottom, so that every other value can read `config`. `%env(NAME)%` and `%secret(NAME)%` are read from the environment at this point.
-- **For each request.** A property the manifest marks `expression: runtime`, such as the handler's `params` or a responder's `body`, is compiled once and given to the component as a resolver. The component calls `resolve(context)` for each request, with names such as `request` or `result` in the context.
+- **For each request.** A property the manifest marks `expression: runtime`, such as a workflow call's `params` or a responder's `body`, is compiled once and given to the component as a resolver. The component calls `resolve(context)` for each request, with names such as `request` or `workflow` in the context.
 
-A reference such as `workflow = @greet` gives the same instance as the `Workflow(greet)` block itself, because each block is built once.
+A reference such as `connector = @billing` gives the same instance as the `HttpConnector(billing)` block itself, because each block is built once, and so does an alias such as `Handler(@check-token)`.
 
 The root block, `Project`, gives a [`Project`](../packages/components/project/src/index.ts) instance. It holds the listeners, workflows and config.
 
 ### 3.5 Starting
 
-`Processor.start` gets the project's config and starts each listener with two things:
+`Processor.start` gets the project's config and starts each listener with three things:
 
 - a **workflow resolver**, a function that runs a workflow by id: `(id, params) => project.getWorkflow(id).run(params, config)`. Listeners never see the project.
 - the **config**, for the listener's own expressions.
+- **`execute`**, which starts the execution of a request ([3.6](#36-a-request)).
+
+What a listener does with a request is its own: the `Processor` knows nothing about routes, handlers or responders.
 
 The HTTP listener registers each route with Fastify and opens its port.
 
 ### 3.6 A request
 
-A `POST /hello` request runs through [`HttpListener.handle`](../packages/components/listener-http/src/HttpListener.ts):
+A `POST /hello` request runs through [`HttpListener`](../packages/components/listener-http/src/HttpListener.ts):
 
-1. **Validate.** Each of the route's validators checks the request. There are none here (and validators accept everything for now).
-2. **Map.** The `Handler` evaluates `params` with `config` and `request` in scope, which gives `{ name: 'Ada' }`. If the expression fails, the response is a 400.
-3. **Run.** The listener calls the workflow resolver with `greet` and the parameters. [`Workflow.run`](../packages/components/workflow/src/index.ts) checks them against `Params`: a missing `name` throws `WorkflowParamsError`, which the listener turns into a 400. Then it runs each step with `config`, `params` and `state` in scope. Its result is the value of the last step, `{ message: 'Hello, Ada!' }`, checked against `Result`.
-4. **Respond.** The first responder whose `condition` holds builds the response, with `config`, `request` and `result` in scope. A responder without a condition always matches.
+1. **Start the execution.** The listener calls `execute` with the request. The framework creates the request's execution context, which holds `config`, `request`, the `session`, with an id of its own, `workflow` and `vars`, and evaluates the listener's `Session` block, if it has one. Everything that follows runs in it, so every log record of the request names its session.
+2. **Map.** The route's first handler evaluates its workflow call's `params` with those values in scope, which gives `{ name: 'Ada' }`. If the expression fails, the response is a 400.
+3. **Run.** The listener calls the workflow resolver with `greet` and the parameters. [`Workflow.run`](../packages/components/workflow/src/index.ts) checks them against the `Params` schema: a missing `name` throws `WorkflowParamsError`, which the listener turns into a 400. Then it runs each step with `config`, `params` and `state` in scope. Its result is the value of the last step, `{ message: 'Hello, Ada!' }`, checked against the `Result` schema. The listener sets it on the execution as `workflow`.
+4. **Respond.** The first of the handler's responders whose `condition` holds builds the response, reading `workflow`. A responder without a condition always matches. If none matched, the next handler would run.
 
-A workflow that throws gives a 500. A result that no responder matches also gives a 500. However the request ends, the listener emits one event that says how, such as `request.completed` or `request.rejected` ([section 5](#5-logs)).
+A workflow that throws gives a 500, and so does a request that no handler answers. However the request ends, the listener emits one event that says how, such as `request.completed` or `request.rejected` ([section 5](#5-logs)).
 
 ### 3.7 Stopping
 
@@ -244,41 +254,44 @@ HttpListener(api) {
 
 Environment variables are always strings, so convert one where the block expects a number. These expressions are evaluated once, when the service starts. Only `config` is in scope, because there is no request yet.
 
-### 4.2 A route and its handler
+### 4.2 A route and its handlers
 
 ```hcl
 Route(greet) {
   method = "GET"
   path = "/greet/{name}"
 
-  Handler {
-    workflow = @greet
-    params = {
-      name = {{ request.params.name }}
-      shout = {{ request.query.shout === "true" }}
-    }
-  }
+  Handlers [
+    Handler {
+      Workflow(@greet) {
+        params = {
+          name = {{ request.params.name }}
+          shout = {{ request.query.shout === "true" }}
+        }
+      }
 
-  Responders [
-    // section 4.6
+      Responders [
+        // section 4.5
+      ]
+    }
   ]
 }
 ```
 
 `{name}` in the path is a path parameter, available as `request.params.name`. The request also has `query`, `headers`, `body`, `method` and `path`.
 
-`@greet` is a reference to the block with the id `greet`. Ids are unique in a script, so the reference needs no type.
+A route runs its handlers in order, until one answers. Here there is one. `Workflow(@greet)` calls the workflow with the id `greet`, with the parameters `params` gives: it is a call, not the workflow itself. Ids are unique in a script, so the reference needs no type.
 
 `{{ ... }}` is an expression. By default it is JavaScript, limited to a safe subset of the language: a single expression, or statements with a `return`. The names an expression can read depend on where it is:
 
-| Where                  | Names in scope                |
-| ---------------------- | ----------------------------- |
-| The project's `Config` | `config` (the keys above it)  |
-| A route's `Handler`    | `config`, `request`           |
-| A route's `Responders` | `config`, `request`, `result` |
-| A workflow's `Steps`   | `config`, `params`, `state`   |
+| Where                                   | Names in scope                                     |
+| --------------------------------------- | -------------------------------------------------- |
+| The project's `Config`                  | `config` (the keys above it)                       |
+| A listener's `Session`                  | `config`, `request`                                |
+| A route's handlers and their responders | `config`, `request`, `session`, `workflow`, `vars` |
+| A workflow's `Steps` and `Result`       | `config`, `params`, `state`                        |
 
-An expression that uses a name not in scope is an error when you validate.
+`workflow` is the result of the last workflow a handler ran, and `vars` what handlers stored for the ones after them. An expression that uses a name not in scope is an error when you validate.
 
 ### 4.3 A workflow's parameters and result
 
@@ -286,25 +299,30 @@ An expression that uses a name not in scope is an error when you validate.
 Workflow(greet) {
   description = "Greets someone by name."
 
-  Params [
-    Field(name) {
-      type = "string"
+  Params {
+    schema = {
+      type = "object"
+      properties = {
+        name = { type = "string" }
+        shout = {
+          type = "boolean"
+          default = false
+        }
+      }
+      required = ["name"]
     }
-    Field(shout) {
-      type = "boolean"
-      required = false
-      default = false
-    }
-  ]
+  }
 
-  Result [
-    Field(message) {
-      type = "string"
+  Result {
+    schema = {
+      type = "object"
+      properties = {
+        message = { type = "string" }
+        refused = { type = "boolean" }
+      }
+      required = ["message", "refused"]
     }
-    Field(refused) {
-      type = "boolean"
-    }
-  ]
+  }
 
   Steps [
     // next section
@@ -312,7 +330,7 @@ Workflow(greet) {
 }
 ```
 
-The workflow checks its parameters before it runs any step. A missing or mistyped parameter, or one it doesn't declare, is rejected, and the HTTP listener answers 400. `default` fills in a parameter that is not given. `Result` is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500.
+`Params` and `Result` each have a `schema`, in [JSON Schema](https://json-schema.org). The workflow checks its parameters against it before it runs any step. A missing or mistyped parameter is rejected, and the HTTP listener answers 400. `default` fills in a parameter that is not given. The result is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500.
 
 ### 4.4 Steps and state
 
@@ -343,28 +361,28 @@ The steps run in order:
 - A **`DataStep`** computes a value. The workflow stores it in the state under the step's id, so later steps read it as `state.<id>`. Here `reply` reads `state.text`.
 - A **`HaltStep`** ends the workflow when its `condition` holds, with what `handler` returns as the result. Otherwise it stores `false` and the workflow continues.
 
-The workflow's result is the value of the last step that ran: `reply`'s object, or the halt step's.
+The workflow's result is the value of the last step that ran: `reply`'s object, or the halt step's. `Result` could also build it from `params` and `state` with a `resolver`.
 
 ### 4.5 Responders
 
 ```hcl
 Responders [
-  HttpResponder(refused) {
-    condition = {{ result.refused }}
+  Responder(refused) {
+    condition = {{ workflow.refused }}
     statusCode = 403
     body = {
-      message = {{ result.message }}
+      message = {{ workflow.message }}
     }
   }
-  HttpResponder(greeting) {
+  Responder(greeting) {
     body = {
-      message = {{ result.message }}
+      message = {{ workflow.message }}
     }
   }
 ]
 ```
 
-The first responder whose `condition` holds sends the response, so put the most specific one first. `statusCode` defaults to 200. A `body` that is an object or a list is sent as JSON, and a string as text. `headers` takes an object of header names and values, such as `headers = { x-greeting = "yes" }`.
+When the workflow has run, the handler tries its responders, and the first whose `condition` holds sends the response, so put the most specific one first. `workflow` is the workflow's result. `statusCode` defaults to 200. A `body` that is an object or a list is sent as JSON, and a string as text. `headers` takes an object of header names and values, such as `headers = { x-greeting = "yes" }`. If no responder matched, the route's next handler would run.
 
 ### 4.6 Run it
 
@@ -501,10 +519,6 @@ await runtime.close();
 `runtime.validate(path)` only checks the script. To put the pieces together yourself, for example with your own distribution, use `ServiceLocator`, `Builder` and `Processor` from `@tessere/framework`; see its [README](../packages/framework/README.md).
 
 ## 7. What doesn't work yet
-
-- **Layouts.** Records are written in the shape Tessere builds them. A `Logger` block's `layout`, which says what each record holds, is planned: the service doesn't start with one yet.
-- **Validators.** `JsonSchemaValidator` accepts every request.
-- **Workflow results** are the value of the last step. This is provisional until the spec says how a workflow builds its result.
 
 ## 8. Where to look next
 

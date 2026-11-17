@@ -2,6 +2,7 @@ export { linkManifest, linkManifests, propertyOf, selectorsOf } from './Manifest
 export type {
   ComponentSelector,
   ExpressionTiming,
+  IdReferenceRule,
   IdRule,
   Manifest,
   ManifestAttributeValue,

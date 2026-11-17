@@ -1,14 +1,71 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, expect, it } from '@jest/globals';
-import type { ComponentEvent, ILogSink, LogRecord } from '@tessere/core';
-import { LogLevel } from '@tessere/core';
-import { AppLog, LogContextStore, Logger } from '.';
+import type {
+  IResolver,
+  ComponentEvent,
+  ILogSink,
+  ExecutionScope,
+  ExecutionValues,
+  IExecutionContext,
+  LogEntry,
+  LogRecord,
+  ScopeKey,
+  Session,
+} from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel } from '@tessere/core';
+import { AppLog, Logger } from '.';
+
+type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
+
+// An execution context as the framework's, on AsyncLocalStorage, whose
+// executions the tests start with session ids of their own.
+class Sessions implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<Frame>();
+
+  session(): Session | undefined {
+    return this.frame().session;
+  }
+
+  values(): ExecutionValues {
+    return { config: {}, session: this.frame().session };
+  }
+
+  scope(): ExecutionScope {
+    return this.frame().scope;
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.frame().values.get(key) as T | undefined;
+  }
+
+  within<T>(scope: ExecutionScope, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, values: new Map(frame.values).set(key, value) }, fn);
+  }
+
+  start<T>(id: string, attributes: Record<string, unknown>, fn: () => T): T {
+    return this.storage.run({ session: { id, ...attributes }, scope: {}, values: new Map() }, fn);
+  }
+
+  private frame(): Frame {
+    return this.storage.getStore() ?? { scope: {}, values: new Map() };
+  }
+}
 
 class MemorySink implements ILogSink {
   readonly batches: LogRecord[][] = [];
   flushed = 0;
 
-  write(records: readonly LogRecord[]): Promise<void> {
-    this.batches.push([...records]);
+  readonly outputs: unknown[][] = [];
+
+  write(entries: readonly LogEntry[]): Promise<void> {
+    this.batches.push(entries.map(({ record }) => record));
+    this.outputs.push(entries.map(({ output }) => output));
     return Promise.resolve();
   }
 
@@ -38,7 +95,7 @@ function summary(sink: MemorySink): Pick<LogRecord, 'level' | 'stream' | 'messag
 describe('Logger', () => {
   it('delivers records later, in one batch, from the level up', async () => {
     const sink = new MemorySink();
-    const logger = new Logger('info', new LogContextStore(), [sink]);
+    const logger = new Logger('info', new Sessions(), [sink]);
     logger.debug('hidden');
     logger.info('one', { a: 1 });
     logger.warn('two');
@@ -59,44 +116,67 @@ describe('Logger', () => {
     expect(sink.flushed).toBe(1);
   });
 
-  it('names a level that is not a name', () => {
-    const map = { system: { level: 'info' } } as unknown as string;
-    expect(() => new Logger(map, new LogContextStore(), [])).toThrow(
-      "The logger's arguments are its level, its log context and its sinks, and its level is the name of a level, such as 'info', not an object",
+  it('writes a record at each level', async () => {
+    const sink = new MemorySink();
+    const logger = new Logger('trace', new Sessions(), [sink]);
+    logger.trace('a');
+    logger.debug('b');
+    logger.info('c');
+    logger.warn('d');
+    logger.error('e');
+    logger.fatal('f');
+    await logger.flush();
+    expect(sink.batches.flat().map(({ level }) => level)).toEqual(['TRACE', 'DEBUG', 'INFO', 'WARN', 'ERROR', 'FATAL']);
+  });
+
+  it('names a level that is not a name, and settings that miss what it needs', () => {
+    const list = ['info'] as unknown as string;
+    expect(() => new Logger(list, new Sessions(), [])).toThrow(
+      "The logger's arguments are its settings, or its level, its execution context and its sinks, and its level is the name of a level, such as 'info', not a list",
     );
+    const settings = { system: { level: 'info' } } as unknown as string;
+    expect(() => new Logger(settings)).toThrow(
+      "The logger's settings need its execution context, as context, and its system log's sinks",
+    );
+    expect(() => new Logger('info')).toThrow("The logger's settings need its execution context");
   });
 
   it('records the session and the workflow of the code that logged, as a layout names them', async () => {
     const sink = new MemorySink();
-    const store = new LogContextStore();
-    const logger = new Logger(undefined, store, [sink]);
-    store.run({ sessionId: 's1', correlationId: 'c1' }, () => {
-      store.run({ workflowId: 'w' }, () => {
+    const sessions = new Sessions();
+    const logger = new Logger(undefined, sessions, [sink]);
+    sessions.start('s1', { tenant: 'acme' }, () => {
+      sessions.within({ workflowId: 'w' }, () => {
         logger.info('in the workflow');
-        store.run({ stepId: 'a' }, () => {
+        sessions.within({ stepId: 'a' }, () => {
           logger.info('in a step');
         });
       });
+    });
+    sessions.start('s2', {}, () => {
+      logger.info('in a session without attributes');
     });
     logger.info('outside');
     await logger.flush();
     const records = sink.batches[0] ?? [];
     expect(records.map(({ session, workflow }) => [session, workflow])).toEqual([
-      [{ id: 's1', correlationId: 'c1' }, { id: 'w' }],
+      [{ id: 's1', tenant: 'acme' }, { id: 'w' }],
       [
-        { id: 's1', correlationId: 'c1' },
+        { id: 's1', tenant: 'acme' },
         { id: 'w', stepId: 'a' },
       ],
+      [{ id: 's2' }, undefined],
       [undefined, undefined],
     ]);
     // What does not apply is left out, rather than written as undefined.
     expect(Object.keys(records[0]?.workflow ?? {})).toEqual(['id']);
-    expect(Object.keys(records[2] ?? {})).toEqual(['timestamp', 'level', 'stream', 'message']);
+    expect(Object.keys(records[2]?.session ?? {})).toEqual(['id']);
+    expect(Object.keys(records[3] ?? {})).toEqual(['timestamp', 'level', 'stream', 'message']);
   });
 
   it('calls a log factory, and awaits the promise it returns', async () => {
     const sink = new MemorySink();
-    const logger = new Logger('info', new LogContextStore(), [sink]);
+    const logger = new Logger('info', new Sessions(), [sink]);
     logger.info('lazy', () => Promise.resolve({ built: true }));
     await logger.flush();
     expect(sink.batches[0]?.[0]?.event).toEqual({ built: true });
@@ -114,7 +194,7 @@ describe('Logger', () => {
       errors.push(args);
     };
     try {
-      const logger = new Logger('info', new LogContextStore(), [bad, good]);
+      const logger = new Logger('info', new Sessions(), [bad, good]);
       logger.info('still delivered');
       await logger.flush();
     } finally {
@@ -127,12 +207,14 @@ describe('Logger', () => {
   describe('app log', () => {
     it('writes events as app records, with the system log until a script configures one', async () => {
       const sink = new MemorySink();
-      const store = new LogContextStore();
-      const logger = new Logger('info', store, [sink]);
+      const sessions = new Sessions();
+      const logger = new Logger('info', sessions, [sink]);
       logger.receive(event(LogLevel.DEBUG));
       logger.info('The service started');
-      store.run({ sessionId: 's1', workflowId: 'w', stepId: 'a' }, () => {
-        logger.receive(event(LogLevel.INFO, { statusCode: 200 }));
+      sessions.start('s1', {}, () => {
+        sessions.within({ workflowId: 'w', stepId: 'a' }, () => {
+          logger.receive(event(LogLevel.INFO, { statusCode: 200 }));
+        });
       });
       await logger.flush();
       expect(sink.batches).toHaveLength(1);
@@ -163,7 +245,7 @@ describe('Logger', () => {
 
     it('leaves data out of an event that has none', async () => {
       const sink = new MemorySink();
-      const logger = new Logger('info', new LogContextStore(), [sink]);
+      const logger = new Logger('info', new Sessions(), [sink]);
       logger.receive(event(LogLevel.INFO));
       await logger.flush();
       expect(sink.batches[0]?.[0]?.event).toEqual({ name: 'request.completed', type: 'HttpListener' });
@@ -171,7 +253,7 @@ describe('Logger', () => {
 
     it('reads the data only for an event it writes, and awaits a promise of it', async () => {
       const sink = new MemorySink();
-      const logger = new Logger('info', new LogContextStore(), [sink]);
+      const logger = new Logger('info', new Sessions(), [sink]);
       let reads = 0;
       const lazy = (level: LogLevel, data: unknown): ComponentEvent => ({
         ...event(level),
@@ -194,7 +276,7 @@ describe('Logger', () => {
     it('delivers app records to the sinks and from the level a script configures', async () => {
       const system = new MemorySink();
       const app = new MemorySink();
-      const logger = new Logger('warn', new LogContextStore(), [system]);
+      const logger = new Logger('warn', new Sessions(), [system]);
       new AppLog('DEBUG', undefined, [app], logger);
       logger.info('hidden');
       logger.warn('system');
@@ -209,7 +291,7 @@ describe('Logger', () => {
     it("keeps the system log's sinks or level for what a script leaves out", async () => {
       const system = new MemorySink();
       const app = new MemorySink();
-      const logger = new Logger('info', new LogContextStore(), [system]);
+      const logger = new Logger('info', new Sessions(), [system]);
       // A level, without sinks: the system log's sinks.
       logger.configureAppLog({ level: 'debug' });
       logger.receive(event(LogLevel.DEBUG));
@@ -223,16 +305,20 @@ describe('Logger', () => {
       expect(summary(app)).toEqual([[{ level: 'INFO', stream: 'app', message: 'The request was answered' }]]);
     });
 
-    it('applies the level the log context sets, without writing it to records', async () => {
+    it('applies the level a workflow or step sets for the code it runs, without writing it to records', async () => {
       const sink = new MemorySink();
-      const store = new LogContextStore();
-      const logger = new Logger('info', store, [sink]);
-      store.run({ workflowId: 'w', logLevel: LogLevel.DEBUG }, () => {
-        logger.receive(event(LogLevel.DEBUG, undefined, { name: 'step.started' }));
-        // The system log keeps its own level.
-        logger.debug('hidden');
-        store.run({ stepId: 's', logLevel: LogLevel.ERROR }, () => {
-          logger.receive(event(LogLevel.WARN, undefined, { name: 'step.failed' }));
+      const sessions = new Sessions();
+      const logger = new Logger('info', sessions, [sink]);
+      sessions.within({ workflowId: 'w' }, () => {
+        sessions.withValue(APP_LOG_LEVEL, LogLevel.DEBUG, () => {
+          logger.receive(event(LogLevel.DEBUG, undefined, { name: 'step.started' }));
+          // The system log keeps its own level.
+          logger.debug('hidden');
+          sessions.within({ stepId: 's' }, () => {
+            sessions.withValue(APP_LOG_LEVEL, LogLevel.ERROR, () => {
+              logger.receive(event(LogLevel.WARN, undefined, { name: 'step.failed' }));
+            });
+          });
         });
       });
       await logger.flush();
@@ -240,11 +326,20 @@ describe('Logger', () => {
       expect(records.map(({ event, workflow }) => [(event as { name: string }).name, workflow])).toEqual([
         ['step.started', { id: 'w' }],
       ]);
-      expect(JSON.stringify(records)).not.toContain('logLevel');
+      expect(JSON.stringify(records)).not.toContain('appLogLevel');
+    });
+
+    it('gives the level and the sinks a script configured', () => {
+      const logger = new Logger('info', new Sessions(), []);
+      const sink = new MemorySink();
+      const configured = new AppLog('debug', undefined, [sink], logger);
+      expect(configured.getLevel()).toBe('debug');
+      expect(configured.getSinks()).toEqual([sink]);
+      expect(new AppLog(undefined, undefined, undefined, logger).getSinks()).toEqual([]);
     });
 
     it('rejects a level that is not one', () => {
-      const logger = new Logger('info', new LogContextStore(), []);
+      const logger = new Logger('info', new Sessions(), []);
       expect(() => new AppLog('loud', undefined, undefined, logger)).toThrow("'loud' is not a log level");
     });
 
@@ -252,12 +347,128 @@ describe('Logger', () => {
       expect(() => new AppLog('info', undefined, undefined, {} as Logger)).toThrow('cannot configure an app log');
     });
 
-    it('refuses a layout, which is not implemented yet', () => {
-      const logger = new Logger('info', new LogContextStore(), []);
-      const layout = { resolve: () => Promise.resolve({}) };
-      expect(() => new AppLog('info', layout, undefined, logger)).toThrow(
-        "The app log's layout is not implemented yet",
-      );
+    it('replaces the app layout of the distribution with its own', async () => {
+      const sink = new MemorySink();
+      const context = new Values({ config: { service: 'orders' } });
+      const logger = new Logger({ context, system: { sinks: [sink] }, app: { layout: { from: 'distribution' } } });
+      const layout = resolver(({ log, config }) => ({ text: (log as LogRecord).message, config }));
+      new AppLog('info', layout, undefined, logger);
+      logger.receive(done('done'));
+      await logger.flush();
+      expect(sink.outputs.flat()).toEqual([{ text: 'Done', config: { service: 'orders' } }]);
     });
+  });
+});
+
+// An execution context whose values a test sets, outside any session.
+class Values implements IExecutionContext {
+  constructor(private current: ExecutionValues) {}
+
+  set(values: ExecutionValues): void {
+    this.current = values;
+  }
+
+  session(): Session | undefined {
+    return this.current.session as Session | undefined;
+  }
+
+  values(): ExecutionValues {
+    return this.current;
+  }
+
+  scope(): ExecutionScope {
+    return {};
+  }
+
+  get<T>(_key: ScopeKey<T>): T | undefined {
+    return undefined;
+  }
+
+  within<T>(_scope: ExecutionScope, fn: () => T): T {
+    return fn();
+  }
+
+  withValue<V, T>(_key: ScopeKey<V>, _value: V, fn: () => T): T {
+    return fn();
+  }
+}
+
+function resolver(read: (context: ExecutionValues) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(read(context)) };
+}
+
+function done(name: string): ComponentEvent {
+  return { name, type: 'Test', component: 'c', level: LogLevel.INFO, message: 'Done', data: { n: 1 } };
+}
+
+describe('layouts', () => {
+  it("write what each stream's layout gives, with the values of the moment the record was written", async () => {
+    const sink = new MemorySink();
+    const context = new Values({ config: { env: 'test' }, session: { id: 's1', user: 'ada' }, vars: { a: 1 } });
+    const logger = new Logger({
+      context,
+      system: {
+        sinks: [sink],
+        layout: {
+          message: resolver(({ log }) => (log as LogRecord).message),
+          service: { environment: resolver(({ config }) => (config as { env: string }).env), absent: undefined },
+          http: { request: { id: resolver(({ session }) => (session as { requestId?: string }).requestId) } },
+          user: resolver(({ session, vars }) => [(session as { user: string }).user, vars]),
+          kind: 'system',
+        },
+      },
+      app: {
+        layout: {
+          event: resolver(({ log }) => (log as LogRecord).event),
+          workflow: resolver(({ workflow }) => workflow),
+          step: resolver(({ log }) => (log as LogRecord).workflow?.stepId),
+        },
+      },
+    });
+    logger.info('Started');
+    logger.receive(done('done'));
+    // Values set after the records were written do not reach them.
+    context.set({ config: { env: 'later' }, session: { id: 's2' }, workflow: { status: 'ok' }, vars: {} });
+    await logger.flush();
+    expect(sink.outputs.flat()).toEqual([
+      { message: 'Started', service: { environment: 'test' }, user: ['ada', { a: 1 }], kind: 'system' },
+      { event: { name: 'done', type: 'Test', data: { n: 1 } } },
+    ]);
+    expect(sink.batches.flat().map(({ message }) => message)).toEqual(['Started', 'Done']);
+  });
+
+  it('write a record as it is, with what went wrong, when its layout fails', async () => {
+    const sink = new MemorySink();
+    const failing = resolver(() => {
+      throw new Error('no such field');
+    });
+    const logger = new Logger({ context: new Values({ config: {} }), system: { sinks: [sink], layout: failing } });
+    logger.warn('Careful');
+    await logger.flush();
+    expect(sink.outputs.flat()).toEqual([
+      expect.objectContaining({ message: 'Careful', layoutFailed: 'no such field' }),
+    ]);
+  });
+
+  it('write the record itself for a stream without a layout, and give config and vars even outside an execution', async () => {
+    const sink = new MemorySink();
+    const seen: unknown[] = [];
+    const logger = new Logger({
+      context: new Values({}),
+      system: { sinks: [sink] },
+      app: {
+        layout: resolver((context) => {
+          seen.push(context);
+          return { ok: true };
+        }),
+      },
+    });
+    logger.info('Plain');
+    logger.receive(done('done'));
+    await logger.flush();
+    const [plain, app] = sink.outputs.flat();
+    expect(plain).toEqual(sink.batches.flat()[0]);
+    expect(app).toEqual({ ok: true });
+    expect(seen).toEqual([{ config: {}, session: undefined, workflow: undefined, vars: {}, log: expect.any(Object) }]);
   });
 });

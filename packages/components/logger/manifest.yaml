@@ -19,13 +19,15 @@ types:
         # What a sink writes for each app record (LOG-031), replacing the
         # distribution's layout: an object whose values are evaluated for each
         # record, or one expression that gives the object. It reads log, the log
-        # record Tessere builds; session and request, of the request it belongs
-        # to; workflow, of the workflow and step it belongs to; and config.
-        # Outside a request or a workflow, session, request and workflow are
-        # undefined.
+        # record Tessere builds, with the workflow and step it belongs to as
+        # log.workflow; session, of the request it belongs to, with the
+        # attributes its listener's Session block gave beside its id;
+        # workflow, the result of the last workflow a handler ran; vars, what
+        # handlers stored; and config. Outside a request, session is undefined.
+        # A field whose value is undefined is left out.
         layout:
           type: object
-          x-tessere: { expression: runtime, scope: [log, session, request, workflow] }
+          x-tessere: { expression: runtime, scope: [log, session, workflow, vars] }
         # The sinks the app log is delivered to. Any type of kind sink, from any
         # package, such as ConsoleSink from @tessere/sink-console.
         Sinks:

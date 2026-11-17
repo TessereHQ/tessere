@@ -71,33 +71,27 @@ Project {
           method = "POST"
           path = "/api/v1/customers"
 
-          Validators [
-            JsonSchemaValidator(customer-body) {
-              schema = {
-                type = "object"
-                required = ["firstname", "email"]
+          Handlers [
+            Handler {
+              Workflow(@register-customer) {
+                params = {
+                  firstname = {{ request.body?.firstname }}
+                  email = {{ request.body?.email }}
+                }
               }
-            }
-          ]
 
-          Handler {
-            workflow = @register-customer
-            params = {
-              firstname = {{ request.body.firstname }}
-              email = {{ request.body.email }}
-            }
-          }
+              Responders [
+                Responder(created) {
+                  condition = {{ workflow.status == "success" }}
+                  statusCode = 201
+                  body = {
+                    message = {{ workflow.message }}
+                  }
+                }
 
-          Responders [
-            HttpResponder(created) {
-              condition = {{ result.status == "success" }}
-              statusCode = 201
-              body = {
-                message = {{ result.message }}
-              }
+                import "./server-error.responder.tess"
+              ]
             }
-
-            import "./server-error.responder.tess"
           ]
         }
       ]
@@ -116,15 +110,29 @@ Each import is replaced by the blocks in the imported file, at the position of t
 Workflow(register-customer) {
     description = "Registers a new customer"
 
-    Params [
-      Field(firstname) { type = "string" }
-      Field(email) { type = "email" }
-    ]
+    Params {
+      schema = {
+        type = "object"
+        properties = {
+          firstname = { type = "string" }
+          email = {
+            type = "string"
+            format = "email"
+          }
+        }
+        required = ["firstname", "email"]
+      }
+    }
 
-    Result [
-      Field(status) { type = "string" }
-      Field(message) { type = "string" }
-    ]
+    Result {
+      schema = {
+        type = "object"
+        properties = {
+          status = { type = "string" }
+          message = { type = "string" }
+        }
+      }
+    }
 
     Steps [
       ConnectorStep(create) {
@@ -139,10 +147,10 @@ Workflow(register-customer) {
   }
 ```
 
-And `server-error.responder.tess` holds a responder that any route can import:
+And `server-error.responder.tess` holds a responder that any handler can import:
 
 ```hcl
-HttpResponder(server-error) {
+Responder(server-error) {
   statusCode = 500
   body = {
     message = "Something went wrong"
@@ -150,7 +158,7 @@ HttpResponder(server-error) {
 }
 ```
 
-The names used inside expressions, such as `config`, `request`, `result` and `params`, are illustrative. They are set by the components that evaluate the expressions, through their manifests ([section 9](#9-expressions)).
+The names used inside expressions, such as `config`, `request`, `workflow` and `params`, are illustrative. They are set by the components that evaluate the expressions, through their manifests ([section 9](#9-expressions)).
 
 ## 3. Lexical structure
 
@@ -177,7 +185,8 @@ The grammar of the structure, in EBNF. `NL` is one or more newlines (DSL-032).
 ```ebnf
 script     = block ;                               (* the main file *)
 imported   = block { NL block } ;                  (* an imported file, section 8 *)
-block      = TypeName [ "(" Id ")" ] body ;
+block      = TypeName [ "(" Id ")" ] body
+           | TypeName "(" "@" Id ")" [ body ] ;    (* a reference block, section 6 *)
 body       = "{" [ entry { NL entry } ] "}" ;
 entry      = attribute | block | collection ;
 attribute  = AttrName "=" value ;
@@ -192,6 +201,8 @@ A **block** configures one component instance. `HttpConnector(customer-api) { ..
 - A **child** (`Config { ... }`) is a block written once in its parent, without an id. Its name is both the child's name in the parent and its type.
 - A **collection** (`Routes [ ... ]`) holds any number of blocks, each with its own type.
 
+A block whose id is written as a reference, `Handler(@check)`, is a **reference block** ([section 6](#6-references)).
+
 What a block may contain is declared by its type's schema in the manifest (CORE-016, CORE-028). Each property of the schema is one entry of the block: an attribute, a child or a collection, depending on its name and schema.
 
 - **DSL-040** (MUST) Each block MUST resolve to a type ([section 7](#7-type-resolution)). The id in parentheses MUST be required, allowed or rejected as the type's manifest declares.
@@ -204,17 +215,17 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 
 ## 5. Values
 
-| Value         | Syntax                                                             | Notes                                                  |
-| ------------- | ------------------------------------------------------------------ | ------------------------------------------------------ |
-| String        | `"Customer registration"`, `'POST'`                                | Always quoted, with single or double quotes (DSL-053). |
-| Number        | `30`, `-1.5`, `2e3`, `0x1F`, `30_000`                              | As in JavaScript (DSL-104).                            |
-| Boolean, null | `true`, `false`, `null`                                            | `null` explicitly sets a value to null.                |
-| List          | `["firstname", "email"]`                                           |                                                        |
-| Object        | `{ type = "string" }`                                              | Keys as in DSL-033. One entry per line (DSL-032).      |
-| Reference     | `@customer-api`                                                    | Section 6.                                             |
-| Placeholder   | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%`          | DSL-052.                                               |
-| Expression    | `{{ result.status == "success" }}`, `(mus){{ <p>{{ name }}</p> }}` | Section 9.                                             |
-| Template      | `"Bearer {{ config.api_token }}"`                                  | A string containing expressions. Section 9.            |
+| Value         | Syntax                                                               | Notes                                                  |
+| ------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
+| String        | `"Customer registration"`, `'POST'`                                  | Always quoted, with single or double quotes (DSL-053). |
+| Number        | `30`, `-1.5`, `2e3`, `0x1F`, `30_000`                                | As in JavaScript (DSL-104).                            |
+| Boolean, null | `true`, `false`, `null`                                              | `null` explicitly sets a value to null.                |
+| List          | `["firstname", "email"]`                                             |                                                        |
+| Object        | `{ type = "string" }`                                                | Keys as in DSL-033. One entry per line (DSL-032).      |
+| Reference     | `@customer-api`                                                      | Section 6.                                             |
+| Placeholder   | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%`            | DSL-052.                                               |
+| Expression    | `{{ workflow.status == "success" }}`, `(mus){{ <p>{{ name }}</p> }}` | Section 9.                                             |
+| Template      | `"Bearer {{ config.api_token }}"`                                    | A string containing expressions. Section 9.            |
 
 - **DSL-050** (MUST) Values MUST map to JSON types, so that they can be validated with JSON Schema (CORE-018).
 - **DSL-104** (MUST) A number literal MUST follow the rules of JavaScript numeric literals ([ECMAScript, Numeric Literals](https://tc39.es/ecma262/#sec-literals-numeric-literals)), apart from BigInt literals: a decimal integer, a decimal with a fraction or an exponent, or a hexadecimal (`0x`), binary (`0b`) or octal (`0o`) integer. A decimal number MAY start with `-`. Digits MAY be grouped with an underscore, the numeric separator, so that large values such as durations in milliseconds (NFR-014) are easy to read: `30_000`, `1_000.5`, `0xFF_FF`. An underscore MUST stand between two digits: a number MUST NOT end with one, have two in a row, have one next to `.`, the `e` of an exponent or a prefix such as `0x`, or have one after a leading `0`, so `30_`, `30__000`, `1_.5`, `0x_FF` and `0_1` MUST be errors. A number that runs directly into a letter or a second `.`, such as `30abc` or `1.5.2`, MUST be an error too. Separators MUST NOT change the value: `30_000` and `30000` MUST be the same number in the service model. Separators are for number literals in scripts only: a string converted to a number when the service starts, such as the value of `%env(...)%`, follows FW-003, so `"30_000"` is not converted.
@@ -226,13 +237,18 @@ In the standard distribution, only the project's `Config` permits placeholders. 
 
 ## 6. References
 
-A reference, `@id`, refers to another definition by its id: a connector from a step, or a workflow from a route's handler.
+A reference, `@id`, refers to another definition by its id: a connector from a step, or a workflow from a handler. It is written as an attribute's value, `connector = @customer-api`, or as a block's id, `Workflow(@greet) { ... }` or `Handler(@check)`.
 
 - **DSL-060** (MUST) A reference MUST be allowed only in an attribute whose schema declares the kind it refers to (`x-tessere.reference`, CORE-018). It MUST resolve to a definition of that kind, and an unresolved reference, or one to a definition of another kind, MUST be an error.
 - **DSL-061** (MUST) Ids of the definitions directly in the root block's collections, such as connectors, listeners and workflows, MUST be unique across the project, whatever their kind. Ids of nested definitions, such as routes and steps, MUST be unique within their collection, or among the child blocks of the same block.
-- **DSL-062** (MUST) A reference MUST resolve to a definition directly in the root block's collections. References to nested definitions are not supported in this draft.
+- **DSL-062** (MUST) A reference written as an attribute's value, or as the id of a block whose type's id is a reference (DSL-107), MUST resolve to a definition directly in the root block's collections. An alias (DSL-106) resolves as DSL-108 says.
+- **DSL-105** (MUST) A block MAY write its id as a reference, `Type(@id)`: a reference block. Only a reference block MAY leave out its body. Which of two things it is depends on its type: a block of its own whose id refers to a definition (DSL-107), or an alias of a definition (DSL-106).
+- **DSL-106** (MUST) A reference block whose type's id is not a reference is an **alias**: it stands for the definition of the same type with that id, which is then the instance at both places. It MUST be an entry of a collection, MUST NOT have a body, and MUST NOT be inside the definition it stands for. The definition MUST resolve to the very same type, as resolved where it is written (DSL-070), not merely one of the same name; anything else MUST be an error that lists the ids it could stand for. An alias is never itself a definition another alias can stand for. In the HTTP listener, a route's `Handler(@check)` runs the listener's handler `check`.
+- **DSL-107** (MUST) A type MAY declare its id as a reference to a kind, `id: { reference: <kind> }` (CORE-016): its blocks MUST then be written with a reference as their id, `Type(@id)`, with or without a body, and are blocks of their own, whose id MUST resolve to a definition of that kind (DSL-062). The block's id, without `@`, is passed as `$id` (CORE-020), and `$id` in `x-tessere.keysOf` refers to it (DSL-063). A handler's `Workflow(@greet) { params = { ... } }` is such a block: a call of the workflow `greet`, not the workflow itself.
+- **DSL-108** (MUST) An alias MUST resolve to the nearest definition: among the entries of the collections of the blocks enclosing it, the nearest block first and the root last, the first that has the alias's type name and id and is not an alias itself. A definition MAY be written before or after the alias.
+- **DSL-109** (MUST) A collection MAY require an id of every block it holds, other than an alias, with `x-tessere.id: required` on its `items` (CORE-018), whatever the id rule of the block's type, so that a type can need an id where it is reused, such as a listener's `Handlers`, and not where it is written once, such as a route's.
 
-- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. Each key MUST be the id of a block in the named collection of that definition, and each block in that collection that is required and has no default MUST have a key. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008).
+- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. The named schema of that definition, such as its `Params { schema }`, MUST be an object schema for the keys to be checked: each key MUST be one of its `properties`, and each property it lists as `required` and that has no `default` MUST have a key. A definition without the schema takes no keys. A schema of something other than an object, and a value that is one expression, are checked only when they are used. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008).
 
 Expressions refer to ids that contain `-`, such as a step's output, with a string key: `state["resource-data"]` ([OQ-2](../../../SPEC.md#oq-2-expression-language)).
 
@@ -270,26 +286,30 @@ This section defines how expressions are delimited, where they may appear and ho
 - **DSL-091** (MUST) An expression written as a whole value (`body = {{ params }}`) MUST produce a value of any type. In the `js` engine it MAY be a single expression, whose result is the value, or a body of statements, whose `return` gives the value; a body that does not return produces `undefined`, as a JavaScript function does, and SHOULD be reported as a warning. A string that contains one or more expressions (`"Bearer {{ config.api_token }}"`) is a template, MUST produce a string, and MUST use the default engine. Each expression in it MUST end as DSL-090 says and MUST close inside the string: a `{{` that does not MUST be an error. Its text is taken as written, so a quote inside it MUST be the other kind of quote from the string's own.
 - **DSL-092** (MUST) Expressions and templates MUST be allowed only in attributes whose schema permits them (`x-tessere.expression`, CORE-018). The manifest also declares when they are evaluated, and with which names in scope:
   - **At instantiation**, by the runtime engine before the component is created. The component receives the value.
-  - **At run time**, by the component itself, for example once per event or step. The component receives the compiled expression, not a value. In addition to `config`, the names in scope are those declared by the `x-tessere.scope` of every property the expression is inside, including the attribute it is in (CORE-018). In the example, a route puts `request` in scope inside its `Handler`, and `request` and `result` inside its `Responders`.
+  - **At run time**, by the component itself, for example once per event or step. The component receives the compiled expression, not a value. In addition to `config`, the names in scope are those declared by the `x-tessere.scope` of every property the expression is inside, including the attribute it is in (CORE-018). In the example, an HTTP listener puts `request`, `session`, `workflow` and `vars` in scope inside its routes, and a workflow `params` and `state` inside its steps.
 
   `config` MUST be in scope in every expression. The values in scope are the expression's context, and it MUST be read-only: an expression MUST NOT be able to change it.
 
   Each expression runs in the context of where it is written. In the components of the Standard Distribution, that is:
 
-  | Where the expression is                         | Evaluated                       | In scope                      |
-  | ----------------------------------------------- | ------------------------------- | ----------------------------- |
-  | The project's `Config`                          | Once, at start, top to bottom   | `config`, with the keys above |
-  | Other instantiation values, such as connectors' | Once, when the component starts | `config`                      |
-  | A route's `Handler`                             | For each request                | `config`, `request`           |
-  | A route's `Responders`                          | For each request                | `config`, `request`, `result` |
-  | A workflow's `Steps`                            | For each step                   | `config`, `params`, `state`   |
+  | Where the expression is                         | Evaluated                       | In scope                                           |
+  | ----------------------------------------------- | ------------------------------- | -------------------------------------------------- |
+  | The project's `Config`                          | Once, at start, top to bottom   | `config`, with the keys above                      |
+  | Other instantiation values, such as connectors' | Once, when the component starts | `config`                                           |
+  | A listener's `Session`                          | For each request, first         | `config`, `request`                                |
+  | A listener's handlers, calls and responders     | For each request                | `config`, `request`, `session`, `workflow`, `vars` |
+  | A workflow's `Steps` and `Result`               | For each step, and at the end   | `config`, `params`, `state`                        |
+  | The `Logger`'s `layout`                         | For each record                 | `config`, `log`, `session`, `workflow`, `vars`     |
+
+  `workflow` is the result of the last workflow a handler ran, and `vars` what handlers stored.
 
   `state` is the computed state of the workflow so far: it holds one entry for each step that has run, under the step's id. After a step `first_step`, the steps that follow read its output as `state.first_step`.
 
   Other components declare their own names, such as `metadata` for a gRPC route. The names are written directly, as in `request.body.firstname`, without a wrapping object. Engines MAY offer helpers of their own that are available everywhere and are not part of the context, such as `util` in the `js` engine.
 
 - **DSL-103** (MUST) The component that evaluates an expression MUST pass it a context holding `config` and every name in scope at that position, and nothing else. The runtime engine evaluates expressions at instantiation; other expressions are evaluated by the component that declares them (DSL-092).
-- **DSL-102** (MUST) An expression whose engine reports that its result can differ between runs (CORE-035) MUST be an error, except where the manifest marks it as evaluated at instantiation, because only those are evaluated once (DUR-005).
+- **DSL-102** (MUST) An expression whose engine reports that its result can differ between runs (CORE-035) MUST be an error where the manifest asks for the same value on every run, with `x-tessere.deterministic` (CORE-018), as for a workflow's steps and result, which a durable workflow replays (DUR-005). Elsewhere, such as in a listener's `Session` or a responder, and wherever an expression is evaluated at instantiation, it is allowed.
+- **DSL-110** (MUST) An expression MUST NOT declare at the top of its body a name it is given, such as `const state = …` in a workflow's step, since the name is already the value in scope: it MUST be an error during validation. The DSL component MUST give the engine the names in scope where it checks an expression (CORE-035), and the engine reports such a declaration, as it does a declaration of one of its own helpers.
 - **DSL-097** (MUST) An expression that uses a name not in scope MUST be an error.
 - **DSL-093** (MUST) The DSL component MUST check that expressions are delimited correctly, and MUST check their contents through their engine, reporting problems at their place in the script. It MUST keep each expression's source text, engine and location in the service model.
 - **DSL-098** (MUST) An expression MAY select its engine with an indicator directly before `{{`, as in `(mus){{ ... }}`. Without one, it MUST use the distribution's default engine. An indicator MUST be one the distribution registers (CORE-035), and an unknown indicator MUST be an error that lists the available ones. Text in a string literal that looks like an indicator MUST remain text.

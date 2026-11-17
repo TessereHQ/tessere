@@ -66,15 +66,16 @@ types:
       properties:
         # A reference (@id) to a workflow.
         workflow: { x-tessere: { reference: workflow } }
-        # The keys must be the ids of the referenced workflow's Params, and
-        # every required parameter must be given. The values are run-time
+        # The keys must be properties of the referenced workflow's Params
+        # schema, and every required parameter without a default must be
+        # given. The values are run-time
         # expressions, evaluated with the names the enclosing route puts in
         # scope, such as request.
         params:
           type: object
           x-tessere:
             expression: runtime
-            keysOf: { reference: workflow, collection: Params }
+            keysOf: { reference: workflow, schema: Params.schema }
       required: [workflow]
       additionalProperties: false
     construct:

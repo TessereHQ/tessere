@@ -79,11 +79,20 @@ function functionBody(analysis: Analysis): string {
 export class ExpressionEngine implements IExpressionEngine {
   readonly scan: ExpressionScan = 'code';
 
-  check(source: string): ExpressionCheck {
+  check(source: string, scope?: readonly string[]): ExpressionCheck {
     try {
       const analysis = analyze(source);
+      // A name the expression is given cannot be declared again at the top of
+      // its body: the builtins always, and the names in scope when known.
+      const given = new Set([...BUILTIN_NAMES, ...(scope ?? [])]);
+      const errors = [...analysis.declared]
+        .filter(([name]) => given.has(name))
+        .map(([name, position]) => ({
+          message: `'${name}' is already a name of the expression, so it cannot be declared here. Use another name`,
+          ...position,
+        }));
       return {
-        errors: [],
+        errors,
         warnings:
           analysis.isExpression || analysis.hasReturn
             ? []

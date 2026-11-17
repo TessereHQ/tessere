@@ -26,29 +26,33 @@ Project {
           method = "GET"
           path = "/greet/{name}"
 
-          // `request` is in scope here: its params, query, headers and body.
-          Handler {
-            workflow = @greet
-            params = {
-              name = {{ request.params.name }}
-              shout = {{ request.query.shout === "true" }}
-            }
-          }
+          // Handlers run in order, until one of them answers. `request` is in
+          // scope here: its params, query, headers and body.
+          Handlers [
+            Handler {
+              Workflow(@greet) {
+                params = {
+                  name = {{ request.params.name }}
+                  shout = {{ request.query.shout === "true" }}
+                }
+              }
 
-          // The first responder whose condition holds sends the response.
-          // `request` and `result` are in scope here.
-          Responders [
-            HttpResponder(refused) {
-              condition = {{ result.refused }}
-              statusCode = 403
-              body = {
-                message = {{ result.message }}
-              }
-            }
-            HttpResponder(greeting) {
-              body = {
-                message = {{ result.message }}
-              }
+              // The first responder whose condition holds sends the response.
+              // `workflow`, the workflow's result, is in scope here too.
+              Responders [
+                Responder(refused) {
+                  condition = {{ workflow.refused }}
+                  statusCode = 403
+                  body = {
+                    message = {{ workflow.message }}
+                  }
+                }
+                Responder(greeting) {
+                  body = {
+                    message = {{ workflow.message }}
+                  }
+                }
+              ]
             }
           ]
         }
@@ -60,25 +64,32 @@ Project {
     Workflow(greet) {
       description = "Greets someone by name."
 
-      Params [
-        Field(name) {
-          type = "string"
+      // The parameters and the result, in JSON Schema. A default is applied
+      // when the parameter is not given.
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            name = { type = "string" }
+            shout = {
+              type = "boolean"
+              default = false
+            }
+          }
+          required = ["name"]
         }
-        Field(shout) {
-          type = "boolean"
-          required = false
-          default = false
-        }
-      ]
+      }
 
-      Result [
-        Field(message) {
-          type = "string"
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            message = { type = "string" }
+            refused = { type = "boolean" }
+          }
+          required = ["message", "refused"]
         }
-        Field(refused) {
-          type = "boolean"
-        }
-      ]
+      }
 
       // `params` and `state` are in scope in every step. Each step's value is
       // stored in the state under its id, so later steps read it as

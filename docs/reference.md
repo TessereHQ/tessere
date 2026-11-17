@@ -155,21 +155,25 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 
 ### Names in scope
 
-| Where                           | Names                         |
-| ------------------------------- | ----------------------------- |
-| The project's `Config`          | `config`, with the keys above |
-| Other values evaluated at start | `config`                      |
-| A route's `Handler`             | `config`, `request`           |
-| A route's `Responders`          | `config`, `request`, `result` |
-| A workflow's `Steps`            | `config`, `params`, `state`   |
+| Where                                              | Names                                              |
+| -------------------------------------------------- | -------------------------------------------------- |
+| The project's `Config`                             | `config`, with the keys above                      |
+| Other values evaluated at start                    | `config`                                           |
+| A listener's `Session`                             | `config`, `request`                                |
+| A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars` |
+| A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                        |
+| The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`     |
 
-| Name      | What it is                                                       |
-| --------- | ---------------------------------------------------------------- |
-| `config`  | The project's `Config`: every key, by name                       |
-| `request` | The incoming request ([Route](#route) describes an HTTP request) |
-| `result`  | The result of the workflow the route started                     |
-| `params`  | The workflow's parameters, with defaults applied                 |
-| `state`   | The value of each step that has run so far, under the step's id  |
+| Name       | What it is                                                                             |
+| ---------- | -------------------------------------------------------------------------------------- |
+| `config`   | The project's `Config`: every key, by name                                             |
+| `request`  | The incoming request ([Route](#route) describes an HTTP request)                       |
+| `session`  | The request's session: its `id`, and what the listener's `Session` gave                |
+| `workflow` | The result of the last workflow a handler ran; undefined before the first              |
+| `vars`     | What handlers stored with `store`                                                      |
+| `params`   | The workflow's parameters, with defaults applied                                       |
+| `state`    | The value of each step that has run so far, under the step's id                        |
+| `log`      | The log record being written, with `log.workflow`, the workflow and step it belongs to |
 
 The names are read-only. Using a name that isn't in scope is a `DSL_UNKNOWN_NAME` error, and reading a key of `config` that isn't defined is a `DSL_UNKNOWN_CONFIG_KEY` error.
 
@@ -200,7 +204,7 @@ What an expression can use:
 
 What an expression can't use: `function`, `class`, `new`, `this`, `async`, `import`, `delete`, loops other than `for...of` and `for...in`, and any name that isn't in scope, such as `process` or `eval`. It can only assign to its own local variables. The properties `constructor`, `prototype` and `__proto__` are refused, also when the key is only known when the expression runs.
 
-An expression evaluated per request or per step must give the same result for the same input, so `util.uuid()` is an error there. It is allowed in values evaluated at start, such as `Config`.
+An expression in a workflow's `Steps` or `Result` must give the same result for the same input, since a durable workflow replays it, so `util.uuid()` is an error there. It is allowed everywhere else, such as in `Config` or a listener's `Session`.
 
 These limits guard against mistakes. They are not a security boundary: scripts are written by the people who run the service.
 
@@ -222,24 +226,22 @@ Each section below describes one block: the package that provides it, where it g
 
 In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
 
-| Block                                       | Package                         | Goes in                              |
-| ------------------------------------------- | ------------------------------- | ------------------------------------ |
-| [Project](#project)                         | `@tessere/project`              | The root of the script               |
-| [Config](#config)                           | `@tessere/config`               | `Project`                            |
-| [Logger](#logger)                           | `@tessere/logger`               | `Project`                            |
-| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`         | `Logger.Sinks`                       |
-| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project.Listeners`                  |
-| [Route](#route)                             | `@tessere/listener-http`        | `HttpListener.Routes`                |
-| [Handler](#handler)                         | `@tessere/project`              | `Route`                              |
-| [HttpResponder](#httpresponder)             | `@tessere/listener-http`        | `Route.Responders`                   |
-| [JsonSchemaValidator](#jsonschemavalidator) | `@tessere/validator-jsonschema` | `Route.Validators`                   |
-| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project.Connectors`                 |
-| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project.Workflows`                  |
-| [Field](#field)                             | `@tessere/workflow`             | `Workflow.Params`, `Workflow.Result` |
-| [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                     |
-| [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                     |
-| [ConnectorStep](#connectorstep)             | `@tessere/workflow`             | `Workflow.Steps`                     |
-| [LogStep](#logstep)                         | `@tessere/workflow`             | `Workflow.Steps`                     |
+| Block                           | Package                   | Goes in                                         |
+| ------------------------------- | ------------------------- | ----------------------------------------------- |
+| [Project](#project)             | `@tessere/project`        | The root of the script                          |
+| [Config](#config)               | `@tessere/config`         | `Project`                                       |
+| [Logger](#logger)               | `@tessere/logger`         | `Project`                                       |
+| [ConsoleSink](#consolesink)     | `@tessere/sink-console`   | `Logger.Sinks`                                  |
+| [HttpListener](#httplistener)   | `@tessere/listener-http`  | `Project.Listeners`                             |
+| [Route](#route)                 | `@tessere/listener-http`  | `HttpListener.Routes`                           |
+| [Handler](#handler)             | `@tessere/listener-http`  | `HttpListener.Handlers`, `Route.Handlers`       |
+| [Responder](#responder)         | `@tessere/listener-http`  | `HttpListener.Responders`, `Handler.Responders` |
+| [HttpConnector](#httpconnector) | `@tessere/connector-http` | `Project.Connectors`                            |
+| [Workflow](#workflow)           | `@tessere/workflow`       | `Project.Workflows`                             |
+| [DataStep](#datastep)           | `@tessere/workflow`       | `Workflow.Steps`                                |
+| [HaltStep](#haltstep)           | `@tessere/workflow`       | `Workflow.Steps`                                |
+| [ConnectorStep](#connectorstep) | `@tessere/workflow`       | `Workflow.Steps`                                |
+| [LogStep](#logstep)             | `@tessere/workflow`       | `Workflow.Steps`                                |
 
 ### Project
 
@@ -322,10 +324,13 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 | ------------- | ------ | ---------- |
 | `description` | String | —          |
 
-| Entry    | Holds                          | Required          |
-| -------- | ------------------------------ | ----------------- |
-| `Config` | The listener's settings, below | Yes               |
-| `Routes` | [Route](#route) blocks         | Yes, at least one |
+| Entry        | Holds                                                                                                                          | Required          |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------ | ----------------- |
+| `Session`    | The attributes of each request's session, below, per request                                                                   | No                |
+| `Config`     | The listener's settings, below                                                                                                 | Yes               |
+| `Handlers`   | Reusable [Handler](#handler) blocks, each with an id, which run where a route refers to them                                   | No                |
+| `Responders` | [Responder](#responder) blocks, each with an id, which replace a response the listener sends itself, or are reused in handlers | No                |
+| `Routes`     | [Route](#route) blocks                                                                                                         | Yes, at least one |
 
 `Config`:
 
@@ -335,30 +340,45 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 | `host`         | The address to listen on                                                               |          | `0.0.0.0` | At start   |
 | `drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more |          | `10000`   | At start   |
 
-A request that matches a route runs through it in order: its validators check it, its handler maps it to the workflow's parameters, the workflow runs, and the first responder whose condition holds sends the response. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
+A request that matches a route runs its handlers in order: each maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
-| Status | When                                                                                                                                |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------- |
-| 404    | No route matches the request                                                                                                        |
-| 400    | The body isn't valid JSON, a validator rejects the request, the handler's `params` can't be evaluated, or the workflow rejects them |
-| 500    | The workflow fails, a responder fails, or no responder matches                                                                      |
+| Status | When                                                                                             |
+| ------ | ------------------------------------------------------------------------------------------------ |
+| 404    | No route matches the request                                                                     |
+| 405    | A route matches the path with another method; the `Allow` header lists the methods it takes      |
+| 400    | The body isn't valid JSON, a handler's `params` can't be evaluated, or the workflow rejects them |
+| 500    | A workflow or a `store` fails, a responder fails, or no handler answers                          |
+
+A responder in the listener's `Responders` whose id is that of one of these responses replaces it: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status.
 
 Each request ends in exactly one of the events `request.completed`, `request.unmatched`, `request.malformed`, `request.rejected` or `request.failed` ([Events](#httplistener-events)).
 
+Each request is handled in an execution of its own, whose session ties together its log records ([Log records](#log-records)), including a request that matches no route. Tessere gives the session only its `id`. The `Session` block adds values of your own, taken from the request, which every record of the request holds in its `session`, beside the `id`, such as the id it came in with:
+
+```hcl
+HttpListener(api) {
+  Session {
+    requestId = {{ request.headers["x-request-id"] }}
+    tenant = {{ request.headers["x-tenant-id"] }}
+  }
+  // ...
+}
+```
+
+An attribute whose value is undefined, such as a header the request doesn't have, is left out. An attribute can't be named `id`, which is Tessere's. If `Session` fails, or doesn't give an object, the request is still handled, in a session with only its `id`, and the listener reports `session.unmapped`. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
+
 ### Route
 
-One route of an [HttpListener](#httplistener): which requests it matches, the workflow it starts, and how it responds. Only valid inside an `HttpListener`. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
+One route of an [HttpListener](#httplistener): which requests it matches, and the handlers that answer them. Only valid inside an `HttpListener`. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
 
 | Attribute | Value                                                                             | Required |
 | --------- | --------------------------------------------------------------------------------- | -------- |
 | `method`  | `GET`, `POST`, `PUT`, `PATCH` or `DELETE`                                         | Yes      |
 | `path`    | Starts with `/`. Path parameters are written in braces, as in `/orders/{orderId}` | Yes      |
 
-| Entry        | Holds                                                           | Required          | Names in scope                |
-| ------------ | --------------------------------------------------------------- | ----------------- | ----------------------------- |
-| `Validators` | Validators, such as [JsonSchemaValidator](#jsonschemavalidator) |                   |                               |
-| `Handler`    | One [Handler](#handler)                                         | Yes               | `config`, `request`           |
-| `Responders` | Responders, such as [HttpResponder](#httpresponder)             | Yes, at least one | `config`, `request`, `result` |
+| Entry      | Holds                                                                                             | Required          |
+| ---------- | ------------------------------------------------------------------------------------------------- | ----------------- |
+| `Handlers` | [Handler](#handler) blocks, run in order; `Handler(@id)` runs the listener's handler with that id | Yes, at least one |
 
 A path parameter matches one segment of the path, or part of one, as in `/files/{name}.{ext}`. The rest of the path is matched as written.
 
@@ -375,47 +395,49 @@ A path parameter matches one segment of the path, or part of one, as in `/files/
 
 ### Handler
 
-Starts a workflow for a request, with parameters mapped from it. It takes no id. [Manifest](../packages/components/project/manifest.yaml)
+One step of answering a request: it calls a workflow, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
 
-| Attribute  | Value                                                        | Required | Expression  |
-| ---------- | ------------------------------------------------------------ | -------- | ----------- |
-| `workflow` | A reference to a [Workflow](#workflow)                       | Yes      | —           |
-| `params`   | An object, whose keys are the ids of the workflow's `Params` |          | Per request |
+| Attribute | Value                                                               | Expression  |
+| --------- | ------------------------------------------------------------------- | ----------- |
+| `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
+
+| Entry        | Holds                                                                                     | Required |
+| ------------ | ----------------------------------------------------------------------------------------- | -------- |
+| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`                                  | Yes      |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |          |
 
 ```hcl
 Handler {
-  workflow = @place-order
-  params = {
-    item = {{ request.body.item }}
-    quantity = {{ request.body.quantity }}
+  Workflow(@place-order) {
+    params = {
+      item = {{ request.body?.item }}
+      quantity = {{ request.body?.quantity }}
+    }
   }
+  Responders [
+    Responder {
+      condition = {{ workflow.accepted }}
+      statusCode = 201
+      body = {{ workflow }}
+    }
+  ]
 }
 ```
 
-When `params` is an object, validation checks that each key is one of the workflow's `Params`, and that every parameter that is required and has no default is given. `params` can also be one expression for the whole object, such as `params = {{ request.body }}`, which is checked only when it runs. Either way, the workflow checks the parameters it is given.
+`Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params` schema, and that every required one without a default is given. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
 
-### HttpResponder
+### Responder
 
-Turns a workflow's result into an HTTP response. It takes an id. [Manifest](../packages/components/listener-http/manifest.yaml)
+Turns what a request's handlers found, such as `workflow`, into an HTTP response. Only valid inside an `HttpListener`; `HttpResponder` is the same type, for other HTTP-based listeners. It takes an id in the listener's `Responders`, and may take one elsewhere. [Manifest](../packages/components/listener-http/manifest.yaml)
 
-| Attribute    | Value                                       | Default               | Expression  |
-| ------------ | ------------------------------------------- | --------------------- | ----------- |
-| `condition`  | Any value, taken as true or false           | The responder matches | Per request |
-| `statusCode` | Integer, 100 to 599                         | `200`                 | —           |
-| `headers`    | An object of header names and string values |                       | Per request |
-| `body`       | Any value                                   | No body               | Per request |
+| Attribute    | Value                                       | Default                                          | Expression  |
+| ------------ | ------------------------------------------- | ------------------------------------------------ | ----------- |
+| `condition`  | Any value, taken as true or false           | The responder matches                            | Per request |
+| `statusCode` | Integer, 100 to 599                         | `200`, or the status of the response it replaces | —           |
+| `headers`    | An object of header names and string values |                                                  | Per request |
+| `body`       | Any value                                   | No body                                          | Per request |
 
-A route tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last. A `body` that is an object or a list is sent as JSON, and a string as plain text.
-
-### JsonSchemaValidator
-
-Rejects requests whose body doesn't match a JSON Schema. It takes an id. [Manifest](../packages/components/validator-jsonschema/manifest.yaml)
-
-| Attribute | Value                      | Required | Expression |
-| --------- | -------------------------- | -------- | ---------- |
-| `schema`  | An object: any JSON Schema | Yes      | —          |
-
-> **Not available yet.** The validator accepts every request.
+A handler tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last. A `body` that is an object or a list is sent as JSON, and a string as plain text.
 
 ### HttpConnector
 
@@ -483,38 +505,39 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 | `description` | String                                               | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | At start   |
 
-| Entry    | Holds                                                                                                     | Required          | Names in scope              |
-| -------- | --------------------------------------------------------------------------------------------------------- | ----------------- | --------------------------- |
-| `Params` | [Field](#field) blocks: the parameters                                                                    |                   |                             |
-| `Result` | [Field](#field) blocks: the fields of the result                                                          |                   |                             |
-| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [ConnectorStep](#connectorstep), [LogStep](#logstep) | Yes, at least one | `config`, `params`, `state` |
+| Entry    | Holds                                                                                                     | Required | Names in scope              |
+| -------- | --------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
+| `Params` | `schema`: a JSON Schema the parameters must match, with defaults                                          |          |                             |
+| `Result` | `schema`: a JSON Schema the result must match; `resolver`: what gives the result, per run                 |          | `config`, `params`, `state` |
+| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [ConnectorStep](#connectorstep), [LogStep](#logstep) |          | `config`, `params`, `state` |
 
 How a workflow runs:
 
-1. It checks the parameters against `Params`, and applies their defaults. A parameter that is missing, has the wrong type, or isn't declared is rejected, and the workflow doesn't start: an HTTP listener answers 400.
-2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id.
-3. Its result is the value of the last step that produced one, or the result of a [HaltStep](#haltstep) that ended it. If the workflow declares a `Result`, the result is checked against it, and a result that doesn't match fails the workflow.
+1. It checks the parameters against the `Params` schema, and applies its defaults. Parameters that don't match are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
+2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id. A workflow without steps goes straight to its result.
+3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. If `Result` has a `schema`, the result is checked against it, and a result that doesn't match fails the workflow.
+
+```hcl
+Workflow(check-id) {
+  Params {
+    schema = {
+      type = "string"
+    }
+  }
+  Result {
+    schema = {
+      type = "boolean"
+    }
+    resolver = {{ params.length === 36 }}
+  }
+}
+```
 
 A step that fails ends the workflow, which fails with the step's error.
 
 `logLevel` sets the app log's level while the workflow runs, for everything emitted meanwhile, including by the connectors its steps call. A step's own `logLevel` replaces it while that step runs.
 
-> The rule for the result is provisional, until it is specified how a workflow builds its result.
-
 > **Not available yet.** Branches, loops, error handling, calling another workflow (a `WorkflowStep` exists, but scripts can't use it yet) and durable workflows.
-
-### Field
-
-A parameter of a workflow, or a field of its result. Only valid inside a `Workflow`. Its id is the name of the parameter or field. [Manifest](../packages/components/workflow/manifest.yaml)
-
-| Attribute     | Value                                                                  | Required | Default | Expression |
-| ------------- | ---------------------------------------------------------------------- | -------- | ------- | ---------- |
-| `type`        | `string`, `number`, `integer`, `boolean`, `object`, `array` or `email` | Yes      |         | —          |
-| `description` | String                                                                 |          |         | —          |
-| `required`    | Boolean                                                                |          | `true`  | —          |
-| `default`     | Any value, used when the field isn't given                             |          |         | —          |
-
-`email` is a string that holds an email address. A field with a `default` doesn't need to be given, whether or not it is required.
 
 ### DataStep
 
@@ -598,7 +621,7 @@ A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:
 | `message`   | A message for people                                                                                                         |
 | `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details |
 | `component` | The id of the block that reported the record, if known                                                                       |
-| `session`   | The request the record belongs to: `id`, which is unique to the request                                                      |
+| `session`   | The request the record belongs to: `id`, which is unique to the request, and beside it what the listener's `Session` gave    |
 | `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                        |
 
 A field that doesn't apply is left out, such as `workflow` outside a workflow.
@@ -612,7 +635,7 @@ An app record's level is its event's ([Events](#events)). It is written if that 
 
 App records go to the `Logger` block's `Sinks`, or without them to the system log's. System records go to the sinks the distribution sets, from `LOG_LEVEL`; a script can't change them.
 
-> **Not available yet.** A correlation id in `session`, read from the request, and layouts, which shape what a sink writes for each record.
+> **Not available yet.** Layouts, which shape what a sink writes for each record.
 
 ## Events
 
@@ -622,16 +645,17 @@ The events the blocks of the Standard Distribution emit, which the logger writes
 
 Each request ends in exactly one of the outcomes after `request.received`. All of them have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets.
 
-| Event               | Level   | When                                                                        | Further data                                                          |
-| ------------------- | ------- | --------------------------------------------------------------------------- | --------------------------------------------------------------------- |
-| `request.received`  | `debug` | A request matched a route, before anything else happens                     | `route`. No `statusCode` or `duration` yet                            |
-| `request.completed` | `info`  | A responder answered the request                                            | `route`, `responder`                                                  |
-| `request.unmatched` | `info`  | No route matches the request (404)                                          |                                                                       |
-| `request.malformed` | `info`  | The request can't be read, such as a body that isn't valid JSON (400)       | `error`                                                               |
-| `request.rejected`  | `info`  | A validator rejected the request, or it doesn't give valid parameters (400) | `route`; `reason`: `validator`, `mapping` or `parameters`; `problems` |
-| `request.failed`    | `error` | The request was answered with a 500                                         | `route`; `reason`: `workflow`, `responder` or `internal`              |
+| Event               | Level   | When                                                                  | Further data                                                                             |
+| ------------------- | ------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `request.received`  | `debug` | A request matched a route, before anything else happens               | `route`. No `statusCode` or `duration` yet                                               |
+| `session.unmapped`  | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`  | `route`, if the request matches one; `error`. Comes first. No `statusCode` or `duration` |
+| `request.completed` | `info`  | A handler's responder answered the request                            | `route`, `workflow`; `handler` and `responder`, if they have ids                         |
+| `request.unmatched` | `info`  | No route matches the request (404), or only with another method (405) | `allow`, for a 405; `responder`, if one replaced the response                            |
+| `request.malformed` | `info`  | The request can't be read, such as a body that isn't valid JSON (400) | `error`                                                                                  |
+| `request.rejected`  | `info`  | A handler can't give its workflow valid parameters (400)              | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`          |
+| `request.failed`    | `error` | The request was answered with a 500                                   | `route`; `reason`: `workflow`, `store`, `responder` or `internal`                        |
 
-For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `responder`, no responder matched or one failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
+For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
 
 ### Workflow events
 

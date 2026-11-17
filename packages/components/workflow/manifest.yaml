@@ -19,23 +19,40 @@ types:
       properties:
         description: { type: string }
         logLevel: { $ref: '#/$defs/logLevel' }
+        # The parameters the workflow is started with (WF-002): a JSON Schema
+        # they must match, whose defaults are applied. Without it, the
+        # workflow takes no parameters. Inside the workflow, they are params.
         Params:
-          type: array
-          items: { x-tessere: { component: { type: Field } } }
+          type: object
+          properties:
+            schema: { type: object }
+          required: [schema]
+          additionalProperties: false
+        # What the workflow returns (WF-008, WF-042): a JSON Schema the result
+        # must match, and the resolver that produces it from the parameters
+        # and the state, once the steps have run. Without a resolver, the
+        # result is the value of the last step.
         Result:
-          type: array
-          items: { x-tessere: { component: { type: Field } } }
+          type: object
+          properties:
+            schema: { type: object }
+            resolver: { x-tessere: { expression: runtime } }
+          additionalProperties: false
+          # A durable workflow replays its expressions, so they must give the
+          # same value on every run (DSL-102).
+          x-tessere: { scope: [params, state], deterministic: true }
+        # A workflow without steps goes straight to its Result.
         Steps:
           type: array
           minItems: 1
           items: { x-tessere: { component: { kind: step } } }
-          # Names in scope for run-time expressions anywhere inside the steps.
-          x-tessere: { scope: [params, state] }
-      required: [Steps]
+          # Names in scope for run-time expressions anywhere inside the steps,
+          # which must give the same value on every run (DSL-102).
+          x-tessere: { scope: [params, state], deterministic: true }
       additionalProperties: false
     # The workflow emits the events of its steps too, so that step types need
-    # not (WF-041). Every record also carries the workflow's and the step's ids
-    # in its log context.
+    # not (WF-041). Every record also carries the workflow's and the step's ids,
+    # from the scope the workflow sets in its execution (EXC-005).
     events:
       workflow.started:
         level: debug
@@ -95,24 +112,7 @@ types:
                 message: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Params, Result, Steps, '@LogContext', $events, logLevel]
-    types:
-      # A declared parameter or result field (WF-002, WF-008).
-      Field:
-        kind: field
-        export: Field
-        id: required
-        schema:
-          type: object
-          properties:
-            type: { enum: [string, number, integer, boolean, object, array, email] }
-            description: { type: string }
-            required: { type: boolean, default: true }
-            default: {}
-          required: [type]
-          additionalProperties: false
-        construct:
-          args: [$id, type, description, required, default]
+      args: [$id, description, Params, Result, Steps, $context, $events, logLevel]
 
   ConnectorStep:
     kind: step

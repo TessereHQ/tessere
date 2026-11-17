@@ -1,30 +1,26 @@
-import { AsyncLocalStorage } from 'node:async_hooks';
 import type {
   ComponentEvent,
+  ExecutionValues,
   IEventSubscriber,
-  ILogContextStore,
+  IExecutionContext,
   ILogger,
   ILogSink,
   IResolver,
-  LogContext,
+  LogEntry,
   LogInput,
   LogRecord,
   LogStream,
 } from '@tessere/core';
-import { LogLevel, parseLogLevel } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, parseLogLevel } from '@tessere/core';
 
-/** Holds the log context across asynchronous calls (LOG-006, LOG-007). */
-export class LogContextStore implements ILogContextStore {
-  private readonly storage = new AsyncLocalStorage<LogContext>();
-
-  get(): LogContext {
-    return this.storage.getStore() ?? {};
-  }
-
-  run<T>(context: LogContext, fn: () => T): T {
-    return this.storage.run({ ...this.get(), ...context }, fn);
-  }
-}
+/**
+ * What a sink writes for each record of a stream (LOG-029): an object whose
+ * values are data or resolvers, at any depth, as a service definition gives
+ * it, or one resolver that gives the object, as a script's `Logger` block
+ * does. Its expressions read `log`, `session`, `workflow`, `vars` and
+ * `config`.
+ */
+export type LogLayout = IResolver | Readonly<Record<string, unknown>>;
 
 /** How a script configures its app log (LOG-028). */
 export type AppLogSettings = {
@@ -32,6 +28,26 @@ export type AppLogSettings = {
   level?: string | undefined;
   /** Undefined for the system log's sinks. */
   sinks?: readonly ILogSink[] | undefined;
+  /** Undefined for the distribution's app layout (LOG-031). */
+  layout?: LogLayout | undefined;
+};
+
+/**
+ * The logger's settings, as a distribution's service definition gives them
+ * (LOG-013, LOG-030).
+ */
+export type LoggerOptions = {
+  /** The execution context, `$context`. */
+  context: IExecutionContext;
+  system: {
+    /** A level name, such as `info`. Undefined or empty for info. */
+    level?: string | undefined;
+    sinks: readonly ILogSink[];
+    /** Undefined to write the records as they are. */
+    layout?: LogLayout | undefined;
+  };
+  /** The app log's default layout, which a script's `Logger` block can replace. */
+  app?: { layout?: LogLayout | undefined } | undefined;
 };
 
 type Pending = {
@@ -39,19 +55,52 @@ type Pending = {
   record: Omit<LogRecord, 'event'>;
   // The record's event, or a promise of it, from a LogFactory.
   event: unknown;
+  // The execution's values when the record was written, which its layout
+  // reads (LOG-029).
+  values: ExecutionValues;
 };
+
+function isResolver(value: unknown): value is IResolver {
+  return typeof value === 'object' && value !== null && typeof (value as Partial<IResolver>).resolve === 'function';
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// A layout's value for a record: each resolver evaluated, and each field whose
+// value is undefined, and each object that is left empty, left out (LOG-029).
+async function evaluate(layout: unknown, context: ExecutionValues): Promise<unknown> {
+  const value = isResolver(layout) ? await layout.resolve(context) : layout;
+  if (Array.isArray(value)) {
+    return Promise.all(value.map((item) => evaluate(item, context)));
+  }
+  if (!isRecord(value)) {
+    return value;
+  }
+  const entries: [string, unknown][] = [];
+  for (const [key, field] of Object.entries(value)) {
+    const evaluated = await evaluate(field, context);
+    if (evaluated === undefined || (isRecord(evaluated) && Object.keys(evaluated).length === 0)) {
+      continue;
+    }
+    entries.push([key, evaluated]);
+  }
+  return Object.fromEntries(entries);
+}
 
 // The fields of a record that tie it to the code that wrote it (LOG-003).
 type ContextFields = Pick<LogRecord, 'component' | 'session' | 'workflow'>;
 
-// A record's session and workflow, from the log context (LOG-006), with the
-// names a layout reads them by (LOG-029). The app log's level travels with the
-// context (LOG-014), but is not part of a record.
-function contextFields({ sessionId, correlationId, workflowId, stepId }: LogContext): ContextFields {
+// A record's session and workflow, from the session context of the code that
+// writes it (LOG-006), with the names a layout reads them by (LOG-029).
+function contextFields(context: IExecutionContext): ContextFields {
   const fields: ContextFields = {};
-  if (sessionId !== undefined) {
-    fields.session = correlationId === undefined ? { id: sessionId } : { id: sessionId, correlationId };
+  const session = context.session();
+  if (session !== undefined) {
+    fields.session = session;
   }
+  const { workflowId, stepId } = context.scope();
   if (workflowId !== undefined) {
     fields.workflow = stepId === undefined ? { id: workflowId } : { id: workflowId, stepId };
   }
@@ -74,32 +123,53 @@ function messageOf(error: unknown): string {
  */
 export class Logger implements ILogger, IEventSubscriber {
   private readonly level: LogLevel;
+  private readonly context: IExecutionContext;
+  private readonly sinks: readonly ILogSink[];
+  private readonly systemLayout: LogLayout | undefined;
+  private readonly defaultAppLayout: LogLayout | undefined;
   private appLevel: LogLevel | undefined;
   private appSinks: readonly ILogSink[] | undefined;
+  private appLayout: LogLayout | undefined;
   private pending: Pending[] = [];
   private scheduled = false;
 
   /**
-   * @param level The system log's level name, such as `info`. Undefined or
-   *   empty for info.
-   * @param sinks The system log's sinks.
-   * @throws Error if `level` is not a level.
+   * Takes its settings as one object, with the layouts of the streams
+   * (`LoggerOptions`), or as its system log's level, the execution context and
+   * the system log's sinks, without layouts.
+   *
+   * @param settings The settings, or the system log's level name, such as
+   *   `info`, undefined or empty for info.
+   * @param context The execution context, `$context`, which ties each record
+   *   to the session, workflow and step of the code that wrote it (LOG-006).
+   *   Only with a level.
+   * @param sinks The system log's sinks. Only with a level.
+   * @throws Error if the level is not a level, or the settings are not as
+   *   described.
    */
-  constructor(
-    level: string | undefined,
-    private readonly contextStore: ILogContextStore,
-    private readonly sinks: readonly ILogSink[],
-  ) {
+  constructor(settings: LoggerOptions | string | undefined, context?: IExecutionContext, sinks?: readonly ILogSink[]) {
     // A service definition gives the arguments, so they are checked here,
     // where a mistake can be named.
-    const given: unknown = level;
-    if (given !== undefined && typeof given !== 'string') {
-      const kind = Array.isArray(given) ? 'a list' : typeof given === 'object' ? 'an object' : `a ${typeof given}`;
+    const options = isRecord(settings) ? settings : undefined;
+    const given: unknown = settings;
+    if (options === undefined && given !== undefined && typeof given !== 'string') {
+      const kind = Array.isArray(given) ? 'a list' : `a ${typeof given}`;
       throw new Error(
-        `The logger's arguments are its level, its log context and its sinks, and its level is the name of a level, such as 'info', not ${kind}`,
+        `The logger's arguments are its settings, or its level, its execution context and its sinks, and its level is the name of a level, such as 'info', not ${kind}`,
       );
     }
-    this.level = parseLogLevel(level);
+    const resolved: Partial<LoggerOptions> = options ?? {
+      ...(context === undefined ? {} : { context }),
+      system: { level: settings as string | undefined, sinks: sinks ?? [] },
+    };
+    if (resolved.context === undefined || !Array.isArray(resolved.system?.sinks)) {
+      throw new Error("The logger's settings need its execution context, as context, and its system log's sinks");
+    }
+    this.context = resolved.context;
+    this.sinks = resolved.system.sinks;
+    this.systemLayout = resolved.system.layout;
+    this.defaultAppLayout = resolved.app?.layout;
+    this.level = parseLogLevel(resolved.system.level);
   }
 
   trace(message: string, event?: LogInput): void {
@@ -133,9 +203,10 @@ export class Logger implements ILogger, IEventSubscriber {
    * @throws Error if `level` is not a level.
    */
   configureAppLog(settings: AppLogSettings): void {
-    const { level, sinks } = settings;
+    const { level, sinks, layout } = settings;
     this.appLevel = level === undefined || level.trim() === '' ? undefined : parseLogLevel(level);
     this.appSinks = sinks;
+    this.appLayout = layout;
   }
 
   /**
@@ -144,8 +215,7 @@ export class Logger implements ILogger, IEventSubscriber {
    * (LOG-014), else the app log's (LOG-028), else the system log's (LOG-027).
    */
   receive(event: ComponentEvent): void {
-    const context = this.contextStore.get();
-    const minimum = context.logLevel ?? this.appLevel ?? this.level;
+    const minimum = this.context.get(APP_LOG_LEVEL) ?? this.appLevel ?? this.level;
     if (event.level < minimum) {
       return;
     }
@@ -158,7 +228,7 @@ export class Logger implements ILogger, IEventSubscriber {
     const value =
       data instanceof Promise ? data.then(of, (error: unknown) => of({ logEventFailed: messageOf(error) })) : of(data);
 
-    const fields = contextFields(context);
+    const fields = contextFields(this.context);
     const { component } = event;
     this.push('app', event.level, event.message, component === undefined ? fields : { component, ...fields }, value);
   }
@@ -177,7 +247,7 @@ export class Logger implements ILogger, IEventSubscriber {
     // LogFactory is called now too, but a promise it returns is awaited on
     // delivery.
     const event = typeof input === 'function' ? (input as () => unknown)() : input;
-    this.push('system', level, message, contextFields(this.contextStore.get()), event);
+    this.push('system', level, message, contextFields(this.context), event);
   }
 
   private push(stream: LogStream, level: LogLevel, message: string, fields: ContextFields, event: unknown): void {
@@ -190,12 +260,37 @@ export class Logger implements ILogger, IEventSubscriber {
         ...fields,
       },
       event,
+      values: this.context.values(),
     });
     if (!this.scheduled) {
       this.scheduled = true;
       setImmediate(() => {
         void this.deliver();
       });
+    }
+  }
+
+  // What a sink writes for a record (LOG-029): what its stream's layout gives,
+  // evaluated with the execution's values of the moment the record was
+  // written and the record as `log`, or the record itself without a layout.
+  // A layout that fails does not lose the record, which is written as it is,
+  // with the error (LOG-032).
+  private async layOut(record: LogRecord, values: ExecutionValues): Promise<unknown> {
+    const layout = record.stream === 'system' ? this.systemLayout : (this.appLayout ?? this.defaultAppLayout);
+    if (layout === undefined) {
+      return record;
+    }
+    const context: ExecutionValues = {
+      config: values.config ?? {},
+      session: values.session,
+      workflow: values.workflow,
+      vars: values.vars ?? {},
+      log: record,
+    };
+    try {
+      return await evaluate(layout, context);
+    } catch (error) {
+      return { ...record, layoutFailed: messageOf(error) };
     }
   }
 
@@ -217,14 +312,16 @@ export class Logger implements ILogger, IEventSubscriber {
       return;
     }
     const records = await Promise.all(
-      batch.map(async ({ record, event }): Promise<LogRecord> => {
+      batch.map(async ({ record, event, values }): Promise<LogEntry> => {
         const value: unknown = await Promise.resolve(event).catch((error: unknown) => ({
           logEventFailed: String(error),
         }));
         // Fields in the order of LOG-003: the event before the fields that tie
         // the record to the code that wrote it.
         const { timestamp, level, stream, message, ...fields } = record;
-        return value === undefined ? record : { timestamp, level, stream, message, event: value, ...fields };
+        const full: LogRecord =
+          value === undefined ? record : { timestamp, level, stream, message, event: value, ...fields };
+        return { record: full, output: await this.layOut(full, values) };
       }),
     );
 
@@ -233,7 +330,7 @@ export class Logger implements ILogger, IEventSubscriber {
     // affect the code that logged, nor the other sinks (LOG-010). It cannot log
     // through this logger (LOG-019), so it is reported on stderr.
     const deliveries = this.allSinks().map((sink) => {
-      const own = records.filter((record) => this.sinksOf(record.stream).includes(sink));
+      const own = records.filter(({ record }) => this.sinksOf(record.stream).includes(sink));
       return own.length === 0 ? Promise.resolve() : sink.write(own);
     });
     const results = await Promise.allSettled(deliveries);
@@ -256,12 +353,11 @@ export type AppLogTarget = Pick<Logger, 'configureAppLog'>;
 export class AppLog {
   /**
    * @param level A level name, in any case. Undefined for the system log's.
-   * @param layout The app log's layout (LOG-031), which is not implemented
-   *   yet. Undefined for none.
+   * @param layout The app log's layout (LOG-031), which replaces the
+   *   distribution's. Undefined for the distribution's.
    * @param sinks Undefined for the system log's.
    * @param logger The distribution's logger, `@Logger`.
-   * @throws Error if `level` is not a level, a layout is given, or the logger
-   *   has no app log.
+   * @throws Error if `level` is not a level, or the logger has no app log.
    */
   constructor(
     private readonly level: string | undefined,
@@ -269,14 +365,10 @@ export class AppLog {
     private readonly sinks: readonly ILogSink[] | undefined,
     logger: AppLogTarget,
   ) {
-    // Rather than write records in a shape other than the one asked for.
-    if (layout !== undefined) {
-      throw new Error("The app log's layout is not implemented yet (LOG-031)");
-    }
     if (typeof (logger as Partial<AppLogTarget>).configureAppLog !== 'function') {
       throw new Error("The distribution's logger cannot configure an app log");
     }
-    logger.configureAppLog({ level, sinks });
+    logger.configureAppLog({ level, sinks, layout });
   }
 
   getLevel(): string | undefined {

@@ -29,6 +29,17 @@ Every record is one JSON object: `timestamp`, `level`, `stream`, `message` and `
 
 `component` names the block that reported the record. `session` ties it to the request it belongs to, by its `id`, and `workflow` to the workflow (`id`) and the step (`stepId`) that was running. A field is left out where it doesn't apply: this record has no `workflow`, because the listener reports a request after its workflow has finished.
 
+Tessere gives a session only its `id`. To find a request's records by values of your own, such as the id the request came in with, give the listener a `Session` block. What it takes from the request is in every record of that request, beside the session's `id`, and nothing else of the request reaches the log:
+
+```hcl
+HttpListener(api) {
+  Session {
+    requestId = {{ request.headers["x-request-id"] }}
+  }
+  // ...
+}
+```
+
 ## The app log in a script
 
 Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the project, with the level, and in its `Sinks` collection the sinks the app log is delivered to:
@@ -85,7 +96,7 @@ LogStep(order_rejected) {
 
 ## In a distribution
 
-A distribution declares the logger, its log context and the system log's sinks as shared services, and names the logger as the subscriber to events, in its `services.yaml`. It also lists `@tessere/logger` among its components, which gives scripts the `Logger` block:
+A distribution declares the logger and the system log's sinks as shared services, and names the logger as the subscriber to events, in its `services.yaml`. The logger's second argument is `$context`, the service's execution context, which the framework provides: it ties each record to its session, workflow and step. It also lists `@tessere/logger` among its components, which gives scripts the `Logger` block:
 
 ```yaml
 components:
@@ -94,14 +105,12 @@ components:
   # ...
 
 services:
-  LogContext:
-    class: '@tessere/logger#LogContextStore'
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
   Logger:
     class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', '@LogContext', ['@SystemConsole']]
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
 
 events:
   subscribers: ['@Logger']

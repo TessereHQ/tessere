@@ -1,9 +1,10 @@
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
-import type { ServiceModelExpression, ServiceModelNode, ServiceModelValue } from '@tessere/core';
+import type { ServiceModelExpression, ServiceModelNode, ServiceModelReference, ServiceModelValue } from '@tessere/core';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
 import type { Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
 import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, SecretPlaceholder, Template } from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
+import { findAliasTarget, isReferenceRule } from './Definitions';
 import { cook, literalValue } from './Values';
 
 // A table of types, with the qualified name of the type that declares them.
@@ -71,6 +72,8 @@ export class ServiceModelBuilder {
 class Build {
   private readonly nodes = new Map<Node, ServiceModelNode>();
   private readonly definitions = new Map<string, ServiceModelNode>();
+  // The blocks enclosing the one being filled, the root first.
+  private readonly ancestors: Node[] = [];
 
   constructor(
     private readonly topLevel: TypeTable,
@@ -99,7 +102,7 @@ class Build {
         continue;
       }
       for (const member of collection.children) {
-        if (member.id === null) {
+        if (member.id === null || member.reference) {
           continue;
         }
         const node = this.createNode(member, this.resolve(member.name, scopes));
@@ -134,14 +137,41 @@ class Build {
     };
   }
 
+  // A block of a component child or collection. An alias stands for the
+  // definition it refers to (DSL-106), whose node is made here if the
+  // definition comes later in the script, and filled where it is written. A
+  // block whose id is a reference records the definition it refers to.
   private component(node: Node, scopes: readonly TypeScope[]): ServiceModelNode {
     const resolved = this.resolve(node.name, scopes);
+    if (node.reference && !isReferenceRule(resolved.type.id)) {
+      const found = findAliasTarget(this.ancestors, node);
+      if (found === undefined) {
+        throw new Error(`Cannot build a service model: nothing here is ${node.name}(${node.id ?? ''})`);
+      }
+      const target = this.nodes.get(found.node) ?? this.createNode(found.node, resolved);
+      this.nodes.set(found.node, target);
+      const alias: ServiceModelReference = { $__value__: 'reference', id: node.id ?? '', target };
+      return { ...this.createNode(node, resolved), alias };
+    }
     const model = this.nodes.get(node) ?? this.createNode(node, resolved);
+    this.nodes.set(node, model);
+    if (node.reference && node.id !== null) {
+      model.target = this.reference(new IdReference(node.id, node.location)) as ServiceModelReference;
+    }
     this.fill(model, node, resolved.type.schema, this.inside(resolved, scopes));
     return model;
   }
 
   private fill(model: ServiceModelNode, node: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
+    this.ancestors.push(node);
+    try {
+      this.fillEntries(model, node, schema, scopes);
+    } finally {
+      this.ancestors.pop();
+    }
+  }
+
+  private fillEntries(model: ServiceModelNode, node: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
     const attributes: Entry<ServiceModelValue>[] = node.attributes.map(({ name, value }) => [
       name,
       this.convert(value, propertyOf(schema, name)),

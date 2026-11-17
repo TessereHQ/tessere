@@ -1,12 +1,18 @@
-// The smallest service that does something: an HTTP route that starts a
-// workflow and turns its result into a response.
-//
-// Run it with:   tessere run --script examples/hello/index.tess
-// Then call it:  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+/*
+The simplest service that does something: an HTTP route whose handler
+runs a workflow and turns request input into a response.
+
+Run it with:
+  tessere run --script examples/hello/index.tess
+
+Then call it:
+  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+
+Or use the RESTClient script in this directory.
+*/
 Project {
   title = "Hello"
 
-  // Every expression can read these as config.
   Config {
     port = %env(PORT, "8080")%
     greeting = "Hello"
@@ -23,20 +29,21 @@ Project {
           method = "POST"
           path = "/hello"
 
-          // Maps the request to the workflow's parameters.
-          Handler {
-            workflow = @greet
-            params = {
-              name = {{ request.body.name }}
-            }
-          }
-
-          // Turns the workflow's result into the response.
-          Responders [
-            HttpResponder(greeting) {
-              body = {
-                message = {{ result.message }}
+          Handlers [
+            Handler {
+              Workflow(@greet) {
+                params = {
+                  name = {{ request.body?.name }}
+                }
               }
+
+              Responders [
+                Responder(greeting) {
+                  body = {
+                    message = {{ workflow.message }}
+                  }
+                }
+              ]
             }
           ]
         }
@@ -46,19 +53,26 @@ Project {
 
   Workflows [
     Workflow(greet) {
-      Params [
-        Field(name) {
-          type = "string"
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            name = { type = "string" }
+          }
+          required = ["name"]
         }
-      ]
+      }
 
-      Result [
-        Field(message) {
-          type = "string"
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            message = { type = "string" }
+          }
+          required = ["message"]
         }
-      ]
+      }
 
-      // The result is the value of the last step.
       Steps [
         DataStep(message) {
           source = {{

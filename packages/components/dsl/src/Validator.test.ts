@@ -7,11 +7,18 @@ import { ParserLoader } from './ParserLoader';
 import { Diagnostic, Validator } from './Validator';
 
 // Reads the whitespace-separated paths in its source. "?" makes the source
-// invalid, "~" adds a warning and "$" makes it non-deterministic.
+// invalid, "~" adds a warning, "$" makes it non-deterministic, and
+// "let <name>" declares a name, which is invalid if it is in the scope given.
 class FakeEngine implements IExpressionEngine {
   readonly scan = 'code';
 
-  check(source: string): ExpressionCheck {
+  check(source: string, scope?: readonly string[]): ExpressionCheck {
+    const declared = /^let (\w+)$/.exec(source)?.[1];
+    if (declared !== undefined) {
+      const errors =
+        scope?.includes(declared) === true ? [{ message: `'${declared}' is given`, line: 0, column: 0 }] : [];
+      return { errors, warnings: [], reads: [], readsComplete: true, deterministic: true };
+    }
     if (source.includes('?')) {
       const errors = [{ message: 'bad', line: 0, column: 0 }];
       return {
@@ -104,7 +111,7 @@ const manifests: Manifest[] = [
           properties: {
             Steps: {
               items: { 'x-tessere': { component: { kind: 'step' } } },
-              'x-tessere': { scope: ['steps'] },
+              'x-tessere': { scope: ['steps'], deterministic: true },
             },
             Others: {
               items: { 'x-tessere': { component: { kind: 'step' } } },
@@ -338,9 +345,23 @@ describe('values that differ between runs', () => {
   it('allows them in the project Config', () => {
     expect(codes('Project {\n  Config {\n    a = {{ $ }}\n  }\n}')).toEqual([]);
   });
+
+  it('allows them in a run-time expression where the manifest does not ask for the same value on every run', () => {
+    expect(
+      codes('Project {\n Workflows [\n Workflow(w) {\n Others [\n Step(a) {\n value = {{ $ }}\n }\n ]\n }\n ]\n}'),
+    ).toEqual([]);
+  });
 });
 
 describe('names in scope', () => {
+  it('gives the engine the names an expression is compiled with, so that it reports a declaration that hides one', () => {
+    expect(codes(step('value = {{ let steps }}'))).toEqual(['DSL_INVALID_EXPRESSION']);
+    expect(codes(step('value = {{ let config }}'))).toEqual(['DSL_INVALID_EXPRESSION']);
+    expect(codes(step('value = {{ let other }}'))).toEqual([]);
+    // Where an expression runs once, only config is given.
+    expect(codes(step('fixed = {{ let steps }}'))).toEqual([]);
+  });
+
   it('always allows config', () => {
     expect(codes(step('value = {{ config.a }}'))).toEqual([]);
   });

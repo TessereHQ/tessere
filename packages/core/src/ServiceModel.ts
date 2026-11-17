@@ -84,5 +84,16 @@ export type ServiceModelNode = {
   attributes: Record<string, ServiceModelValue>;
   /** Component children and collections by name, with collections in order. */
   children: Record<string, ServiceModelNode | ServiceModelNode[]>;
+  /**
+   * For an alias, written `Type(@id)` without a body (DSL-106): the
+   * definition it stands for, which is built once for both. An alias has no
+   * attributes or children of its own.
+   */
+  alias?: ServiceModelReference;
+  /**
+   * For a block whose id is a reference, written `Type(@id) { ... }`
+   * (DSL-107): the definition its id refers to.
+   */
+  target?: ServiceModelReference;
   source?: SourceLocation;
 };

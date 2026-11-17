@@ -1,15 +1,24 @@
-import type { ILogger, IListener, IProject, WorkflowResolver } from '@tessere/core';
+import type { ExecutionStarter, ILogger, IListener, IProject, WorkflowResolver } from '@tessere/core';
+import type { ExecutionContextStore } from './ExecutionContextStore';
 
 /**
- * Runs a project (FW-005): starts its listeners, with a WorkflowResolver over
- * its workflows and its global config, and stops them again.
+ * Runs a project (FW-005): starts its listeners, and stops them again. Each
+ * listener gets the project's global config, a starter for the executions of
+ * the events it receives (EXC-003), and a resolver that runs the project's
+ * workflows by id. What a listener does with an event is its own: the
+ * `Processor` knows nothing of routes, handlers or responders.
  */
 export class Processor {
   private startedListeners: IListener[] = [];
 
+  /**
+   * @param context The store the project's components were given as
+   *   `$context`, so that they read the executions the listeners start.
+   */
   constructor(
     private readonly project: IProject,
     private readonly logger: ILogger,
+    private readonly context: ExecutionContextStore,
   ) {}
 
   /**
@@ -20,12 +29,20 @@ export class Processor {
    */
   async start(): Promise<void> {
     const config = this.project.getConfig();
-    const workflowResolver: WorkflowResolver = (workflowId, params) =>
-      this.project.getWorkflow(workflowId).run(params, config);
+    this.context.configure(config);
+    const execute: ExecutionStarter = (input, fn) => this.context.execute(input, fn);
+
+    // A workflow always runs in an execution. One that a listener runs
+    // outside an execution gets one of its own, so that its records name a
+    // session too (OBS-002).
+    const workflowResolver: WorkflowResolver = (workflowId, params) => {
+      const run = () => this.project.getWorkflow(workflowId).run(params, config);
+      return this.context.session() === undefined ? this.context.execute({}, run) : run();
+    };
 
     for (const listener of this.project.getListeners()) {
       try {
-        await listener.start(workflowResolver, config);
+        await listener.start({ workflowResolver, config, execute });
       } catch (error) {
         await this.stop();
         throw error;
@@ -41,16 +58,19 @@ export class Processor {
 
   /** Stops the listeners, letting requests in flight finish (LSN-002). */
   async stop(): Promise<void> {
-    const results = await Promise.allSettled(this.startedListeners.map((listener) => listener.stop()));
-    results.forEach((result, index) => {
-      if (result.status === 'rejected') {
-        this.logger.error('A listener failed to stop', {
-          listener: this.startedListeners[index]?.getId(),
-          error: String(result.reason),
-        });
-      } else {
-        this.startedListeners.splice(index, 1);
+    // Stop them all at once, and keep the ones that failed to stop.
+    const listeners = this.startedListeners;
+    const results = await Promise.allSettled(listeners.map((listener) => listener.stop()));
+    this.startedListeners = listeners.filter((listener, index) => {
+      const result = results[index];
+      if (result?.status !== 'rejected') {
+        return false;
       }
+      this.logger.error('A listener failed to stop', {
+        listener: listener.getId(),
+        error: String(result.reason),
+      });
+      return true;
     });
 
     if (this.startedListeners.length === 0) {

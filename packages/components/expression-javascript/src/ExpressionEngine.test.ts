@@ -271,6 +271,29 @@ describe('check', () => {
     expect(engine.check(source).deterministic).toBe(deterministic);
   });
 
+  it.each([
+    ['const state = 1\nreturn state', ['state'], ['state']],
+    ['let { config, other } = { config: 1 }\nreturn other', ['config'], ['config']],
+    ['const Math = 1\nreturn Math', undefined, ['Math']],
+    ['var state = 1\nreturn state', ['state'], []],
+    ['const local = 1\nreturn local', ['state'], []],
+    ['if (true) {\n  const state = 1\n}\nreturn 1', ['state'], []],
+    ['state.a', ['state'], []],
+  ])('reports a top-level declaration in %j that hides a name it is given', (source, scope, hidden) => {
+    const { errors } = engine.check(source, scope);
+    expect(errors.map(({ message }) => /^'(\w+)'/.exec(message)?.[1])).toEqual(hidden);
+  });
+
+  it('says where the declaration that hides a name is', () => {
+    expect(engine.check('const a = 1\nconst state = 2\nreturn a', ['state']).errors).toEqual([
+      {
+        message: "'state' is already a name of the expression, so it cannot be declared here. Use another name",
+        line: 1,
+        column: 6,
+      },
+    ]);
+  });
+
   it('does not mistake a local variable for util', () => {
     expect(engine.check('const util = { uuid: 1 }\nreturn util.uuid').deterministic).toBe(true);
   });

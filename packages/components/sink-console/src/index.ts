@@ -1,4 +1,4 @@
-import type { ILogSink, LogRecord } from '@tessere/core';
+import type { ILogSink, LogEntry, LogRecord } from '@tessere/core';
 
 export type ConsoleSinkOutput = 'stdout' | 'stderr';
 export type ConsoleSinkFormat = 'json' | 'pretty';
@@ -6,16 +6,21 @@ export type ConsoleSinkFormat = 'json' | 'pretty';
 // One line for people. The stream is shown, since a sink can receive both,
 // as the system log's sinks do until a script configures its app log. What
 // ties the record to the code that wrote it is shown with the names a layout
-// reads, such as `workflow.stepId`.
+// reads, such as `workflow.stepId` or `session.tenant`.
 function pretty({ timestamp, level, stream, message, event, component, session, workflow }: LogRecord): string {
+  const attributes = Object.entries(session ?? {}).map(([name, value]): [string, unknown] => [
+    `session.${name}`,
+    value,
+  ]);
   const ids = Object.entries({
     component,
-    'session.id': session?.id,
-    'session.correlationId': session?.correlationId,
+    ...Object.fromEntries(attributes),
     'workflow.id': workflow?.id,
     'workflow.stepId': workflow?.stepId,
   })
-    .flatMap(([name, value]) => (value === undefined ? [] : [`${name}=${value}`]))
+    .flatMap(([name, value]) =>
+      value === undefined ? [] : [`${name}=${typeof value === 'string' ? value : JSON.stringify(value)}`],
+    )
     .join(' ');
   const details = event === undefined ? '' : ` ${JSON.stringify(event)}`;
   return `${timestamp} ${level.padEnd(5)} ${stream.padEnd(6)} ${message}${ids === '' ? '' : ` (${ids})`}${details}`;
@@ -30,7 +35,9 @@ export class ConsoleSink implements ILogSink {
   /**
    * @param enabled Undefined for true.
    * @param output Undefined for stdout.
-   * @param format `json` writes one JSON object per line. Undefined for json.
+   * @param format `json` writes what the layout gives for each record, as one
+   *   JSON object per line, and `pretty` one line for people, from the record
+   *   itself (LOG-033). Undefined for json.
    */
   constructor(
     private readonly description: string | undefined,
@@ -47,11 +54,13 @@ export class ConsoleSink implements ILogSink {
     return this.description;
   }
 
-  write(records: readonly LogRecord[]): Promise<void> {
-    if (!this.enabled || records.length === 0) {
+  write(entries: readonly LogEntry[]): Promise<void> {
+    if (!this.enabled || entries.length === 0) {
       return Promise.resolve();
     }
-    const text = records.map((record) => (this.format === 'json' ? JSON.stringify(record) : pretty(record))).join('\n');
+    const text = entries
+      .map(({ record, output }) => (this.format === 'json' ? JSON.stringify(output) : pretty(record)))
+      .join('\n');
     const stream = this.output === 'stdout' ? process.stdout : process.stderr;
     return new Promise((resolve, reject) => {
       stream.write(`${text}\n`, (error) => {

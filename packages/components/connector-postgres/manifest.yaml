@@ -11,12 +11,19 @@ types:
         description: { type: string }
         Config:
           type: object
+          # Either a connection string, or the parts of one. Each value may be an
+          # expression evaluated when the service starts, such as
+          # host = {{ config.pg.host }}.
           properties:
             connectionString: { type: string, x-tessere: { expression: instantiation } }
+            host: { type: string, x-tessere: { expression: instantiation } }
+            port: { type: integer, minimum: 1, maximum: 65535, default: 5432, x-tessere: { expression: instantiation } }
+            database: { type: string, x-tessere: { expression: instantiation } }
+            user: { type: string, x-tessere: { expression: instantiation } }
+            password: { type: string, x-tessere: { expression: instantiation } }
             poolSize: { type: integer, minimum: 1, default: 10 }
             timeout:
               { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
-          required: [connectionString]
           additionalProperties: false
       required: [Config]
       additionalProperties: false

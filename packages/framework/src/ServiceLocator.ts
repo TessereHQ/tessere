@@ -8,6 +8,7 @@ import type { Manifest, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
 import { declarationsOf, EventEmitter, eventProblems, isSubscriber } from './Events';
 import type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
+import { ExecutionContextStore } from './ExecutionContextStore';
 
 /**
  * A distribution's service definition, `services.yaml` (CORE-022 to CORE-024,
@@ -18,8 +19,12 @@ export type ServiceDefinition = {
   root: string;
   /** The component packages whose types scripts can use. */
   components: (string | { package: string; exclude?: string[] })[];
-  /** Shared services by name, such as `Logger`: `class` is `<package>#<export>`. */
-  services?: Record<string, { class: string; args?: unknown[] }>;
+  /**
+   * Shared services by name, such as `Logger`: `class` is `<package>#<export>`,
+   * and `scope` the names, besides `config`, that the expressions in its
+   * arguments read (CORE-024).
+   */
+  services?: Record<string, { class: string; args?: unknown[]; scope?: string[] }>;
   /** The expression engines, by the indicator that selects them in a script. */
   expressions: { default: string; engines: Record<string, string> };
   /** The shared services that receive every event, as `@Name` (CORE-041). */
@@ -45,6 +50,12 @@ export type ServiceLocatorOptions = {
   engines: ExpressionEngines;
   /** What receives the events components emit, such as the logger (CORE-041). */
   subscribers?: readonly IEventSubscriber[];
+  /**
+   * The executions of the service (EXC-002), which components receive as
+   * `$context`. Give the store the shared services were created with, if any
+   * of them needs it. Undefined for a new store.
+   */
+  context?: ExecutionContextStore;
 };
 
 type Module = Readonly<Record<string, unknown>>;
@@ -58,6 +69,18 @@ type ResolvedType = {
 
 // `%env(NAME)%` in a shared service's arguments.
 const ENV = /^%env\(([A-Za-z_][A-Za-z0-9_-]*)\)%$/;
+
+// An expression that is a whole value in a shared service's arguments, with
+// the indicator of its engine if it names one: `{{ ... }}` or `(mus){{ ... }}`.
+const EXPRESSION = /^\s*(?:\(([A-Za-z][A-Za-z0-9_-]*)\))?\{\{([\s\S]*)\}\}\s*$/;
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const prototype: unknown = Object.getPrototypeOf(value);
+  return prototype === Object.prototype || prototype === null;
+}
 
 function isEngine(value: unknown): value is IExpressionEngine {
   if (typeof value !== 'object' || value === null) {
@@ -101,26 +124,53 @@ async function loadComponent(file: string, entry: ServiceDefinition['components'
 }
 
 // Creates the shared services a definition declares (CORE-024), each once and
-// after the services its arguments name. In the arguments, `@Name` is another
-// shared service, `%env(NAME)%` an environment variable, and anything else is
-// passed as it is. An environment variable that is not set is passed as
-// undefined, so that a service can default it, as the logger does for
-// LOG_LEVEL.
+// after the services its arguments name. In the arguments, at any depth of
+// lists and objects, `@Name` is another shared service, `%env(NAME)%` an
+// environment variable, `$context` the service's executions (EXC-002), a
+// whole value `{{ ... }}` an expression, compiled with the distribution's
+// engine for it and the service's scope, and anything else is passed as it
+// is. An environment variable that is not set is passed as undefined, so
+// that a service can default it, as the logger does for LOG_LEVEL.
 async function createServices(
   definitions: NonNullable<ServiceDefinition['services']>,
+  expressions: ServiceDefinition['expressions'] | undefined,
   load: (specifier: string) => Promise<Module>,
   env: Environment,
+  context: ExecutionContextStore,
 ): Promise<Record<string, unknown>> {
   const services = new Map<string, unknown>();
   const creating = new Set<string>();
 
-  const argument = async (arg: unknown): Promise<unknown> => {
+  // An expression in the arguments of a service, compiled with the engine
+  // its indicator names, itself a shared service, and only the names the
+  // service reads. An expression that is part of a string is not supported.
+  const expression = async (source: string, indicator: string | undefined, scope: readonly string[]) => {
+    const name = indicator ?? expressions?.default ?? '';
+    const service = expressions?.engines[name];
+    if (service === undefined) {
+      throw new Error(`There is no expression engine '${name}'`);
+    }
+    const engine = await create(service.replace(/^@/, ''));
+    if (!isEngine(engine)) {
+      throw new Error(`The expression engine '${name}' (${service}) is not an expression engine`);
+    }
+    return engine.compile(source, [...new Set(['config', ...scope])]);
+  };
+
+  const argument = async (arg: unknown, scope: readonly string[]): Promise<unknown> => {
     if (Array.isArray(arg)) {
       const items: unknown[] = [];
       for (const item of arg) {
-        items.push(await argument(item));
+        items.push(await argument(item, scope));
       }
       return items;
+    }
+    if (isPlainObject(arg)) {
+      const entries: [string, unknown][] = [];
+      for (const [key, value] of Object.entries(arg)) {
+        entries.push([key, await argument(value, scope)]);
+      }
+      return Object.fromEntries(entries);
     }
     if (typeof arg !== 'string') {
       return arg;
@@ -128,6 +178,16 @@ async function createServices(
     const variable = ENV.exec(arg);
     if (variable !== null) {
       return env[variable[1] ?? ''];
+    }
+    const marked = EXPRESSION.exec(arg);
+    if (marked !== null) {
+      return expression(marked[2] ?? '', marked[1], scope);
+    }
+    if (arg.includes('{{')) {
+      throw new Error(`'${arg}' must be an expression as a whole, as in '{{ log.message }}'`);
+    }
+    if (arg === '$context') {
+      return context;
     }
     return arg.startsWith('@') ? create(arg.slice(1)) : arg;
   };
@@ -152,7 +212,7 @@ async function createServices(
       }
       const args: unknown[] = [];
       for (const arg of definition.args ?? []) {
-        args.push(await argument(arg));
+        args.push(await argument(arg, definition.scope ?? []));
       }
       const instance: unknown = new (implementation as Implementation)(...args);
       services.set(name, instance);
@@ -183,6 +243,11 @@ async function createServices(
  */
 export class ServiceLocator implements IServiceLocator {
   readonly wiring: ServiceWiring;
+  /**
+   * The executions of the service, which its components read (EXC-002). The
+   * `Processor` that runs the service starts them (EXC-003).
+   */
+  readonly context: ExecutionContextStore;
   private readonly types = new Map<string, ResolvedType>();
   private readonly services: Readonly<Record<string, unknown>>;
   private readonly subscribers: readonly IEventSubscriber[];
@@ -194,9 +259,17 @@ export class ServiceLocator implements IServiceLocator {
    *   events are not declared correctly, or an engine is missing.
    */
   constructor(options: ServiceLocatorOptions) {
-    const { root, components, services = {}, engines, subscribers = [] } = options;
+    const {
+      root,
+      components,
+      services = {},
+      engines,
+      subscribers = [],
+      context = new ExecutionContextStore(),
+    } = options;
     this.services = services;
     this.subscribers = subscribers;
+    this.context = context;
     this.wiring = {
       rootType: root,
       manifests: components.map(({ manifest }) => manifest),
@@ -267,15 +340,19 @@ export class ServiceLocator implements IServiceLocator {
     const require = createRequire(file);
 
     // Load the component packages, and create the shared services, such as
-    // the logger and the expression engines.
+    // the logger and the expression engines. The services and the components
+    // share one execution context store.
     const components: ComponentPackage[] = [];
     for (const entry of definition.components) {
       components.push(await loadComponent(file, entry));
     }
+    const context = new ExecutionContextStore();
     const services = await createServices(
       definition.services ?? {},
+      definition.expressions,
       async (specifier) => (await import(pathToFileURL(require.resolve(specifier)).href)) as Module,
       env,
+      context,
     );
 
     // Each engine is a shared service, named `@Name`.
@@ -307,6 +384,7 @@ export class ServiceLocator implements IServiceLocator {
       services,
       engines: { default: definition.expressions.default, engines },
       subscribers,
+      context,
     });
   }
 
@@ -326,8 +404,9 @@ export class ServiceLocator implements IServiceLocator {
     const { type } = resolved;
     const { id } = values;
 
-    // The id, as the type's id rule says.
-    if (type.id === 'required' && id === undefined) {
+    // The id, as the type's id rule says. An id that refers to a definition
+    // (DSL-107) is required too.
+    if ((type.id === 'required' || typeof type.id === 'object') && id === undefined) {
       throw new Error(`The type '${name}' needs an id`);
     }
     if (type.id === 'none' && id !== undefined) {
@@ -340,7 +419,8 @@ export class ServiceLocator implements IServiceLocator {
 
     // Construct the instance with the arguments `construct` lists, then call
     // the methods it lists, in order (CORE-020). `$events` is the instance's
-    // own emitter (FW-012), created once.
+    // own emitter (FW-012), created once, and `$context` the service's
+    // executions (EXC-002).
     let emitter: EventEmitter | undefined;
     const argument = (arg: string): unknown => {
       if (arg === '$id') {
@@ -354,6 +434,9 @@ export class ServiceLocator implements IServiceLocator {
       if (arg === '$events') {
         emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers);
         return emitter;
+      }
+      if (arg === '$context') {
+        return this.context;
       }
       if (arg.startsWith('@')) {
         return this.getService(arg.slice(1));

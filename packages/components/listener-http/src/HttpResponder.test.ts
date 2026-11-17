@@ -32,6 +32,21 @@ describe('HttpResponder', () => {
     });
   });
 
+  it('answers with the status it is given when it sets none, and its own otherwise', async () => {
+    expect(
+      (await new HttpResponder(undefined, undefined, undefined, undefined, undefined).respond({}, 404)).statusCode,
+    ).toBe(404);
+    expect((await new HttpResponder(undefined, undefined, 418, undefined, undefined).respond({}, 404)).statusCode).toBe(
+      418,
+    );
+  });
+
+  it('names a responder without an id as such when its headers are not an object', async () => {
+    const responder = new HttpResponder(undefined, undefined, undefined, value('x'), undefined);
+    expect(responder.getId()).toBeUndefined();
+    await expect(responder.respond({})).rejects.toThrow('The headers of a responder must be an object');
+  });
+
   it('passes the context to each resolver', async () => {
     const echo: IResolver = {
       resolve: (context) => Promise.resolve({ seen: context.result }),

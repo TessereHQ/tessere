@@ -226,6 +226,16 @@ describe('Builder', () => {
     expect(first?.args[2]).toBe(second);
   });
 
+  it('builds an alias as the definition it stands for, written before or after it', async () => {
+    const target = node('Thing', { id: 'target', attributes: { mapping: expression('result') } });
+    const alias = node('Thing', { id: 'target', alias: { $__value__: 'reference', id: 'target', target } });
+    const root = await build(node('Root', { children: { Child: alias, Items: [target, alias] } }));
+    const [[[definition, again]]] = root.calls as [[Thing[]]];
+    expect(again).toBe(definition);
+    expect(root.args[3]).toBe(definition);
+    expect(definition?.args[0]).toBe('target');
+  });
+
   it('reports a definition that depends on itself', async () => {
     const loop = node('Thing', { id: 'loop' });
     loop.attributes.to = { $__value__: 'reference', id: 'loop', target: loop };
