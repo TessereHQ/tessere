@@ -116,7 +116,7 @@ export class ExecutionContextStore implements IExecutionContext {
   /**
    * Runs `fn` in a new execution, with a new id (EXC-003). It starts outside
    * any workflow, even if it is started inside another execution, with
-   * `config`, the input's values, a session with only its id, no `workflow`
+   * `config`, the input's values, a session with only its id, no `workflow` or `agent`
    * and empty `vars`. The session mapping is then evaluated in it, against
    * those values, and gives the session its attributes (EXC-004).
    *
@@ -136,6 +136,7 @@ export class ExecutionContextStore implements IExecutionContext {
         ...given,
         session: Object.freeze({ id }),
         workflow: undefined,
+        agent: undefined,
         vars: Object.freeze({}),
       }),
     };

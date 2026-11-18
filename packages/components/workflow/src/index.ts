@@ -5,16 +5,17 @@ import type {
   IExecutionContext,
   IResolver,
   IWorkflow,
+  JsonSchema,
   LogLevel,
   LogLevelName,
   WorkflowRequest,
   WorkflowResult,
+  WorkflowSignature,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, DomainError, parseLogLevel, WorkflowParamsError } from '@tessere/core';
-import { Ajv2020 } from 'ajv/dist/2020.js';
-import type { ErrorObject, ValidateFunction } from 'ajv';
-import formats from 'ajv-formats';
+import type { ValidateFunction } from 'ajv';
 import type { IStep, StepContext, StepOutcome } from './Context';
+import { checkValue, compileSchema } from './Schema';
 import { State } from './State';
 
 export type { IStep, StepContext, StepOutcome } from './Context';
@@ -27,6 +28,9 @@ export { HaltStep } from './Step/HaltStep';
 export { LogStep } from './Step/LogStep';
 export type { LogStepEvent } from './Step/LogStep';
 export { WorkflowStep } from './Step/WorkflowStep';
+export { checkValue, compileSchema } from './Schema';
+export type { SchemaCheck } from './Schema';
+export type { JsonSchema } from '@tessere/core';
 
 /** A workflow produced a result that does not match its `Result` (WF-008). */
 export class WorkflowResultError extends DomainError {
@@ -45,9 +49,6 @@ export class WorkflowResultError extends DomainError {
 export type WorkflowEvent =
   'workflow.started' | 'workflow.completed' | 'workflow.failed' | 'step.started' | 'step.completed' | 'step.failed';
 
-/** A JSON Schema, draft 2020-12, as a script writes it. */
-export type JsonSchema = Readonly<Record<string, unknown>>;
-
 /** A workflow's `Params` block (WF-002): what its parameters must match. */
 export type WorkflowParams = { schema: JsonSchema };
 
@@ -57,43 +58,8 @@ export type WorkflowParams = { schema: JsonSchema };
  */
 export type WorkflowResultSpec = { schema?: JsonSchema | undefined; resolver?: IResolver | undefined };
 
-// ajv-formats is a CommonJS module whose function is its default export.
-const addFormats = (formats as unknown as { default?: typeof formats }).default ?? formats;
-
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-// A problem Ajv found, for people: the path of the value as an expression
-// reads it, such as 'address.city', and what is wrong with it.
-function problemOf(error: ErrorObject, what: string): string {
-  const path = error.instancePath
-    .split('/')
-    .slice(1)
-    .map((part) => part.replaceAll('~1', '/').replaceAll('~0', '~'))
-    .join('.');
-  const inside = (name: unknown): string => `'${path === '' ? '' : `${path}.`}${String(name)}'`;
-  if (error.keyword === 'required') {
-    return `${inside(error.params.missingProperty)} is required`;
-  }
-  if (error.keyword === 'additionalProperties') {
-    return `${inside(error.params.additionalProperty)} is not declared`;
-  }
-  return `${path === '' ? what : `'${path}'`} ${error.message ?? 'is not valid'}`;
-}
-
-// Checks a value against a compiled schema, on a copy to which the schema's
-// defaults are applied, and gives the copy, or every problem found.
-function check(
-  validate: ValidateFunction,
-  value: unknown,
-  what: string,
-): { ok: true; value: unknown } | { ok: false; problems: string[] } {
-  const copy = value === undefined ? undefined : structuredClone(value);
-  if (validate(copy)) {
-    return { ok: true, value: copy };
-  }
-  return { ok: false, problems: [...new Set((validate.errors ?? []).map((error) => problemOf(error, what)))] };
 }
 
 // Milliseconds since `start`, to a tenth.
@@ -134,6 +100,7 @@ class StepFailure extends Error {
 export class Workflow implements IWorkflow {
   private readonly params: ValidateFunction | undefined;
   private readonly result: ValidateFunction | undefined;
+  private readonly signature: WorkflowSignature;
   private readonly resolver: IResolver | undefined;
   private readonly steps: readonly IStep[];
   private readonly logLevel: LogLevel | undefined;
@@ -161,20 +128,11 @@ export class Workflow implements IWorkflow {
     private readonly events: IEventEmitter<WorkflowEvent>,
     logLevel?: LogLevelName,
   ) {
-    // Each workflow has a validator of its own, so that a schema's `$id`
-    // cannot clash with another workflow's. Defaults are applied to what is
-    // checked, and Ajv's warnings are not written to the console.
-    const ajv = addFormats(new Ajv2020({ allErrors: true, strict: false, useDefaults: true, logger: false }));
-    const compile = (schema: JsonSchema, what: string): ValidateFunction => {
-      try {
-        return ajv.compile(schema);
-      } catch (error) {
-        const message = error instanceof Error ? error.message : String(error);
-        throw new Error(`The ${what} schema of workflow '${id}' is not valid: ${message}`, { cause: error });
-      }
-    };
+    const compile = (schema: JsonSchema, what: string): ValidateFunction =>
+      compileSchema(schema, `The ${what} schema of workflow '${id}'`);
     this.params = params === undefined ? undefined : compile(params.schema, 'Params');
     this.result = result?.schema === undefined ? undefined : compile(result.schema, 'Result');
+    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema });
     this.resolver = result?.resolver;
     this.steps = steps ?? [];
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
@@ -186,6 +144,10 @@ export class Workflow implements IWorkflow {
 
   getDescription(): string | undefined {
     return this.description;
+  }
+
+  getSignature(): WorkflowSignature {
+    return this.signature;
   }
 
   getSteps(): readonly IStep[] {
@@ -231,7 +193,7 @@ export class Workflow implements IWorkflow {
       }
       throw new WorkflowParamsError(this.id, ['The workflow takes no parameters']);
     }
-    const checked = check(this.params, request, 'The parameters');
+    const checked = checkValue(this.params, request, 'The parameters');
     if (!checked.ok) {
       throw new WorkflowParamsError(this.id, checked.problems);
     }
@@ -273,7 +235,7 @@ export class Workflow implements IWorkflow {
     if (this.result === undefined) {
       return result;
     }
-    const checked = check(this.result, result, 'The result');
+    const checked = checkValue(this.result, result, 'The result');
     if (!checked.ok) {
       throw new WorkflowResultError(this.id, checked.problems);
     }

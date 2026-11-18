@@ -6,6 +6,9 @@ import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/cor
  * `Workflow(@my-workflow) { params = ... }`. It is not the workflow itself.
  */
 export class WorkflowCall {
+  /** What the call starts, which also names the value its result is kept as. */
+  readonly kind: 'workflow' | 'agent' = 'workflow';
+
   /**
    * @param workflowId The id of the workflow it calls, from `Workflow(@id)`.
    * @param params Produces the parameters from the execution's values.
@@ -24,4 +27,13 @@ export class WorkflowCall {
   async getParams(context: ExpressionContext): Promise<WorkflowRequest | undefined> {
     return this.params === undefined ? undefined : ((await this.params.resolve(context)) as WorkflowRequest);
   }
+}
+
+/**
+ * A handler's call of an agent: the script type `HttpListener/Handler/Agent`,
+ * written `Agent(@my-agent) { params = ... }`. The listener starts it as it
+ * does a workflow, and keeps its result as `agent`.
+ */
+export class AgentCall extends WorkflowCall {
+  override readonly kind = 'agent';
 }

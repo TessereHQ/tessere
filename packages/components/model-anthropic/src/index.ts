@@ -1,0 +1,181 @@
+import Anthropic from '@anthropic-ai/sdk';
+import type { Config, IEventEmitter } from '@tessere/core';
+import { AbstractModel, outputInstruction, toStrict, toStructuredOutput } from '@tessere/agent';
+import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
+
+/** The provider name a reply's own form carries, so that only this model type replays it. */
+export const PROVIDER = 'anthropic';
+
+/** What `effort` can be: how much the model thinks before it answers. */
+export type AnthropicEffort = 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** An `AnthropicModel`'s `Config` (MDL-010). */
+export type AnthropicModelConfig = Config & {
+  apiKey: string;
+  /** The model's id, such as `claude-opus-5-5`. */
+  model: string;
+  /** Undefined for the model's own default. */
+  effort?: AnthropicEffort;
+  /** The most tokens one reply may have. 16000 if not given. */
+  maxTokens?: number;
+  /** Milliseconds one call may take. 120000 if not given. */
+  timeout?: number;
+  /** How many times a call that fails for a passing reason is tried again. 2 if not given. */
+  retryCount?: number;
+  /** Another address for the API, such as a gateway. Undefined for Anthropic's. */
+  baseUrl?: string;
+  /** Whether the final answer is asked for as structured output. True if not given. */
+  structuredOutput?: boolean;
+};
+
+// The conversation as the Messages API takes it. A reply this model type made
+// goes back in its own form, with its thinking blocks, unchanged; one another
+// model made goes back from its neutral parts. The results of a turn's tools
+// go back together, in one user message.
+function messagesOf(messages: readonly ModelMessage[]): Anthropic.MessageParam[] {
+  return messages.map((message): Anthropic.MessageParam => {
+    switch (message.role) {
+      case 'user':
+        return { role: 'user', content: message.text };
+      case 'assistant': {
+        if (message.native?.provider === PROVIDER) {
+          return { role: 'assistant', content: message.native.value as Anthropic.ContentBlockParam[] };
+        }
+        const content: Anthropic.ContentBlockParam[] = [];
+        if (message.text !== '') {
+          content.push({ type: 'text', text: message.text });
+        }
+        for (const { id, name, input } of message.calls) {
+          content.push({ type: 'tool_use', id, name, input });
+        }
+        return { role: 'assistant', content };
+      }
+      case 'tool':
+        return {
+          role: 'user',
+          content: message.results.map(({ id, output, isError }) => ({
+            type: 'tool_result',
+            tool_use_id: id,
+            content: output,
+            is_error: isError,
+          })),
+        };
+    }
+  });
+}
+
+function stopOf(message: Anthropic.Message, calls: number): ModelStop {
+  switch (message.stop_reason) {
+    case 'refusal':
+      return 'refusal';
+    case 'max_tokens':
+    case 'model_context_window_exceeded':
+      return 'max_tokens';
+    case 'end_turn':
+    case 'pause_turn':
+    case 'stop_sequence':
+    case 'tool_use':
+    case null:
+      return calls > 0 ? 'tool_calls' : 'end';
+  }
+}
+
+/**
+ * Claude models, through the Anthropic API: the script type `AnthropicModel`,
+ * of kind `model` (MDL-010). Each call streams its reply, so that a large
+ * `maxTokens` does not time out, and marks the system prompt for caching.
+ */
+export class AnthropicModel extends AbstractModel {
+  private readonly client: Anthropic;
+
+  constructor(
+    id: string,
+    description: string | undefined,
+    private readonly config: AnthropicModelConfig,
+    events: IEventEmitter<ModelEvent>,
+  ) {
+    super(id, description, events);
+    this.client = new Anthropic({
+      apiKey: config.apiKey,
+      timeout: config.timeout ?? 120_000,
+      maxRetries: config.retryCount ?? 2,
+      ...(config.baseUrl === undefined ? {} : { baseURL: config.baseUrl }),
+    });
+  }
+
+  getModel(): string {
+    return this.config.model;
+  }
+
+  getConfig(): AnthropicModelConfig {
+    return this.config;
+  }
+
+  protected async call(request: ModelRequest): Promise<ModelReply> {
+    const { output, tools } = request;
+    const structured = output !== undefined && this.config.structuredOutput !== false;
+    const instructions =
+      output !== undefined && !structured
+        ? `${request.instructions}\n\n${outputInstruction(output)}`.trim()
+        : request.instructions;
+
+    const outputConfig: Anthropic.OutputConfig = {
+      ...(this.config.effort === undefined ? {} : { effort: this.config.effort }),
+      ...(structured ? { format: { type: 'json_schema', schema: toStructuredOutput(output) } } : {}),
+    };
+    const params: Anthropic.MessageStreamParams = {
+      model: this.config.model,
+      max_tokens: this.config.maxTokens ?? 16_000,
+      messages: messagesOf(request.messages),
+      // The system prompt and the tools are the same on every turn, so they
+      // are cached; automatic caching covers the conversation after them.
+      cache_control: { type: 'ephemeral' },
+      ...(instructions === ''
+        ? {}
+        : { system: [{ type: 'text', text: instructions, cache_control: { type: 'ephemeral' } }] }),
+      ...(Object.keys(outputConfig).length === 0 ? {} : { output_config: outputConfig }),
+    };
+    if (tools.length > 0) {
+      params.tools = tools.map(({ name, description, inputSchema }) => {
+        const strict = toStrict(inputSchema);
+        return {
+          name,
+          description,
+          input_schema: (strict ?? inputSchema) as Anthropic.Tool.InputSchema,
+          ...(strict === undefined ? {} : { strict: true }),
+        };
+      });
+      // Current models reject forcing a tool, so the model chooses (MDL-003).
+      params.tool_choice = { type: 'auto', disable_parallel_tool_use: request.parallelTools === false };
+    }
+
+    const message = await this.client.messages
+      .stream(params, request.signal === undefined ? {} : { signal: request.signal })
+      .finalMessage();
+    return this.replyOf(message);
+  }
+
+  private replyOf(message: Anthropic.Message): ModelReply {
+    const text = message.content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('');
+    const calls = message.content.flatMap((block) =>
+      block.type === 'tool_use' ? [{ id: block.id, name: block.name, input: block.input }] : [],
+    );
+    const reply: AssistantMessage = {
+      role: 'assistant',
+      text,
+      calls,
+      native: { provider: PROVIDER, value: message.content },
+    };
+    const { usage } = message;
+    const cached = usage.cache_read_input_tokens ?? 0;
+    return {
+      message: reply,
+      stop: stopOf(message, calls.length),
+      usage: {
+        input: usage.input_tokens + cached + (usage.cache_creation_input_tokens ?? 0),
+        output: usage.output_tokens,
+        cached,
+      },
+    };
+  }
+}

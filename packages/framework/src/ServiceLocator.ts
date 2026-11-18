@@ -418,13 +418,17 @@ export class ServiceLocator implements IServiceLocator {
     const properties = this.checker.check(type, values.properties);
 
     // Construct the instance with the arguments `construct` lists, then call
-    // the methods it lists, in order (CORE-020). `$events` is the instance's
-    // own emitter (FW-012), created once, and `$context` the service's
-    // executions (EXC-002).
+    // the methods it lists, in order (CORE-020). `$target` is the instance
+    // the block's reference id refers to, `$events` the instance's own
+    // emitter (FW-012), created once, and `$context` the service's executions
+    // (EXC-002).
     let emitter: EventEmitter | undefined;
     const argument = (arg: string): unknown => {
       if (arg === '$id') {
         return id;
+      }
+      if (arg === '$target') {
+        return values.target;
       }
       if (arg === '$attributes') {
         return Object.fromEntries(

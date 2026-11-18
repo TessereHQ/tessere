@@ -43,6 +43,7 @@
     "access": "public"
   },
   "dependencies": {
+    "@tessere/agent": "^0",
     "@tessere/cli": "^0",
     "@tessere/config": "^0",
     "@tessere/connector-http": "^0",
@@ -53,8 +54,11 @@
     "@tessere/expression-mustache": "^0",
     "@tessere/framework": "^0",
     "@tessere/listener-http": "^0",
+    "@tessere/listener-mcp": "^0",
     "@tessere/logger": "^0",
     "@tessere/manifest": "^0",
+    "@tessere/model-anthropic": "^0",
+    "@tessere/model-openai": "^0",
     "@tessere/project": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/validator-jsonschema": "^0",

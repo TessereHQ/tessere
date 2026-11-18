@@ -40,7 +40,7 @@ types:
         Handlers:
           type: array
           items: { x-tessere: { component: { type: Handler }, id: required } }
-          x-tessere: { scope: [request, session, workflow, vars] }
+          x-tessere: { scope: [request, session, workflow, agent, vars] }
         # Responders whose id is that of a response the listener sends itself,
         # such as not-found, replace it (LHTTP-015). Others are reusable, where
         # a handler refers to them, as Responder(@my-responder). Each needs an
@@ -48,12 +48,12 @@ types:
         Responders:
           type: array
           items: { x-tessere: { component: { type: Responder }, id: required } }
-          x-tessere: { scope: [request, session, workflow, vars] }
+          x-tessere: { scope: [request, session, workflow, agent, vars] }
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
-          x-tessere: { scope: [request, session, workflow, vars] }
+          x-tessere: { scope: [request, session, workflow, agent, vars] }
       required: [Config, Routes]
       additionalProperties: false
     # Each request ends in exactly one of the five outcomes, so at info a
@@ -92,7 +92,8 @@ types:
           properties:
             route: { type: string }
             handler: { type: string, description: The handler that answered, if it has an id }
-            workflow: { type: string, description: The workflow that handler called }
+            workflow: { type: string, description: The workflow that handler called, if it called one }
+            agent: { type: string, description: The agent that handler called, if it called one }
             responder: { type: string, description: The responder that answered, if it has an id }
             method: { type: string }
             path: { type: string }
@@ -136,6 +137,7 @@ types:
             route: { type: string }
             handler: { type: string }
             workflow: { type: string }
+            agent: { type: string }
             responder: { type: string, description: The listener-level responder that answered, if one did }
             reason: { enum: [mapping, parameters] }
             problems: { type: array, items: { type: string } }
@@ -147,15 +149,16 @@ types:
         level: error
         message: The request failed
         description: >-
-          The request was answered with a 500: a workflow or a store failed, no handler answered, a responder failed,
-          or something failed unexpectedly, whose error is in the system log.
+          The request was answered with a 500: a workflow, an agent or a store failed, no handler answered, a responder
+          failed, or something failed unexpectedly, whose error is in the system log.
         data:
           type: object
           properties:
             route: { type: string }
             handler: { type: string }
-            reason: { enum: [workflow, store, responder, internal] }
+            reason: { enum: [workflow, agent, store, responder, internal] }
             workflow: { type: string }
+            agent: { type: string }
             responder: { type: string }
             error: { type: string }
             method: { type: string }
@@ -194,10 +197,10 @@ types:
         construct:
           args: [$id, method, path, Handlers]
 
-      # One step of handling a request (LHTTP-012): it calls a workflow, keeps
-      # its result as workflow, keeps what store gives in vars, and answers
-      # with the first of its responders whose condition holds. When none
-      # does, the next handler runs.
+      # One step of handling a request (LHTTP-012): it calls a workflow or an
+      # agent, keeps its result as workflow or agent, keeps what store gives in
+      # vars, and answers with the first of its responders whose condition
+      # holds. When none does, the next handler runs.
       Handler:
         kind: handler
         export: Handler
@@ -205,7 +208,9 @@ types:
         schema:
           type: object
           properties:
+            # The call of a workflow, or of an agent: one of the two.
             Workflow: { x-tessere: { component: { type: Workflow } } }
+            Agent: { x-tessere: { component: { type: Agent } } }
             # Values to keep for the handlers after this one, in vars.
             store:
               type: object
@@ -213,10 +218,10 @@ types:
             Responders:
               type: array
               items: { x-tessere: { component: { type: Responder } } }
-          required: [Workflow]
           additionalProperties: false
+          x-tessere: { exactlyOne: [Workflow, Agent] }
         construct:
-          args: [$id, Workflow, store, Responders]
+          args: [$id, Workflow, Agent, store, Responders]
         types:
           # The call of a workflow, by a reference id: Workflow(@my-workflow).
           # It is not the workflow itself.
@@ -230,6 +235,23 @@ types:
                 # The workflow's parameters. As an object, its keys are checked
                 # against the workflow's Params schema; it can also be one
                 # expression, for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params.schema }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+          # The call of an agent, by a reference id: Agent(@my-agent). It is
+          # not the agent itself. Its result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                # The agent's parameters, checked against its Params schema.
                 params:
                   x-tessere:
                     expression: runtime

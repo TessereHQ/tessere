@@ -240,4 +240,21 @@ describe('ValuesChecker', () => {
       }),
     ).not.toThrow();
   });
+
+  it('requires exactly one of the entries a type names in exactlyOne', () => {
+    const handler: ManifestType = {
+      kind: 'handler',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: { workflow: { type: 'string' }, agent: { type: 'string' } },
+        'x-tessere': { exactlyOne: ['workflow', 'agent'] },
+      },
+    };
+    expect(checker.check(handler, { agent: 'a' })).toEqual({ agent: 'a' });
+    expect(() => checker.check(handler, {})).toThrow('One of workflow, agent is required');
+    expect(() => checker.check(handler, { workflow: 'w', agent: 'a' })).toThrow(
+      'Only one of workflow, agent can be given, not workflow and agent',
+    );
+  });
 });

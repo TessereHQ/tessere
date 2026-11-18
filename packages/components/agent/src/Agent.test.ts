@@ -1,0 +1,506 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { describe, expect, it } from '@jest/globals';
+import type {
+  ExecutionScope,
+  ExecutionValues,
+  IEventEmitter,
+  IExecutionContext,
+  IResolver,
+  JsonSchema,
+  LogInput,
+  ScopeKey,
+  Session,
+} from '@tessere/core';
+import { APP_LOG_LEVEL, WorkflowParamsError } from '@tessere/core';
+import { Workflow, WorkflowResultError } from '@tessere/workflow';
+import { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';
+import type { AgentParams, AgentResult } from './Agent';
+import { AgentError } from './Errors';
+import type { IModel, ModelMessage, ModelReply, ModelRequest, ToolCallPart } from './Model';
+import { ToolCall } from './ToolCall';
+
+type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
+
+// An execution context as the framework's, on AsyncLocalStorage.
+class Sessions implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<Frame>();
+
+  session(): Session | undefined {
+    return this.frame().session;
+  }
+
+  values(): ExecutionValues {
+    return { config: {} };
+  }
+
+  scope(): ExecutionScope {
+    return this.frame().scope;
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.frame().values.get(key) as T | undefined;
+  }
+
+  within<T>(scope: ExecutionScope, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    const frame = this.frame();
+    return this.storage.run({ ...frame, values: new Map(frame.values).set(key, value) }, fn);
+  }
+
+  private frame(): Frame {
+    return this.storage.getStore() ?? { scope: {}, values: new Map() };
+  }
+}
+
+const store = new Sessions();
+
+type Emitted = { name: string; data: unknown; scope: ExecutionScope };
+
+// Records what is emitted, with its data built and the scope of the moment.
+class Events implements IEventEmitter {
+  readonly emitted: Emitted[] = [];
+
+  emit(name: string, data?: LogInput): void {
+    const built: unknown = typeof data === 'function' ? (data as () => unknown)() : data;
+    this.emitted.push({ name, data: built, scope: store.scope() });
+  }
+
+  named(name: string): Emitted[] {
+    return this.emitted.filter((each) => each.name === name);
+  }
+}
+
+// What the scripted model does on a turn: answer with text, call tools, or
+// stop for another reason.
+type Turn = { text?: string; calls?: ToolCallPart[]; stop?: ModelReply['stop']; usage?: number };
+
+// A model that plays these turns in order, keeping each request it is given,
+// and the scope it was called in.
+function scripted(...turns: (Turn | ((request: ModelRequest) => Turn))[]): IModel & {
+  requests: ModelRequest[];
+  scopes: ExecutionScope[];
+} {
+  const requests: ModelRequest[] = [];
+  const scopes: ExecutionScope[] = [];
+  return {
+    requests,
+    scopes,
+    getId: () => 'model',
+    generate(request) {
+      requests.push({ ...request, messages: [...request.messages] });
+      scopes.push(store.scope());
+      const next = turns.shift();
+      if (next === undefined) {
+        return Promise.reject(new Error('The script has no more turns'));
+      }
+      const turn = typeof next === 'function' ? next(request) : next;
+      const calls = turn.calls ?? [];
+      return Promise.resolve({
+        message: { role: 'assistant', text: turn.text ?? '', calls },
+        stop: turn.stop ?? (calls.length > 0 ? 'tool_calls' : 'end'),
+        usage: { input: turn.usage ?? 10, output: 0, cached: 0 },
+      });
+    },
+  };
+}
+
+function resolver(read: (context: Record<string, unknown>) => unknown): IResolver {
+  return { resolve: (context) => Promise.resolve(read(context)) };
+}
+
+const shippingParams: JsonSchema = {
+  type: 'object',
+  properties: { weight: { type: 'number', exclusiveMinimum: 0 }, country: { enum: ['NL', 'DE', 'FR'] } },
+  required: ['weight', 'country'],
+};
+
+// The shipping-cost workflow of the proposal's example.
+function shippingCost(seen: unknown[] = []): Workflow {
+  const rates: Record<string, { base: number; perKg: number }> = {
+    NL: { base: 4.5, perKg: 1 },
+    DE: { base: 5.5, perKg: 2 },
+    FR: { base: 6, perKg: 2.5 },
+  };
+  return new Workflow(
+    'shipping-cost',
+    'Calculates the cost of shipping a parcel, in euros',
+    { schema: shippingParams },
+    {
+      resolver: resolver(({ params }) => {
+        const { weight, country } = params as { weight: number; country: string };
+        seen.push({ params, scope: store.scope() });
+        const rate = rates[country] ?? { base: 0, perKg: 0 };
+        return { cost: rate.base + rate.perKg * weight, currency: 'EUR' };
+      }),
+    },
+    undefined,
+    store,
+    new Events(),
+  );
+}
+
+const question: AgentParams = {
+  schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
+};
+const answer: AgentResult = {
+  schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
+};
+
+type Options = {
+  id?: string;
+  tools?: ToolCall[];
+  params?: AgentParams | undefined;
+  result?: AgentResult | undefined;
+  prompt?: IResolver;
+  messages?: IResolver;
+  maxTurns?: number;
+  timeout?: number;
+  tokenBudget?: number;
+  parallelTools?: boolean;
+  events?: Events;
+  logLevel?: 'debug';
+};
+
+function agent(model: IModel, options: Options = {}): Agent {
+  return new Agent(
+    options.id ?? 'shipping-assistant',
+    'Answers questions about shipping costs',
+    model,
+    'You answer questions about shipping costs.',
+    options.prompt ?? resolver(({ params }) => (params as { question: string }).question),
+    options.messages,
+    'params' in options ? options.params : question,
+    'result' in options ? options.result : answer,
+    options.tools,
+    options.maxTurns,
+    options.timeout,
+    options.tokenBudget,
+    options.parallelTools,
+    store,
+    options.events ?? new Events(),
+    options.logLevel,
+  );
+}
+
+const ask = (text: string) => ({ question: text });
+const call = (name: string, input: unknown, id = `call-${name}`): ToolCallPart => ({ id, name, input });
+
+describe('Agent', () => {
+  it('calls the tools the model asks for, and answers as its Result says', async () => {
+    const seen: unknown[] = [];
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"Shipping a 2 kg parcel to Germany costs €9.50."}' },
+    );
+    const events = new Events();
+    const tool = new ToolCall('shipping-cost', shippingCost(seen), undefined, undefined);
+    const assistant = agent(model, { tools: [tool], events });
+
+    expect(await assistant.run(ask('What does a 2 kg parcel to Germany cost?'), {})).toEqual({
+      answer: 'Shipping a 2 kg parcel to Germany costs €9.50.',
+    });
+
+    // The model saw the tool as the workflow describes itself.
+    const [first, second] = model.requests;
+    expect(first).toMatchObject({
+      instructions: 'You answer questions about shipping costs.',
+      messages: [{ role: 'user', text: 'What does a 2 kg parcel to Germany cost?' }],
+      tools: [
+        {
+          name: 'shipping-cost',
+          description: 'Calculates the cost of shipping a parcel, in euros',
+          inputSchema: shippingParams,
+        },
+      ],
+      output: answer.schema,
+      parallelTools: true,
+    });
+    expect(second?.messages.at(-1)).toEqual({
+      role: 'tool',
+      results: [{ id: 'call-shipping-cost', output: '{"cost":9.5,"currency":"EUR"}', isError: false }],
+    });
+
+    // The agent and its tool each ran in a scope of their own.
+    expect(model.scopes[0]).toEqual({ workflowId: 'shipping-assistant', stepId: undefined });
+    expect(seen).toEqual([
+      { params: { weight: 2, country: 'DE' }, scope: { workflowId: 'shipping-cost', stepId: undefined } },
+    ]);
+    expect(events.emitted.map(({ name }) => name)).toEqual([
+      'agent.started',
+      'turn.completed',
+      'message.generated',
+      'tool.completed',
+      'turn.completed',
+      'message.generated',
+      'agent.completed',
+    ]);
+    expect(events.named('turn.completed')[0]?.data).toMatchObject({
+      turn: 1,
+      stop: 'tool_calls',
+      tools: ['shipping-cost'],
+    });
+    expect(events.named('agent.completed')[0]?.data).toMatchObject({ turns: 2 });
+  });
+
+  it('describes itself as a workflow', () => {
+    const assistant = agent(scripted(), { tools: [] });
+    expect(assistant.getId()).toBe('shipping-assistant');
+    expect(assistant.getDescription()).toBe('Answers questions about shipping costs');
+    expect(assistant.getSignature()).toEqual({
+      id: 'shipping-assistant',
+      description: 'Answers questions about shipping costs',
+      params: question.schema,
+      result: answer.schema,
+    });
+    expect(assistant.getTools()).toEqual([]);
+  });
+
+  it('tells the model what is wrong with arguments a tool rejects, so that it corrects them', async () => {
+    const events = new Events();
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'Germany' })] },
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined);
+    expect(await agent(model, { tools: [tool], events }).run(ask('?'), {})).toEqual({ answer: '€9.50' });
+    const rejected = model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>;
+    expect(rejected.results[0]?.isError).toBe(true);
+    expect(JSON.parse(rejected.results[0]?.output ?? '')).toEqual({
+      error: 'The arguments are not valid',
+      problems: ["'country' must be equal to one of the allowed values"],
+    });
+    expect(events.named('tool.failed')[0]?.data).toMatchObject({ tool: 'shipping-cost', turn: 1 });
+  });
+
+  it("tells the model a tool failed, without its details, and about a tool it doesn't have", async () => {
+    const broken = new Workflow(
+      'broken',
+      'Fails',
+      undefined,
+      { resolver: resolver(() => Promise.reject(new Error('database password is wrong'))) },
+      undefined,
+      store,
+      new Events(),
+    );
+    const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: '{"answer":"Sorry"}' });
+    await agent(model, { tools: [new ToolCall('broken', broken, undefined, undefined)] }).run(ask('?'), {});
+    const results = (model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>).results;
+    expect(results).toEqual([
+      { id: 'call-broken', output: '{"error":"The tool failed"}', isError: true },
+      { id: 'call-nope', output: '{"error":"There is no tool \'nope\'"}', isError: true },
+    ]);
+  });
+
+  it('binds the parameters a script fixes, which the model neither sees nor overrides', async () => {
+    const seen: unknown[] = [];
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 1, country: 'FR' })] },
+      { text: '{"answer":"ok"}' },
+    );
+    const tool = new ToolCall(
+      'shipping-cost',
+      shippingCost(seen),
+      'Call it for every price',
+      resolver(({ params }) => ({ country: (params as { home: string }).home })),
+    );
+    const params = { schema: { type: 'object', properties: { question: {}, home: {} } } };
+    await agent(model, { tools: [tool], params }).run({ question: '?', home: 'NL' }, {});
+    expect(model.requests[0]?.tools[0]).toEqual({
+      name: 'shipping-cost',
+      description: 'Call it for every price',
+      inputSchema: {
+        type: 'object',
+        properties: { weight: { type: 'number', exclusiveMinimum: 0 } },
+        required: ['weight'],
+      },
+    });
+    expect(seen).toMatchObject([{ params: { weight: 1, country: 'NL' } }]);
+  });
+
+  it('runs tool calls one after another when parallel tools are off', async () => {
+    const model = scripted(
+      {
+        calls: [
+          call('shipping-cost', { weight: 1, country: 'NL' }, 'a'),
+          call('shipping-cost', { weight: 2, country: 'NL' }, 'b'),
+        ],
+      },
+      { text: '{"answer":"ok"}' },
+    );
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined);
+    await agent(model, { tools: [tool], parallelTools: false }).run(ask('?'), {});
+    expect(model.requests[0]?.parallelTools).toBe(false);
+    const results = (model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>).results;
+    expect(results.map(({ id }) => id)).toEqual(['a', 'b']);
+  });
+
+  it('asks once more for an answer without the shape of its Result, then fails', async () => {
+    const repaired = scripted({ text: 'It costs €9.50' }, { text: '{"answer":"€9.50"}' });
+    expect(await agent(repaired).run(ask('?'), {})).toEqual({ answer: '€9.50' });
+    expect(repaired.requests[1]?.messages.at(-1)).toMatchObject({ role: 'user' });
+
+    const wrong = scripted({ text: 'nope' }, { text: '{"other":1}' });
+    await expect(agent(wrong).run(ask('?'), {})).rejects.toBeInstanceOf(WorkflowResultError);
+  });
+
+  it('answers in text without a Result, and prompts with its parameters as JSON without a prompt', async () => {
+    const model = scripted({ text: 'Hello' });
+    const assistant = new Agent(
+      'greeter',
+      undefined,
+      model,
+      '',
+      undefined,
+      resolver(() => [
+        { role: 'user', text: 'Hi' },
+        { role: 'assistant', text: 'Hello!' },
+      ]),
+      question,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
+      new Events(),
+      'debug',
+    );
+    expect(await assistant.run(ask('Again?'), {})).toBe('Hello');
+    expect(model.requests[0]?.messages).toEqual([
+      { role: 'user', text: 'Hi' },
+      { role: 'assistant', text: 'Hello!', calls: [] },
+      { role: 'user', text: '{"question":"Again?"}' },
+    ]);
+    expect(model.requests[0]?.output).toBeUndefined();
+  });
+
+  it('runs with the log level it sets', async () => {
+    let level: unknown;
+    const model = scripted(() => {
+      level = store.get(APP_LOG_LEVEL);
+      return { text: '{"answer":"ok"}' };
+    });
+    await agent(model, { logLevel: 'debug' }).run(ask('?'), {});
+    expect(level).toBeDefined();
+  });
+
+  it('refuses parameters that are not valid, and earlier turns that are not messages', async () => {
+    await expect(agent(scripted()).run({ other: 1 }, {})).rejects.toBeInstanceOf(WorkflowParamsError);
+    await expect(agent(scripted(), { params: undefined }).run({ a: 1 }, {})).rejects.toThrow(
+      'The agent takes no parameters',
+    );
+    expect(await agent(scripted({ text: '{"answer":"ok"}' }), { params: undefined }).run(undefined, {})).toEqual({
+      answer: 'ok',
+    });
+    const messages = (value: unknown) => agent(scripted(), { messages: resolver(() => value) }).run(ask('?'), {});
+    await expect(messages('not a list')).rejects.toThrow("The messages of agent 'shipping-assistant' must give a list");
+    await expect(messages([{ role: 'system', text: 'x' }])).rejects.toThrow('Message 1 of agent');
+  });
+
+  it('stops after its turns, its time or its budget, and reports why', async () => {
+    const looping = () => ({ calls: [call('shipping-cost', { weight: 1, country: 'NL' })] });
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined);
+    const events = new Events();
+    await expect(
+      agent(scripted(looping, looping, looping), { tools: [tool], maxTurns: 2, events }).run(ask('?'), {}),
+    ).rejects.toMatchObject({ code: 'AGENT_TURN_LIMIT' });
+    expect(events.named('agent.failed')[0]?.data).toMatchObject({ error: { code: 'AGENT_TURN_LIMIT' } });
+
+    const slow: IModel = { getId: () => 'slow', generate: () => new Promise(() => undefined) };
+    await expect(agent(slow, { timeout: 20 }).run(ask('?'), {})).rejects.toMatchObject({ code: 'AGENT_TIMEOUT' });
+
+    const failing: IModel = {
+      getId: () => 'failing',
+      generate: () =>
+        new Promise((resolve, reject) =>
+          setTimeout(() => {
+            reject(new Error('aborted'));
+          }, 30),
+        ),
+    };
+    await expect(agent(failing, { timeout: 10 }).run(ask('?'), {})).rejects.toMatchObject({ code: 'AGENT_TIMEOUT' });
+
+    await expect(
+      agent(scripted(looping, looping), { tools: [tool], tokenBudget: 15 }).run(ask('?'), {}),
+    ).rejects.toMatchObject({ code: 'AGENT_BUDGET' });
+  });
+
+  it('fails when the model declines', async () => {
+    await expect(agent(scripted({ stop: 'refusal' })).run(ask('?'), {})).rejects.toEqual(
+      new AgentError('MODEL_REFUSED', "The model declined to answer agent 'shipping-assistant'"),
+    );
+  });
+
+  it('calls other agents as tools, which draw on its budget', async () => {
+    const advisorModel = scripted({ text: '{"advice":"Wrap it in bubble wrap"}', usage: 30 });
+    const advisor = new Agent(
+      'packaging-advisor',
+      'Advises how to pack an item',
+      advisorModel,
+      'You advise on packing.',
+      resolver(({ params }) => `How should I pack this: ${(params as { item: string }).item}`),
+      undefined,
+      { schema: { type: 'object', properties: { item: { type: 'string' } }, required: ['item'] } },
+      { schema: { type: 'object', properties: { advice: { type: 'string' } }, required: ['advice'] } },
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
+      new Events(),
+    );
+    let budget: TokenBudget | undefined;
+    const advisorWithBudget: IModel = {
+      getId: () => 'advisor',
+      generate: (request) => {
+        budget = store.get(TOKEN_BUDGET);
+        return advisorModel.generate(request);
+      },
+    };
+    Object.assign(advisor, { model: advisorWithBudget });
+
+    const model = scripted(
+      {
+        calls: [
+          call('shipping-cost', { weight: 2, country: 'DE' }, 'a'),
+          call('packaging-advisor', { item: 'glass vase' }, 'b'),
+        ],
+        usage: 20,
+      },
+      { text: '{"answer":"€9.50, and wrap it in bubble wrap"}', usage: 10 },
+    );
+    const tools = [
+      new ToolCall('shipping-cost', shippingCost(), undefined, undefined),
+      new ToolCall('packaging-advisor', advisor, undefined, undefined),
+    ];
+    expect(await agent(model, { tools, tokenBudget: 100 }).run(ask('?'), {})).toEqual({
+      answer: '€9.50, and wrap it in bubble wrap',
+    });
+    expect(model.requests[0]?.tools.map(({ name }) => name)).toEqual(['shipping-cost', 'packaging-advisor']);
+    const results = (model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>).results;
+    expect(results.map(({ output }) => JSON.parse(output) as unknown)).toEqual([
+      { cost: 9.5, currency: 'EUR' },
+      { advice: 'Wrap it in bubble wrap' },
+    ]);
+    // The advisor drew on the shipping assistant's budget: 100 - 20 - 30.
+    expect(budget?.remaining()).toBe(40);
+  });
+});
+
+describe('TokenBudget', () => {
+  it('gives the least of its own and the budgets around it, and spends from all of them', () => {
+    const outer = new TokenBudget(100, undefined);
+    const inner = new TokenBudget(50, outer);
+    const unlimited = new TokenBudget(undefined, inner);
+    unlimited.spend(30);
+    expect([unlimited.remaining(), inner.remaining(), outer.remaining()]).toEqual([20, 20, 70]);
+    expect(new TokenBudget(undefined, undefined).remaining()).toBe(Number.POSITIVE_INFINITY);
+  });
+});

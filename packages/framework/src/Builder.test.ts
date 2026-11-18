@@ -90,6 +90,14 @@ const types: Record<string, ManifestType> = {
     },
     construct: { args: ['$id', 'mapping', 'to'] },
   },
+  // A block whose id refers to a definition, such as an agent's tool.
+  Call: {
+    kind: 'thing',
+    export: 'Thing',
+    id: { reference: 'thing' },
+    schema: { properties: {} },
+    construct: { args: ['$id', '$target'] },
+  },
 };
 
 const locator = new ServiceLocator({
@@ -224,6 +232,14 @@ describe('Builder', () => {
     );
     const [[[first, second]]] = root.calls as [[Thing[]]];
     expect(first?.args[2]).toBe(second);
+  });
+
+  it('gives a block whose id is a reference the instance it refers to, as $target', async () => {
+    const target = node('Thing', { id: 'target' });
+    const call = node('Call', { id: 'target', target: { $__value__: 'reference', id: 'target', target } });
+    const root = await build(node('Root', { children: { Items: [call, target] } }));
+    const [[[built, definition]]] = root.calls as [[Thing[]]];
+    expect(built?.args).toEqual(['target', definition]);
   });
 
   it('builds an alias as the definition it stands for, written before or after it', async () => {

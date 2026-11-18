@@ -166,9 +166,13 @@ class Build {
     this.building.add(node);
     try {
       const properties = await this.properties(node);
+      // A block whose id refers to a definition, such as an agent's
+      // Workflow(@id) tool, receives that definition's instance (DSL-107).
+      const target = node.target === undefined ? undefined : await this.instance(node.target.target);
       const instance = await this.locator.instantiate(node.type, {
         id: node.id,
         properties,
+        ...(target === undefined ? {} : { target }),
       });
       this.instances.set(node, instance);
       return instance;

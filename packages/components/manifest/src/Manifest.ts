@@ -17,9 +17,17 @@ export type SchemaOptions = {
    * The keys of this object are checked against the parameters a JSON Schema
    * declares (DSL-063): the schema in `schema`, a child's attribute written as
    * `Child.attribute`, such as `Params.schema`, of the definition that the
-   * attribute `reference` refers to.
+   * attribute `reference` refers to, or the first of several such attributes
+   * that the block gives. With `partial`, the keys must be
+   * parameters, but need not include the required ones, as for the
+   * parameters a script binds and a model gives the rest of.
    */
-  keysOf?: { reference: string; schema: string };
+  keysOf?: { reference: string | string[]; schema: string; partial?: boolean };
+  /**
+   * On a type's schema: entries of which a block gives exactly one, such as a
+   * handler's `Workflow` or `Agent`.
+   */
+  exactlyOne?: string[];
   /**
    * On a collection's `items`: every block written in the collection, other
    * than an alias, needs an id, whatever its type's id rule (DSL-109).
@@ -75,7 +83,8 @@ export type ManifestCall = {
 /** How an instance of a type is built (CORE-020). */
 export type ManifestConstruct = {
   /**
-   * Properties by name, `$id`, `$attributes`, `$events`, `$context`, or shared
+   * Properties by name, `$id`, `$target` (the instance a block written
+   * `Type(@id)` refers to), `$attributes`, `$events`, `$context`, or shared
    * services as `@Name`.
    */
   args?: string[];

@@ -1,0 +1,57 @@
+import { describe, expect, it } from '@jest/globals';
+import type { IWorkflow, JsonSchema } from '@tessere/core';
+import { McpTool } from './Tool';
+
+function workflow(params: JsonSchema | undefined, result?: JsonSchema, description?: string): IWorkflow {
+  return {
+    getId: () => 'w',
+    getDescription: () => description,
+    getSignature: () => ({ id: 'w', description, params, result }),
+    run: () => Promise.resolve(null),
+  };
+}
+
+describe('McpTool', () => {
+  it('lists a workflow without Params as taking no arguments, with its own description or none', async () => {
+    const tool = new McpTool('w', workflow(undefined), undefined, undefined);
+    expect(await tool.getBound({})).toEqual({});
+    expect(tool.definition({})).toEqual({
+      name: 'w',
+      description: '',
+      inputSchema: { type: 'object', properties: {} },
+    });
+    expect(
+      new McpTool('w', workflow(undefined, undefined, 'Does w'), undefined, undefined).definition({}),
+    ).toMatchObject({
+      description: 'Does w',
+    });
+  });
+
+  it('leaves out bound parameters from an object without required ones, and gives no output for other results', () => {
+    const tool = new McpTool(
+      'w',
+      workflow({ type: 'object', properties: { a: {}, b: {} } }, { type: 'string' }),
+      'Replaced',
+      undefined,
+    );
+    expect(tool.definition({ a: 1 })).toEqual({
+      name: 'w',
+      description: 'Replaced',
+      inputSchema: { type: 'object', properties: { b: {} } },
+    });
+    expect(tool.paramsFor({ a: 2, b: 3 }, { a: 1 })).toEqual({ a: 1, b: 3 });
+  });
+
+  it('wraps parameters that are not an object in a value, and leaves out undefined bound values', async () => {
+    const tool = new McpTool('w', workflow({ type: 'string' }), undefined, {
+      resolve: () => Promise.resolve({ a: undefined, b: 1 }),
+    });
+    expect(await tool.getBound({})).toEqual({ b: 1 });
+    expect(tool.definition({}).inputSchema).toEqual({
+      type: 'object',
+      properties: { value: { type: 'string' } },
+      required: ['value'],
+    });
+    expect(tool.paramsFor({ value: 'x' }, {})).toBe('x');
+  });
+});

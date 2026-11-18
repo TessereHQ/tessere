@@ -1,0 +1,82 @@
+# Manifest of @tessere/model-anthropic: the types it provides to scripts (CORE-016).
+types:
+  AnthropicModel:
+    kind: model
+    export: AnthropicModel
+    description: Claude models, through the Anthropic API.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            apiKey: { type: string, x-tessere: { expression: instantiation } }
+            model:
+              type: string
+              description: The model's id, such as claude-opus-5-5.
+              examples: [claude-opus-5-5, claude-sonnet-5-5, claude-haiku-5-5, claude-fable-5-2]
+              x-tessere: { expression: instantiation }
+            effort:
+              enum: [low, medium, high, xhigh, max]
+              description: How much the model thinks before it answers. Without it, the model's default.
+            maxTokens:
+              type: integer
+              minimum: 1
+              default: 16000
+              description: The most tokens one reply may have.
+              x-tessere: { expression: instantiation }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 120000
+              description: Milliseconds one call may take before it fails.
+              x-tessere: { expression: instantiation }
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 2
+              description: How many times a call that fails for a passing reason, such as a rate limit, is tried again.
+              x-tessere: { expression: instantiation }
+            baseUrl:
+              type: string
+              format: uri
+              description: Another address for the provider's API, such as a gateway.
+              x-tessere: { expression: instantiation }
+            structuredOutput:
+              type: boolean
+              default: true
+              description: Whether the final answer is asked for as structured output. Turn it off where it is not available.
+          required: [apiKey, model]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # One event for each call, the same for every model type (MDL-005).
+    events:
+      call.completed:
+        level: debug
+        message: The model replied
+        data:
+          type: object
+          properties:
+            model: { type: string }
+            stop: { enum: [end, tool_calls, max_tokens, refusal] }
+            tokens:
+              type: object
+              properties:
+                input: { type: integer }
+                output: { type: integer }
+                cached: { type: integer, description: Of the input, the tokens read from the provider's cache }
+            duration: { type: number, description: Milliseconds }
+      call.failed:
+        level: warn
+        message: The call to the model failed
+        data:
+          type: object
+          properties:
+            model: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, description, Config, $events]

@@ -34,6 +34,9 @@ Project {
     // Read by the distribution's log layouts (services.yaml).
     service_name = "my-service"
     splunk_token = %secret(SPLUNK_TOKEN)%
+    anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
+    openai_api_key = %secret(OPENAI_API_KEY)%
+    openai_model = %env(OPENAI_MODEL, "gpt-5")%
 
     // An object value is written with `=`, as every attribute is. A
     // placeholder's default is a string, since environment variables are.
@@ -95,6 +98,44 @@ Project {
       }
     ]
   }
+
+  // The models that agents and prompt steps think with: a connection to an LLM
+  // provider, with its key, the model, and limits for each call. Models
+  // accepts any type of kind "model" in the distribution, one type for each
+  // provider, such as AnthropicModel and OpenAIModel, each with the settings
+  // its provider needs in its Config. Supporting another provider doesn't
+  // change the DSL: it is a component package with a type of kind "model".
+  // Agents refer to a model by its id, so swapping @claude for @gpt changes
+  // the provider and nothing else.
+  Models [
+    AnthropicModel(claude) {
+      description = "Claude, for agents that need judgement"
+
+      Config {
+        apiKey = {{ config.anthropic_api_key }}
+        model = "claude-opus-5-5"
+        // How much the model thinks before it answers.
+        effort = "medium"
+        maxTokens = 16_000
+        timeout = 120_000
+      }
+    }
+
+    // A faster, cheaper model, for specialists and routine work.
+    AnthropicModel(claude-fast) {
+      Config {
+        apiKey = {{ config.anthropic_api_key }}
+        model = "claude-haiku-5-5"
+      }
+    }
+
+    OpenAIModel(gpt) {
+      Config {
+        apiKey = {{ config.openai_api_key }}
+        model = {{ config.openai_model }}
+      }
+    }
+  ]
 
   // Globally defined list of connectors. Connectors accepts any type of kind
   // "connector" in the distribution.
@@ -400,6 +441,37 @@ Project {
             }
           ]
         }
+
+        Route(ask-shipping) {
+          method = "POST"
+          path = "/api/v1/shipping/questions"
+
+          Handlers [
+            Handler {
+              // A handler calls an agent as it calls a workflow, but with
+              // Agent(@...) instead of Workflow(@...): a handler has one or
+              // the other. To the listener an agent is a workflow: it is
+              // started by its id, with params checked against the agent's
+              // Params, and it returns a result. That result is kept on the
+              // execution as agent, while workflow stays the result of the
+              // last workflow a handler ran.
+              Agent(@shipping-assistant) {
+                params = {
+                  question = {{ request.body?.question }}
+                }
+              }
+
+              Responders [
+                Responder {
+                  statusCode = 200
+                  body = {
+                    answer = {{ agent.answer }}
+                  }
+                }
+              ]
+            }
+          ]
+        }
       ]
     }
 
@@ -448,6 +520,140 @@ Project {
           ]
         }
       ]
+    }
+
+    // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
+    // workflows and agents of this project as tools, over the Model Context
+    // Protocol. Each MCP request is handled in an execution of its own, as an
+    // HTTP request is. A tool's name, description and input schema are those
+    // of the workflow or agent it calls: its id, its description and its
+    // Params schema.
+    McpListener(shipping-tools) {
+      description = "Shipping tools for AI agents"
+
+      Config {
+        port = 8090
+        path = "/mcp"
+      }
+
+      // The session mapping reads the MCP request's method, path and headers.
+      Session {
+        clientId = {{ request.headers['x-client-id'] }}
+      }
+
+      Tools [
+        Workflow(@shipping-cost)
+
+        // An agent can be a tool too. A tool's params fix values the calling
+        // agent neither chooses nor sees, from the request and the session.
+        Agent(@packaging-advisor) {
+          description = "Advises how to pack an item so that it arrives undamaged."
+        }
+      ]
+    }
+  ]
+
+  // Agents: workflows whose steps a model chooses at run time, rather than
+  // the author. The same rules that apply to connectors and listeners apply
+  // to agents. Agents accepts any type of kind "agent" in the distribution.
+  //
+  // When an agent runs, it checks its params against its Params, then calls
+  // its model with its instructions, its prompt and its tools. When the model
+  // asks for tools, the agent runs their workflows, in the same execution,
+  // and gives the model their results; when the model answers, the agent
+  // checks the answer against its Result, and returns it. A tool that rejects
+  // its arguments tells the model what is wrong, so that it can correct them.
+  // A run ends after maxTurns turns, after its timeout, or when it has spent
+  // its tokenBudget, which covers the agents it calls too.
+  Agents [
+    Agent(shipping-assistant) {
+      description = "Answers questions about shipping parcels"
+      model = @claude
+
+      // The system prompt. It is evaluated once, when the service starts, so
+      // that it is the same on every run and the provider can cache it.
+      // Mustache text can span lines.
+      instructions = (mus){{
+        You answer questions about shipping parcels. Use shipping-cost for
+        every price, and never guess one. Ask packaging-advisor how to pack
+        an item.
+      }}
+
+      // The message the model answers, for each run.
+      prompt = {{ params.question }}
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            question = { type = "string" }
+          }
+          required = ["question"]
+        }
+      }
+
+      // The shape of the answer: asked of the model as structured output,
+      // and checked like any workflow's result.
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            answer = { type = "string" }
+          }
+          required = ["answer"]
+        }
+      }
+
+      // The tools: workflows of this project, and other agents. There is no
+      // tool type of its own: inside Tools, Workflow(@...) and Agent(@...)
+      // mean the call of a workflow or of an agent, as Workflow(@...) does
+      // in a handler. The model sees each as a tool whose name, description
+      // and input are its id, its description and its Params schema.
+      Tools [
+        // A workflow: the script's own logic gives the price.
+        Workflow(@shipping-cost)
+
+        // An agent: it works out its answer with its own model and
+        // instructions, and only that answer comes back.
+        Agent(@packaging-advisor)
+      ]
+
+      maxTurns = 8
+      timeout = 120_000
+      tokenBudget = 50_000
+    }
+
+    Agent(packaging-advisor) {
+      description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
+      model = @claude-fast
+      instructions = "You advise on packing items for shipping: the box, the filling and the label. Answer in three short points."
+      prompt = "How should I pack this: {{ params.item }}"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            item = {
+              type = "string"
+              description = "What is being sent, such as a glass vase"
+            }
+          }
+          required = ["item"]
+        }
+      }
+
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            advice = { type = "string" }
+          }
+          required = ["advice"]
+        }
+      }
+
+      // An agent without tools is a specialist with its own model and
+      // instructions.
     }
   ]
 
@@ -657,6 +863,98 @@ Project {
             method = "POST"
             path = "/submit"
             body = {{ state.new_data }}
+          }
+        }
+      ]
+    }
+
+    Workflow(shipping-cost) {
+      description = "Calculates the cost of shipping a parcel, in euros"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            weight = {
+              type = "number"
+              exclusiveMinimum = 0
+              description = "The parcel's weight in kilograms"
+            }
+            country = {
+              enum = ["NL", "DE", "FR"]
+              description = "The destination, as an ISO country code"
+            }
+          }
+          required = ["weight", "country"]
+        }
+      }
+
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            cost = { type = "number" }
+            currency = { const = "EUR" }
+          }
+          required = ["cost", "currency"]
+        }
+
+        resolver = {{
+          const rates = {
+            NL: { base: 4.5, perKg: 1 },
+            DE: { base: 5.5, perKg: 2 },
+            FR: { base: 6, perKg: 2.5 }
+          }
+          const rate = rates[params.country]
+          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+        }}
+      }
+    }
+
+    // A deterministic workflow around an agent: the script decides the path,
+    // and the agent is used only where the path cannot be written down.
+    Workflow(handle-ticket) {
+      description = "Answers a support ticket, unless it is spam"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            text = { type = "string" }
+          }
+          required = ["text"]
+        }
+      }
+
+      Steps [
+        // Asks a model once, and stores its answer in the state. The
+        // prompt is a template like any other in a workflow's steps, so it
+        // must give the same text on every run.
+        PromptStep(triage) {
+          model = @gpt
+          prompt = "Which team should handle this support ticket? {{ params.text }}"
+
+          Output {
+            schema = {
+              type = "object"
+              properties = {
+                team = { enum = ["shipping", "returns", "spam"] }
+              }
+              required = ["team"]
+            }
+          }
+        }
+
+        HaltStep(spam) {
+          condition = {{ state.triage.team === "spam" }}
+          handler = {{ null }}
+        }
+
+        // Runs an agent, and stores its result in the state.
+        AgentStep(reply) {
+          agent = @shipping-assistant
+          params = {
+            question = {{ params.text }}
           }
         }
       ]

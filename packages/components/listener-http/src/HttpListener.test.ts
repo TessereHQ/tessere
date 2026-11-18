@@ -21,7 +21,7 @@ import type { HttpListenerConfig } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
 import type { HttpMethod } from './Route';
-import { WorkflowCall } from './WorkflowCall';
+import { AgentCall, WorkflowCall } from './WorkflowCall';
 
 type LogEntry = {
   level: string;
@@ -168,12 +168,14 @@ function responder(
 
 function handler(
   workflowId: string,
-  options: { id?: string; params?: Read; store?: Read; responders?: HttpResponder[] } = {},
+  options: { id?: string; params?: Read; store?: Read; responders?: HttpResponder[]; agent?: boolean } = {},
 ): Handler {
   const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
+  const call = new WorkflowCall(workflowId, optional(options.params));
   return new Handler(
     options.id,
-    new WorkflowCall(workflowId, optional(options.params)),
+    options.agent === true ? undefined : call,
+    options.agent === true ? new AgentCall(workflowId, optional(options.params)) : undefined,
     optional(options.store),
     options.responders ?? [responder('ok', { body: () => ({ done: true }) })],
   );
@@ -500,6 +502,53 @@ describe('handlers', () => {
     expect(seen).toEqual({ user: 'ada', count: 1 });
   });
 
+  it("call an agent as they call a workflow, keeping its result as agent and the last workflow's as workflow", async () => {
+    let seen: unknown;
+    const guard = handler('check', { responders: [] });
+    const ask = handler('assistant', {
+      agent: true,
+      responders: [
+        responder('answer', {
+          body: (values) => {
+            seen = { workflow: values.workflow, agent: values.agent };
+            return values.agent;
+          },
+        }),
+      ],
+    });
+    const { url, calls, events } = await serve([route({ handlers: [guard, ask] })], (params, id) =>
+      id === 'check' ? true : { answer: 'yes' },
+    );
+    const response = await post(`${url}/things`, {});
+    expect(await response.json()).toEqual({ answer: 'yes' });
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['check', 'assistant']);
+    expect(seen).toEqual({ workflow: true, agent: { answer: 'yes' } });
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.completed', data: { agent: 'assistant', responder: 'answer', statusCode: 200 } },
+    ]);
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('workflow');
+  });
+
+  it('fail the request when an agent fails, naming the agent', async () => {
+    const { url, events } = await serve([route({ handlers: [handler('assistant', { agent: true })] })], () => {
+      throw new Error('the model is down');
+    });
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { agent: 'assistant', reason: 'agent' } },
+    ]);
+  });
+
+  it('call exactly one workflow or agent', () => {
+    const call = new WorkflowCall('w', undefined);
+    expect(() => new Handler(undefined, undefined, undefined, undefined, [])).toThrow(
+      'A handler calls exactly one workflow or agent',
+    );
+    expect(() => new Handler(undefined, call, new AgentCall('a', undefined), undefined, [])).toThrow(
+      'A handler calls exactly one workflow or agent',
+    );
+  });
+
   it('fail the request when a store does not give an object', async () => {
     const { url, events } = await serve([route({ handlers: [handler('w', { store: () => 'x' })] })]);
     expect((await post(`${url}/things`, {})).status).toBe(500);
@@ -760,10 +809,12 @@ describe('built-in responses', () => {
     const throwing = new Handler(
       undefined,
       {
+        kind: 'workflow',
         getWorkflowId: () => {
           throw new Error('handler bug');
         },
       } as unknown as WorkflowCall,
+      undefined,
       undefined,
       [],
     );

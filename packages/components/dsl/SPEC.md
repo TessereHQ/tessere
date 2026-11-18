@@ -210,6 +210,7 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 - **DSL-042** (MUST) Defaults declared in the schema MUST be applied, so that the service model holds every value the component is instantiated with.
 - **DSL-043** (MUST) Each entry MUST be written in the form its property declares (CORE-028): an attribute as `name = value`, a data child or component child as a block, and a collection as `Name [ ... ]`. A data child holds only attributes, validated against the property's schema. Each block in a component child or collection MUST resolve to a type the property's `x-tessere.component` accepts (DSL-071), and MUST be validated against that type's own schema. Limits on a collection's size (`minItems`, `maxItems`) MUST be checked.
 - **DSL-044** (MUST) A name MUST NOT appear more than once in the same block, whether as an attribute, a child or a collection. A key MUST NOT appear more than once in the same object value.
+- **DSL-112** (MUST) A block whose type's schema names entries with `x-tessere.exactlyOne` (CORE-018) MUST give exactly one of them: none MUST be `DSL_MISSING_REQUIRED`, and more than one `DSL_EXCLUSIVE`.
 - **DSL-045** (MUST) Whether an attribute or child is required MUST be defined only by the manifest. A script MUST NOT mark it, so markers such as `!` and `?` are not part of the syntax.
 - **DSL-046** (MUST) The order of blocks in a collection MUST be preserved in the service model.
 
@@ -248,7 +249,9 @@ A reference, `@id`, refers to another definition by its id: a connector from a s
 - **DSL-108** (MUST) An alias MUST resolve to the nearest definition: among the entries of the collections of the blocks enclosing it, the nearest block first and the root last, the first that has the alias's type name and id and is not an alias itself. A definition MAY be written before or after the alias.
 - **DSL-109** (MUST) A collection MAY require an id of every block it holds, other than an alias, with `x-tessere.id: required` on its `items` (CORE-018), whatever the id rule of the block's type, so that a type can need an id where it is reused, such as a listener's `Handlers`, and not where it is written once, such as a route's.
 
-- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. The named schema of that definition, such as its `Params { schema }`, MUST be an object schema for the keys to be checked: each key MUST be one of its `properties`, and each property it lists as `required` and that has no `default` MUST have a key. A definition without the schema takes no keys. A schema of something other than an object, and a value that is one expression, are checked only when they are used. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008).
+- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. The named schema of that definition, such as its `Params { schema }`, MUST be an object schema for the keys to be checked: each key MUST be one of its `properties`, and each property it lists as `required` and that has no `default` MUST have a key. A definition without the schema takes no keys. A schema of something other than an object, and a value that is one expression, are checked only when they are used. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008). Keys declared `partial` MUST be properties of the schema, but need not include the required ones: an agent's tool binds some of its workflow's parameters, and the model gives the rest.
+
+- **DSL-111** (MUST) Definitions in the root block's collections MUST NOT refer to each other in a cycle, directly or through others, such as two agents that are each other's tools, or a workflow whose step runs itself. A reference counts if it resolves to a definition of the kind expected, whether written as an attribute's value or as a block's id (DSL-107). Each cycle MUST be reported once, as `DSL_REFERENCE_CYCLE`, at its first reference, naming the definitions in it.
 
 Expressions refer to ids that contain `-`, such as a step's output, with a string key: `state["resource-data"]` ([OQ-2](../../../SPEC.md#oq-2-expression-language)).
 
@@ -292,16 +295,17 @@ This section defines how expressions are delimited, where they may appear and ho
 
   Each expression runs in the context of where it is written. In the components of the Standard Distribution, that is:
 
-  | Where the expression is                         | Evaluated                       | In scope                                           |
-  | ----------------------------------------------- | ------------------------------- | -------------------------------------------------- |
-  | The project's `Config`                          | Once, at start, top to bottom   | `config`, with the keys above                      |
-  | Other instantiation values, such as connectors' | Once, when the component starts | `config`                                           |
-  | A listener's `Session`                          | For each request, first         | `config`, `request`                                |
-  | A listener's handlers, calls and responders     | For each request                | `config`, `request`, `session`, `workflow`, `vars` |
-  | A workflow's `Steps` and `Result`               | For each step, and at the end   | `config`, `params`, `state`                        |
-  | The `Logger`'s `layout`                         | For each record                 | `config`, `log`, `session`, `workflow`, `vars`     |
+  | Where the expression is                             | Evaluated                       | In scope                                                    |
+  | --------------------------------------------------- | ------------------------------- | ----------------------------------------------------------- |
+  | The project's `Config`                              | Once, at start, top to bottom   | `config`, with the keys above                               |
+  | Other instantiation values, such as connectors'     | Once, when the component starts | `config`                                                    |
+  | A listener's `Session`                              | For each request, first         | `config`, `request`                                         |
+  | A listener's handlers, calls and responders         | For each request                | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
+  | An agent's `prompt`, `messages` and tools' `params` | For each run                    | `config`, `params`                                          |
+  | A workflow's `Steps` and `Result`                   | For each step, and at the end   | `config`, `params`, `state`                                 |
+  | The `Logger`'s `layout`                             | For each record                 | `config`, `log`, `session`, `workflow`, `vars`              |
 
-  `workflow` is the result of the last workflow a handler ran, and `vars` what handlers stored.
+  `workflow` is the result of the last workflow a handler ran, `agent` of the last agent, and `vars` what handlers stored.
 
   `state` is the computed state of the workflow so far: it holds one entry for each step that has run, under the step's id. After a step `first_step`, the steps that follow read its output as `state.first_step`.
 
@@ -341,6 +345,8 @@ The first error codes:
 | `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object (DSL-044).                       |
 | `DSL_DUPLICATE_ID`         | An id is not unique (DSL-061).                                                                |
 | `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or a target of the wrong kind (DSL-060).                           |
+| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle (DSL-111).                                         |
+| `DSL_EXCLUSIVE`            | A block gives more than one of the entries its type allows only one of (DSL-112).             |
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it is not permitted (DSL-102).           |
 | `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle (DSL-080 to DSL-084). |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that is not in scope (DSL-097).                                     |

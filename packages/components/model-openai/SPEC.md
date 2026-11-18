@@ -1,0 +1,21 @@
+# @tessere/model-openai specification
+
+This document specifies `OpenAIModel`, which calls OpenAI models through the Responses API. It is part of the Tessere specification: read [section 3.8 of the top-level SPEC.md](../../../SPEC.md#38-models-and-agents) and the requirements every model type meets, in the [agent SPEC, section 3](../agent/SPEC.md#3-models), first.
+
+## 1. Manifest
+
+| Script type   | Export        | Kind    | Constructed as                       |
+| ------------- | ------------- | ------- | ------------------------------------ |
+| `OpenAIModel` | `OpenAIModel` | `model` | `(id, description, Config, $events)` |
+
+Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (16000), `timeout` (120000 milliseconds), `retryCount` (2), `baseUrl` and `structuredOutput` (true), as [manifest.yaml](manifest.yaml) declares.
+
+## 2. Behavior
+
+- **MDL-020** (MUST) `OpenAIModel` MUST call the Responses API through `openai`, sending the whole conversation on every turn rather than referring to an earlier response, so that the conversation stays with Tessere. It MUST NOT have OpenAI store responses (`store: false`), and MUST ask for reasoning in its encrypted form, to send it back with the conversation (MDL-002).
+- **MDL-021** (MUST) It MUST send tools as function tools, with `strict` only where the schema qualifies (MDL-004), and `parallel_tool_calls` as the agent asks. It MUST ask for the shape of the final answer with a `json_schema` text format, unless `structuredOutput` is off, and for `effort` with `reasoning.effort`.
+- **MDL-022** (MUST) It MUST read function calls as tool calls, refusal content without text or calls as a refusal, and an incomplete response cut off at `max_output_tokens` as a reply cut off. Its usage MUST give the cached input tokens as `cached`.
+
+## Status
+
+Implemented and tested against a local stand-in for the Responses API. Azure OpenAI is not supported yet.

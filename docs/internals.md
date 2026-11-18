@@ -158,7 +158,7 @@ types:
 | `construct`   | The constructor's arguments, `args`, and methods to call after it, `calls` (CORE-020)              |
 | `types`       | Nested types, visible only inside blocks of this type, such as `HttpListener`'s `Route` (CORE-021) |
 
-The initial kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink` and `logger`. Core defines them, so a new kind is a change to Core.
+The kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, `call`, `validator`, `responder`, `workflow`, `step`, `sink`, `logger`, `model` and `agent`. Core defines them, so a new kind is a change to Core.
 
 #### The schema
 
@@ -173,14 +173,15 @@ The schema describes a block as an object, and each of its properties is one ent
 
 `x-tessere` says how a value may be written (CORE-018):
 
-| Option         | Value                                                       | Meaning                                                                                                                           |
-| -------------- | ----------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
-| `component`    | `{ kind: <kind> }` or `{ type: <Type> }`, or a list of them | The value is a block of that kind or type                                                                                         |
-| `reference`    | A kind, such as `connector`                                 | The value is a reference, `@id`, to a block of that kind                                                                          |
-| `expression`   | `instantiation` or `runtime`                                | The value, and any value inside it, may be an expression or a template, evaluated at that time                                    |
-| `scope`        | A list of names, such as `[request]`                        | Names in scope for run-time expressions anywhere inside the value, besides `config` and those of enclosing properties             |
-| `placeholders` | `true`                                                      | The value may be a placeholder, such as `%env(NAME)%`. Only `Config` uses it, so that a script reads its environment in one place |
-| `keysOf`       | `{ reference, collection }`                                 | The keys of this object must be the ids of the blocks in a collection of the block that a reference points to                     |
+| Option         | Value                                                       | Meaning                                                                                                                                                                            |
+| -------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `component`    | `{ kind: <kind> }` or `{ type: <Type> }`, or a list of them | The value is a block of that kind or type                                                                                                                                          |
+| `reference`    | A kind, such as `connector`                                 | The value is a reference, `@id`, to a block of that kind                                                                                                                           |
+| `expression`   | `instantiation` or `runtime`                                | The value, and any value inside it, may be an expression or a template, evaluated at that time                                                                                     |
+| `scope`        | A list of names, such as `[request]`                        | Names in scope for run-time expressions anywhere inside the value, besides `config` and those of enclosing properties                                                              |
+| `placeholders` | `true`                                                      | The value may be a placeholder, such as `%env(NAME)%`. Only `Config` uses it, so that a script reads its environment in one place                                                  |
+| `keysOf`       | `{ reference, schema, partial? }`                           | The keys of this object must be parameters of the schema, such as `Params.schema`, of the definition a reference points to; with `partial`, they needn't include the required ones |
+| `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries, such as a handler's `Workflow` or `Agent`                                                                                              |
 
 Schemas use a profile of JSON Schema 2020-12 (CORE-029): `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `title`, `description`, `examples`, and `$defs` with `$ref` at the top level. Combinators and conditionals, such as `oneOf` and `if`, are not allowed: the DSL checks schemas itself, at a precise place in the script, and this profile keeps every rule one it can explain.
 
@@ -279,6 +280,7 @@ Each entry of `construct.args`, and of the `args` of each of `construct.calls`, 
 | --------------------------------- | ---------------------------------------------------------------------------------------------- |
 | A property name, such as `Config` | The property's value, or `undefined` if the block doesn't give it and it has no default        |
 | `$id`                             | The block's id                                                                                 |
+| `$target`                         | For a block whose id is a reference, `Type(@id)`, the instance of the definition it refers to  |
 | `$attributes`                     | All of the block's attributes as one object, for a type whose keys are open-ended, as `Config` |
 | `$events`                         | The instance's event emitter ([Events](#events))                                               |
 | `@Name`                           | The shared service of that name, from the service definition                                   |
@@ -376,22 +378,22 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 
 `@tessere/core` defines what the other packages share. Its [SPEC](../packages/core/SPEC.md) has the requirements.
 
-| Contract            | Methods                                                                                          | Implemented by                                                   | Used by                             |
-| ------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ----------------------------------- |
-| `IListener`         | `getId`, `getDescription`, `getType`, `getConfig`, `start(context)`, `stop()`                    | Listeners, such as `HttpListener`                                | `Processor`                         |
-| `IConnector`        | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`                                 | Connectors, such as `HttpConnector`                              | `ConnectorStep`                     |
-| `IWorkflow`         | `getId`, `getDescription`, `run(params, config)`                                                 | `Workflow`                                                       | The workflow resolver               |
-| `IProject`          | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`      | The root type, `Project`                                         | `Processor`                         |
-| `WorkflowResolver`  | `(workflowId, params) => Promise<result>`                                                        | `Processor`                                                      | Listeners                           |
-| `IResolver`         | `resolve(context)`                                                                               | Expression engines, and the builder for plain values             | Components with run-time values     |
-| `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                                | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder             |
-| `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                               | `Logger` in `@tessere/logger`                                    | Every component, for the system log |
-| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)` | `ExecutionContextStore` in `@tessere/framework`                  | The workflow, the logger            |
-| `ExecutionStarter`  | `(input, fn) => result`, where `fn` receives the `Execution`                                     | `Processor`                                                      | Listeners                           |
-| `ILogSink`          | `write(records)`, `flush()`                                                                      | Sinks, such as `ConsoleSink`                                     | The logger                          |
-| `IEventEmitter`     | `emit(name, data)`                                                                               | The framework, one per instance                                  | Components that declare events      |
-| `IEventSubscriber`  | `receive(event)`                                                                                 | `Logger`, and any subscriber a distribution adds                 | The framework                       |
-| `DomainError`       | An `Error` subclass with a stable `code`                                                         | Components' expected errors                                      | Workflows, listeners                |
+| Contract            | Methods                                                                                          | Implemented by                                                   | Used by                              |
+| ------------------- | ------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------ |
+| `IListener`         | `getId`, `getDescription`, `getType`, `getConfig`, `start(context)`, `stop()`                    | Listeners, such as `HttpListener`                                | `Processor`                          |
+| `IConnector`        | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`                                 | Connectors, such as `HttpConnector`                              | `ConnectorStep`                      |
+| `IWorkflow`         | `getId`, `getDescription`, `getSignature`, `run(params, config)`                                 | `Workflow`, `Agent`                                              | The workflow resolver, agents' tools |
+| `IProject`          | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`      | The root type, `Project`                                         | `Processor`                          |
+| `WorkflowResolver`  | `(workflowId, params) => Promise<result>`                                                        | `Processor`                                                      | Listeners                            |
+| `IResolver`         | `resolve(context)`                                                                               | Expression engines, and the builder for plain values             | Components with run-time values      |
+| `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                                | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder              |
+| `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                               | `Logger` in `@tessere/logger`                                    | Every component, for the system log  |
+| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)` | `ExecutionContextStore` in `@tessere/framework`                  | The workflow, the logger             |
+| `ExecutionStarter`  | `(input, fn) => result`, where `fn` receives the `Execution`                                     | `Processor`                                                      | Listeners                            |
+| `ILogSink`          | `write(records)`, `flush()`                                                                      | Sinks, such as `ConsoleSink`                                     | The logger                           |
+| `IEventEmitter`     | `emit(name, data)`                                                                               | The framework, one per instance                                  | Components that declare events       |
+| `IEventSubscriber`  | `receive(event)`                                                                                 | `Logger`, and any subscriber a distribution adds                 | The framework                        |
+| `DomainError`       | An `Error` subclass with a stable `code`                                                         | Components' expected errors                                      | Workflows, listeners                 |
 
 Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the framework doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the OpenAPI listener's placeholder still uses. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
 
@@ -446,6 +448,26 @@ An expression engine implements `IExpressionEngine`. It is not a type of block: 
 - `compile(source, scope)` compiles the expression once, for the names in `scope`, and returns an `IResolver`.
 
 The DSL and the builder use the same engines, so a script that validates also compiles (CORE-035).
+
+### Models
+
+A model type calls an LLM provider for agents and prompt steps. It is of kind `model`, so a script writes it in `Models`, and it implements `IModel` from `@tessere/agent`, usually by extending `AbstractModel`, which emits `call.completed` and `call.failed` for it:
+
+```ts
+export class MistralModel extends AbstractModel {
+  getModel(): string {
+    return this.config.model;
+  }
+
+  protected async call(request: ModelRequest): Promise<ModelReply> {
+    // Send request.instructions, request.messages and request.tools in the
+    // provider's own form, and read its reply into text, tool calls, why it
+    // stopped and the tokens it used.
+  }
+}
+```
+
+The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists what every model type does: send the conversation unchanged, send back a reply it made in the provider's own form (`native`), never force a tool call, convert schemas with `toStrict` and `toStructuredOutput`, and use the same names for the same settings. Its manifest declares `call.completed` and `call.failed` as `AnthropicModel`'s does. Test it against a local stand-in for the provider's API, through the SDK's `baseURL`, as `@tessere/model-anthropic` does. Supporting another provider changes nothing else: not the DSL, not the agents.
 
 ### Event subscribers
 

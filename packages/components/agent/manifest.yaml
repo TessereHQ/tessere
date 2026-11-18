@@ -1,0 +1,245 @@
+# Manifest of @tessere/agent: the types it provides to scripts (CORE-016).
+
+# The minimum level of the app log while an agent or a step runs (LOG-014).
+$defs:
+  logLevel:
+    enum: [trace, debug, info, warn, error, fatal]
+    x-tessere: { expression: instantiation }
+  # A JSON Schema, draft 2020-12, of parameters or of an answer.
+  schema:
+    type: object
+    properties:
+      schema: { type: object }
+    required: [schema]
+    additionalProperties: false
+  # The call of a workflow or an agent as a tool (AGT-010). Its params are
+  # values the script binds: the model neither chooses nor sees them. Their
+  # keys must be parameters of what the tool calls, but need not include the
+  # required ones, which the model gives.
+  toolSchema:
+    type: object
+    properties:
+      # Replaces the description of what the tool calls, for the model. Best
+      # written to say when to call the tool.
+      description: { type: string }
+      params:
+        type: object
+        x-tessere:
+          expression: runtime
+          keysOf: { reference: $id, schema: Params.schema, partial: true }
+    additionalProperties: false
+
+types:
+  # An agent (AGT-001): a workflow whose steps a model chooses at run time.
+  # Listeners call it with Agent(@id), workflows with an AgentStep, and other
+  # agents list it in their Tools.
+  Agent:
+    kind: agent
+    export: Agent
+    description: A workflow whose steps a model chooses at run time, using workflows and other agents as tools.
+    id: required
+    schema:
+      type: object
+      properties:
+        # For people, and for the model when the agent is another agent's tool.
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        # The model the agent thinks with.
+        model: { x-tessere: { reference: model } }
+        # The system prompt. Evaluated once, when the service starts, so that
+        # it is the same on every run and the provider can cache it.
+        instructions: { type: string, x-tessere: { expression: instantiation } }
+        # The message the model answers, for each run. Without it, the
+        # parameters as JSON.
+        prompt: { x-tessere: { expression: runtime, scope: [params] } }
+        # Earlier turns of a conversation, as a list of { role, text }, before
+        # the prompt.
+        messages: { x-tessere: { expression: runtime, scope: [params] } }
+        # The agent's parameters (WF-002), its only input.
+        Params: { $ref: '#/$defs/schema' }
+        # The shape of the answer (WF-008): asked of the model as structured
+        # output, and checked. Without it, the answer is text.
+        Result:
+          type: object
+          properties:
+            schema: { type: object }
+          additionalProperties: false
+        # The workflows and agents the model may call, as Workflow(@id) and
+        # Agent(@id). The parameters a tool binds read the agent's params.
+        Tools:
+          type: array
+          items: { x-tessere: { component: [{ type: Workflow }, { type: Agent }] } }
+          x-tessere: { scope: [params] }
+        maxTurns:
+          type: integer
+          minimum: 1
+          default: 10
+          description: The most turns one run may take.
+          x-tessere: { expression: instantiation }
+        timeout:
+          type: integer
+          minimum: 1
+          default: 120000
+          description: Milliseconds one run may take, with its tools.
+          x-tessere: { expression: instantiation }
+        tokenBudget:
+          type: integer
+          minimum: 1
+          description: The most tokens one run may spend, with the agents it calls.
+          x-tessere: { expression: instantiation }
+        parallelTools:
+          type: boolean
+          default: true
+          description: Whether the model may call several tools in one turn.
+      required: [model, instructions]
+      additionalProperties: false
+    events:
+      agent.started:
+        level: debug
+        message: The agent started
+        data:
+          type: object
+          properties:
+            params: { description: The parameters, with defaults applied }
+      agent.completed:
+        level: debug
+        message: The agent answered
+        data:
+          type: object
+          properties:
+            result: {}
+            turns: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      agent.failed:
+        level: error
+        message: The agent failed
+        data:
+          type: object
+          properties:
+            error:
+              type: object
+              properties:
+                code: { type: string }
+                message: { type: string }
+            duration: { type: number, description: Milliseconds }
+      turn.completed:
+        level: debug
+        message: The model replied
+        data:
+          type: object
+          properties:
+            turn: { type: integer }
+            stop: { enum: [end, tool_calls, max_tokens, refusal] }
+            tools: { type: array, items: { type: string }, description: The tools the model called }
+            duration: { type: number, description: Milliseconds }
+      tool.completed:
+        level: debug
+        message: A tool returned
+        data:
+          type: object
+          properties:
+            tool: { type: string }
+            turn: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      tool.failed:
+        level: warn
+        message: A tool failed
+        description: The model is told, and can recover.
+        data:
+          type: object
+          properties:
+            tool: { type: string }
+            turn: { type: integer }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+      message.generated:
+        level: trace
+        message: The model's reply
+        description: The only event that holds what the model said, at trace, as it can hold personal data.
+        data:
+          type: object
+          properties:
+            turn: { type: integer }
+            text: { type: string }
+            calls: { type: array }
+    construct:
+      args:
+        - $id
+        - description
+        - model
+        - instructions
+        - prompt
+        - messages
+        - Params
+        - Result
+        - Tools
+        - maxTurns
+        - timeout
+        - tokenBudget
+        - parallelTools
+        - $context
+        - $events
+        - logLevel
+    types:
+      # Inside an agent's Tools, Workflow means the call of a workflow, not a
+      # workflow: Workflow(@my-workflow).
+      Workflow:
+        kind: call
+        export: ToolCall
+        id: { reference: workflow }
+        schema: { $ref: '#/$defs/toolSchema' }
+        construct:
+          args: [$id, $target, description, params]
+      # And Agent means the call of another agent: Agent(@my-agent).
+      Agent:
+        kind: call
+        export: ToolCall
+        id: { reference: agent }
+        schema: { $ref: '#/$defs/toolSchema' }
+        construct:
+          args: [$id, $target, description, params]
+
+  # Runs an agent in a workflow, and stores its result under the step's id
+  # (AGT-020).
+  AgentStep:
+    kind: step
+    export: AgentStep
+    description: Runs an agent and stores its result.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        agent: { x-tessere: { reference: agent } }
+        params:
+          x-tessere:
+            expression: runtime
+            keysOf: { reference: agent, schema: Params.schema }
+      required: [agent]
+      additionalProperties: false
+    construct:
+      args: [$id, description, agent, params, logLevel]
+
+  # Asks a model once, in a workflow (AGT-030).
+  PromptStep:
+    kind: step
+    export: PromptStep
+    description: Asks a model once and stores its answer.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        model: { x-tessere: { reference: model } }
+        instructions: { type: string, x-tessere: { expression: instantiation } }
+        # The message, for each run. Its scope is the workflow's: params and
+        # state.
+        prompt: { x-tessere: { expression: runtime } }
+        # The shape of the answer. Without it, the answer is text.
+        Output: { $ref: '#/$defs/schema' }
+      required: [model, prompt]
+      additionalProperties: false
+    construct:
+      args: [$id, description, model, instructions, prompt, Output, logLevel]

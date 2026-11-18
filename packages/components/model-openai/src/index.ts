@@ -1,0 +1,168 @@
+import OpenAI from 'openai';
+import type { Config, IEventEmitter } from '@tessere/core';
+import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
+import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
+
+/** The provider name a reply's own form carries, so that only this model type replays it. */
+export const PROVIDER = 'openai';
+
+/** What `effort` can be: how much the model reasons before it answers. */
+export type OpenAIEffort = 'none' | 'minimal' | 'low' | 'medium' | 'high' | 'xhigh' | 'max';
+
+/** An `OpenAIModel`'s `Config` (MDL-020). */
+export type OpenAIModelConfig = Config & {
+  apiKey: string;
+  /** The model's id at OpenAI. */
+  model: string;
+  /** The organization the calls are billed to. Undefined for the key's own. */
+  organization?: string;
+  /** Undefined for the model's own default. */
+  effort?: OpenAIEffort;
+  /** The most tokens one reply may have. 16000 if not given. */
+  maxTokens?: number;
+  /** Milliseconds one call may take. 120000 if not given. */
+  timeout?: number;
+  /** How many times a call that fails for a passing reason is tried again. 2 if not given. */
+  retryCount?: number;
+  /** Another address for the API, such as a gateway. Undefined for OpenAI's. */
+  baseUrl?: string;
+  /** Whether the final answer is asked for as structured output. True if not given. */
+  structuredOutput?: boolean;
+};
+
+type InputItem = OpenAI.Responses.ResponseInputItem;
+
+// The whole conversation as the Responses API takes it: Tessere keeps the
+// conversation, so it is sent on every turn rather than referred to by the
+// last response's id. A reply this model type made goes back as the items it
+// gave, with their reasoning; one another model made goes back from its
+// neutral parts.
+function inputOf(messages: readonly ModelMessage[]): InputItem[] {
+  return messages.flatMap((message): InputItem[] => {
+    switch (message.role) {
+      case 'user':
+        return [{ role: 'user', content: message.text }];
+      case 'assistant': {
+        if (message.native?.provider === PROVIDER) {
+          return message.native.value as InputItem[];
+        }
+        const items: InputItem[] = message.text === '' ? [] : [{ role: 'assistant', content: message.text }];
+        for (const { id, name, input } of message.calls) {
+          items.push({ type: 'function_call', call_id: id, name, arguments: JSON.stringify(input) });
+        }
+        return items;
+      }
+      case 'tool':
+        return message.results.map(({ id, output }) => ({ type: 'function_call_output', call_id: id, output }));
+    }
+  });
+}
+
+/**
+ * OpenAI models, through the Responses API: the script type `OpenAIModel`,
+ * of kind `model` (MDL-020).
+ */
+export class OpenAIModel extends AbstractModel {
+  private readonly client: OpenAI;
+
+  constructor(
+    id: string,
+    description: string | undefined,
+    private readonly config: OpenAIModelConfig,
+    events: IEventEmitter<ModelEvent>,
+  ) {
+    super(id, description, events);
+    this.client = new OpenAI({
+      apiKey: config.apiKey,
+      timeout: config.timeout ?? 120_000,
+      maxRetries: config.retryCount ?? 2,
+      ...(config.organization === undefined ? {} : { organization: config.organization }),
+      ...(config.baseUrl === undefined ? {} : { baseURL: config.baseUrl }),
+    });
+  }
+
+  getModel(): string {
+    return this.config.model;
+  }
+
+  getConfig(): OpenAIModelConfig {
+    return this.config;
+  }
+
+  protected async call(request: ModelRequest): Promise<ModelReply> {
+    const { output, tools } = request;
+    const structured = output !== undefined && this.config.structuredOutput !== false;
+    const instructions =
+      output !== undefined && !structured
+        ? `${request.instructions}\n\n${outputInstruction(output)}`.trim()
+        : request.instructions;
+
+    const params: OpenAI.Responses.ResponseCreateParamsNonStreaming = {
+      model: this.config.model,
+      input: inputOf(request.messages),
+      max_output_tokens: this.config.maxTokens ?? 16_000,
+      // Nothing is kept at OpenAI: the reasoning comes back encrypted, to be
+      // sent again with the conversation.
+      store: false,
+      include: ['reasoning.encrypted_content'],
+      ...(instructions === '' ? {} : { instructions }),
+      ...(this.config.effort === undefined ? {} : { reasoning: { effort: this.config.effort } }),
+    };
+    if (structured) {
+      const strict = toStrict(output);
+      params.text = {
+        format: { type: 'json_schema', name: 'answer', schema: strict ?? toStructuredOutput(output), strict: !!strict },
+      };
+    }
+    if (tools.length > 0) {
+      params.tools = tools.map(({ name, description, inputSchema }) => {
+        // Strict mode needs every property required, which a workflow's
+        // optional parameters are not; Tessere checks the arguments anyway.
+        const strict = toStrict(inputSchema);
+        return { type: 'function', name, description, parameters: strict ?? { ...inputSchema }, strict: !!strict };
+      });
+      params.parallel_tool_calls = request.parallelTools !== false;
+    }
+
+    const response = await this.client.responses.create(
+      params,
+      request.signal === undefined ? {} : { signal: request.signal },
+    );
+    return this.replyOf(response);
+  }
+
+  private replyOf(response: OpenAI.Responses.Response): ModelReply {
+    let text = '';
+    let refused = false;
+    const calls: AssistantMessage['calls'][number][] = [];
+    for (const item of response.output) {
+      if (item.type === 'message') {
+        for (const part of item.content) {
+          if (part.type === 'output_text') {
+            text += part.text;
+          } else {
+            refused = true;
+          }
+        }
+      } else if (item.type === 'function_call') {
+        calls.push({ id: item.call_id, name: item.name, input: parseJson(item.arguments) ?? {} });
+      }
+    }
+    let stop: ModelStop = calls.length > 0 ? 'tool_calls' : 'end';
+    if (refused && calls.length === 0 && text === '') {
+      stop = 'refusal';
+    } else if (response.status === 'incomplete' && response.incomplete_details?.reason === 'max_output_tokens') {
+      stop = 'max_tokens';
+    }
+    const usage = response.usage;
+    return {
+      message: { role: 'assistant', text, calls, native: { provider: PROVIDER, value: response.output } },
+      stop,
+      usage: {
+        input: usage?.input_tokens ?? 0,
+        output: usage?.output_tokens ?? 0,
+        cached: usage?.input_tokens_details.cached_tokens ?? 0,
+      },
+    };
+  }
+}

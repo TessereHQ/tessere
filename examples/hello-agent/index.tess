@@ -1,0 +1,152 @@
+/*
+The smallest agent: an HTTP route hands a customer's question to an agent,
+which uses one workflow as its tool and answers in a fixed shape.
+
+Run it with:
+  OPENAI_API_KEY=... tessere run --script examples/hello-agent/index.tess
+
+Then ask it something:
+  curl -X POST localhost:8080/ask -H 'content-type: application/json' \
+    -d '{"question":"What does it cost to send a 2 kg parcel to Germany?"}'
+*/
+Project {
+  title = "Shipping assistant"
+
+  Config {
+    port = %env(PORT, "8080")%
+    openai_api_key = %env(OPENAI_API_KEY)%
+  }
+
+  // The model the agent thinks with.
+  Models [
+    OpenAIModel(openai) {
+      Config {
+        apiKey = {{ config.openai_api_key }}
+        model = "gpt-6-luna"
+      }
+    }
+  ]
+
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = {{ config.port }}
+      }
+
+      Routes [
+        Route(ask) {
+          method = "POST"
+          path = "/ask"
+
+          Handlers [
+            Handler {
+              // Calls the agent. Its result is kept as agent, for the
+              // responders below.
+              Agent(@shipping-assistant) {
+                params = {
+                  question = {{ request.body?.question }}
+                }
+              }
+
+              Responders [
+                Responder(answer) {
+                  body = {
+                    answer = {{ agent.answer }}
+                  }
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+
+  Agents [
+    Agent(shipping-assistant) {
+      description = "Answers questions about shipping costs"
+      model = @openai
+      instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+      prompt = {{ params.question }}
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            question = { type = "string" }
+          }
+          required = ["question"]
+        }
+      }
+
+      // The shape of the answer: asked of the model as structured output,
+      // and checked like any workflow's result.
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            answer = { type = "string" }
+          }
+          required = ["answer"]
+        }
+      }
+
+      // The agent's tools are workflows of this project, or other agents.
+      // The model sees shipping-cost as a tool: the workflow's id is the
+      // tool's name, its description the tool's, and its Params schema the
+      // tool's input.
+      Tools [
+        Workflow(@shipping-cost)
+      ]
+
+      maxTurns = 4
+    }
+  ]
+
+  Workflows [
+    Workflow(shipping-cost) {
+      description = "Calculates the cost of shipping a parcel, in euros"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            weight = {
+              type = "number"
+              exclusiveMinimum = 0
+              description = "The parcel's weight in kilograms"
+            }
+            country = {
+              enum = ["NL", "DE", "FR"]
+              description = "The destination, as an ISO country code"
+            }
+          }
+          required = ["weight", "country"]
+        }
+      }
+
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            cost = { type = "number" }
+            currency = { const = "EUR" }
+          }
+          required = ["cost", "currency"]
+        }
+
+        // A workflow without steps goes straight to its resolver.
+        resolver = {{
+          const rates = {
+            NL: { base: 4.5, perKg: 1 },
+            DE: { base: 5.5, perKg: 2 },
+            FR: { base: 6, perKg: 2.5 }
+          }
+          const rate = rates[params.country]
+          
+          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+        }}
+      }
+    }
+  ]
+}

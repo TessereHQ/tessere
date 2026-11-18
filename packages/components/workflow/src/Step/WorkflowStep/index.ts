@@ -4,10 +4,7 @@ import { AbstractStep } from '../AbstractStep';
 
 export const TYPE = 'WorkflowStep';
 
-/**
- * Runs another workflow and stores its result under the step's id. Not in the
- * manifest yet, so scripts cannot use it.
- */
+/** Runs another workflow, a sub-workflow (WF-005), and stores its result under the step's id. */
 export class WorkflowStep extends AbstractStep {
   /** @param params Produces the other workflow's parameters. */
   constructor(

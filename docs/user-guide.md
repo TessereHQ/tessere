@@ -15,6 +15,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Receiving requests](#receiving-requests)
 - [Workflows](#workflows)
 - [Calling other systems](#calling-other-systems)
+- [Agents](#agents)
 - [Logging](#logging)
 - [Running in production](#running-in-production)
 - [Testing and debugging](#testing-and-debugging)
@@ -401,7 +402,7 @@ Everything a route runs reads the incoming request as `request`:
 | `headers`  | The headers, with lower-case names, such as `request.headers["content-type"]` |
 | `body`     | The body: parsed JSON, plain text, or `null` when there is none               |
 
-It can also read `session`, the request's session ([Finding a request's records](#finding-a-requests-records)), `workflow`, the result of the last workflow a handler ran, and `vars`, what handlers stored.
+It can also read `session`, the request's session ([Finding a request's records](#values-of-your-own-in-every-record)), `workflow`, the result of the last workflow a handler ran, `agent`, the result of the last [agent](#agents) it ran, and `vars`, what handlers stored.
 
 ### Handlers
 
@@ -632,6 +633,129 @@ Only calls whose method is safe to repeat are tried again: `GET`, `HEAD`, `OPTIO
 To send a body, give `body` in `options`. An object or a list is sent as JSON, with the header `content-type: application/json`, unless the connector's or the step's `headers` give another content type. A form type, `application/x-www-form-urlencoded`, sends an object as a form. Any other type needs the body to be text, such as XML built with a template.
 
 > **Not available yet.** Connectors for other systems, such as databases and message queues, are planned.
+
+## Agents
+
+A workflow's steps are written by its author. An **agent** is a workflow whose steps a model chooses while it runs: it gets instructions, a prompt, and tools, which are the project's workflows and other agents. When the model asks for a tool, the agent runs its workflow and gives the model the result; when the model answers, the agent checks the answer against its `Result`, and returns it. The complete example is [examples/hello-agent](../examples/hello-agent/index.tess).
+
+### Models
+
+An agent thinks with a model: a connection to an LLM provider, written in the project's `Models`. Each provider has a block of its own, with the settings it needs:
+
+```hcl
+Config {
+  anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
+}
+
+Models [
+  AnthropicModel(claude) {
+    Config {
+      apiKey = {{ config.anthropic_api_key }}
+      model = "claude-opus-5-5"
+    }
+  }
+]
+```
+
+`OpenAIModel` is the other one in the Standard Distribution. Agents refer to a model by its id, so moving an agent to another provider changes `model = @claude` and nothing else.
+
+### An agent
+
+Agents are written in the project's `Agents`:
+
+```hcl
+Agents [
+  Agent(shipping-assistant) {
+    description = "Answers questions about shipping costs"
+    model = @claude
+    instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+    prompt = {{ params.question }}
+
+    Params {
+      schema = {
+        type = "object"
+        properties = {
+          question = { type = "string" }
+        }
+        required = ["question"]
+      }
+    }
+
+    Result {
+      schema = {
+        type = "object"
+        properties = {
+          answer = { type = "string" }
+        }
+        required = ["answer"]
+      }
+    }
+
+    Tools [
+      Workflow(@shipping-cost)
+    ]
+  }
+]
+```
+
+- `instructions` tell the model what it is and what it does. They are the same on every run, which lets the provider cache them; anything that differs per run goes in the `prompt`. Long instructions can be written as Mustache text, `(mus){{ ... }}`, which spans lines.
+- `Params` and `Result` work as a workflow's. The model is asked for an answer of the `Result`'s shape, and an answer that doesn't have it gets one more turn, with what is wrong with it. Without `Result`, the answer is text.
+- `Tools` lists what the model may call: `Workflow(@id)` for a workflow, `Agent(@id)` for another agent. There is nothing else to define: the model sees a tool as the workflow describes itself, with its id as the name, its `description`, and its `Params` schema as the tool's input. Write the workflow's `description` for the model too, saying what it does and when to call it, or give the tool a `description` of its own.
+
+A run stops after `maxTurns` turns (10), after `timeout` milliseconds (120,000), or when it has spent its `tokenBudget`, and fails when the model declines to answer.
+
+### Calling an agent
+
+A handler calls an agent as it calls a workflow, with `Agent(@id)` instead of `Workflow(@id)`, and its responders read the result as `agent`:
+
+```hcl
+Handler {
+  Agent(@shipping-assistant) {
+    params = {
+      question = {{ request.body?.question }}
+    }
+  }
+
+  Responders [
+    Responder {
+      body = {
+        answer = {{ agent.answer }}
+      }
+    }
+  ]
+}
+```
+
+A workflow runs an agent with an `AgentStep`, and asks a model once, to classify or summarize something, with a `PromptStep`; both store what they get in the state. See the [Reference](reference.md#agentstep).
+
+### Keeping an agent to its task
+
+A model decides what to call and with what. Three things keep it to what the script intends:
+
+- **It can only call its tools.** An agent has no other way to reach a system.
+- **The script can fix a tool's parameters.** A tool's `params` are values the model neither chooses nor sees, such as the customer a request is for, so that it can only look up that customer's orders:
+
+  ```hcl
+  Tools [
+    Workflow(@find-orders) {
+      params = {
+        customerId = {{ params.customerId }}
+      }
+    }
+  ]
+  ```
+
+- **Every tool checks its arguments.** A workflow rejects parameters that don't match its `Params`, and the model is told what is wrong.
+
+Until Tessere can ask a person to approve an action, give agents tools that only read, or that are safe to repeat.
+
+### Agents that work together
+
+An agent can be another agent's tool, as `Agent(@id)` in its `Tools`: a specialist, perhaps on a cheaper model, which works out its answer with its own instructions and tools, and gives back only that answer. The agents a run calls share its `tokenBudget`, and its `timeout` bounds them. Agents can't call each other in a cycle: validation reports it.
+
+### Agents elsewhere
+
+An `McpListener` offers workflows and agents as tools to agents elsewhere, such as Claude or ChatGPT, over the Model Context Protocol. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key.
 
 ## Logging
 

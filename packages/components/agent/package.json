@@ -1,0 +1,53 @@
+{
+  "name": "@tessere/agent",
+  "version": "0.1.0",
+  "description": "Agents, prompt steps and the model contract for Tessere.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "ai",
+    "agent",
+    "llm"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/agent#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/agent"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/workflow": "^0",
+    "ajv": "^8.20.0"
+  }
+}

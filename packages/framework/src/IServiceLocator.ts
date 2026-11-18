@@ -25,6 +25,12 @@ export type InstanceValues = {
   /** The block's id. Undefined for a block without one. */
   id?: string | undefined;
   /**
+   * For a block whose id is a reference, written `Type(@id)` (DSL-107): the
+   * instance of the definition it refers to, which the type receives as
+   * `$target`.
+   */
+  target?: unknown;
+  /**
    * The values of the type's properties, by name: attributes as data, child
    * blocks as instances, and run-time values as resolvers (CORE-037). A
    * property that is not given is absent or undefined.

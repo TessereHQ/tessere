@@ -378,20 +378,22 @@ export class HttpListener implements IListener {
     return this.builtIn(500, execution, 'request.failed', { reason: 'responder' });
   }
 
-  // Runs one handler: maps its parameters, calls its workflow and keeps the
-  // result as `workflow`, keeps what its store gives in `vars`, and answers
-  // with its first responder whose condition holds; undefined when none does.
-  // Parameters that cannot be mapped, or are not valid, end the request with
-  // a 400, and a workflow or store that fails with a 500 (LSN-009), without
-  // trying the responders, which only ever see what succeeded.
+  // Runs one handler: maps its parameters, calls its workflow or agent and
+  // keeps the result as `workflow` or `agent`, keeps what its store gives in
+  // `vars`, and answers with its first responder whose condition holds;
+  // undefined when none does. Parameters that cannot be mapped, or are not
+  // valid, end the request with a 400, and a workflow, agent or store that
+  // fails with a 500 (LSN-009), without trying the responders, which only
+  // ever see what succeeded. An agent is a workflow to the framework, so the
+  // workflow resolver starts both.
   private async runHandler(
     handler: Handler,
     execution: Execution,
     workflowResolver: WorkflowResolver,
   ): Promise<Outcome | undefined> {
-    const call = handler.getWorkflowCall();
+    const call = handler.getCall();
     const workflow = call.getWorkflowId();
-    const ids = { handler: handler.getId(), workflow };
+    const ids = { handler: handler.getId(), [call.kind]: workflow };
 
     let params: WorkflowRequest | undefined;
     try {
@@ -416,9 +418,9 @@ export class HttpListener implements IListener {
           problems: error.problems,
         });
       }
-      return this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: 'workflow' });
+      return this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: call.kind });
     }
-    execution.set('workflow', result);
+    execution.set(call.kind, result);
 
     try {
       const stored = await handler.getStore(execution.values());

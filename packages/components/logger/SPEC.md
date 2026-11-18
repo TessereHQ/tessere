@@ -211,7 +211,37 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.retried`   | info  | A call failed and is tried again (CONN-003) | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | warn  | A call failed for good, or timed out        | `method`, `url`, `error`, `duration`      |
 
-`Project`, `Config`, `Route`, `Handler`, `HttpResponder`, the other step types and the sinks emit no events of their own.
+**`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
+
+| Event               | Level | When                                                       | Data                                                             |
+| ------------------- | ----- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
+| `agent.started`     | debug | A run started                                              | `params`                                                         |
+| `agent.completed`   | debug | A run ended with an answer                                 | `result`, `turns`, `duration`                                    |
+| `agent.failed`      | error | A run failed                                               | `error` (code and message), `duration`                           |
+| `turn.completed`    | debug | The model replied                                          | `turn`, `stop`, `tools` it called, `duration`                    |
+| `tool.completed`    | debug | A tool returned                                            | `tool`, `turn`, `duration`                                       |
+| `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told | `tool`, `turn`, `error`, `duration`                              |
+| `message.generated` | trace | The model's reply                                          | `turn`, `text`, `calls`. The only event with what the model said |
+
+**`AnthropicModel`**, **`OpenAIModel`** and every model type (MDL-005).
+
+| Event            | Level | When              | Data                                                                |
+| ---------------- | ----- | ----------------- | ------------------------------------------------------------------- |
+| `call.completed` | debug | The model replied | `model`, `stop`, `tokens` (`input`, `output`, `cached`), `duration` |
+| `call.failed`    | warn  | The call failed   | `model`, `error`, `duration`                                        |
+
+**`McpListener`** (`@tessere/listener-mcp`).
+
+| Event              | Level | When                                                                       | Data                                                               |
+| ------------------ | ----- | -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `session.unmapped` | warn  | The session mapping failed                                                 | `error`                                                            |
+| `tool.completed`   | info  | A tool was called                                                          | `tool`, `duration`                                                 |
+| `tool.rejected`    | info  | The tool is unknown, or its arguments could not be mapped or are not valid | `tool`; `reason`: `unknown`, `mapping` or `parameters`; `problems` |
+| `tool.failed`      | error | The workflow or agent failed; the client is told without details           | `tool`, `error`, `duration`                                        |
+
+The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
+
+`Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
 What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`.
 

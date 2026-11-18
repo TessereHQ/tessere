@@ -186,6 +186,24 @@ export class InvalidValuesError extends Error {
   }
 }
 
+// A block that must give exactly one of some entries, such as a handler's
+// Workflow or Agent (`x-tessere.exactlyOne`), and gives none or several.
+function exactlyOneProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
+  const names = schema['x-tessere']?.exactlyOne;
+  if (names === undefined) {
+    return [];
+  }
+  const given = names.filter((name) => values[name] !== undefined);
+  if (given.length === 1) {
+    return [];
+  }
+  return [
+    given.length === 0
+      ? `One of ${names.join(', ')} is required`
+      : `Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`,
+  ];
+}
+
 /**
  * Checks the values an instance of a type is built from against the type's
  * schema (FW-003), after converting strings where the schema expects numbers
@@ -213,8 +231,9 @@ export class ValuesChecker {
     const { schema, validate } = compiled;
     const given = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
     const converted = coerce(schema, given) as Record<string, unknown>;
-    if (!validate(converted)) {
-      const problems = (validate.errors ?? []).map((error) => describeError(error, converted));
+    const problems = validate(converted) ? [] : (validate.errors ?? []).map((error) => describeError(error, converted));
+    problems.push(...exactlyOneProblems(type.schema, converted));
+    if (problems.length > 0) {
       throw new InvalidValuesError([...new Set(problems)]);
     }
     return converted;

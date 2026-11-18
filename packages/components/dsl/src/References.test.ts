@@ -295,3 +295,100 @@ describe('the service model of reference blocks', () => {
     expect(definition?.children.Handlers).toBeUndefined();
   });
 });
+
+describe('tools: partial keys, exactly one entry, and cycles', () => {
+  // Workflows whose Tools call other workflows by a reference id, binding
+  // some of their parameters, and handlers that call a workflow or a tool.
+  const tool: ManifestType = {
+    kind: 'call',
+    id: { reference: 'workflow' },
+    schema: {
+      type: 'object',
+      additionalProperties: false,
+      properties: {
+        params: {
+          type: 'object',
+          'x-tessere': {
+            expression: 'runtime',
+            keysOf: { reference: '$id', schema: 'Params.schema', partial: true },
+          },
+        },
+      },
+    },
+  };
+  const tools: Manifest = {
+    types: {
+      Project: {
+        kind: 'project',
+        id: 'none',
+        schema: {
+          type: 'object',
+          properties: { Workflows: list(ofKind('workflow')), Callers: list(ofKind('caller')) },
+        },
+      },
+      Workflow: {
+        kind: 'workflow',
+        id: 'required',
+        schema: {
+          type: 'object',
+          properties: {
+            Params: { type: 'object', properties: { schema: { type: 'object' } } },
+            Tools: list(ofType('Tool')),
+          },
+        },
+        types: { Tool: tool },
+      },
+      Caller: {
+        kind: 'caller',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { first: { type: 'string' }, second: { type: 'string' } },
+          'x-tessere': { exactlyOne: ['first', 'second'] },
+        },
+      },
+    },
+  };
+  const toolValidator = new Validator([tools], engines, 'Project');
+  const params =
+    'Params {\n schema = {\n type = "object"\n properties = {\n a = { type = "string" }\n b = { type = "string" }\n }\n required = ["a", "b"]\n }\n }';
+  const run = (source: string) =>
+    toolValidator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
+  const workflows = (...bodies: string[]) => `Project {\n Workflows [\n ${bodies.join('\n')}\n ]\n}`;
+
+  it('checks partial keys against the parameters, without the required ones', () => {
+    const callee = `Workflow(callee) {\n ${params}\n }`;
+    expect(
+      run(workflows(callee, 'Workflow(w) {\n Tools [\n Tool(@callee) {\n params = {\n a = "x"\n }\n }\n ]\n }')),
+    ).toEqual([]);
+    expect(
+      run(workflows(callee, 'Workflow(w) {\n Tools [\n Tool(@callee) {\n params = {\n c = "x"\n }\n }\n ]\n }')),
+    ).toEqual(["DSL_INVALID_VALUE: 'c' is not one of the Params of @callee. Available: a, b"]);
+  });
+
+  it('reports definitions that refer to each other in a cycle, once', () => {
+    expect(
+      run(
+        workflows(
+          'Workflow(a) {\n Tools [\n Tool(@b)\n ]\n }',
+          'Workflow(b) {\n Tools [\n Tool(@a)\n ]\n }',
+          'Workflow(c) {\n Tools [\n Tool(@c)\n ]\n }',
+          'Workflow(d) {\n Tools [\n Tool(@a)\n ]\n }',
+        ),
+      ),
+    ).toEqual([
+      'DSL_REFERENCE_CYCLE: These definitions refer to each other in a cycle: @a → @b → @a',
+      'DSL_REFERENCE_CYCLE: These definitions refer to each other in a cycle: @c → @c',
+    ]);
+  });
+
+  it('requires exactly one of the entries a type names', () => {
+    const callers = (body: string) => `Project {\n Callers [\n Caller(x) {\n ${body}\n }\n ]\n}`;
+    expect(run(callers('first = "1"'))).toEqual([]);
+    expect(run(callers(''))).toEqual(['DSL_MISSING_REQUIRED: Caller needs one of: first, second']);
+    expect(run(callers('first = "1"\n second = "2"'))).toEqual([
+      'DSL_EXCLUSIVE: Caller takes only one of first, second, not first and second',
+    ]);
+  });
+});

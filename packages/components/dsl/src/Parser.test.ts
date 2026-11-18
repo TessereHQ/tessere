@@ -545,6 +545,9 @@ describe('Parser examples', () => {
       EnvPlaceholder,
       String,
       SecretPlaceholder,
+      SecretPlaceholder,
+      SecretPlaceholder,
+      EnvPlaceholder,
       ObjectValue,
     ]);
     const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');
