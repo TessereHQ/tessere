@@ -15,6 +15,10 @@ export interface IProject {
   getListeners(): readonly IListener[];
   getConnectors(): readonly IConnector[];
   getWorkflows(): readonly IWorkflow[];
-  /** @throws Error if the project has no workflow with that id. */
+  /**
+   * A workflow, or an agent, which is a workflow to the framework, by its id.
+   *
+   * @throws Error if the project has neither with that id.
+   */
   getWorkflow(id: string): IWorkflow;
 }

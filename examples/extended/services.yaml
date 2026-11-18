@@ -25,6 +25,10 @@ components:
   - '@tessere/listener-http'
   - '@tessere/listener-grpc'
   - '@tessere/listener-openapi'
+  - '@tessere/listener-mcp'
+  - '@tessere/agent'
+  - '@tessere/model-anthropic'
+  - '@tessere/model-openai'
   - '@tessere/validator-jsonschema'
   - '@tessere/logger'
   - '@tessere/sink-console'
@@ -45,7 +49,7 @@ services:
   Logger:
     class: '@tessere/logger#Logger'
     # The names the expressions in its arguments read, besides config.
-    scope: [log, session, workflow, vars]
+    scope: [log, session, workflow, agent, vars]
     args:
       # The service's executions, from the framework (EXC-002): the session,
       # workflow and step a record belongs to, and what a layout can read of
@@ -65,7 +69,8 @@ services:
           # builds, with the workflow and step it belongs to as `log.workflow`;
           # `session`, of the request it belongs to, with the attributes its
           # listener's Session block gave beside its id; `workflow`, the result
-          # of the last workflow a handler ran; `vars`, what handlers stored;
+          # of the last workflow a handler ran; `agent`, of the last agent;
+          # `vars`, what handlers stored;
           # and `config`, the project's config. Outside a request, `session` is
           # undefined, and a field whose value is undefined, or an object left
           # empty, is left out.

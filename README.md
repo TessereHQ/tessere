@@ -4,7 +4,7 @@ A runtime for microservices.
 
 Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
 
-> Tessere is in early development. The Standard Distribution runs HTTP services today, and many of the other packages are still scaffolding.
+> Tessere is in early development. The Standard Distribution runs HTTP services and AI agents today, and many of the other packages are still scaffolding.
 
 ## Documentation
 
@@ -20,6 +20,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | Package                          | Path                                                                                   | Purpose                                                            |
 | -------------------------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
 | `@tessere/core`                  | [packages/core](packages/core)                                                         | Shared interfaces and types used across the project                |
+| `@tessere/agent`                 | [packages/components/agent](packages/components/agent)                                 | Agents, prompt steps and the model contract                        |
 | `@tessere/cli`                   | [packages/components/cli](packages/components/cli)                                     | General-purpose command-line component                             |
 | `@tessere/config`                | [packages/components/config](packages/components/config)                               | The project's global configuration                                 |
 | `@tessere/connector-amqp`        | [packages/components/connector-amqp](packages/components/connector-amqp)               | AMQP connector                                                     |
@@ -37,11 +38,14 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/listener-graphql`      | [packages/components/listener-graphql](packages/components/listener-graphql)           | GraphQL listener                                                   |
 | `@tessere/listener-grpc`         | [packages/components/listener-grpc](packages/components/listener-grpc)                 | gRPC listener                                                      |
 | `@tessere/listener-http`         | [packages/components/listener-http](packages/components/listener-http)                 | HTTP listener                                                      |
+| `@tessere/listener-mcp`          | [packages/components/listener-mcp](packages/components/listener-mcp)                   | MCP listener: workflows and agents as tools for other agents       |
 | `@tessere/listener-kafka`        | [packages/components/listener-kafka](packages/components/listener-kafka)               | Kafka listener                                                     |
 | `@tessere/listener-mongodb`      | [packages/components/listener-mongodb](packages/components/listener-mongodb)           | MongoDB listener                                                   |
 | `@tessere/listener-openapi`      | [packages/components/listener-openapi](packages/components/listener-openapi)           | OpenAPI listener                                                   |
 | `@tessere/listener-postgres`     | [packages/components/listener-postgres](packages/components/listener-postgres)         | PostgreSQL listener                                                |
 | `@tessere/logger`                | [packages/components/logger](packages/components/logger)                               | The logger: system and app logging, delivered to log sinks         |
+| `@tessere/model-anthropic`       | [packages/components/model-anthropic](packages/components/model-anthropic)             | Claude models, through the Anthropic API                           |
+| `@tessere/model-openai`          | [packages/components/model-openai](packages/components/model-openai)                   | OpenAI models, through the OpenAI Responses API                    |
 | `@tessere/manifest`              | [packages/components/manifest](packages/components/manifest)                           | Reads component manifests and checks values against them           |
 | `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |
 | `@tessere/sink-console`          | [packages/components/sink-console](packages/components/sink-console)                   | Console log sink                                                   |

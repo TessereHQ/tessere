@@ -1,0 +1,7 @@
+
+POST http://localhost:8080/ask
+Content-Type: application/json
+
+{
+  "question": "What does it cost to send a 2 kg parcel to Germany?"
+}

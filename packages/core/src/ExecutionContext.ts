@@ -31,14 +31,14 @@ export class ScopeKey<T> {
 
 /**
  * The values of an execution, by name, which expressions read (EXC-002):
- * `config`, `session`, `workflow` and `vars` in every execution, and the
+ * `config`, `session`, `workflow`, `agent` and `vars` in every execution, and the
  * values its listener gives, such as `request`. It is a snapshot, which the
  * values set later do not change.
  */
 export type ExecutionValues = Readonly<Record<string, unknown>>;
 
 /** The names of the values every execution has (EXC-002). */
-export const EXECUTION_VALUES: readonly string[] = ['config', 'session', 'workflow', 'vars'];
+export const EXECUTION_VALUES: readonly string[] = ['config', 'session', 'workflow', 'agent', 'vars'];
 
 /**
  * The execution of the code running now, and where in it that code is

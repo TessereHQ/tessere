@@ -1,0 +1,53 @@
+{
+  "name": "@tessere/model-openai",
+  "version": "0.1.0",
+  "description": "OpenAI models, through the OpenAI API, for Tessere agents.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "ai",
+    "openai",
+    "llm"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/model-openai#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/model-openai"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/agent": "^0",
+    "@tessere/core": "^0",
+    "openai": "^7.59.0"
+  }
+}

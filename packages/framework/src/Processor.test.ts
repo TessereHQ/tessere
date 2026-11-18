@@ -67,6 +67,7 @@ function recording(context: ExecutionContextStore): { workflow: IWorkflow; seen:
   const workflow: IWorkflow = {
     getId: () => 'w',
     getDescription: () => undefined,
+    getSignature: () => ({ id: 'w' }),
     run: (params, config) => {
       seen.push({ params, config, session: context.session() });
       return Promise.resolve('done');

@@ -117,7 +117,15 @@ describe('examples/extended', () => {
     it('builds the whole project', async () => {
       const model = await buildModel();
       expect(model).toMatchObject({ type: 'Project', kind: 'project' });
-      expect(Object.keys(model.children).sort()).toEqual(['Config', 'Connectors', 'Listeners', 'Logger', 'Workflows']);
+      expect(Object.keys(model.children).sort()).toEqual([
+        'Agents',
+        'Config',
+        'Connectors',
+        'Listeners',
+        'Logger',
+        'Models',
+        'Workflows',
+      ]);
     });
 
     it("puts the app log's sinks in its Logger block", async () => {

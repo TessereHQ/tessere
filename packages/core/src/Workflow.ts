@@ -10,6 +10,22 @@ export type WorkflowRequest = Record<string, unknown> | string | number | boolea
 /** What a workflow returns when it finishes, as its result declares (WF-008). */
 export type WorkflowResult = unknown;
 
+/** A JSON Schema, draft 2020-12, as a script writes it. */
+export type JsonSchema = Readonly<Record<string, unknown>>;
+
+/**
+ * What a workflow says about itself to the components that call it, such as
+ * an agent that offers it to a model as a tool, or a listener that lists it
+ * as one: its id, its description, and the schemas of its parameters and its
+ * result (WF-002, WF-008). A schema that is undefined is not declared.
+ */
+export type WorkflowSignature = {
+  readonly id: string;
+  readonly description?: string | undefined;
+  readonly params?: JsonSchema | undefined;
+  readonly result?: JsonSchema | undefined;
+};
+
 /**
  * A WorkflowResolver runs a workflow, given its id and parameters, and returns
  * its result (CORE-009). Listeners use it to start workflows.
@@ -25,6 +41,8 @@ export type WorkflowResolver = (workflowId: string, request: WorkflowRequest) =>
 export interface IWorkflow {
   getId(): string;
   getDescription(): string | undefined;
+  /** The workflow's id, description, and the schemas of its parameters and result. */
+  getSignature(): WorkflowSignature;
   /**
    * Runs the workflow once.
    *

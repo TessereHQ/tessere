@@ -1,0 +1,21 @@
+# @tessere/model-anthropic specification
+
+This document specifies `AnthropicModel`, which calls Claude models through the Anthropic API. It is part of the Tessere specification: read [section 3.8 of the top-level SPEC.md](../../../SPEC.md#38-models-and-agents) and the requirements every model type meets, in the [agent SPEC, section 3](../agent/SPEC.md#3-models), first.
+
+## 1. Manifest
+
+| Script type      | Export           | Kind    | Constructed as                       |
+| ---------------- | ---------------- | ------- | ------------------------------------ |
+| `AnthropicModel` | `AnthropicModel` | `model` | `(id, description, Config, $events)` |
+
+Its `Config` holds `apiKey`, `model`, `effort`, `maxTokens` (16000), `timeout` (120000 milliseconds), `retryCount` (2), `baseUrl` and `structuredOutput` (true), as [manifest.yaml](manifest.yaml) declares.
+
+## 2. Behavior
+
+- **MDL-010** (MUST) `AnthropicModel` MUST call the Messages API through `@anthropic-ai/sdk`, streaming the reply, so that a large `maxTokens` does not time out. It MUST send the instructions as the system prompt, marked for caching, with automatic caching for the conversation after it.
+- **MDL-011** (MUST) It MUST send tools with their input schema, with `strict` where the schema qualifies (MDL-004), and `tool_choice` `auto`, with `disable_parallel_tool_use` when the agent turns parallel tools off. It MUST ask for the shape of the final answer with `output_config.format`, unless `structuredOutput` is off, and for `effort` with `output_config.effort`.
+- **MDL-012** (MUST) It MUST read the stop reasons `refusal` as a refusal, `max_tokens` and `model_context_window_exceeded` as a reply cut off, and any other as an answer, or as tool calls when the reply has them. Its usage MUST count the tokens read from and written to the cache as input, and those read from it as `cached`.
+
+## Status
+
+Implemented and tested against a local stand-in for the Messages API. The API's server-side refusal fallbacks are a beta feature of the SDK's beta endpoint, which this type does not use yet. Amazon Bedrock, Google Vertex AI and Microsoft Foundry, which have clients of their own, are not supported yet.

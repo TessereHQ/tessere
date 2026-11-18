@@ -226,22 +226,29 @@ Each section below describes one block: the package that provides it, where it g
 
 In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
 
-| Block                           | Package                   | Goes in                                         |
-| ------------------------------- | ------------------------- | ----------------------------------------------- |
-| [Project](#project)             | `@tessere/project`        | The root of the script                          |
-| [Config](#config)               | `@tessere/config`         | `Project`                                       |
-| [Logger](#logger)               | `@tessere/logger`         | `Project`                                       |
-| [ConsoleSink](#consolesink)     | `@tessere/sink-console`   | `Logger.Sinks`                                  |
-| [HttpListener](#httplistener)   | `@tessere/listener-http`  | `Project.Listeners`                             |
-| [Route](#route)                 | `@tessere/listener-http`  | `HttpListener.Routes`                           |
-| [Handler](#handler)             | `@tessere/listener-http`  | `HttpListener.Handlers`, `Route.Handlers`       |
-| [Responder](#responder)         | `@tessere/listener-http`  | `HttpListener.Responders`, `Handler.Responders` |
-| [HttpConnector](#httpconnector) | `@tessere/connector-http` | `Project.Connectors`                            |
-| [Workflow](#workflow)           | `@tessere/workflow`       | `Project.Workflows`                             |
-| [DataStep](#datastep)           | `@tessere/workflow`       | `Workflow.Steps`                                |
-| [HaltStep](#haltstep)           | `@tessere/workflow`       | `Workflow.Steps`                                |
-| [ConnectorStep](#connectorstep) | `@tessere/workflow`       | `Workflow.Steps`                                |
-| [LogStep](#logstep)             | `@tessere/workflow`       | `Workflow.Steps`                                |
+| Block                             | Package                    | Goes in                                         |
+| --------------------------------- | -------------------------- | ----------------------------------------------- |
+| [Project](#project)               | `@tessere/project`         | The root of the script                          |
+| [Config](#config)                 | `@tessere/config`          | `Project`                                       |
+| [Logger](#logger)                 | `@tessere/logger`          | `Project`                                       |
+| [ConsoleSink](#consolesink)       | `@tessere/sink-console`    | `Logger.Sinks`                                  |
+| [HttpListener](#httplistener)     | `@tessere/listener-http`   | `Project.Listeners`                             |
+| [Route](#route)                   | `@tessere/listener-http`   | `HttpListener.Routes`                           |
+| [Handler](#handler)               | `@tessere/listener-http`   | `HttpListener.Handlers`, `Route.Handlers`       |
+| [Responder](#responder)           | `@tessere/listener-http`   | `HttpListener.Responders`, `Handler.Responders` |
+| [HttpConnector](#httpconnector)   | `@tessere/connector-http`  | `Project.Connectors`                            |
+| [Workflow](#workflow)             | `@tessere/workflow`        | `Project.Workflows`                             |
+| [DataStep](#datastep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [HaltStep](#haltstep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [ConnectorStep](#connectorstep)   | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [LogStep](#logstep)               | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [WorkflowStep](#workflowstep)     | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [AnthropicModel](#anthropicmodel) | `@tessere/model-anthropic` | `Project.Models`                                |
+| [OpenAIModel](#openaimodel)       | `@tessere/model-openai`    | `Project.Models`                                |
+| [Agent](#agent)                   | `@tessere/agent`           | `Project.Agents`                                |
+| [AgentStep](#agentstep)           | `@tessere/agent`           | `Workflow.Steps`                                |
+| [PromptStep](#promptstep)         | `@tessere/agent`           | `Workflow.Steps`                                |
+| [McpListener](#mcplistener)       | `@tessere/listener-mcp`    | `Project.Listeners`                             |
 
 ### Project
 
@@ -395,16 +402,17 @@ A path parameter matches one segment of the path, or part of one, as in `/files/
 
 ### Handler
 
-One step of answering a request: it calls a workflow, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
+One step of answering a request: it calls a workflow or an agent, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
 
 | Attribute | Value                                                               | Expression  |
 | --------- | ------------------------------------------------------------------- | ----------- |
 | `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
 
-| Entry        | Holds                                                                                     | Required |
-| ------------ | ----------------------------------------------------------------------------------------- | -------- |
-| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`                                  | Yes      |
-| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |          |
+| Entry        | Holds                                                                                     | Required       |
+| ------------ | ----------------------------------------------------------------------------------------- | -------------- |
+| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`. Its result is `workflow`        | One of the two |
+| `Agent`      | The call of an agent: `Agent(@id) { params = ... }`. Its result is `agent`                | One of the two |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |                |
 
 ```hcl
 Handler {
@@ -588,6 +596,99 @@ Writes one record to the app log, with a level, a message and data of the author
 
 If its condition holds, or it has none, the step emits the event `outcome.logged` with its level, message and data. The record is written if its level is at or above the level that applies where the step runs. `level` and `message` are plain values, so that they are known before the service runs. The step produces no value: it leaves the state and the workflow's result as they were.
 
+### WorkflowStep
+
+Runs another workflow, and stores its result in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                                              | Required | Expression |
+| ------------- | ---------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                             |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                               |          | At start   |
+| `workflow`    | A reference to a workflow                                                          | Yes      | —          |
+| `params`      | The workflow's parameters; as an object, its keys are checked against its `Params` |          | Per step   |
+
+### AnthropicModel
+
+Claude models, through the Anthropic API, for agents and prompt steps. It takes an id, which they refer to. [Manifest](../packages/components/model-anthropic/manifest.yaml)
+
+| Entry                     | Value                                                                         | Required | Default  | Expression |
+| ------------------------- | ----------------------------------------------------------------------------- | -------- | -------- | ---------- |
+| `description`             | String                                                                        |          |          | —          |
+| `Config.apiKey`           | String                                                                        | Yes      |          | At start   |
+| `Config.model`            | The model's id, such as `claude-opus-5-5`                                     | Yes      |          | At start   |
+| `Config.effort`           | `low`, `medium`, `high`, `xhigh` or `max`                                     |          |          | —          |
+| `Config.maxTokens`        | Integer, the most tokens one reply may have                                   |          | `16000`  | At start   |
+| `Config.timeout`          | Integer, milliseconds one call may take                                       |          | `120000` | At start   |
+| `Config.retryCount`       | Integer, how many times a call that fails for a passing reason is tried again |          | `2`      | At start   |
+| `Config.baseUrl`          | URI of another address for the API                                            |          |          | At start   |
+| `Config.structuredOutput` | Boolean, whether the final answer is asked for as structured output           |          | `true`   | —          |
+
+### OpenAIModel
+
+OpenAI models, through the OpenAI Responses API. It takes an id. Its `Config` has the same entries as [AnthropicModel](#anthropicmodel)'s, with `organization`, the organization the calls are billed to, and `effort` of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. [Manifest](../packages/components/model-openai/manifest.yaml)
+
+### Agent
+
+A workflow whose steps a model chooses at run time. It takes an id, which handlers, steps and other agents refer to. [Manifest](../packages/components/agent/manifest.yaml)
+
+| Entry           | Value                                                                  | Required | Default        | Expression |
+| --------------- | ---------------------------------------------------------------------- | -------- | -------------- | ---------- |
+| `description`   | String, also the tool's description when another agent calls it        |          |                | —          |
+| `logLevel`      | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                   |          |                | At start   |
+| `model`         | A reference to a model                                                 | Yes      |                | —          |
+| `instructions`  | String: the system prompt                                              | Yes      |                | At start   |
+| `prompt`        | The message the model answers                                          |          | params as JSON | Per run    |
+| `messages`      | A list of `{ role, text }`: earlier turns                              |          |                | Per run    |
+| `Params`        | `schema`: a JSON Schema of its parameters                              |          | None           | —          |
+| `Result`        | `schema`: a JSON Schema of its answer                                  |          | Text           | —          |
+| `Tools`         | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params` |          | None           | Per run    |
+| `maxTurns`      | Integer                                                                |          | `10`           | At start   |
+| `timeout`       | Integer, milliseconds                                                  |          | `120000`       | At start   |
+| `tokenBudget`   | Integer, tokens, with the agents it calls                              |          | None           | At start   |
+| `parallelTools` | Boolean                                                                |          | `true`         | —          |
+
+Expressions in `prompt`, `messages` and the tools' `params` read `config` and `params`. A tool's `params` are values the model neither chooses nor sees; their keys must be parameters of what the tool calls.
+
+### AgentStep
+
+Runs an agent, and stores its result in the state under the step's id. It takes an id. [Manifest](../packages/components/agent/manifest.yaml)
+
+| Attribute     | Value                                                | Required | Expression |
+| ------------- | ---------------------------------------------------- | -------- | ---------- |
+| `description` | String                                               |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
+| `agent`       | A reference to an agent                              | Yes      | —          |
+| `params`      | The agent's parameters, checked against its `Params` |          | Per step   |
+
+### PromptStep
+
+Asks a model once, and stores its answer in the state under the step's id: the text, or the value its `Output` describes. It takes an id. [Manifest](../packages/components/agent/manifest.yaml)
+
+| Entry          | Value                                                | Required | Expression |
+| -------------- | ---------------------------------------------------- | -------- | ---------- |
+| `description`  | String                                               |          | —          |
+| `logLevel`     | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
+| `model`        | A reference to a model                               | Yes      | —          |
+| `instructions` | String: the system prompt                            |          | At start   |
+| `prompt`       | The message                                          | Yes      | Per step   |
+| `Output`       | `schema`: a JSON Schema of the answer                |          | —          |
+
+### McpListener
+
+Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol. It takes an id. [Manifest](../packages/components/listener-mcp/manifest.yaml)
+
+| Entry                 | Value                                                                  | Required | Default   | Expression  |
+| --------------------- | ---------------------------------------------------------------------- | -------- | --------- | ----------- |
+| `description`         | String                                                                 |          |           | —           |
+| `Session`             | Attributes of each request's session, from `request`                   |          |           | Per request |
+| `Config.port`         | Integer                                                                | Yes      |           | At start    |
+| `Config.host`         | String                                                                 |          | `0.0.0.0` | At start    |
+| `Config.path`         | String starting with `/`                                               |          | `/mcp`    | At start    |
+| `Config.drainTimeout` | Integer, milliseconds                                                  |          | `10000`   | At start    |
+| `Tools`               | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params` | Yes      |           | Per request |
+
+`request` holds the MCP request's `method`, `path` and `headers`. A tool's `params` read `request` and `session`.
+
 ### Blocks not in the Standard Distribution yet
 
 These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
@@ -670,6 +771,31 @@ The workflow also emits the events of its steps.
 | `step.completed`     | `debug` | A step ended         | `output`, what it produced; `duration`; `halted`, if it ended the workflow   |
 | `step.failed`        | `warn`  | A step failed        | `error`, with its `code` and `message`; `duration`                           |
 
+### Agent events
+
+| Event               | Level | Data                                |
+| ------------------- | ----- | ----------------------------------- |
+| `agent.started`     | debug | `params`                            |
+| `agent.completed`   | debug | `result`, `turns`, `duration`       |
+| `agent.failed`      | error | `error`, `duration`                 |
+| `turn.completed`    | debug | `turn`, `stop`, `tools`, `duration` |
+| `tool.completed`    | debug | `tool`, `turn`, `duration`          |
+| `tool.failed`       | warn  | `tool`, `turn`, `error`, `duration` |
+| `message.generated` | trace | `turn`, `text`, `calls`             |
+
+### Model events
+
+Every model type, such as `AnthropicModel` and `OpenAIModel`, emits `call.completed` (debug), with `model`, `stop`, `tokens` (`input`, `output`, `cached`) and `duration`, and `call.failed` (warn), with `model`, `error` and `duration`.
+
+### McpListener events
+
+| Event              | Level | Data                         |
+| ------------------ | ----- | ---------------------------- |
+| `session.unmapped` | warn  | `error`                      |
+| `tool.completed`   | info  | `tool`, `duration`           |
+| `tool.rejected`    | info  | `tool`, `reason`, `problems` |
+| `tool.failed`      | error | `tool`, `error`, `duration`  |
+
 ### LogStep events
 
 | Event            | Level              | When                                 | Data              |
@@ -711,6 +837,8 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object                                                                                             |
 | `DSL_DUPLICATE_ID`         | An id isn't unique where it must be                                                                                                                      |
 | `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or one of the wrong kind                                                                                                      |
+| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle, such as two agents that are each other's tools                                                               |
+| `DSL_EXCLUSIVE`            | A block gives more than one of the entries it takes only one of, such as a handler's `Workflow` and `Agent`                                              |
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
 | `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |

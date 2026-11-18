@@ -118,6 +118,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-grpc`         | `packages/components/listener-grpc`         | Components        |
 | `@tessere/listener-kafka`        | `packages/components/listener-kafka`        | Components        |
 | `@tessere/listener-postgres`     | `packages/components/listener-postgres`     | Components        |
+| `@tessere/listener-mcp`          | `packages/components/listener-mcp`          | Components        |
 | `@tessere/listener-mongodb`      | `packages/components/listener-mongodb`      | Components        |
 | `@tessere/connector-http`        | `packages/components/connector-http`        | Components        |
 | `@tessere/connector-graphql`     | `packages/components/connector-graphql`     | Components        |
@@ -129,6 +130,9 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-redis`       | `packages/components/connector-redis`       | Components        |
 | `@tessere/console`               | `packages/components/console`               | Components        |
 | `@tessere/workflow`              | `packages/components/workflow`              | Components        |
+| `@tessere/agent`                 | `packages/components/agent`                 | Components        |
+| `@tessere/model-anthropic`       | `packages/components/model-anthropic`       | Components        |
+| `@tessere/model-openai`          | `packages/components/model-openai`          | Components        |
 | `@tessere/validator-jsonschema`  | `packages/components/validator-jsonschema`  | Components        |
 | `@tessere/dsl`                   | `packages/components/dsl`                   | Components        |
 | `@tessere/manifest`              | `packages/components/manifest`              | Components        |
@@ -139,7 +143,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/runtime`               | `packages/runtime`                          | Runtime           |
 | `@tessere/vscode`                | `packages/vscode`                           | VS Code extension |
 
-In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces.
+In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.8](#38-models-and-agents)).
 
 ### 1.5 Capabilities that span layers
 
@@ -412,6 +416,26 @@ The component packages listed in [1.4](#14-architecture-at-a-glance) are the sta
 
 Each component records its status in its own `SPEC.md` (NFR-011), such as [workflow](packages/components/workflow/SPEC.md#status), [listener-http](packages/components/listener-http/SPEC.md#status) and [cli](packages/components/cli/SPEC.md#status). Every component in [1.4](#14-architecture-at-a-glance) is scaffolded with placeholder classes for the types in its draft manifest.
 
+### 3.8 Models and agents
+
+An **agent** is a workflow whose steps a model chooses at run time, rather than the script's author. It gets instructions, a prompt and tools, which are the project's workflows and other agents; it runs the tools the model asks for, and returns the model's answer, checked against its result. Models are the LLMs agents think with, one component type per provider. The design, and the alternatives considered, are in [the proposal](docs/proposals/ai-agents.md).
+
+To the framework an agent is a workflow, so listeners, the `Processor` and the listener–workflow boundary (CORE-009, CORE-010) are unchanged. To the author it is its own thing:
+
+| Concept          | In a script                                                                            | Specified in                                                                                                             |
+| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| Model            | A type of kind `model`, such as `AnthropicModel` or `OpenAIModel`, in `Models [ ]`     | [agent SPEC, section 3](packages/components/agent/SPEC.md#3-models), and each model package                              |
+| Agent            | `Agent`, of kind `agent`, in `Agents [ ]`                                              | [agent SPEC, section 4](packages/components/agent/SPEC.md#4-agents)                                                      |
+| Tool             | `Workflow(@id)` or `Agent(@id)` in an agent's `Tools`                                  | [agent SPEC, section 5](packages/components/agent/SPEC.md#5-tools)                                                       |
+| Calling an agent | `Agent(@id)` in a listener's handler, `AgentStep` in a workflow; its result is `agent` | [listener-http SPEC](packages/components/listener-http/SPEC.md), [agent SPEC](packages/components/agent/SPEC.md#6-steps) |
+| One model call   | `PromptStep` in a workflow                                                             | [agent SPEC, section 6](packages/components/agent/SPEC.md#6-steps)                                                       |
+| Agents elsewhere | `McpListener`, which offers workflows and agents as MCP tools                          | [listener-mcp SPEC](packages/components/listener-mcp/SPEC.md)                                                            |
+
+- **AGT-040** (MUST) An agent MUST be started like a workflow: by its id, with parameters, returning a result (CORE-009). A listener MUST NOT need to know whether it starts a workflow or an agent, beyond the call it writes and the value it keeps the result as.
+- **AGT-041** (MUST) Tessere MUST run an agent's loop itself, calling a provider's official SDK for each turn, so that an agent's limits, checks, events and errors are the same whichever model it uses, and its tools run in the request's execution.
+- **AGT-042** (MUST) Supporting another LLM provider MUST NOT need a change to the DSL, the framework or Core: it is a component package with a type of kind `model` (MDL-001).
+- **AGT-043** (SHOULD) The Standard Distribution SHOULD include the agent component, the Anthropic and OpenAI model types and the MCP listener.
+
 ## 4. Framework
 
 ### 4.1 Responsibilities
@@ -448,11 +472,11 @@ Components are instantiated through the service locator, by the name they have i
 
 Everything that handles one incoming event runs in an **execution context**: the listener's handling of the event, the workflows it runs, and the components they call, directly or asynchronously. The execution represents the event, so it belongs to the framework rather than to any component: the framework keeps the executions and is the only one to start them. A listener marks where an execution begins, with the starter the framework gives it, but never holds the store. Components read the execution through Core's `IExecutionContext`, so that what belongs to the event, such as the ids in a log record (LOG-006), is never passed from one component to another.
 
-An execution holds the **values** expressions read by name: `config`, the project's global config; `session`, the event's session; `workflow`, the result of the last workflow the listener ran; `vars`, the values the script stored for the rest of the execution; and the values its listener gives for the event, such as `request`. Which of them an expression may read is declared where the expression is written (DSL-092): workflow and step expressions read none of the event's (EXC-004).
+An execution holds the **values** expressions read by name: `config`, the project's global config; `session`, the event's session; `workflow`, the result of the last workflow the listener ran; `agent`, the result of the last agent it ran; `vars`, the values the script stored for the rest of the execution; and the values its listener gives for the event, such as `request`. Which of them an expression may read is declared where the expression is written (DSL-092): workflow and step expressions read none of the event's (EXC-004).
 
 - **EXC-001** (MUST) Every incoming event that a listener handles MUST be handled in an execution. Its session MUST have an `id` that the framework makes, unique to it: the execution id of OBS-002. Beside the id, the session holds its attributes, which only its listener's session mapping gives (EXC-004). Tessere MUST NOT define any attribute, such as a correlation id.
-- **EXC-002** (MUST) The framework MUST keep the executions of a service in one store, with Node.js `AsyncLocalStorage`, and MUST give it to every component and shared service that names `$context` among its arguments (CORE-020, CORE-024), as `IExecutionContext`. Through it, code reads its session (`session`), the execution's values (`values`), where in the execution it runs (`scope`), and the values set for it under a key (`get`, EXC-006). It MUST NOT be able to start an execution, or set a value of one, through it. Every execution MUST have `config`, `session`, `workflow` and `vars`, and outside an execution `values` MUST give `config`. A value set during an execution MUST apply to everything that runs in it afterwards, while values read earlier MUST NOT change.
-- **EXC-003** (MUST) Only the framework MUST start executions. The `Processor` MUST give each listener it starts a starter, `execute` in its `ListenerContext` (LSN-001), which runs a function in a new execution, with a new session id, `config`, the event's values the listener gives, no `workflow` and empty `vars`. The event's values MUST NOT be named as the values every execution has. The function MUST receive the execution, through which the listener that started it, and only that listener, sets values such as `workflow`; `config` and `session` MUST be set only by the framework. An execution started inside another MUST start outside any workflow, without the other's values. A workflow that a listener runs outside an execution MUST run in an execution of its own, so that its records still name a session (OBS-002).
+- **EXC-002** (MUST) The framework MUST keep the executions of a service in one store, with Node.js `AsyncLocalStorage`, and MUST give it to every component and shared service that names `$context` among its arguments (CORE-020, CORE-024), as `IExecutionContext`. Through it, code reads its session (`session`), the execution's values (`values`), where in the execution it runs (`scope`), and the values set for it under a key (`get`, EXC-006). It MUST NOT be able to start an execution, or set a value of one, through it. Every execution MUST have `config`, `session`, `workflow`, `agent` and `vars`, and outside an execution `values` MUST give `config`. A value set during an execution MUST apply to everything that runs in it afterwards, while values read earlier MUST NOT change.
+- **EXC-003** (MUST) Only the framework MUST start executions. The `Processor` MUST give each listener it starts a starter, `execute` in its `ListenerContext` (LSN-001), which runs a function in a new execution, with a new session id, `config`, the event's values the listener gives, no `workflow` or `agent`, and empty `vars`. The event's values MUST NOT be named as the values every execution has. The function MUST receive the execution, through which the listener that started it, and only that listener, sets values such as `workflow`; `config` and `session` MUST be set only by the framework. An execution started inside another MUST start outside any workflow, without the other's values. A workflow that a listener runs outside an execution MUST run in an execution of its own, so that its records still name a session (OBS-002).
 - **EXC-004** (MUST) A listener type MUST let a script give a session mapping: a block `Session`, whose attributes are evaluated as one run-time expression, with `config` and the event's values in scope, such as `request`. The framework MUST evaluate it once for each event, inside the event's execution, and give the session what it gives beside its id. An attribute whose value is undefined MUST be left out, and an attribute named `id` MUST be left out and reported, since the id is the framework's. A mapping that fails, or does not give an object, MUST NOT fail the event: the session then has only its id. The listener MUST report a mapping that failed, or gave `id`, as an event in that execution, before anything else. The session MUST NOT be in scope for workflow or step expressions, since data reaches a workflow only through its parameters (WF-002, LSN-008).
 - **EXC-005** (MUST) The workflow component MUST add its workflow's id to the scope of the code the workflow runs, and each step's id while the step runs. A workflow that a step runs MUST replace the workflow id, and MUST name no step until one of its own steps runs. A scope MUST apply only to the code run in it, and MUST NOT change the execution's values.
 - **EXC-006** (MUST) A component MUST be able to keep a value for the code it runs, under a key (`ScopeKey`), which applies to everything that code calls, directly or asynchronously, unless the code sets another value under the same key. Core MUST define the keys that components share, such as the app log's level (`APP_LOG_LEVEL`, LOG-014), so that the component that sets a value and the one that reads it need not depend on each other.
@@ -481,7 +505,7 @@ Logging is provided by the logger component, which a distribution wires in as a 
 
 ### 4.8 Status
 
-`@tessere/framework` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names (FW-012). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. Connectors are not released on shutdown (CONN-005), and the debug session and telemetry integration do not exist yet. The typed TypeScript API (FW-010) does not exist either; library users build a service model by hand.
+`@tessere/framework` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names (FW-012). A block whose id is a reference, `Type(@id)`, receives the instance it refers to as `$target` (CORE-020). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. Connectors are not released on shutdown (CONN-005), and the debug session and telemetry integration do not exist yet. The typed TypeScript API (FW-010) does not exist either; library users build a service model by hand.
 
 ## 5. Runtime
 
@@ -580,7 +604,7 @@ A distribution is a pre-packaged framework: the framework wired with a set of co
 
 ### 5.6 Status
 
-`@tessere/runtime` provides the `tessere` command with `validate` and `run` (CLI-001, CLI-002), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end. The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
+`@tessere/runtime` provides the `tessere` command with `validate` and `run` (CLI-001, CLI-002), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools; the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
 
 ## 6. VS Code extension
 
@@ -659,6 +683,7 @@ Proposed phases. Each phase is complete when its listed requirements' MUSTs are 
 | **P2. Authoring and debugging**  | Debugging requirements, debug session, VS Code extension, diagnostics, testing scripts                                                                                                                                             | CORE-011, CORE-014, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, DSL-015, DSL-016                                                                                                                                 |
 | **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                              | DUR-001 to DUR-010, DUR-012                                                                                                                                                                                         |
 | **P4. Ecosystem**                | SQL and Kafka components, schedule listener, `TemporalWorkflow`, OpenTelemetry                                                                                                                                                     | CONN-007 (SHOULD part), LSN-006, DUR-011, OBS-003 to OBS-006, LOG-018                                                                                                                                               |
+| **P5. Agents**                   | Models, prompt steps, agents with workflows and agents as tools, the MCP listener                                                                                                                                                  | AGT, MDL, LMCP                                                                                                                                                                                                      |
 
 ## 9. Open questions
 
@@ -878,6 +903,38 @@ Every JavaScript expression can use `util`, helpers such as `util.lodash`, `util
 
 _Partly resolved:_ responder and handler types take an optional id, which a listener's collections of reusable definitions require (DSL-109), and aliases refer to by it (DSL-106). Every responder type declares its id as required, but nothing refers to a responder by its id: references reach only definitions directly in the root block's collections (DSL-062), and a route picks its responder by order and condition. The id is one more name for the author to invent, and it is why the example script writes `my-http-responder` in two routes. Should responders, and other nested definitions that nothing refers to, such as validators, have an optional id or none at all? Steps keep theirs, because `state.<id>` depends on it. Sinks have none, since nothing refers to them. What an id still offers is a name for the definition in logs, the debugger and diagnostics, which would otherwise have to identify it by its position. Related: how ids are checked for uniqueness (DSL-061), and whether nested definitions can be shared ([OQ-18](#oq-18-reusing-definitions)).
 
+### OQ-27. Conversations and memory
+
+An agent is stateless: earlier turns come in as its `messages`, from the caller. Should agents keep conversations themselves, and where: in a store reached through a connector, such as Redis or PostgreSQL, under a key the script gives?
+
+### OQ-28. Approving actions
+
+How does a tool that changes something, such as a refund, wait for a person's approval: by failing the call until one is given, or by a durable wait for a signal (DUR-007)? Until this is decided, an agent's tools should be read-only or safe to repeat.
+
+### OQ-29. Prompts in files
+
+Long instructions are easier to write and review in a file of their own. Should the DSL offer a value read from a file, such as a Markdown file beside the script?
+
+### OQ-30. Long runs over HTTP
+
+An agent's run can take longer than a client waits. Should a listener reply early and let the client ask for the result (RSP-003), or stream the run's progress?
+
+### OQ-31. Providers' own features
+
+Providers offer tools of their own, such as web search, code execution and Anthropic's MCP connector, and features such as refusal fallbacks and other platforms (Amazon Bedrock, Google Vertex AI, Microsoft Foundry, Azure OpenAI). Should model types offer them in their `Config`, at the cost of agents being less neutral, or not at all?
+
+### OQ-32. Durable agents
+
+Should an agent save its conversation after each turn, and resume after a crash or a restart (DUR-002, DUR-003)?
+
+### OQ-33. Handoffs
+
+Agents work together by calling each other as tools, and workflows route between them. Is there a need for one agent to hand a conversation itself to another, as some agent frameworks do?
+
+### OQ-34. Evaluator loops
+
+Some tasks are best done by generating, critiquing and revising until the result is good enough. Should workflows get a step that repeats until a condition holds, or is a reviewer agent as a tool enough?
+
 ## Appendix A. Glossary
 
 | Term                      | Definition                                                                                                                                                                                                                                                                                                                          |
@@ -888,6 +945,10 @@ _Partly resolved:_ responder and handler types take an optional id, which a list
 | **Connector**             | A component that talks to another system on a workflow's behalf: an HTTP call, an SQL query, a Kafka message. Implements `IConnector`.                                                                                                                                                                                              |
 | **Listener**              | A component that receives incoming events, such as HTTP requests or Kafka messages, matches each to a route, maps the event to the workflow's parameters, starts the workflow, and maps the workflow result to a protocol response. Implements `IListener`.                                                                         |
 | **Workflow**              | A named, ordered set of steps that takes workflow parameters and produces a workflow result. A workflow knows nothing about the protocol that started it. Implements `IWorkflow`; `Workflow` is the standard implementation.                                                                                                        |
+| **Agent**                 | A workflow whose steps a model chooses at run time, with the project's workflows and other agents as its tools. Implements `IWorkflow`; `Agent` in `@tessere/agent`.                                                                                                                                                                |
+| **Model**                 | A component that calls an LLM provider for agents and prompt steps, such as `AnthropicModel` or `OpenAIModel`. Implements `IModel`, which `@tessere/agent` defines.                                                                                                                                                                 |
+| **Tool**                  | A workflow or an agent that an agent may call, listed in its `Tools`. There is no tool type of its own.                                                                                                                                                                                                                             |
+| **Turn**                  | One call of an agent's model, which answers, or asks for tools.                                                                                                                                                                                                                                                                     |
 | **Workflow parameters**   | The values a workflow declares it expects as input, each with a name and type. They are the workflow's only input.                                                                                                                                                                                                                  |
 | **Workflow result**       | The output a workflow declares it returns. It tells a listener what to expect, so the listener can map it to a response.                                                                                                                                                                                                            |
 | **Step**                  | One unit of work in a workflow. Each step has a type (connector, branch, loop, ...) with its own behavior. Implements `IStep`.                                                                                                                                                                                                      |

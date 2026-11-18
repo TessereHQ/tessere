@@ -37,6 +37,8 @@ export type DiagnosticCode =
   | 'DSL_DUPLICATE_NAME'
   | 'DSL_DUPLICATE_ID'
   | 'DSL_UNRESOLVED_REFERENCE'
+  | 'DSL_REFERENCE_CYCLE'
+  | 'DSL_EXCLUSIVE'
   | 'DSL_UNKNOWN_NAME'
   | 'DSL_UNKNOWN_CONFIG_KEY'
   | 'DSL_NOT_ALLOWED'
@@ -185,6 +187,9 @@ export class Validator {
 class Validation {
   private readonly diagnostics: Diagnostic[] = [];
   private readonly definitions = new Map<string, Definition>();
+  // The references of each definition in the root's collections to others, by
+  // their ids, with where the first of each is written, to find cycles.
+  private readonly edges = new Map<string, Map<string, SourceLocation | null>>();
   // The blocks enclosing the one being visited, the root first, so that an
   // alias can find the definition it stands for (DSL-108).
   private readonly ancestors: Ancestor[] = [];
@@ -233,6 +238,7 @@ class Validation {
       ...this.rootPlace,
       configKeys: this.configKeys,
     });
+    this.checkCycles();
     return this.diagnostics;
   }
 
@@ -541,6 +547,56 @@ class Validation {
       }
       this.report('DSL_MISSING_REQUIRED', `${node.name} is missing '${name}'`, node.location);
     }
+
+    // Entries of which the block gives exactly one, such as a handler's
+    // Workflow or Agent.
+    const exactlyOne = schema['x-tessere']?.exactlyOne;
+    if (exactlyOne === undefined) {
+      return;
+    }
+    const given = exactlyOne.filter((name) => present.has(name));
+    if (given.length === 0) {
+      this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exactlyOne)}`, node.location);
+    } else if (given.length > 1) {
+      this.report(
+        'DSL_EXCLUSIVE',
+        `${node.name} takes only one of ${listOf(exactlyOne)}, not ${given.join(' and ')}`,
+        node.location,
+      );
+    }
+  }
+
+  // A definition that refers to itself, directly or through others, such as
+  // two agents that are each other's tools, could never be built (DSL-111).
+  // Each cycle is reported once, where its first reference is written.
+  private checkCycles(): void {
+    const reported = new Set<string>();
+    const done = new Set<string>();
+    const visit = (id: string, path: readonly string[]): void => {
+      if (done.has(id)) {
+        return;
+      }
+      const start = path.indexOf(id);
+      if (start !== -1) {
+        const cycle = path.slice(start);
+        const key = [...cycle].sort().join(' ');
+        if (!reported.has(key)) {
+          reported.add(key);
+          const from = cycle[0] ?? id;
+          const location = this.edges.get(from)?.get(cycle[1] ?? id) ?? null;
+          const written = [...cycle, id].map((each) => `@${each}`).join(' → ');
+          this.report('DSL_REFERENCE_CYCLE', `These definitions refer to each other in a cycle: ${written}`, location);
+        }
+        return;
+      }
+      for (const next of this.edges.get(id)?.keys() ?? []) {
+        visit(next, [...path, id]);
+      }
+      done.add(id);
+    };
+    for (const id of this.edges.keys()) {
+      visit(id, []);
+    }
   }
 
   private checkItemCount(collection: Node, property: ManifestSchema | undefined): void {
@@ -575,12 +631,17 @@ class Validation {
       }
       const attributes = new Map(node.attributes.map((attribute) => [attribute.name, attribute]));
       // `$id` is the block's own id, when it is a reference (DSL-107).
+      // The first of the attributes named that the block gives, such as a
+      // handler's workflow or agent.
+      const named = [keysOf.reference].flat().find((each) => each === '$id' || attributes.has(each));
       const reference =
-        keysOf.reference === '$id'
+        named === '$id'
           ? node.reference && node.id !== null
             ? new IdReference(node.id, node.location)
             : undefined
-          : attributes.get(keysOf.reference)?.value;
+          : named === undefined
+            ? undefined
+            : attributes.get(named)?.value;
       if (!(reference instanceof IdReference)) {
         continue;
       }
@@ -608,19 +669,20 @@ class Validation {
       }
       const declared = child.attributes.find((each) => each.name === schemaName)?.value;
       if (declared instanceof ObjectValue) {
-        this.compareKeys(given, declared, `${childName} of @${reference.id}`, location);
+        this.compareKeys(given, declared, `${childName} of @${reference.id}`, location, keysOf.partial === true);
       }
     }
   }
 
   // Compares the keys given with the properties an object schema declares:
-  // each key must be one of them, and each required one without a default
-  // must be given.
+  // each key must be one of them, and, unless the keys are partial, each
+  // required one without a default must be given.
   private compareKeys(
     given: readonly Attribute[],
     declared: ObjectValue,
     source: string,
     location: SourceLocation | null,
+    partial: boolean,
   ): void {
     const entries = new Map(declared.entries.map(({ name, value }) => [name, value]));
     const type = entries.get('type');
@@ -639,6 +701,11 @@ class Validation {
         `'${name}' is not one of the ${source}. Available: ${listOf(ids)}`,
         keyLocation ?? location,
       );
+    }
+    // Partial keys, such as the parameters a script binds for a tool, leave
+    // the rest to whoever gives them.
+    if (partial) {
+      return;
     }
     const required = entries.get('required');
     const names =
@@ -842,7 +909,23 @@ class Validation {
         `'@${id}' is a ${definition.kind}, but a ${expected} is expected here`,
         location,
       );
+    } else {
+      this.recordEdge(id, location);
     }
+  }
+
+  // Records that the definition being visited, in one of the root's
+  // collections, refers to another.
+  private recordEdge(target: string, location: SourceLocation | null): void {
+    const from = this.ancestors[1]?.node.id;
+    if (from === undefined || from === null || this.ancestors[1]?.node.reference === true) {
+      return;
+    }
+    const edges = this.edges.get(from) ?? new Map<string, SourceLocation | null>();
+    if (!edges.has(target)) {
+      edges.set(target, location);
+    }
+    this.edges.set(from, edges);
   }
 
   private checkExpression(expression: Expression, place: Place): void {

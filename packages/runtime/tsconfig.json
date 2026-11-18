@@ -7,6 +7,9 @@
   "include": ["src"],
   "references": [
     {
+      "path": "../components/agent"
+    },
+    {
       "path": "../components/cli"
     },
     {
@@ -31,10 +34,19 @@
       "path": "../components/listener-http"
     },
     {
+      "path": "../components/listener-mcp"
+    },
+    {
       "path": "../components/logger"
     },
     {
       "path": "../components/manifest"
+    },
+    {
+      "path": "../components/model-anthropic"
+    },
+    {
+      "path": "../components/model-openai"
     },
     {
       "path": "../components/project"

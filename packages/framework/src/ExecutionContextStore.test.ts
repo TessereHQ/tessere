@@ -29,7 +29,7 @@ describe('ExecutionContextStore', () => {
     expect(store.values()).toEqual({ config: { key: 'value' } });
   });
 
-  it('starts each execution with the config, the values given, a session with a new id, no workflow and empty vars', async () => {
+  it('starts each execution with the config, the values given, a session with a new id, no workflow or agent, and empty vars', async () => {
     const store = new ExecutionContextStore();
     store.configure({ key: 'value' });
     const first = await run(store, (execution) => execution.values(), { values: { request: { path: '/' } } });
@@ -39,6 +39,7 @@ describe('ExecutionContextStore', () => {
       request: { path: '/' },
       session: { id: expect.any(String) },
       workflow: undefined,
+      agent: undefined,
       vars: {},
     });
     expect(Object.keys(first)).toContain('workflow');
@@ -49,7 +50,7 @@ describe('ExecutionContextStore', () => {
 
   it('refuses an event value named as a value every execution has', async () => {
     const store = new ExecutionContextStore();
-    for (const name of ['config', 'session', 'workflow', 'vars']) {
+    for (const name of ['config', 'session', 'workflow', 'agent', 'vars']) {
       await expect(run(store, () => 'ran', { values: { [name]: 1 } })).rejects.toThrow(
         `An event cannot give '${name}', which every execution has`,
       );

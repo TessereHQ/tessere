@@ -135,6 +135,30 @@ types:
     construct:
       args: [$id, description, connector, options, logLevel]
 
+  # Runs another workflow, a sub-workflow (WF-005), and stores its result
+  # under the step's id.
+  WorkflowStep:
+    kind: step
+    export: WorkflowStep
+    description: Runs another workflow and stores its result.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        workflow: { x-tessere: { reference: workflow } }
+        # The other workflow's parameters. As an object, its keys are checked
+        # against that workflow's Params schema.
+        params:
+          x-tessere:
+            expression: runtime
+            keysOf: { reference: workflow, schema: Params.schema }
+      required: [workflow]
+      additionalProperties: false
+    construct:
+      args: [$id, description, workflow, params, logLevel]
+
   HaltStep:
     kind: step
     export: HaltStep

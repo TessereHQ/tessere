@@ -44,7 +44,6 @@ const MINIMUM = 80;
 const EXEMPTIONS = {
   config: { statements: 0, functions: 0, lines: 0 },
   core: { statements: 56, functions: 33, lines: 56 },
-  project: { statements: 0, branches: 0, functions: 0, lines: 0 },
   runtime: { statements: 31, branches: 39, functions: 42, lines: 30 },
   'validator-jsonschema': { statements: 0, functions: 0, lines: 0 },
 };

@@ -9,6 +9,8 @@ import { Runtime } from './Runtime';
 const root = fileURLToPath(new URL('../../..', import.meta.url));
 const hello = join(root, 'examples/hello/index.tess');
 const logging = join(root, 'examples/logging/index.tess');
+const helloAgent = join(root, 'examples/hello-agent/index.tess');
+const helloMcp = join(root, 'examples/hello-mcp/index.tess');
 // The Standard Distribution's service definition.
 const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
@@ -107,6 +109,189 @@ describe('examples/hello', () => {
     });
     expect(project.getListeners().map((listener) => listener.getId())).toEqual(['api']);
     expect(project.getWorkflow('greet').getId()).toBe('greet');
+  });
+});
+
+// A stand-in for the OpenAI Responses API, which answers with the next of the
+// responses it is given and keeps each request it receives.
+async function openAIStandIn(
+  replies: ((request: { input: Record<string, unknown>[] }) => Record<string, unknown>[])[],
+): Promise<{ url: string; requests: Record<string, unknown>[]; close: () => Promise<void> }> {
+  const requests: Record<string, unknown>[] = [];
+  const server = createHttpServer((request, response) => {
+    let body = '';
+    request.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    request.on('end', () => {
+      const parsed = JSON.parse(body) as { input: Record<string, unknown>[] };
+      requests.push(parsed);
+      const output = replies.shift()?.(parsed) ?? [];
+      response.writeHead(200, { 'content-type': 'application/json' });
+      response.end(
+        JSON.stringify({
+          id: 'resp',
+          object: 'response',
+          created_at: 0,
+          model: 'gpt-test',
+          status: 'completed',
+          incomplete_details: null,
+          output,
+          usage: {
+            input_tokens: 100,
+            input_tokens_details: { cached_tokens: 0 },
+            output_tokens: 20,
+            output_tokens_details: { reasoning_tokens: 0 },
+            total_tokens: 120,
+          },
+        }),
+      );
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  const port = typeof address === 'object' && address !== null ? address.port : 0;
+  return {
+    url: `http://127.0.0.1:${port}/v1`,
+    requests,
+    close: () =>
+      new Promise((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      ),
+  };
+}
+
+describe('examples/hello-agent', () => {
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(helloAgent);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('answers a question through its agent, which calls its workflow as a tool', async () => {
+    const openAI = await openAIStandIn([
+      () => [
+        {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'shipping-cost',
+          arguments: JSON.stringify({ weight: 2, country: 'DE' }),
+        },
+      ],
+      ({ input }) => {
+        // The tool's result, from the workflow, is in the conversation.
+        const result = input.find((item) => item.type === 'function_call_output') as { output: string };
+        const { cost } = JSON.parse(result.output) as { cost: number };
+        return [
+          {
+            type: 'message',
+            id: 'msg_1',
+            role: 'assistant',
+            status: 'completed',
+            content: [
+              {
+                type: 'output_text',
+                text: JSON.stringify({ answer: `It costs €${cost.toFixed(2)}.` }),
+                annotations: [],
+              },
+            ],
+          },
+        ];
+      },
+    ]);
+    try {
+      // The example, pointed at the stand-in rather than OpenAI's API.
+      const source = (await readFile(helloAgent, 'utf8')).replace(
+        /(\n( *)model = "[^"]*")/,
+        `$1\n$2baseUrl = "${openAI.url}"`,
+      );
+      const port = await freePort();
+      const runtime = await Runtime.create(services, {
+        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key' },
+        read: () => Promise.resolve(source),
+      });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start(helloAgent);
+      expect(diagnostics).toEqual([]);
+
+      const response = await fetch(`http://127.0.0.1:${port}/ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ question: 'What does it cost to send a 2 kg parcel to Germany?' }),
+      });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ answer: 'It costs €9.50.' });
+
+      const [first] = openAI.requests;
+      expect(first).toMatchObject({
+        input: [{ role: 'user', content: 'What does it cost to send a 2 kg parcel to Germany?' }],
+        tools: [{ name: 'shipping-cost', description: 'Calculates the cost of shipping a parcel, in euros' }],
+      });
+      expect(openAI.requests).toHaveLength(2);
+    } finally {
+      await openAI.close();
+    }
+  });
+});
+
+describe('examples/hello-mcp', () => {
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(helloMcp);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('offers its workflows as tools to MCP clients', async () => {
+    const port = await freePort();
+    const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port) } });
+    running.push(runtime);
+    const { diagnostics } = await runtime.start(helloMcp);
+    expect(diagnostics).toEqual([]);
+
+    // The requests of the RESTClient script beside the example.
+    const rpc = async (id: number, method: string, params?: Record<string, unknown>) => {
+      const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id, method, ...(params === undefined ? {} : { params }) }),
+      });
+      const text = await response.text();
+      const data = text.split('\n').find((line) => line.startsWith('data: '));
+      return (JSON.parse(data === undefined ? text : data.slice(6)) as { result: Record<string, unknown> }).result;
+    };
+
+    expect(
+      await rpc(1, 'initialize', {
+        protocolVersion: '2025-06-18',
+        capabilities: {},
+        clientInfo: { name: 'test', version: '1.0.0' },
+      }),
+    ).toMatchObject({ serverInfo: { name: 'shipping' }, capabilities: { tools: {} } });
+    expect(await rpc(2, 'tools/list')).toMatchObject({
+      tools: [
+        {
+          name: 'shipping-cost',
+          description: 'Calculates the cost of shipping a parcel, in euros',
+          inputSchema: { required: ['weight', 'country'] },
+          outputSchema: { required: ['cost', 'currency'] },
+        },
+        { name: 'delivery-time', description: 'Tells how many working days a parcel takes to arrive' },
+      ],
+    });
+    expect(await rpc(3, 'tools/call', { name: 'shipping-cost', arguments: { weight: 2, country: 'DE' } })).toEqual({
+      content: [{ type: 'text', text: '{"cost":9.5,"currency":"EUR"}' }],
+      structuredContent: { cost: 9.5, currency: 'EUR' },
+    });
+    expect(await rpc(4, 'tools/call', { name: 'delivery-time', arguments: { country: 'BE' } })).toMatchObject({
+      isError: true,
+    });
   });
 });
 

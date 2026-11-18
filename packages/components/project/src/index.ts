@@ -25,8 +25,10 @@ export type ProjectAuthor = {
  */
 export class Project implements IProject {
   private logger: unknown;
+  private models: readonly unknown[] = [];
   private connectors: readonly IConnector[] = [];
   private workflows: readonly IWorkflow[] = [];
+  private agents: readonly IWorkflow[] = [];
   private listeners: readonly IListener[] = [];
 
   constructor(
@@ -75,6 +77,18 @@ export class Project implements IProject {
     return this.logger;
   }
 
+  /**
+   * The script's models, of kind `model`, such as `AnthropicModel`. Agents and
+   * prompt steps refer to them, so the project only holds them.
+   */
+  setModels(models: readonly unknown[] | undefined): void {
+    this.models = models ?? [];
+  }
+
+  getModels(): readonly unknown[] {
+    return this.models;
+  }
+
   setConnectors(connectors: readonly IConnector[] | undefined): void {
     this.connectors = connectors ?? [];
   }
@@ -91,10 +105,22 @@ export class Project implements IProject {
     return this.workflows;
   }
 
+  /**
+   * The script's agents, of kind `agent`. Each is a workflow to the
+   * framework, so `getWorkflow` finds them too.
+   */
+  setAgents(agents: readonly IWorkflow[] | undefined): void {
+    this.agents = agents ?? [];
+  }
+
+  getAgents(): readonly IWorkflow[] {
+    return this.agents;
+  }
+
   getWorkflow(id: string): IWorkflow {
-    const workflow = this.workflows.find((each) => each.getId() === id);
+    const workflow = [...this.workflows, ...this.agents].find((each) => each.getId() === id);
     if (workflow === undefined) {
-      throw new Error(`The project has no workflow '${id}'`);
+      throw new Error(`The project has no workflow or agent '${id}'`);
     }
     return workflow;
   }
@@ -109,23 +135,38 @@ export class Project implements IProject {
 }
 
 /**
- * Starts a workflow with parameters mapped from an event (LSN-008). Core
- * defines no handler interface (CORE-019); this class meets the one each
- * listener declares, such as `IHandler` in `@tessere/listener-http`.
+ * Starts a workflow, or an agent, with parameters mapped from an event
+ * (LSN-008). Core defines no handler interface (CORE-019); this class meets
+ * the one each listener declares.
  */
 export class Handler {
+  /** Whether the handler calls a workflow or an agent. */
+  readonly kind: 'workflow' | 'agent';
+  private readonly target: IWorkflow;
+
   /**
-   * @param workflow The workflow `workflow = @id` refers to.
+   * @param workflow The workflow `workflow = @id` refers to, if the handler
+   *   calls a workflow.
+   * @param agent The agent `agent = @id` refers to, if it calls an agent.
    * @param params Produces the parameters from the context the listener gives,
    *   such as `config` and `request`. Undefined for no parameters.
+   * @throws Error unless exactly one of `workflow` and `agent` is given.
    */
   constructor(
-    private readonly workflow: IWorkflow,
+    workflow: IWorkflow | undefined,
+    agent: IWorkflow | undefined,
     private readonly params: IResolver | undefined,
-  ) {}
+  ) {
+    const target = workflow ?? agent;
+    if (target === undefined || (workflow !== undefined && agent !== undefined)) {
+      throw new Error('A handler calls exactly one workflow or agent');
+    }
+    this.target = target;
+    this.kind = workflow === undefined ? 'agent' : 'workflow';
+  }
 
   getWorkflowId(): string {
-    return this.workflow.getId();
+    return this.target.getId();
   }
 
   async getParams(context: ExpressionContext): Promise<WorkflowRequest> {

@@ -1,0 +1,396 @@
+import type {
+  Config,
+  IEventEmitter,
+  IExecutionContext,
+  IResolver,
+  IWorkflow,
+  JsonSchema,
+  LogLevel,
+  LogLevelName,
+  WorkflowRequest,
+  WorkflowResult,
+  WorkflowSignature,
+} from '@tessere/core';
+import { APP_LOG_LEVEL, parseLogLevel, ScopeKey, WorkflowParamsError } from '@tessere/core';
+import { checkValue, compileSchema, WorkflowResultError } from '@tessere/workflow';
+import type { ValidateFunction } from 'ajv';
+import { checkStop, readAnswer, repairText } from './Answer';
+import { AgentError } from './Errors';
+import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
+import type { ToolCall } from './ToolCall';
+
+/** The events an agent emits (AGT-008). */
+export type AgentEvent =
+  | 'agent.started'
+  | 'agent.completed'
+  | 'agent.failed'
+  | 'turn.completed'
+  | 'tool.completed'
+  | 'tool.failed'
+  | 'message.generated';
+
+/** An agent's `Params` block (WF-002): what its parameters must match. */
+export type AgentParams = { schema: JsonSchema };
+
+/** An agent's `Result` block: the shape of its answer (WF-008). */
+export type AgentResult = { schema?: JsonSchema | undefined };
+
+/**
+ * The tokens an agent's run may still spend, shared with the agents it calls
+ * (AGT-012). A nested budget draws on the one around it too.
+ */
+export class TokenBudget {
+  private left: number;
+
+  /** @param limit The tokens this run may spend. Undefined for no limit of its own. */
+  constructor(
+    limit: number | undefined,
+    private readonly outer: TokenBudget | undefined,
+  ) {
+    this.left = limit ?? Number.POSITIVE_INFINITY;
+  }
+
+  /** The tokens left: this budget's, or the one around it, whichever is less. */
+  remaining(): number {
+    return Math.min(this.left, this.outer?.remaining() ?? Number.POSITIVE_INFINITY);
+  }
+
+  spend(tokens: number): void {
+    this.left -= tokens;
+    this.outer?.spend(tokens);
+  }
+}
+
+/** The key under which an agent keeps its budget for the code it runs, such as the agents it calls (EXC-006). */
+export const TOKEN_BUDGET = new ScopeKey<TokenBudget>('agentTokenBudget');
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// An error as event data: its code, for one that has one (CORE-004), and its
+// message.
+function errorData(error: unknown): { code?: string; message: string } {
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? { code, message: messageOf(error) } : { message: messageOf(error) };
+}
+
+// Milliseconds since `start`, to a tenth.
+function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+// The earlier turns of a conversation a script gives, as `messages`: a list
+// of user and assistant texts.
+function historyOf(value: unknown, id: string): ModelMessage[] {
+  if (value === undefined || value === null) {
+    return [];
+  }
+  if (!Array.isArray(value)) {
+    throw new Error(`The messages of agent '${id}' must give a list`);
+  }
+  return value.map((entry, index): ModelMessage => {
+    const { role, text } = isRecord(entry) ? entry : {};
+    if ((role !== 'user' && role !== 'assistant') || typeof text !== 'string') {
+      throw new Error(`Message ${index + 1} of agent '${id}' needs a role, user or assistant, and a text`);
+    }
+    return role === 'user' ? { role, text } : { role, text, calls: [] };
+  });
+}
+
+// One tool, as a run uses it: the call, the parameters it binds, and what
+// the model sees.
+type Tool = { call: ToolCall; bound: Readonly<Record<string, unknown>>; definition: ToolDefinition };
+
+/**
+ * An agent (AGT-001): a workflow whose steps a model chooses at run time. It
+ * gives the model its instructions, the prompt and its tools, which are
+ * workflows and other agents, runs the tools the model asks for, and returns
+ * the model's answer, checked against its `Result`. To the framework it is a
+ * workflow, which listeners start by id (CORE-009).
+ *
+ * It runs in the scope of its execution with its id (EXC-005), as a workflow
+ * does, and each tool's workflow in its own.
+ */
+export class Agent implements IWorkflow {
+  private readonly params: ValidateFunction | undefined;
+  private readonly result: ValidateFunction | undefined;
+  private readonly signature: WorkflowSignature;
+  private readonly logLevel: LogLevel | undefined;
+  private readonly tools: readonly ToolCall[];
+
+  /**
+   * @param instructions The system prompt, the same on every run.
+   * @param prompt Produces the message the model answers, from `config` and
+   *   `params`. Undefined for the parameters as JSON.
+   * @param messages Produces earlier turns of a conversation, as a list of
+   *   `{ role, text }`. Undefined for none.
+   * @param params Undefined for an agent without parameters.
+   * @param result Undefined, or without a schema, for an answer in text.
+   * @param tools Undefined for none.
+   * @param maxTurns The most turns one run may take. 10 if not given.
+   * @param timeout Milliseconds one run may take, with its tools. 120000 if not given.
+   * @param tokenBudget The most tokens one run may spend, with the agents it
+   *   calls. Undefined for no limit of its own.
+   * @param parallelTools Whether the model may call several tools in one
+   *   turn. True if not given.
+   * @param context The execution context, in which the agent sets its scope.
+   * @throws Error if a schema is not valid, or `logLevel` is not a level.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string | undefined,
+    private readonly model: IModel,
+    private readonly instructions: string,
+    private readonly prompt: IResolver | undefined,
+    private readonly messages: IResolver | undefined,
+    params: AgentParams | undefined,
+    result: AgentResult | undefined,
+    tools: readonly ToolCall[] | undefined,
+    private readonly maxTurns: number | undefined,
+    private readonly timeout: number | undefined,
+    private readonly tokenBudget: number | undefined,
+    private readonly parallelTools: boolean | undefined,
+    private readonly context: IExecutionContext,
+    private readonly events: IEventEmitter<AgentEvent>,
+    logLevel?: LogLevelName,
+  ) {
+    const compile = (schema: JsonSchema, what: string): ValidateFunction =>
+      compileSchema(schema, `The ${what} schema of agent '${id}'`);
+    this.params = params === undefined ? undefined : compile(params.schema, 'Params');
+    this.result = result?.schema === undefined ? undefined : compile(result.schema, 'Result');
+    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema });
+    this.tools = tools ?? [];
+    this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.description;
+  }
+
+  getSignature(): WorkflowSignature {
+    return this.signature;
+  }
+
+  getTools(): readonly ToolCall[] {
+    return this.tools;
+  }
+
+  async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
+    // Checked before the run starts, so that a listener rejects the event
+    // (LSN-009). The agent has not started, so it emits nothing.
+    const params = this.checkParams(request);
+
+    const scoped = () =>
+      this.context.within({ workflowId: this.id, stepId: undefined }, async () => {
+        const start = performance.now();
+        this.events.emit('agent.started', () => ({ params }));
+        try {
+          const { result, turns } = await this.converse(params, config);
+          this.events.emit('agent.completed', () => ({ result, turns, duration: since(start) }));
+          return result;
+        } catch (error) {
+          this.events.emit('agent.failed', () => ({ error: errorData(error), duration: since(start) }));
+          throw error;
+        }
+      });
+    return this.logLevel === undefined ? scoped() : this.context.withValue(APP_LOG_LEVEL, this.logLevel, scoped);
+  }
+
+  // The parameters to run with, with the defaults of `Params` applied. An
+  // agent without `Params` takes none, or an empty object.
+  private checkParams(request: WorkflowRequest | undefined): WorkflowRequest {
+    if (this.params === undefined) {
+      if (request === undefined || request === null || (isRecord(request) && Object.keys(request).length === 0)) {
+        return {};
+      }
+      throw new WorkflowParamsError(this.id, ['The agent takes no parameters']);
+    }
+    const checked = checkValue(this.params, request, 'The parameters');
+    if (!checked.ok) {
+      throw new WorkflowParamsError(this.id, checked.problems);
+    }
+    return checked.value as WorkflowRequest;
+  }
+
+  // The conversation of one run: the model's turns, and the tools it asks
+  // for, until it answers, within the agent's limits.
+  private async converse(params: WorkflowRequest, config: Config): Promise<{ result: unknown; turns: number }> {
+    const who = `agent '${this.id}'`;
+    const context = { config, params };
+    const signal = AbortSignal.timeout(this.timeout ?? 120_000);
+    const budget =
+      this.tokenBudget === undefined
+        ? this.context.get(TOKEN_BUDGET)
+        : new TokenBudget(this.tokenBudget, this.context.get(TOKEN_BUDGET));
+
+    const tools = await this.toolsFor(context);
+    const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
+    const prompt = this.prompt === undefined ? JSON.stringify(params) : String(await this.prompt.resolve(context));
+    const messages: ModelMessage[] = [
+      ...historyOf(await this.messages?.resolve(context), this.id),
+      { role: 'user', text: prompt },
+    ];
+    const maxTurns = this.maxTurns ?? 10;
+    let repaired = false;
+
+    for (let turn = 1; turn <= maxTurns; turn += 1) {
+      if (budget !== undefined && budget.remaining() <= 0) {
+        throw new AgentError('AGENT_BUDGET', `The ${who} used up its token budget`);
+      }
+      const start = performance.now();
+      const reply = await this.inTime(
+        this.model.generate({
+          instructions: this.instructions,
+          messages,
+          tools: tools.map(({ definition }) => definition),
+          output: this.signature.result,
+          parallelTools: this.parallelTools ?? true,
+          signal,
+        }),
+        signal,
+      );
+      budget?.spend(reply.usage.input + reply.usage.output);
+      messages.push(reply.message);
+      this.report(turn, reply, start);
+      checkStop(reply, who);
+
+      const { calls } = reply.message;
+      if (calls.length > 0) {
+        const results = await this.inTime(
+          this.withBudget(budget, () => this.callTools(calls, byName, turn, config)),
+          signal,
+        );
+        messages.push({ role: 'tool', results });
+        continue;
+      }
+
+      const answer = readAnswer(reply.message.text, this.result);
+      if (answer.ok) {
+        return { result: answer.value, turns: turn };
+      }
+      if (repaired) {
+        throw new WorkflowResultError(this.id, answer.problems);
+      }
+      repaired = true;
+      messages.push({ role: 'user', text: repairText(answer.problems) });
+    }
+    throw new AgentError('AGENT_TURN_LIMIT', `The ${who} did not answer within ${maxTurns} turns`);
+  }
+
+  // The tools of one run, with the parameters each binds from the agent's.
+  private async toolsFor(context: Record<string, unknown>): Promise<Tool[]> {
+    const tools: Tool[] = [];
+    for (const call of this.tools) {
+      const bound = await call.getBound(context);
+      tools.push({ call, bound, definition: call.definition(bound) });
+    }
+    return tools;
+  }
+
+  // Reports a turn: what it stopped for, and at trace, what the model said.
+  private report(turn: number, reply: ModelReply, start: number): void {
+    const { message, stop } = reply;
+    this.events.emit('turn.completed', () => ({
+      turn,
+      stop,
+      tools: message.calls.map(({ name }) => name),
+      duration: since(start),
+    }));
+    this.events.emit('message.generated', () => ({
+      turn,
+      text: message.text,
+      calls: message.calls.map(({ name, input }) => ({ name, input })),
+    }));
+  }
+
+  // Runs the tools of one turn, all at once unless the agent turns that off.
+  private async callTools(
+    calls: readonly ToolCallPart[],
+    byName: ReadonlyMap<string, Tool>,
+    turn: number,
+    config: Config,
+  ): Promise<ToolResultPart[]> {
+    if (this.parallelTools === false) {
+      const results: ToolResultPart[] = [];
+      for (const call of calls) {
+        results.push(await this.callTool(call, byName, turn, config));
+      }
+      return results;
+    }
+    return Promise.all(calls.map((call) => this.callTool(call, byName, turn, config)));
+  }
+
+  // Runs one tool's workflow with the model's arguments and the parameters
+  // the script binds, which win. A failure goes back to the model, which can
+  // recover: the problems of arguments the workflow rejects, so that it can
+  // correct them, and for any other failure, no details (RSP-002).
+  private async callTool(
+    call: ToolCallPart,
+    byName: ReadonlyMap<string, Tool>,
+    turn: number,
+    config: Config,
+  ): Promise<ToolResultPart> {
+    const start = performance.now();
+    const tool = byName.get(call.name);
+    const failed = (output: Record<string, unknown>, error: string): ToolResultPart => {
+      this.events.emit('tool.failed', { tool: call.name, turn, error, duration: since(start) });
+      return { id: call.id, output: JSON.stringify(output), isError: true };
+    };
+    if (tool === undefined) {
+      return failed({ error: `There is no tool '${call.name}'` }, `There is no tool '${call.name}'`);
+    }
+    const args = isRecord(call.input) ? call.input : {};
+    try {
+      const params = tool.call.paramsFor(args, tool.bound) as WorkflowRequest;
+      const value = await tool.call.getTarget().run(params, config);
+      this.events.emit('tool.completed', { tool: call.name, turn, duration: since(start) });
+      // JSON.stringify gives undefined for undefined, which the model reads as null.
+      return { id: call.id, output: value === undefined ? 'null' : JSON.stringify(value), isError: false };
+    } catch (error) {
+      if (error instanceof WorkflowParamsError) {
+        return failed({ error: 'The arguments are not valid', problems: error.problems }, messageOf(error));
+      }
+      return failed({ error: 'The tool failed' }, messageOf(error));
+    }
+  }
+
+  // Runs `fn` with the budget the agents it calls draw on.
+  private withBudget<T>(budget: TokenBudget | undefined, fn: () => Promise<T>): Promise<T> {
+    return budget === undefined ? fn() : this.context.withValue(TOKEN_BUDGET, budget, fn);
+  }
+
+  // Waits for `promise`, unless the run is out of time first. A tool's
+  // workflow cannot be cancelled yet (WF-007), so it finishes on its own.
+  private inTime<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+    const timedOut = () =>
+      new AgentError('AGENT_TIMEOUT', `The agent '${this.id}' took longer than ${this.timeout ?? 120_000} ms`);
+    if (signal.aborted) {
+      return Promise.reject(timedOut());
+    }
+    return new Promise<T>((resolve, reject) => {
+      const abort = () => {
+        reject(timedOut());
+      };
+      signal.addEventListener('abort', abort, { once: true });
+      promise.then(
+        (value) => {
+          signal.removeEventListener('abort', abort);
+          resolve(value);
+        },
+        (error: unknown) => {
+          signal.removeEventListener('abort', abort);
+          reject(signal.aborted ? timedOut() : (error as Error));
+        },
+      );
+    });
+  }
+}

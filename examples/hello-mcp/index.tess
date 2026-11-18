@@ -1,0 +1,126 @@
+/*
+The smallest MCP server: two workflows, offered as tools to agents elsewhere,
+such as Claude or ChatGPT, over the Model Context Protocol.
+
+Run it with:
+  tessere run --script examples/hello-mcp/index.tess
+
+Then add it to an MCP client, such as Claude Code:
+  claude mcp add --transport http shipping http://localhost:8080/mcp
+
+Or try it with the MCP Inspector:
+  npx @modelcontextprotocol/inspector
+  (transport "Streamable HTTP", URL http://localhost:8080/mcp)
+
+Or send the JSON-RPC requests in the RESTClient script in this directory.
+*/
+Project {
+  title = "Shipping tools"
+
+  Config {
+    port = %env(PORT, "8080")%
+  }
+
+  Listeners [
+    McpListener(shipping) {
+      description = "Shipping costs and delivery times"
+
+      Config {
+        port = {{ config.port }}
+      }
+
+      // The tools clients may call. A tool's name is the workflow's id, its
+      // description the workflow's, and its input the workflow's Params
+      // schema. Agent(@id) offers an agent the same way.
+      Tools [
+        Workflow(@shipping-cost)
+
+        // A tool can describe itself to clients in its own words.
+        Workflow(@delivery-time) {
+          description = "Tells how many working days a parcel takes to arrive"
+        }
+      ]
+    }
+  ]
+
+  Workflows [
+    Workflow(shipping-cost) {
+      description = "Calculates the cost of shipping a parcel, in euros"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            weight = {
+              type = "number"
+              exclusiveMinimum = 0
+              description = "The parcel's weight in kilograms"
+            }
+            country = {
+              enum = ["NL", "DE", "FR"]
+              description = "The destination, as an ISO country code"
+            }
+          }
+          required = ["weight", "country"]
+        }
+      }
+
+      // A result that is an object is also given to clients as structured
+      // content, with this schema as the tool's output schema.
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            cost = { type = "number" }
+            currency = { const = "EUR" }
+          }
+          required = ["cost", "currency"]
+        }
+
+        resolver = {{
+          const rates = {
+            NL: { base: 4.5, perKg: 1 },
+            DE: { base: 5.5, perKg: 2 },
+            FR: { base: 6, perKg: 2.5 }
+          }
+          const rate = rates[params.country]
+
+          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+        }}
+      }
+    }
+
+    Workflow(delivery-time) {
+      description = "The delivery time to a country"
+
+      Params {
+        schema = {
+          type = "object"
+          properties = {
+            country = {
+              enum = ["NL", "DE", "FR"]
+              description = "The destination, as an ISO country code"
+            }
+          }
+          required = ["country"]
+        }
+      }
+
+      Result {
+        schema = {
+          type = "object"
+          properties = {
+            days = { type = "integer" }
+          }
+          required = ["days"]
+        }
+
+        resolver = {{
+          const days = { NL: 1, DE: 2, FR: 3 }
+
+          return { days: days[params.country] }
+        }}
+      }
+    }
+  ]
+}

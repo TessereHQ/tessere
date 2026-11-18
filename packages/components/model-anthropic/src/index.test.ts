@@ -1,0 +1,274 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { ModelEvent, ModelRequest } from '@tessere/agent';
+import { AnthropicModel, PROVIDER } from '.';
+
+type Block = { type: 'text'; text: string } | { type: 'tool_use'; id: string; name: string; input: unknown };
+type Answer = { status?: number; content?: Block[]; stop?: string; usage?: Record<string, number> };
+
+// A stand-in for the Messages API: it keeps each request it receives, and
+// streams the next answer back as server-sent events.
+const received: Record<string, unknown>[] = [];
+const answers: Answer[] = [];
+let server: Server;
+let baseUrl: string;
+
+function stream(res: ServerResponse, answer: Answer): void {
+  const event = (type: string, data: Record<string, unknown>) =>
+    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, ...data })}\n\n`);
+  res.writeHead(200, { 'content-type': 'text/event-stream' });
+  const usage = { input_tokens: 10, output_tokens: 0, cache_read_input_tokens: 4, cache_creation_input_tokens: 1 };
+  event('message_start', {
+    message: {
+      id: 'msg_1',
+      type: 'message',
+      role: 'assistant',
+      model: 'claude-test',
+      content: [],
+      stop_reason: null,
+      stop_sequence: null,
+      usage: { ...usage, ...answer.usage },
+    },
+  });
+  (answer.content ?? []).forEach((block, index) => {
+    if (block.type === 'text') {
+      event('content_block_start', { index, content_block: { type: 'text', text: '' } });
+      event('content_block_delta', { index, delta: { type: 'text_delta', text: block.text } });
+    } else {
+      event('content_block_start', { index, content_block: { ...block, input: {} } });
+      event('content_block_delta', {
+        index,
+        delta: { type: 'input_json_delta', partial_json: JSON.stringify(block.input) },
+      });
+    }
+    event('content_block_stop', { index });
+  });
+  event('message_delta', {
+    delta: { stop_reason: answer.stop ?? 'end_turn', stop_sequence: null },
+    usage: { output_tokens: 7 },
+  });
+  event('message_stop', {});
+  res.end();
+}
+
+beforeAll(async () => {
+  server = createServer((req: IncomingMessage, res: ServerResponse) => {
+    let body = '';
+    req.on('data', (chunk: Buffer) => (body += chunk.toString()));
+    req.on('end', () => {
+      received.push({
+        path: req.url,
+        auth: req.headers.authorization,
+        ...(JSON.parse(body) as Record<string, unknown>),
+      });
+      const answer = answers.shift() ?? {};
+      if (answer.status !== undefined) {
+        res.writeHead(answer.status, { 'content-type': 'application/json' });
+        res.end(JSON.stringify({ type: 'error', error: { type: 'invalid_request_error', message: 'Bad request' } }));
+        return;
+      }
+      stream(res, answer);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+});
+
+afterAll(async () => {
+  await new Promise((resolve) => server.close(resolve));
+});
+
+class Events implements IEventEmitter<ModelEvent> {
+  readonly emitted: { name: string; data: unknown }[] = [];
+  emit(name: ModelEvent, data?: LogInput): void {
+    this.emitted.push({ name, data });
+  }
+}
+
+function model(config: Partial<ConstructorParameters<typeof AnthropicModel>[2]> = {}, events = new Events()) {
+  return new AnthropicModel(
+    'claude',
+    'Claude',
+    { apiKey: 'test-key', model: 'claude-test', baseUrl, retryCount: 0, ...config },
+    events,
+  );
+}
+
+const request: ModelRequest = {
+  instructions: 'Be brief.',
+  messages: [{ role: 'user', text: 'What does a parcel to Germany cost?' }],
+  tools: [
+    {
+      name: 'shipping-cost',
+      description: 'Calculates the cost',
+      inputSchema: {
+        type: 'object',
+        properties: { weight: { type: 'number' }, country: { type: 'string' } },
+        required: ['weight', 'country'],
+      },
+    },
+    { name: 'open', description: 'Open input', inputSchema: { type: 'object', properties: { a: {} } } },
+  ],
+  output: { type: 'object', properties: { answer: { type: 'string', minLength: 1 } }, required: ['answer'] },
+};
+
+describe('AnthropicModel', () => {
+  it('sends the conversation, the tools and the shape of the answer, and reads the tool calls', async () => {
+    received.length = 0;
+    answers.push({
+      content: [
+        { type: 'text', text: 'Let me check.' },
+        { type: 'tool_use', id: 'toolu_1', name: 'shipping-cost', input: { weight: 2, country: 'DE' } },
+      ],
+      stop: 'tool_use',
+    });
+    const events = new Events();
+    const claude = model({ effort: 'medium', maxTokens: 1000 }, events);
+    const reply = await claude.generate(request);
+
+    expect(reply).toEqual({
+      message: {
+        role: 'assistant',
+        text: 'Let me check.',
+        calls: [{ id: 'toolu_1', name: 'shipping-cost', input: { weight: 2, country: 'DE' } }],
+        native: { provider: PROVIDER, value: expect.any(Array) },
+      },
+      stop: 'tool_calls',
+      usage: { input: 15, output: 7, cached: 4 },
+    });
+    expect(received[0]).toMatchObject({
+      path: '/v1/messages',
+      auth: 'Bearer test-key',
+      model: 'claude-test',
+      max_tokens: 1000,
+      stream: true,
+      cache_control: { type: 'ephemeral' },
+      system: [{ type: 'text', text: 'Be brief.', cache_control: { type: 'ephemeral' } }],
+      messages: [{ role: 'user', content: 'What does a parcel to Germany cost?' }],
+      output_config: {
+        effort: 'medium',
+        format: {
+          type: 'json_schema',
+          schema: {
+            type: 'object',
+            properties: { answer: { type: 'string' } },
+            required: ['answer'],
+            additionalProperties: false,
+          },
+        },
+      },
+      tool_choice: { type: 'auto', disable_parallel_tool_use: false },
+    });
+    const [strict, open] = received[0]?.tools as Record<string, unknown>[];
+    expect(strict).toMatchObject({ name: 'shipping-cost', strict: true });
+    expect(open).toEqual({ name: 'open', description: 'Open input', input_schema: request.tools[1]?.inputSchema });
+    expect(events.emitted).toMatchObject([
+      { name: 'call.completed', data: { model: 'claude-test', stop: 'tool_calls' } },
+    ]);
+    expect(claude.getModel()).toBe('claude-test');
+    expect(claude.getConfig().apiKey).toBe('test-key');
+  });
+
+  it("replays its own replies unchanged, another model's from their parts, and a turn's tool results together", async () => {
+    received.length = 0;
+    answers.push({ content: [{ type: 'text', text: '{"answer":"€9.50"}' }] });
+    const native = [
+      { type: 'thinking', thinking: '', signature: 'sig' },
+      { type: 'text', text: 'Mine' },
+    ];
+    await model({ structuredOutput: false }).generate({
+      instructions: 'Be brief.',
+      output: { type: 'object' },
+      tools: [],
+      parallelTools: false,
+      messages: [
+        { role: 'user', text: 'Hi' },
+        { role: 'assistant', text: 'Mine', calls: [], native: { provider: PROVIDER, value: native } },
+        {
+          role: 'assistant',
+          text: 'Theirs',
+          calls: [{ id: 'c1', name: 't', input: { a: 1 } }],
+          native: { provider: 'other', value: 'x' },
+        },
+        {
+          role: 'tool',
+          results: [
+            { id: 'c1', output: '1', isError: false },
+            { id: 'c2', output: 'no', isError: true },
+          ],
+        },
+        { role: 'assistant', text: '', calls: [] },
+      ],
+    });
+    const [sent] = received;
+    if (sent === undefined) {
+      throw new Error('Nothing was received');
+    }
+    expect(sent.messages).toEqual([
+      { role: 'user', content: 'Hi' },
+      { role: 'assistant', content: native },
+      {
+        role: 'assistant',
+        content: [
+          { type: 'text', text: 'Theirs' },
+          { type: 'tool_use', id: 'c1', name: 't', input: { a: 1 } },
+        ],
+      },
+      {
+        role: 'user',
+        content: [
+          { type: 'tool_result', tool_use_id: 'c1', content: '1', is_error: false },
+          { type: 'tool_result', tool_use_id: 'c2', content: 'no', is_error: true },
+        ],
+      },
+      { role: 'assistant', content: [] },
+    ]);
+    // Without structured output, the shape goes in the instructions.
+    expect((sent.system as { text: string }[])[0]?.text).toContain('matching this JSON Schema');
+    expect(sent).not.toHaveProperty('output_config');
+    expect(sent).not.toHaveProperty('tools');
+  });
+
+  it.each([
+    ['refusal', 'refusal'],
+    ['max_tokens', 'max_tokens'],
+    ['model_context_window_exceeded', 'max_tokens'],
+    ['end_turn', 'end'],
+  ])('reads the stop reason %s as %s', async (reason, stop) => {
+    answers.push({ content: [{ type: 'text', text: 'x' }], stop: reason });
+    const reply = await model().generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] });
+    expect(reply.stop).toBe(stop);
+  });
+
+  it('sends no system prompt for empty instructions, and reports a call the API rejects', async () => {
+    received.length = 0;
+    answers.push({ status: 400 });
+    const events = new Events();
+    await expect(
+      model({}, events).generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools: [] }),
+    ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED' });
+    expect(received[0]).not.toHaveProperty('system');
+    expect(events.emitted).toMatchObject([{ name: 'call.failed', data: { model: 'claude-test' } }]);
+  });
+
+  it('passes the signal that ends a call', async () => {
+    const controller = new AbortController();
+    controller.abort();
+    await expect(
+      model().generate({
+        instructions: '',
+        messages: [{ role: 'user', text: 'Hi' }],
+        tools: [],
+        signal: controller.signal,
+      }),
+    ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED' });
+  });
+
+  it('defaults its address to Anthropic', () => {
+    const claude = new AnthropicModel('c', undefined, { apiKey: 'k', model: 'm' }, new Events());
+    expect(claude.getDescription()).toBeUndefined();
+  });
+});
