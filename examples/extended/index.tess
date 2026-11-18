@@ -37,6 +37,11 @@ Project {
     anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
     openai_api_key = %secret(OPENAI_API_KEY)%
     openai_model = %env(OPENAI_MODEL, "gpt-5")%
+    // The text of a file beside the script, read when the service starts:
+    // long instructions are easier to write and review in a file of their
+    // own. The path is relative to this script, and cannot leave its
+    // directory.
+    packaging_instructions = %file("prompts/packaging-advisor.md")%
 
     // An object value is written with `=`, as every attribute is. A
     // placeholder's default is a string, since environment variables are.
@@ -459,6 +464,36 @@ Project {
                 params = {
                   question = {{ request.body?.question }}
                 }
+
+                // A client that asks for server-sent events (Accept:
+                // text/event-stream) is answered with a stream: start, the
+                // answer as the model writes it, the events named here, and
+                // last, the response the responders give, as result. Other
+                // clients get that response as usual. A Workflow(@...) call
+                // can stream too, for its steps.
+                Stream {
+                  // Events of the run, by name, sent with only the fields
+                  // their manifest marks public. None, if not given.
+                  events = ["tool.completed", "call.completed"]
+                  // Also the events of the workflows and agents it calls,
+                  // such as packaging-advisor's tools.
+                  nested = true
+                  // The text of those agents is not sent: it can show the
+                  // client what they see. nestedText = true would send it.
+
+                  // An event in the script's own form, under the block's
+                  // id. Its expressions read event, with all of its data.
+                  Events [
+                    Event(status) {
+                      on = "tool.started"
+                      condition = {{ event.workflow === 'shipping-assistant' }}
+                      data = {
+                        text = "Looking it up…"
+                        tool = {{ event.data.tool }}
+                      }
+                    }
+                  ]
+                }
               }
 
               Responders [
@@ -467,6 +502,23 @@ Project {
                   body = {
                     answer = {{ agent.answer }}
                   }
+                }
+              ]
+            }
+          ]
+        }
+
+        // A handler can call nothing, and only respond, as for a health
+        // check, a page or a redirect.
+        Route(health) {
+          method = "GET"
+          path = "/health"
+
+          Handlers [
+            Handler {
+              Responders [
+                Responder {
+                  body = { status = "ok" }
                 }
               ]
             }
@@ -548,6 +600,14 @@ Project {
         // agent neither chooses nor sees, from the request and the session.
         Agent(@packaging-advisor) {
           description = "Advises how to pack an item so that it arrives undamaged."
+
+          // A client that asks for progress on a call, with a progress
+          // token, is told of the run's events as progress notifications.
+          // Events blocks work here as in a Stream; the agent's text is not
+          // sent, since MCP has no way to stream a tool's result.
+          Progress {
+            events = ["turn.completed"]
+          }
         }
       ]
     }
@@ -626,7 +686,8 @@ Project {
     Agent(packaging-advisor) {
       description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
       model = @claude-fast
-      instructions = "You advise on packing items for shipping: the box, the filling and the label. Answer in three short points."
+      // Read from prompts/packaging-advisor.md, through the project's Config.
+      instructions = {{ config.packaging_instructions }}
       prompt = "How should I pack this: {{ params.item }}"
 
       Params {

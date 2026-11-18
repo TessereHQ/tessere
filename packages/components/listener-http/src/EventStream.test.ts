@@ -1,0 +1,373 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import type {
+  ExecutionScope,
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  IExecutionContext,
+  ILogger,
+  IProgress,
+  ScopeKey,
+  Session,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { PROGRESS, ProgressEventForm, ProgressOptions, WorkflowParamsError } from '@tessere/core';
+import { Handler } from './Handler';
+import { HttpListener } from './HttpListener';
+import { HttpResponder } from './HttpResponder';
+import { Route } from './Route';
+import { AgentCall, WorkflowCall } from './WorkflowCall';
+
+const quiet: ILogger = {
+  trace: () => undefined,
+  debug: () => undefined,
+  info: () => undefined,
+  warn: () => undefined,
+  error: () => undefined,
+  fatal: () => undefined,
+};
+
+type Frame = { values: Map<ScopeKey<unknown>, unknown>; scope: ExecutionScope };
+
+// The framework's part, as far as a listener that streams needs it: it
+// starts executions, and keeps values for the code a listener runs.
+class Framework implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<Frame>();
+
+  readonly execute: ExecutionStarter = (input, fn) => {
+    let values: ExecutionValues = { config: {}, ...input.values, session: { id: 's1' }, vars: {} };
+    return this.storage.run({ values: new Map<ScopeKey<unknown>, unknown>(), scope: {} }, () =>
+      fn({
+        session: { id: 's1' },
+        values: () => values,
+        set: (name, value) => {
+          values = { ...values, [name]: value };
+        },
+      }),
+    );
+  };
+
+  session(): Session | undefined {
+    return undefined;
+  }
+
+  values(): ExecutionValues {
+    return { config: {} };
+  }
+
+  scope(): ExecutionScope {
+    return this.storage.getStore()?.scope ?? {};
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.storage.getStore()?.values.get(key) as T | undefined;
+  }
+
+  within<T>(scope: ExecutionScope, fn: () => T): T {
+    const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
+    return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
+    return this.storage.run({ ...frame, values: new Map(frame.values).set(key, value) }, fn);
+  }
+}
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: unknown }[] = [];
+
+  emit(name: string, data?: unknown): void {
+    this.emitted.push({ name, data });
+  }
+}
+
+// Reports an event as the framework's emitter does: to the channel of the
+// code running now, if it wants it, with the public part of its data.
+function emit(
+  framework: Framework,
+  name: string,
+  data: Record<string, unknown>,
+  publicPart: Record<string, unknown> = data,
+): void {
+  const progress = framework.get(PROGRESS);
+  const scope = framework.scope();
+  if (progress?.accepts(name, scope) === true) {
+    progress.event({
+      name,
+      type: 'Agent',
+      component: scope.workflowId,
+      message: `The event ${name}`,
+      workflow: scope.workflowId,
+      step: scope.stepId,
+      data,
+      public: publicPart,
+    });
+  }
+}
+
+// How a test's workflow or agent runs: with the channel it finds, if any.
+type Run = (progress: IProgress | undefined, framework: Framework, params: WorkflowRequest) => Promise<unknown>;
+
+const running: HttpListener[] = [];
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((listener) => listener.stop()));
+});
+
+async function serve(
+  run: Run,
+  options: { stream?: ProgressOptions | undefined; agent?: boolean; keepAlive?: number } = {},
+): Promise<{ url: string; events: Events }> {
+  const framework = new Framework();
+  const events = new Events();
+  const listener = new HttpListener(
+    'api',
+    undefined,
+    { port: 0, host: '127.0.0.1', keepAlive: options.keepAlive },
+    undefined,
+    quiet,
+    events,
+    framework,
+  );
+  const params = {
+    resolve: ({ request }: Record<string, unknown>) => Promise.resolve((request as { body: unknown }).body),
+  };
+  const stream = 'stream' in options ? options.stream : new ProgressOptions(undefined);
+  const call =
+    options.agent === false
+      ? new WorkflowCall('assistant', params, stream)
+      : new AgentCall('assistant', params, stream);
+  const answer = new HttpResponder('answer', undefined, undefined, undefined, {
+    resolve: ({ agent, workflow }) => Promise.resolve({ answer: agent ?? workflow }),
+  });
+  const handler = new Handler(
+    undefined,
+    call instanceof AgentCall ? undefined : call,
+    call instanceof AgentCall ? call : undefined,
+    undefined,
+    [answer],
+  );
+  listener.setRoutes([new Route('ask', 'POST', '/ask', [handler])]);
+  const resolve: WorkflowResolver = (id, request) =>
+    framework.within({ workflowId: id, stepId: undefined }, () => run(framework.get(PROGRESS), framework, request));
+  await listener.start({ workflowResolver: resolve, config: {}, execute: framework.execute });
+  running.push(listener);
+  const address = (listener as unknown as { server: { server: { address: () => { port: number } } } }).server.server;
+  return { url: `http://127.0.0.1:${address.address().port}/ask`, events };
+}
+
+function ask(url: string, body: unknown, accept = 'text/event-stream', signal?: AbortSignal): Promise<Response> {
+  return fetch(url, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept },
+    body: JSON.stringify(body),
+    ...(signal === undefined ? {} : { signal }),
+  });
+}
+
+// The events of a stream, in order, with their data parsed.
+function eventsOf(text: string): { event: string; data: unknown }[] {
+  return text
+    .split('\n\n')
+    .filter((frame) => frame.startsWith('event: '))
+    .map((frame) => {
+      const [event, data] = frame.split('\n');
+      return { event: event?.slice(7) ?? '', data: JSON.parse(data?.slice(6) ?? 'null') as unknown };
+    });
+}
+
+// An agent that starts, uses a tool, and writes its answer in two pieces.
+const shippingAssistant: Run = (progress, framework) => {
+  const run = progress?.started('assistant');
+  emit(framework, 'tool.started', { tool: 'shipping-cost', secret: 'x' }, { tool: 'shipping-cost' });
+  framework.within({ workflowId: 'shipping-cost' }, () => {
+    emit(framework, 'step.completed', { output: 'x' }, {});
+  });
+  if (run !== undefined) {
+    progress?.partial(run, { answer: 'It costs' });
+    progress?.partial(run, { answer: 'It costs €9.50.' });
+  }
+  return Promise.resolve('It costs €9.50.');
+};
+
+describe('a streaming call', () => {
+  it('answers a client that asks for events with a stream, ended by the response', async () => {
+    const { url, events } = await serve(shippingAssistant, {
+      stream: new ProgressOptions(['tool.*']),
+    });
+    const response = await ask(url, { question: 'How much?' });
+    expect(response.status).toBe(200);
+    expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(eventsOf(await response.text())).toEqual([
+      { event: 'start', data: {} },
+      {
+        event: 'tool.started',
+        data: {
+          type: 'Agent',
+          component: 'assistant',
+          workflow: 'assistant',
+          message: 'The event tool.started',
+          data: { tool: 'shipping-cost' },
+        },
+      },
+      { event: 'partial', data: { value: { answer: 'It costs' } } },
+      { event: 'partial', data: { value: { answer: 'It costs €9.50.' } } },
+      { event: 'result', data: { status: 200, body: { answer: 'It costs €9.50.' } } },
+    ]);
+    expect(events.emitted.at(-1)).toMatchObject({
+      name: 'request.completed',
+      data: { route: 'ask', agent: 'assistant', responder: 'answer', streamed: true, statusCode: 200 },
+    });
+  });
+
+  it('answers as before a client that does not ask for events, and a call without a Stream block', async () => {
+    const { url } = await serve(shippingAssistant);
+    const plain = await ask(url, { question: 'How much?' }, 'application/json');
+    expect(plain.headers.get('content-type')).toContain('application/json');
+    expect(await plain.json()).toEqual({ answer: 'It costs €9.50.' });
+
+    const unstreamed = await serve(shippingAssistant, { stream: undefined });
+    const response = await ask(unstreamed.url, { question: 'How much?' });
+    expect(await response.json()).toEqual({ answer: 'It costs €9.50.' });
+  });
+
+  it('answers with the usual 400 when the run rejects its parameters before it starts', async () => {
+    const { url } = await serve((_progress, _framework, params) =>
+      Promise.reject(
+        new WorkflowParamsError('assistant', [`'question' is required, not in ${JSON.stringify(params)}`]),
+      ),
+    );
+    const response = await ask(url, {});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ message: 'Bad Request' });
+  });
+
+  it("sends a run's failure after it started as the error response, without details", async () => {
+    const { url, events } = await serve((progress) => {
+      progress?.started('assistant');
+      return Promise.reject(new Error('The database password is wrong'));
+    });
+    const response = await ask(url, { question: 'How much?' });
+    expect(eventsOf(await response.text())).toEqual([
+      { event: 'start', data: {} },
+      { event: 'error', data: { status: 500, body: { message: 'Internal Server Error' } } },
+    ]);
+    expect(events.emitted.at(-1)).toMatchObject({ name: 'request.failed', data: { reason: 'agent', streamed: true } });
+  });
+
+  it("sends the events of the runs the call's own runs only with nested, and their text only with nestedText", async () => {
+    const run: Run = (progress, framework) => {
+      const own = progress?.started('assistant');
+      framework.within({ workflowId: 'advisor' }, () => {
+        const nested = progress?.started('advisor');
+        emit(framework, 'tool.completed', { tool: 'boxes' });
+        if (nested !== undefined) {
+          progress?.text(nested, 'Use a box.');
+          progress?.retry(nested);
+        }
+      });
+      if (own !== undefined) {
+        progress?.text(own, 'A box.');
+      }
+      return Promise.resolve('A box.');
+    };
+    const own = await serve(run, { stream: new ProgressOptions(['tool.completed']) });
+    expect(eventsOf(await (await ask(own.url, {})).text()).map(({ event }) => event)).toEqual([
+      'start',
+      'text',
+      'result',
+    ]);
+
+    const nested = await serve(run, { stream: new ProgressOptions(['tool.completed'], true, true) });
+    expect(eventsOf(await (await ask(nested.url, {})).text())).toEqual([
+      { event: 'start', data: {} },
+      expect.objectContaining({ event: 'tool.completed' }),
+      { event: 'nested-text', data: { agent: 'advisor', run: 2, delta: 'Use a box.' } },
+      { event: 'nested-retry', data: { agent: 'advisor', run: 2 } },
+      { event: 'text', data: { delta: 'A box.' } },
+      { event: 'result', data: { status: 200, body: { answer: 'A box.' } } },
+    ]);
+  });
+
+  it('sends an event in the form of the first Event block whose condition holds, with all its data', async () => {
+    const forms = [
+      new ProgressEventForm(
+        'other',
+        'tool.started',
+        { resolve: () => Promise.resolve(false) },
+        { resolve: () => Promise.resolve('never') },
+      ),
+      new ProgressEventForm('status', 'tool.*', undefined, {
+        resolve: ({ event, request }) =>
+          Promise.resolve({
+            text: `Using ${(event as { data: { tool: string } }).data.tool}`,
+            secret: (event as { data: { secret: string } }).data.secret,
+            method: (request as { method: string }).method,
+          }),
+      }),
+      new ProgressEventForm('failing', 'step.completed', undefined, {
+        resolve: () => Promise.reject(new Error('no such field')),
+      }),
+    ];
+    const { url, events } = await serve(shippingAssistant, {
+      stream: new ProgressOptions(undefined, true, false, forms),
+    });
+    expect(eventsOf(await (await ask(url, {})).text()).map(({ event, data }) => [event, data])).toEqual([
+      ['start', {}],
+      ['status', { text: 'Using shipping-cost', secret: 'x', method: 'POST' }],
+      ['partial', { value: { answer: 'It costs' } }],
+      ['partial', { value: { answer: 'It costs €9.50.' } }],
+      ['result', { status: 200, body: { answer: 'It costs €9.50.' } }],
+    ]);
+    expect(events.emitted.find(({ name }) => name === 'stream.event.failed')).toEqual({
+      name: 'stream.event.failed',
+      data: { route: 'ask', form: 'failing', event: 'step.completed', error: 'no such field' },
+    });
+  });
+
+  it("streams a workflow's run, and sends a comment while nothing happens", async () => {
+    const { url } = await serve(
+      async (progress) => {
+        progress?.started('assistant');
+        await new Promise((resolve) => setTimeout(resolve, 60));
+        return 'done';
+      },
+      { agent: false, keepAlive: 10 },
+    );
+    const text = await (await ask(url, {})).text();
+    expect(text).toContain(': keep-alive\n\n');
+    expect(eventsOf(text)).toEqual([
+      { event: 'start', data: {} },
+      { event: 'result', data: { status: 200, body: { answer: 'done' } } },
+    ]);
+  });
+
+  it('cancels the run when the client goes away, and reports it', async () => {
+    let cancelled: (() => void) | undefined;
+    const aborted = new Promise<void>((resolve) => (cancelled = resolve));
+    const { url, events } = await serve(async (progress) => {
+      progress?.started('assistant');
+      await new Promise<void>((resolve) => {
+        progress?.signal.addEventListener('abort', () => {
+          resolve();
+        });
+      });
+      cancelled?.();
+      throw new Error('cancelled');
+    });
+    const client = new AbortController();
+    const response = await ask(url, {}, 'text/event-stream', client.signal);
+    const reader = response.body?.getReader();
+    await reader?.read();
+    client.abort();
+    await aborted;
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(events.emitted.at(-1)).toMatchObject({
+      name: 'request.cancelled',
+      data: { route: 'ask', agent: 'assistant', method: 'POST', path: '/ask' },
+    });
+  });
+});

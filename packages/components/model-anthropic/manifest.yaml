@@ -60,15 +60,16 @@ types:
         data:
           type: object
           properties:
-            model: { type: string }
-            stop: { enum: [end, tool_calls, max_tokens, refusal] }
+            model: { type: string, x-tessere: { public: true } }
+            stop: { enum: [end, tool_calls, max_tokens, refusal], x-tessere: { public: true } }
             tokens:
+              x-tessere: { public: true }
               type: object
               properties:
                 input: { type: integer }
                 output: { type: integer }
-                cached: { type: integer, description: Of the input, the tokens read from the provider's cache }
-            duration: { type: number, description: Milliseconds }
+                cached: { type: integer, description: "Of the input, the tokens read from the provider's cache" }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       call.failed:
         level: warn
         message: The call to the model failed

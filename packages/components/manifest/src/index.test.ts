@@ -8,6 +8,7 @@ import {
   linkManifest,
   linkManifests,
   propertyOf,
+  publicPart,
   readManifest,
   selectorsOf,
   ValuesChecker,
@@ -256,5 +257,56 @@ describe('ValuesChecker', () => {
     expect(() => checker.check(handler, { workflow: 'w', agent: 'a' })).toThrow(
       'Only one of workflow, agent can be given, not workflow and agent',
     );
+  });
+
+  it('takes none or one of the entries a type names in atMostOne', () => {
+    const handler: ManifestType = {
+      kind: 'handler',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: { workflow: { type: 'string' }, agent: { type: 'string' } },
+        'x-tessere': { atMostOne: ['workflow', 'agent'] },
+      },
+    };
+    expect(checker.check(handler, {})).toEqual({});
+    expect(checker.check(handler, { workflow: 'w' })).toEqual({ workflow: 'w' });
+    expect(() => checker.check(handler, { workflow: 'w', agent: 'a' })).toThrow(
+      'Only one of workflow, agent can be given, not workflow and agent',
+    );
+  });
+});
+
+describe('publicPart', () => {
+  const schema: ManifestSchema = {
+    type: 'object',
+    properties: {
+      tool: { type: 'string', 'x-tessere': { public: true } },
+      tokens: { type: 'object', 'x-tessere': { public: true } },
+      output: {},
+      error: {
+        type: 'object',
+        properties: { code: { type: 'string', 'x-tessere': { public: true } }, message: { type: 'string' } },
+      },
+    },
+  };
+
+  it('keeps the fields the schema marks public, whole, and those of objects inside', () => {
+    expect(
+      publicPart(schema, {
+        tool: 'shipping-cost',
+        tokens: { input: 1, output: 2 },
+        output: { cost: 9.5 },
+        error: { code: 'X', message: 'secret' },
+        other: 1,
+      }),
+    ).toEqual({ tool: 'shipping-cost', tokens: { input: 1, output: 2 }, error: { code: 'X' } });
+  });
+
+  it('gives nothing for data that is not an object, a schema without properties, or fields not given', () => {
+    expect(publicPart(schema, 'text')).toEqual({});
+    expect(publicPart(undefined, { tool: 'x' })).toEqual({});
+    expect(publicPart({ type: 'object' }, { tool: 'x' })).toEqual({});
+    expect(publicPart(schema, { error: { message: 'secret' } })).toEqual({});
   });
 });

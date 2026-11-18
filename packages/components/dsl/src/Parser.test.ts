@@ -1,6 +1,15 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@jest/globals';
-import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, ObjectValue, SecretPlaceholder } from './Node';
+import {
+  EnvPlaceholder,
+  Expression,
+  FilePlaceholder,
+  IdReference,
+  ListValue,
+  NodeKind,
+  ObjectValue,
+  SecretPlaceholder,
+} from './Node';
 import type { AttributeValue, Node } from './Node';
 import { Parser } from './Parser';
 import { Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
@@ -548,6 +557,7 @@ describe('Parser examples', () => {
       SecretPlaceholder,
       SecretPlaceholder,
       EnvPlaceholder,
+      FilePlaceholder,
       ObjectValue,
     ]);
     const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');

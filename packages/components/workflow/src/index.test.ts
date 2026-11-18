@@ -12,7 +12,7 @@ import type {
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, LogLevel, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import type { IStep, JsonSchema, WorkflowResultSpec } from '.';
 import { DataStep, HaltStep, LogStep, Workflow, WorkflowResultError, WorkflowStep } from '.';
 
@@ -193,6 +193,35 @@ describe('Workflow', () => {
     );
     expect(await echo.run('abc', {})).toBe('abc');
     await expect(echo.run(undefined, {})).rejects.toMatchObject({ problems: ['The parameters must be string'] });
+  });
+
+  it('reports its start to a progress channel once its parameters are accepted', async () => {
+    const started: unknown[] = [];
+    const progress = {
+      signal: new AbortController().signal,
+      started: (id: string) => {
+        started.push({ id, scope: store.scope() });
+        return { id, run: started.length };
+      },
+      text: () => undefined,
+      partial: () => undefined,
+      retry: () => undefined,
+      accepts: () => false,
+      event: () => undefined,
+    };
+    const greet = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(() => 1),
+        ),
+      ],
+      { params: object({ name: { type: 'string' } }) },
+    );
+    await expect(store.withValue(PROGRESS, progress, () => greet.run({}, {}))).rejects.toThrow(WorkflowParamsError);
+    expect(started).toEqual([]);
+    await store.withValue(PROGRESS, progress, () => greet.run({ name: 'Ada' }, {}));
+    expect(started).toEqual([{ id: 'greet', scope: { workflowId: 'greet', stepId: undefined } }]);
   });
 
   it('rejects invalid parameters with every problem', async () => {

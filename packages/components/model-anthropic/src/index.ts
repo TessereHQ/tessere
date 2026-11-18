@@ -149,10 +149,14 @@ export class AnthropicModel extends AbstractModel {
       params.tool_choice = { type: 'auto', disable_parallel_tool_use: request.parallelTools === false };
     }
 
-    const message = await this.client.messages
-      .stream(params, request.signal === undefined ? {} : { signal: request.signal })
-      .finalMessage();
-    return this.replyOf(message);
+    const stream = this.client.messages.stream(params, request.signal === undefined ? {} : { signal: request.signal });
+    const { onText } = request;
+    if (onText !== undefined) {
+      stream.on('text', (delta) => {
+        onText(delta);
+      });
+    }
+    return this.replyOf(await stream.finalMessage());
   }
 
   private replyOf(message: Anthropic.Message): ModelReply {

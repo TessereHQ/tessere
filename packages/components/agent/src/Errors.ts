@@ -2,7 +2,13 @@ import { DomainError } from '@tessere/core';
 
 /** Why an agent's run, or a model's call, could not finish. */
 export type AgentErrorCode =
-  'AGENT_TURN_LIMIT' | 'AGENT_TIMEOUT' | 'AGENT_BUDGET' | 'MODEL_REFUSED' | 'MODEL_TRUNCATED' | 'MODEL_CALL_FAILED';
+  | 'AGENT_TURN_LIMIT'
+  | 'AGENT_TIMEOUT'
+  | 'AGENT_BUDGET'
+  | 'AGENT_CANCELLED'
+  | 'MODEL_REFUSED'
+  | 'MODEL_TRUNCATED'
+  | 'MODEL_CALL_FAILED';
 
 /** An agent's run, or a model's call, could not finish (CORE-004). */
 export class AgentError extends DomainError {

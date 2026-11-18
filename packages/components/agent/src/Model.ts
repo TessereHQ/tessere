@@ -61,8 +61,13 @@ export type ModelRequest = {
   readonly output?: JsonSchema | undefined;
   /** Whether the model may call several tools in one turn. True if not given. */
   readonly parallelTools?: boolean | undefined;
-  /** Ends the call when the agent's run is out of time. */
+  /** Ends the call when the agent's run is out of time, or cancelled. */
   readonly signal?: AbortSignal | undefined;
+  /**
+   * Called with the text of the reply as it arrives, for a client that
+   * follows the run. Thinking and reasoning are not text.
+   */
+  readonly onText?: ((delta: string) => void) | undefined;
 };
 
 /**

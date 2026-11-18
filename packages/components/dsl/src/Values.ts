@@ -58,8 +58,8 @@ export function literalValue(raw: string): Literal {
   return digits.startsWith('-') ? -Number(digits.slice(1)) : Number(digits);
 }
 
-// The JSON form of a value, or undefined if part of it is only known later.
-function plainValue(value: AttributeValue): unknown {
+/** The JSON form of a value, or undefined if part of it is only known later. */
+export function plainValue(value: AttributeValue): unknown {
   if (typeof value === 'string') {
     return literalValue(value);
   }

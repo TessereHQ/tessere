@@ -1,18 +1,23 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
+  ExecutionScope,
   ExecutionStarter,
   ExecutionValues,
   IEventEmitter,
+  IExecutionContext,
   ILogger,
   IResolver,
   IWorkflow,
   JsonSchema,
   ListenerContext,
   LogInput,
+  ScopeKey,
+  Session,
   WorkflowResolver,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { PROGRESS, ProgressEventForm, ProgressOptions, WorkflowParamsError } from '@tessere/core';
 import { McpListener } from './McpListener';
 import { McpTool } from './Tool';
 
@@ -97,7 +102,7 @@ afterEach(async () => {
 async function serve(
   tools: McpTool[],
   resolve: WorkflowResolver,
-  options: { session?: IResolver; path?: string } = {},
+  options: { session?: IResolver; path?: string; context?: IExecutionContext } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -108,6 +113,7 @@ async function serve(
     options.session,
     logs,
     events,
+    options.context,
   );
   listener.setTools(tools);
   const context = contextOf(resolve);
@@ -316,5 +322,154 @@ describe('McpListener', () => {
     expect(logs.entries.map(({ message }) => message)).toContain(
       'The MCP listener closed connections still open after its drain timeout',
     );
+  });
+});
+
+// The values the framework keeps for the code a listener runs, such as a
+// progress channel, and the scope that code runs in.
+class Values implements IExecutionContext {
+  private readonly storage = new AsyncLocalStorage<{
+    values: Map<ScopeKey<unknown>, unknown>;
+    scope: ExecutionScope;
+  }>();
+
+  session(): Session | undefined {
+    return undefined;
+  }
+
+  values(): ExecutionValues {
+    return { config: {} };
+  }
+
+  scope(): ExecutionScope {
+    return this.storage.getStore()?.scope ?? {};
+  }
+
+  get<T>(key: ScopeKey<T>): T | undefined {
+    return this.storage.getStore()?.values.get(key) as T | undefined;
+  }
+
+  within<T>(scope: ExecutionScope, fn: () => T): T {
+    const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
+    return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
+  }
+
+  withValue<V, T>(key: ScopeKey<V>, value: V, fn: () => T): T {
+    const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
+    return this.storage.run({ ...frame, values: new Map(frame.values).set(key, value) }, fn);
+  }
+}
+
+describe('McpListener, with a client that asks for progress', () => {
+  const values = new Values();
+  // An agent that starts and uses a tool, reporting both as the framework's
+  // emitter would.
+  const resolve: WorkflowResolver = (id) =>
+    values.within({ workflowId: id }, () => {
+      const progress = values.get(PROGRESS);
+      const run = progress?.started(id);
+      if (run !== undefined) {
+        progress?.partial(run, { answer: 'never sent' });
+      }
+      for (const tool of ['shipping-cost', 'boxes']) {
+        if (progress?.accepts('tool.started', values.scope()) === true) {
+          progress.event({
+            name: 'tool.started',
+            type: 'Agent',
+            component: id,
+            message: 'A tool was called',
+            workflow: id,
+            step: undefined,
+            data: { tool, secret: 'x' },
+            public: { tool },
+          });
+        }
+      }
+      return Promise.resolve({ answer: 'It costs €9.50.' });
+    });
+
+  // A tools/call, with a progress token, and every message of the stream
+  // that answers it.
+  async function callWithProgress(base: string, name: string, token?: string) {
+    const response = await fetch(`${base}/mcp`, {
+      method: 'POST',
+      headers: {
+        'content-type': 'application/json',
+        accept: 'application/json, text/event-stream',
+        'mcp-protocol-version': '2025-06-18',
+      },
+      body: JSON.stringify({
+        jsonrpc: '2.0',
+        id: 1,
+        method: 'tools/call',
+        params: { name, arguments: {}, ...(token === undefined ? {} : { _meta: { progressToken: token } }) },
+      }),
+    });
+    const text = await response.text();
+    const lines = text.split('\n').filter((line) => line.startsWith('data: '));
+    return (lines.length === 0 ? [text] : lines.map((line) => line.slice(6))).map(
+      (line) => JSON.parse(line) as { method?: string; params?: Record<string, unknown>; result?: unknown },
+    );
+  }
+
+  it('tells it of the events its Progress block names, as notifications before the result', async () => {
+    const forms = [
+      new ProgressEventForm(
+        'boxes',
+        'tool.started',
+        { resolve: ({ event }) => Promise.resolve((event as { data: { tool: string } }).data.tool === 'boxes') },
+        {
+          resolve: ({ event }) =>
+            Promise.resolve(`Choosing a box (${(event as { data: { secret: string } }).data.secret})`),
+        },
+      ),
+    ];
+    const tool = new McpTool(
+      'assistant',
+      workflow('assistant', { type: 'object' }),
+      undefined,
+      undefined,
+      new ProgressOptions(['tool.started'], false, false, forms),
+    );
+    const { base } = await serve([tool], resolve, { context: values });
+    const messages = await callWithProgress(base, 'assistant', 'p1');
+    expect(messages.filter(({ method }) => method === 'notifications/progress').map(({ params }) => params)).toEqual([
+      { progressToken: 'p1', progress: 1, message: 'A tool was called (tool.started) {"tool":"shipping-cost"}' },
+      { progressToken: 'p1', progress: 2, message: 'Choosing a box (x)' },
+    ]);
+    expect(messages.at(-1)?.result).toMatchObject({ structuredContent: { answer: 'It costs €9.50.' } });
+  });
+
+  it('sends nothing without a progress token, or for a tool without Progress, and reports a form that fails', async () => {
+    const failing = new ProgressOptions(undefined, false, false, [
+      new ProgressEventForm('broken', 'tool.started', undefined, { resolve: () => Promise.reject(new Error('no')) }),
+    ]);
+    const { base, events } = await serve(
+      [
+        new McpTool('assistant', workflow('assistant', { type: 'object' }), undefined, undefined, failing),
+        new McpTool('plain', workflow('plain', { type: 'object' }), undefined, undefined),
+      ],
+      resolve,
+      { context: values },
+    );
+    for (const [name, token] of [
+      ['assistant', undefined],
+      ['plain', 'p2'],
+      ['assistant', 'p3'],
+    ] as const) {
+      const messages = await callWithProgress(base, name, token);
+      expect(messages.filter(({ method }) => method === 'notifications/progress')).toEqual([]);
+      expect(messages.at(-1)?.result).toMatchObject({ structuredContent: { answer: 'It costs €9.50.' } });
+    }
+    expect(events.emitted.filter(({ name }) => name === 'progress.event.failed')).toEqual([
+      {
+        name: 'progress.event.failed',
+        data: { tool: 'assistant', form: 'broken', event: 'tool.started', error: 'no' },
+      },
+      {
+        name: 'progress.event.failed',
+        data: { tool: 'assistant', form: 'broken', event: 'tool.started', error: 'no' },
+      },
+    ]);
   });
 });

@@ -11,7 +11,7 @@ export type RuntimeOptions = {
    * to `process.env`.
    */
   env?: Environment;
-  /** Reads a script file. Defaults to reading it from disk. */
+  /** Reads a script file, and the files of `%file(...)%`. Defaults to reading them from disk. */
   read?: SourceReader;
 };
 
@@ -102,7 +102,7 @@ export class Runtime {
 
     // Build the instances. The root block, `Project`, must give an IProject,
     // since that is what the Processor runs (CORE-038).
-    const project = await new Builder(this.serviceLocator, this.env).build(model);
+    const project = await new Builder(this.serviceLocator, this.env, this.read).build(model);
     if (!isProject(project)) {
       throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
     }

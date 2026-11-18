@@ -4,13 +4,13 @@ import type { WorkflowCall } from './WorkflowCall';
 
 /**
  * One step of handling a request (LHTTP-012): the script type
- * `HttpListener/Handler`. It calls a workflow or an agent, stores what the
- * script asks it to for the handlers after it, and has responders, the first
- * of which whose condition holds answers the request. When none does, the
- * next handler runs.
+ * `HttpListener/Handler`. It calls a workflow or an agent, if it has a call,
+ * stores what the script asks it to for the handlers after it, and has
+ * responders, the first of which whose condition holds answers the request.
+ * When none does, the next handler runs.
  */
 export class Handler {
-  private readonly call: WorkflowCall;
+  private readonly call: WorkflowCall | undefined;
   private readonly responders: readonly IHttpResponder[];
 
   /**
@@ -19,7 +19,7 @@ export class Handler {
    * @param agent The call of an agent, if the handler calls one.
    * @param store Produces the values to keep in `vars`. Undefined for none.
    * @param responders Undefined for none.
-   * @throws Error unless exactly one of `workflow` and `agent` is given.
+   * @throws Error if both `workflow` and `agent` are given.
    */
   constructor(
     private readonly id: string | undefined,
@@ -28,11 +28,10 @@ export class Handler {
     private readonly store: IResolver | undefined,
     responders: readonly IHttpResponder[] | undefined,
   ) {
-    const call = workflow ?? agent;
-    if (call === undefined || (workflow !== undefined && agent !== undefined)) {
-      throw new Error('A handler calls exactly one workflow or agent');
+    if (workflow !== undefined && agent !== undefined) {
+      throw new Error('A handler calls at most one workflow or agent');
     }
-    this.call = call;
+    this.call = workflow ?? agent;
     this.responders = responders ?? [];
   }
 
@@ -40,8 +39,8 @@ export class Handler {
     return this.id;
   }
 
-  /** The call of the workflow or agent the handler runs. */
-  getCall(): WorkflowCall {
+  /** The call of the workflow or agent the handler runs. Undefined for a handler that only responds. */
+  getCall(): WorkflowCall | undefined {
     return this.call;
   }
 

@@ -29,6 +29,25 @@ export type SchemaOptions = {
    */
   exactlyOne?: string[];
   /**
+   * On a type's schema: entries of which a block gives at most one, such as
+   * a handler's `Workflow` or `Agent`, of which it may also give none.
+   */
+  atMostOne?: string[];
+  /**
+   * The value names events, as a name or a list of names, in which a `*`
+   * stands for one word, such as `tool.*`. Each must match an event that a
+   * type declares.
+   */
+  events?: boolean;
+  /** On a type's schema: ids its blocks may not have, such as names a protocol uses itself. */
+  reservedIds?: string[];
+  /**
+   * On a property of an event's data: the field is safe to show to clients,
+   * such as those that follow a run as it happens (CORE-039). Fields that are
+   * not marked are only logged.
+   */
+  public?: boolean;
+  /**
    * On a collection's `items`: every block written in the collection, other
    * than an alias, needs an id, whatever its type's id rule (DSL-109).
    */

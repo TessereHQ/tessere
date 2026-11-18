@@ -1,6 +1,7 @@
 export {
   Attribute,
   EnvPlaceholder,
+  FilePlaceholder,
   Expression,
   IdReference,
   ListValue,

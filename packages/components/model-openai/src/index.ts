@@ -1,4 +1,5 @@
 import OpenAI from 'openai';
+import type { ResponseCreateAndStreamParams } from 'openai/lib/responses/ResponseStream';
 import type { Config, IEventEmitter } from '@tessere/core';
 import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
@@ -37,6 +38,26 @@ type InputItem = OpenAI.Responses.ResponseInputItem;
 // last response's id. A reply this model type made goes back as the items it
 // gave, with their reasoning; one another model made goes back from its
 // neutral parts.
+// The output of a response as the API wrote it, to send back as it is
+// (MDL-002). The SDK's streaming helper adds parsed forms of its own, such as
+// a function call's `parsed_arguments` and a text's `parsed`, which the API
+// rejects as input, so they are left out.
+function wireOutput(output: readonly OpenAI.Responses.ResponseOutputItem[]): unknown[] {
+  return output.map((item) => {
+    const { parsed_arguments: _arguments, ...rest } = item as typeof item & { parsed_arguments?: unknown };
+    if (rest.type !== 'message') {
+      return rest;
+    }
+    return {
+      ...rest,
+      content: rest.content.map((part) => {
+        const { parsed: _parsed, ...wire } = part as typeof part & { parsed?: unknown };
+        return wire;
+      }),
+    };
+  });
+}
+
 function inputOf(messages: readonly ModelMessage[]): InputItem[] {
   return messages.flatMap((message): InputItem[] => {
     switch (message.role) {
@@ -97,7 +118,7 @@ export class OpenAIModel extends AbstractModel {
         ? `${request.instructions}\n\n${outputInstruction(output)}`.trim()
         : request.instructions;
 
-    const params: OpenAI.Responses.ResponseCreateParamsNonStreaming = {
+    const params: ResponseCreateAndStreamParams = {
       model: this.config.model,
       input: inputOf(request.messages),
       max_output_tokens: this.config.maxTokens ?? 16_000,
@@ -124,11 +145,16 @@ export class OpenAIModel extends AbstractModel {
       params.parallel_tool_calls = request.parallelTools !== false;
     }
 
-    const response = await this.client.responses.create(
-      params,
-      request.signal === undefined ? {} : { signal: request.signal },
-    );
-    return this.replyOf(response);
+    // Streamed, so that a long reply does not run into an HTTP timeout, and
+    // so that its text can be passed on as it arrives.
+    const stream = this.client.responses.stream(params, request.signal === undefined ? {} : { signal: request.signal });
+    const { onText } = request;
+    if (onText !== undefined) {
+      stream.on('response.output_text.delta', (event) => {
+        onText(event.delta);
+      });
+    }
+    return this.replyOf(await stream.finalResponse());
   }
 
   private replyOf(response: OpenAI.Responses.Response): ModelReply {
@@ -156,7 +182,7 @@ export class OpenAIModel extends AbstractModel {
     }
     const usage = response.usage;
     return {
-      message: { role: 'assistant', text, calls, native: { provider: PROVIDER, value: response.output } },
+      message: { role: 'assistant', text, calls, native: { provider: PROVIDER, value: wireOutput(response.output) } },
       stop,
       usage: {
         input: usage?.input_tokens ?? 0,

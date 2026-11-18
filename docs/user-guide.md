@@ -241,6 +241,7 @@ Config {
 - **`%env(NAME)%`** reads the environment variable `NAME` when the service starts. If it isn't set, the service doesn't start, and the error names the variable and where the script reads it. That is what you want for a value the service can't do without.
 - **`%env(NAME, "default")%`** gives the default if the variable isn't set. A variable that is set but empty is a value, not a missing one. The default is a string, as environment variables are.
 - **`%secret(NAME)%`** reads a secret. For now it reads an environment variable too. It can't have a default, which would put the secret in the script.
+- **`%file("path")%`** reads the text of a file beside the script, such as a page to serve or an agent's long instructions. The path is relative to the script, and can't leave its directory. `tessere validate` reports a file that can't be read, and the text is read when the service starts.
 - A key can also hold plain data, or an expression or template that reads the keys above it.
 
 The keys are evaluated once, from top to bottom, when the service starts, so a key can only read the keys above it. Elsewhere, an expression can read any key as `config.<key>`. Reading a key that `Config` doesn't define is an error when you validate.
@@ -459,6 +460,24 @@ HttpListener(api) {
 ```
 
 When no handler answers, the listener answers 500.
+
+A handler can also call nothing, and only respond, as for a health check, a redirect or a page:
+
+```hcl
+Route(health) {
+  method = "GET"
+  path = "/health"
+  Handlers [
+    Handler {
+      Responders [
+        Responder {
+          body = { status = "ok" }
+        }
+      ]
+    }
+  ]
+}
+```
 
 ### Responders
 
@@ -753,9 +772,48 @@ Until Tessere can ask a person to approve an action, give agents tools that only
 
 An agent can be another agent's tool, as `Agent(@id)` in its `Tools`: a specialist, perhaps on a cheaper model, which works out its answer with its own instructions and tools, and gives back only that answer. The agents a run calls share its `tokenBudget`, and its `timeout` bounds them. Agents can't call each other in a cycle: validation reports it.
 
+### Following a run as it happens
+
+A run of an agent takes seconds, and a chat page shouldn't show nothing until it ends. Give the call a `Stream` block, and a client that asks for server-sent events, with `Accept: text/event-stream`, gets the answer as the model writes it:
+
+```hcl
+Agent(@shipping-assistant) {
+  params = {
+    question = {{ request.body?.question }}
+  }
+
+  Stream {
+    events = ["tool.started", "tool.completed"]
+  }
+}
+```
+
+The client gets `start` when the agent has accepted its parameters, then the answer as it grows, as `partial` for an agent with a `Result`, each holding the whole answer so far, or `text` for one without, and last `result`, with the status and body the responders give. A client that doesn't ask, such as `curl` without the header, gets the JSON response as before, so one route serves both. A request rejected before the agent starts, such as one with invalid parameters, is answered with the usual 400.
+
+Nothing of the run itself is sent unless you name it. `events` lists the events a client may see, such as an agent's `tool.started`, or a workflow's `step.completed`, which makes a `Workflow(@id)` call worth streaming too. A `*` stands for one word, as in `tool.*`. An event is sent with only the fields of its data that are safe to show, such as a tool's name or a duration, and never parameters, results or error messages. The [Reference](reference.md#events) shows them. `tessere validate` reports a name that no block declares.
+
+- **`nested = true`** adds the events of the workflows and agents the call runs, such as the tools of an agent it calls.
+- **`nestedText = true`** adds what the models of those agents write. Leave it off unless the client may see everything they see: a nested agent's text can quote what its tools returned and its instructions, and nothing checks it on its way.
+- **`Event` blocks** send an event in your own form, under the block's id. Their `data` reads `event`, with all of its data, so a field you send there is your decision:
+
+  ```hcl
+  Stream {
+    Events [
+      Event(status) {
+        on = "tool.started"
+        data = {
+          text = "Looking up the price…"
+        }
+      }
+    ]
+  }
+  ```
+
+If the client goes away, the agent stops, and the request is logged as `request.cancelled`. [examples/hello-agent](../examples/hello-agent/index.tess) serves a chat page, [chat.html](../examples/hello-agent/chat.html), which reads the stream with `fetch`.
+
 ### Agents elsewhere
 
-An `McpListener` offers workflows and agents as tools to agents elsewhere, such as Claude or ChatGPT, over the Model Context Protocol. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key.
+An `McpListener` offers workflows and agents as tools to agents elsewhere, such as Claude or ChatGPT, over the Model Context Protocol. A tool's `Progress` block tells a client that asks for progress of the run's events, chosen as for a `Stream`. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key.
 
 ## Logging
 

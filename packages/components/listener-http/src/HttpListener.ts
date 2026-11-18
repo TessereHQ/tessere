@@ -4,6 +4,7 @@ import type {
   Execution,
   ExecutionStarter,
   IEventEmitter,
+  IExecutionContext,
   IListener,
   ILogger,
   IResolver,
@@ -12,12 +13,14 @@ import type {
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { PROGRESS, WorkflowParamsError } from '@tessere/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
 import type { Handler } from './Handler';
 import type { HttpRequest, HttpResponse, IHttpResponder } from './Http';
 import type { HttpMethod, Route } from './Route';
+import type { WorkflowCall } from './WorkflowCall';
 
 export type HttpListenerConfig = Config & {
   port: number;
@@ -25,6 +28,8 @@ export type HttpListenerConfig = Config & {
   host?: string | undefined;
   /** Milliseconds to let in-flight requests finish on stop. Undefined for 10000. */
   drainTimeout?: number | undefined;
+  /** Milliseconds without an event after which a stream sends a comment. Undefined for 15000. */
+  keepAlive?: number | undefined;
 };
 
 /**
@@ -40,12 +45,17 @@ export type HttpListenerEvent =
   | 'request.unmatched'
   | 'request.malformed'
   | 'request.rejected'
-  | 'request.failed';
+  | 'request.failed'
+  | 'request.cancelled'
+  | 'stream.event.failed';
 
 // How a request ended: the event that says so, what it adds to the fields
 // every outcome has, and the response.
 type Outcome = {
-  event: Exclude<HttpListenerEvent, 'session.unmapped' | 'request.received'>;
+  event: Exclude<
+    HttpListenerEvent,
+    'session.unmapped' | 'request.received' | 'request.cancelled' | 'stream.event.failed'
+  >;
   data: Record<string, unknown>;
   response: HttpResponse;
 };
@@ -117,6 +127,11 @@ function durationOf(request: FastifyRequest): number {
   return Math.round((performance.now() - arrived) * 10) / 10;
 }
 
+// Whether a request asks for server-sent events.
+function acceptsEventStream(request: HttpRequest): boolean {
+  return [request.headers.accept].flat().some((value) => value?.includes('text/event-stream') === true);
+}
+
 // The ids of what answered or failed, for an event, leaving out those that
 // have none.
 function idsOf(ids: Record<string, string | undefined>): Record<string, string> {
@@ -145,6 +160,8 @@ export class HttpListener implements IListener {
   /**
    * @param sessionMapping The `Session` block: the session's attributes, from
    *   `request` and `config` (EXC-004). Undefined for none.
+   * @param context The execution context, in which a streaming call's run
+   *   gets its progress channel. Undefined for a listener that cannot stream.
    */
   constructor(
     private readonly id: string,
@@ -153,6 +170,7 @@ export class HttpListener implements IListener {
     private readonly sessionMapping: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<HttpListenerEvent>,
+    private readonly context?: IExecutionContext,
   ) {}
 
   getId(): string {
@@ -217,15 +235,41 @@ export class HttpListener implements IListener {
           return this.inExecution(execute, httpRequest, route.getId(), async (execution) => {
             const { method, path } = httpRequest;
             this.events.emit('request.received', { route: route.getId(), method, path });
-            const outcome = await this.outcome(route, execution, workflowResolver);
+            // A request that asks for server-sent events may be answered with
+            // a stream, once a streaming call's run starts.
+            const stream =
+              acceptsEventStream(httpRequest) && this.context !== undefined
+                ? new EventStream(reply, this.config.keepAlive ?? DEFAULT_KEEP_ALIVE)
+                : undefined;
+            const outcome = await this.outcome(route, execution, workflowResolver, stream);
+            if (stream?.isClosed() === true) {
+              const { handler, workflow, agent } = outcome.data;
+              this.events.emit('request.cancelled', {
+                route: route.getId(),
+                ...idsOf({ handler, workflow, agent } as Record<string, string | undefined>),
+                method,
+                path,
+                duration: durationOf(request),
+              });
+              return undefined;
+            }
+            const streamed = stream?.isOpen() === true;
             this.events.emit(outcome.event, {
               route: route.getId(),
               ...outcome.data,
+              ...(streamed ? { streamed } : {}),
               method,
               path,
               statusCode: outcome.response.statusCode,
               duration: durationOf(request),
             });
+            if (stream !== undefined && streamed) {
+              // The response has started: it ends with the one the handlers
+              // give, as an event, without its headers.
+              const { statusCode, body } = outcome.response;
+              stream.end(outcome.event === 'request.completed' ? 'result' : 'error', { status: statusCode, body });
+              return undefined;
+            }
             return send(reply, outcome.response);
           });
         },
@@ -356,9 +400,14 @@ export class HttpListener implements IListener {
   // How a request that matched a route ends. Anything that fails
   // unexpectedly is a fault the script did not cause: the error goes to the
   // system log, and the event says only that the request failed (LOG-021).
-  private async outcome(route: Route, execution: Execution, workflowResolver: WorkflowResolver): Promise<Outcome> {
+  private async outcome(
+    route: Route,
+    execution: Execution,
+    workflowResolver: WorkflowResolver,
+    stream: EventStream | undefined,
+  ): Promise<Outcome> {
     try {
-      return await this.handle(route, execution, workflowResolver);
+      return await this.handle(route, execution, workflowResolver, stream);
     } catch (error) {
       const request = execution.values().request as HttpRequest;
       this.failedUnexpectedly(route.getId(), { method: request.method, path: request.path }, error);
@@ -368,9 +417,14 @@ export class HttpListener implements IListener {
 
   // Runs the route's handlers in order, until one answers (LHTTP-012). A
   // request that no handler answers ends with a 500.
-  private async handle(route: Route, execution: Execution, workflowResolver: WorkflowResolver): Promise<Outcome> {
+  private async handle(
+    route: Route,
+    execution: Execution,
+    workflowResolver: WorkflowResolver,
+    stream: EventStream | undefined,
+  ): Promise<Outcome> {
     for (const handler of route.getHandlers()) {
-      const outcome = await this.runHandler(handler, execution, workflowResolver);
+      const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream);
       if (outcome !== undefined) {
         return outcome;
       }
@@ -378,49 +432,26 @@ export class HttpListener implements IListener {
     return this.builtIn(500, execution, 'request.failed', { reason: 'responder' });
   }
 
-  // Runs one handler: maps its parameters, calls its workflow or agent and
-  // keeps the result as `workflow` or `agent`, keeps what its store gives in
-  // `vars`, and answers with its first responder whose condition holds;
-  // undefined when none does. Parameters that cannot be mapped, or are not
-  // valid, end the request with a 400, and a workflow, agent or store that
-  // fails with a 500 (LSN-009), without trying the responders, which only
-  // ever see what succeeded. An agent is a workflow to the framework, so the
-  // workflow resolver starts both.
+  // Runs one handler: calls its workflow or agent, if it has one (see
+  // `runCall`), keeps what its store gives in `vars`, and answers with its
+  // first responder whose condition holds; undefined when none does. A store
+  // that fails ends the request with a 500, without trying the responders,
+  // which only ever see what succeeded.
   private async runHandler(
+    route: Route,
     handler: Handler,
     execution: Execution,
     workflowResolver: WorkflowResolver,
+    stream: EventStream | undefined,
   ): Promise<Outcome | undefined> {
     const call = handler.getCall();
-    const workflow = call.getWorkflowId();
-    const ids = { handler: handler.getId(), [call.kind]: workflow };
-
-    let params: WorkflowRequest | undefined;
-    try {
-      params = await call.getParams(execution.values());
-    } catch (error) {
-      return this.builtIn(400, execution, 'request.rejected', {
-        ...idsOf(ids),
-        reason: 'mapping',
-        problems: [messageOf(error)],
-      });
-    }
-
-    // The workflow reports its own failure, with the error (WF-041).
-    let result: WorkflowResult;
-    try {
-      result = await workflowResolver(workflow, params as WorkflowRequest);
-    } catch (error) {
-      if (error instanceof WorkflowParamsError) {
-        return this.builtIn(400, execution, 'request.rejected', {
-          ...idsOf(ids),
-          reason: 'parameters',
-          problems: error.problems,
-        });
+    const ids = { handler: handler.getId(), ...(call === undefined ? {} : { [call.kind]: call.getWorkflowId() }) };
+    if (call !== undefined) {
+      const failed = await this.runCall(route, call, ids, execution, workflowResolver, stream);
+      if (failed !== undefined) {
+        return failed;
       }
-      return this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: call.kind });
     }
-    execution.set(call.kind, result);
 
     try {
       const stored = await handler.getStore(execution.values());
@@ -454,6 +485,71 @@ export class HttpListener implements IListener {
         });
       }
     }
+    return undefined;
+  }
+
+  // Runs a handler's call: maps its parameters, calls its workflow or agent
+  // and keeps the result as `workflow` or `agent`; undefined when it
+  // succeeds. Parameters that cannot be mapped, or are not valid, end the
+  // request with a 400, and a workflow or agent that fails with a 500
+  // (LSN-009). An agent is a workflow to the framework, so the workflow
+  // resolver starts both. A call that streams runs with a progress channel,
+  // which sends the client what its Stream block lets through.
+  private async runCall(
+    route: Route,
+    call: WorkflowCall,
+    ids: Record<string, string | undefined>,
+    execution: Execution,
+    workflowResolver: WorkflowResolver,
+    stream: EventStream | undefined,
+  ): Promise<Outcome | undefined> {
+    const workflow = call.getWorkflowId();
+    let params: WorkflowRequest | undefined;
+    try {
+      params = await call.getParams(execution.values());
+    } catch (error) {
+      return this.builtIn(400, execution, 'request.rejected', {
+        ...idsOf(ids),
+        reason: 'mapping',
+        problems: [messageOf(error)],
+      });
+    }
+
+    const options = call.getStream();
+    const context = this.context;
+    const channel =
+      stream === undefined || options === undefined || context === undefined
+        ? undefined
+        : stream.channel(
+            workflow,
+            options,
+            () => execution.values(),
+            (form, event, error) => {
+              this.events.emit('stream.event.failed', { route: route.getId(), form, event, error: messageOf(error) });
+            },
+          );
+    const run = (): Promise<WorkflowResult> => workflowResolver(workflow, params as WorkflowRequest);
+
+    // The workflow reports its own failure, with the error (WF-041).
+    let result: WorkflowResult;
+    try {
+      result = await (channel === undefined || context === undefined
+        ? run()
+        : context.withValue(PROGRESS, channel, run));
+    } catch (error) {
+      if (error instanceof WorkflowParamsError) {
+        return await this.builtIn(400, execution, 'request.rejected', {
+          ...idsOf(ids),
+          reason: 'parameters',
+          problems: error.problems,
+        });
+      }
+      return await this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: call.kind });
+    } finally {
+      // What the run reported goes out before what follows it.
+      await channel?.drained();
+    }
+    execution.set(call.kind, result);
     return undefined;
   }
 

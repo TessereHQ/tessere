@@ -5,3 +5,16 @@ Content-Type: application/json
 {
   "question": "What does it cost to send a 2 kg parcel to Germany?"
 }
+
+### The same question, answered with a stream of events
+POST http://localhost:8080/ask
+Content-Type: application/json
+Accept: text/event-stream
+
+{
+  "question": "And to France?",
+  "history": [
+    { "role": "user", "text": "What does it cost to send a 2 kg parcel to Germany?" },
+    { "role": "assistant", "text": "It costs €9.50 to send a 2 kg parcel to Germany." }
+  ]
+}

@@ -68,25 +68,26 @@ types:
           type: object
           properties:
             result: {}
-            duration: { type: number, description: Milliseconds }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       workflow.failed:
         level: error
         message: The workflow failed
         data:
           type: object
           properties:
-            step: { type: string, description: The step that failed, if a step did }
+            step: { type: string, description: The step that failed, if a step did, x-tessere: { public: true } }
             error:
               type: object
               properties:
-                code: { type: string }
+                code: { type: string, x-tessere: { public: true } }
                 message: { type: string }
-            duration: { type: number, description: Milliseconds }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       step.started:
         level: debug
         message: The step started
         data:
           type: object
+          x-tessere: { public: true }
           properties:
             type: { type: string, description: The step's type }
       step.completed:
@@ -96,8 +97,8 @@ types:
           type: object
           properties:
             output: { description: What the step produced, if anything }
-            duration: { type: number, description: Milliseconds }
-            halted: { type: boolean, description: Whether the step ended the workflow }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
+            halted: { type: boolean, description: Whether the step ended the workflow, x-tessere: { public: true } }
       step.failed:
         level: warn
         message: The step failed
@@ -108,9 +109,9 @@ types:
             error:
               type: object
               properties:
-                code: { type: string }
+                code: { type: string, x-tessere: { public: true } }
                 message: { type: string }
-            duration: { type: number, description: Milliseconds }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
     construct:
       args: [$id, description, Params, Result, Steps, $context, $events, logLevel]
 

@@ -267,6 +267,19 @@ describe('AnthropicModel', () => {
     ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED' });
   });
 
+  it('passes the text of a reply on as it arrives', async () => {
+    answers.push({ content: [{ type: 'text', text: '{"answer":"€9.50"}' }] });
+    const deltas: string[] = [];
+    const reply = await model().generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+      onText: (delta) => deltas.push(delta),
+    });
+    expect(deltas.join('')).toBe('{"answer":"€9.50"}');
+    expect(reply.message.text).toBe('{"answer":"€9.50"}');
+  });
+
   it('defaults its address to Anthropic', () => {
     const claude = new AnthropicModel('c', undefined, { apiKey: 'k', model: 'm' }, new Events());
     expect(claude.getDescription()).toBeUndefined();

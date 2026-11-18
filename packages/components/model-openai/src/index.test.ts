@@ -8,6 +8,46 @@ import { OpenAIModel, PROVIDER } from '.';
 
 type Answer = { status?: number; output?: unknown[]; incomplete?: string; usage?: boolean };
 
+// Sends a response as the Responses API streams it: its output items one by
+// one, the text of each message in two parts, then the response itself.
+function streamResponse(
+  res: ServerResponse,
+  response: { status: string; output: unknown[] } & Record<string, unknown>,
+) {
+  let sequence = 0;
+  const send = (type: string, data: Record<string, unknown>) => {
+    res.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`);
+  };
+  send('response.created', { response: { ...response, status: 'in_progress', output: [] } });
+  response.output.forEach((output, index) => {
+    const item = output as { type: string; id?: string; content?: { type: string; text?: string }[] };
+    if (item.type !== 'message') {
+      send('response.output_item.added', { output_index: index, item });
+      send('response.output_item.done', { output_index: index, item });
+      return;
+    }
+    send('response.output_item.added', { output_index: index, item: { ...item, status: 'in_progress', content: [] } });
+    (item.content ?? []).forEach((part, content) => {
+      const at = { output_index: index, content_index: content, item_id: item.id };
+      if (part.type !== 'output_text') {
+        send('response.content_part.added', { ...at, part });
+        send('response.content_part.done', { ...at, part });
+        return;
+      }
+      const text = part.text ?? '';
+      send('response.content_part.added', { ...at, part: { ...part, text: '' } });
+      for (const delta of [text.slice(0, 4), text.slice(4)].filter((piece) => piece !== '')) {
+        send('response.output_text.delta', { ...at, delta, logprobs: [] });
+      }
+      send('response.output_text.done', { ...at, text, logprobs: [] });
+      send('response.content_part.done', { ...at, part });
+    });
+    send('response.output_item.done', { output_index: index, item });
+  });
+  send(response.status === 'incomplete' ? 'response.incomplete' : 'response.completed', { response });
+  res.end();
+}
+
 // A stand-in for the Responses API: it keeps each request it receives, and
 // answers with the next response.
 const received: Record<string, unknown>[] = [];
@@ -26,34 +66,44 @@ beforeAll(async () => {
         organization: req.headers['openai-organization'],
         ...(JSON.parse(body) as Record<string, unknown>),
       });
+      // The API rejects what it does not know, such as the parsed forms the
+      // SDK adds to the output it gives back.
+      if (/"parsed(_arguments)?"/.test(body)) {
+        res.writeHead(400, { 'content-type': 'application/json' });
+        res.end(
+          JSON.stringify({
+            error: { message: "Unknown parameter: 'parsed_arguments'.", type: 'invalid_request_error' },
+          }),
+        );
+        return;
+      }
       const answer = answers.shift() ?? {};
-      res.writeHead(answer.status ?? 200, { 'content-type': 'application/json' });
       if (answer.status !== undefined) {
+        res.writeHead(answer.status, { 'content-type': 'application/json' });
         res.end(JSON.stringify({ error: { message: 'Bad request', type: 'invalid_request_error' } }));
         return;
       }
-      res.end(
-        JSON.stringify({
-          id: 'resp_1',
-          object: 'response',
-          created_at: 0,
-          model: 'gpt-test',
-          status: answer.incomplete === undefined ? 'completed' : 'incomplete',
-          incomplete_details: answer.incomplete === undefined ? null : { reason: answer.incomplete },
-          output: answer.output ?? [],
-          ...(answer.usage === false
-            ? {}
-            : {
-                usage: {
-                  input_tokens: 12,
-                  input_tokens_details: { cached_tokens: 5 },
-                  output_tokens: 3,
-                  output_tokens_details: { reasoning_tokens: 0 },
-                  total_tokens: 15,
-                },
-              }),
-        }),
-      );
+      res.writeHead(200, { 'content-type': 'text/event-stream' });
+      streamResponse(res, {
+        id: 'resp_1',
+        object: 'response',
+        created_at: 0,
+        model: 'gpt-test',
+        status: answer.incomplete === undefined ? 'completed' : 'incomplete',
+        incomplete_details: answer.incomplete === undefined ? null : { reason: answer.incomplete },
+        output: answer.output ?? [],
+        ...(answer.usage === false
+          ? {}
+          : {
+              usage: {
+                input_tokens: 12,
+                input_tokens_details: { cached_tokens: 5 },
+                output_tokens: 3,
+                output_tokens_details: { reasoning_tokens: 0 },
+                total_tokens: 15,
+              },
+            }),
+      });
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -220,6 +270,47 @@ describe('OpenAIModel', () => {
     ).rejects.toMatchObject({ code: 'MODEL_CALL_FAILED' });
     expect(received[0]).not.toHaveProperty('instructions');
     expect(events.emitted).toMatchObject([{ name: 'call.failed' }]);
+  });
+
+  it('streams the reply, and passes its text on as it arrives', async () => {
+    received.length = 0;
+    answers.push({ output: [message('{"answer":"€9.50"}')] });
+    const deltas: string[] = [];
+    const reply = await model().generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }],
+      tools: [],
+      onText: (delta) => deltas.push(delta),
+    });
+    expect(deltas).toEqual(['{"an', 'swer":"€9.50"}']);
+    expect(reply.message.text).toBe('{"answer":"€9.50"}');
+    expect(received[0]).toMatchObject({ stream: true });
+  });
+
+  it('sends back its own output as the API wrote it, without the forms the SDK parsed', async () => {
+    received.length = 0;
+    const call = { type: 'function_call', id: 'fc_1', call_id: 'call_1', name: 'cost', arguments: '{"weight":2}' };
+    answers.push({ output: [call, message('{"answer":"€9.50"}')] }, { output: [message('{"answer":"Done"}')] });
+    // A tool whose schema qualifies for strict mode, for which the SDK parses
+    // the arguments, and a structured answer, which it parses too.
+    const tools = [
+      {
+        name: 'cost',
+        description: 'The cost',
+        inputSchema: { type: 'object', properties: { weight: { type: 'number' } }, required: ['weight'] },
+      },
+    ];
+    const output = { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] };
+    const first = await model().generate({ instructions: '', messages: [{ role: 'user', text: 'Hi' }], tools, output });
+    const second = await model().generate({
+      instructions: '',
+      messages: [{ role: 'user', text: 'Hi' }, first.message, { role: 'user', text: 'And?' }],
+      tools,
+      output,
+    });
+    expect(second.message.text).toBe('{"answer":"Done"}');
+    expect(JSON.stringify(received[1])).not.toMatch(/"parsed(_arguments)?"/);
+    expect((received[1] as { input: unknown[] }).input[1]).toEqual(call);
   });
 
   it('defaults its address to OpenAI', () => {

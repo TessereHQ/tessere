@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, IWorkflow, JsonSchema } from '@tessere/core';
+import type { ExpressionContext, IResolver, IWorkflow, JsonSchema, ProgressOptions } from '@tessere/core';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -26,16 +26,24 @@ export class McpTool {
    * @param description Replaces the target's description. Undefined to keep it.
    * @param params Produces the parameters the script binds, from `config`,
    *   `request` and `session`. Undefined for none.
+   * @param progress What a client that asks for progress is told of the
+   *   run. Undefined for nothing.
    */
   constructor(
     private readonly id: string,
     private readonly target: IWorkflow,
     private readonly description: string | undefined,
     private readonly params: IResolver | undefined,
+    private readonly progress?: ProgressOptions,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  /** What a client that asks for progress is told. Undefined for nothing. */
+  getProgress(): ProgressOptions | undefined {
+    return this.progress;
   }
 
   /**

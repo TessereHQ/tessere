@@ -14,6 +14,9 @@ $defs:
         x-tessere:
           expression: runtime
           keysOf: { reference: $id, schema: Params.schema, partial: true }
+      # What a client that asks for progress is told of the run, as progress
+      # notifications. Nothing, without it.
+      Progress: { x-tessere: { component: { type: Progress } } }
     additionalProperties: false
 
 types:
@@ -96,8 +99,19 @@ types:
             tool: { type: string }
             error: { type: string }
             duration: { type: number, description: Milliseconds }
+      progress.event.failed:
+        level: warn
+        message: An event could not be sent in the script's form
+        description: An expression of an Event block failed, so no notification was sent for the event. The call goes on.
+        data:
+          type: object
+          properties:
+            tool: { type: string }
+            form: { type: string, description: The id of the Event block }
+            event: { type: string }
+            error: { type: string }
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events]
+      args: [$id, description, Config, Session, '@Logger', $events, $context]
       calls:
         - method: setTools
           args: [Tools]
@@ -109,7 +123,7 @@ types:
         id: { reference: workflow }
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params]
+          args: [$id, $target, description, params, Progress]
       # And Agent means the call of an agent.
       Agent:
         kind: call
@@ -117,4 +131,50 @@ types:
         id: { reference: agent }
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params]
+          args: [$id, $target, description, params, Progress]
+
+      # What a client that asks for progress on a tool call is told: the
+      # events of the run that the script names, each as a notification.
+      Progress:
+        kind: stream
+        export: ProgressOptions
+        id: none
+        schema:
+          type: object
+          properties:
+            # Events to send, by name; a * stands for one word, as in tool.*.
+            events:
+              type: array
+              items: { type: string }
+              x-tessere: { events: true }
+            # Also the events of the workflows and agents the call runs.
+            nested: { type: boolean, default: false }
+            # Events sent in the script's own form.
+            Events:
+              type: array
+              items: { x-tessere: { component: { type: Event } } }
+              x-tessere: { scope: [event] }
+          additionalProperties: false
+        construct:
+          # nestedText is not offered over MCP, so it is always false.
+          args: [events, nested, nestedText, Events]
+
+      # An event sent in the script's own form: its data gives the message of
+      # the notification, a string as it is, anything else as JSON.
+      Event:
+        kind: stream-event
+        export: ProgressEventForm
+        id: required
+        schema:
+          type: object
+          properties:
+            # The event, or with a *, the events, it takes.
+            on: { type: string, x-tessere: { events: true } }
+            # Without a condition, every event it takes.
+            condition: { x-tessere: { expression: runtime } }
+            # The message. Without it, the event's message, name and public data.
+            data: { x-tessere: { expression: runtime } }
+          required: ['on']
+          additionalProperties: false
+        construct:
+          args: [$id, 'on', condition, data]

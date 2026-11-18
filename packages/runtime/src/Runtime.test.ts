@@ -122,28 +122,61 @@ async function openAIStandIn(
     let body = '';
     request.on('data', (chunk: Buffer) => (body += chunk.toString()));
     request.on('end', () => {
+      // The API rejects what it does not know, such as the parsed forms the
+      // SDK adds to the output it gives back.
+      if (/"parsed(_arguments)?"/.test(body)) {
+        response.writeHead(400, { 'content-type': 'application/json' });
+        response.end(JSON.stringify({ error: { message: "Unknown parameter: 'input[1].parsed_arguments'." } }));
+        return;
+      }
       const parsed = JSON.parse(body) as { input: Record<string, unknown>[] };
       requests.push(parsed);
       const output = replies.shift()?.(parsed) ?? [];
-      response.writeHead(200, { 'content-type': 'application/json' });
-      response.end(
-        JSON.stringify({
-          id: 'resp',
-          object: 'response',
-          created_at: 0,
-          model: 'gpt-test',
-          status: 'completed',
-          incomplete_details: null,
-          output,
-          usage: {
-            input_tokens: 100,
-            input_tokens_details: { cached_tokens: 0 },
-            output_tokens: 20,
-            output_tokens_details: { reasoning_tokens: 0 },
-            total_tokens: 120,
-          },
-        }),
-      );
+      const reply = {
+        id: 'resp',
+        object: 'response',
+        created_at: 0,
+        model: 'gpt-test',
+        status: 'completed',
+        incomplete_details: null,
+        output,
+        usage: {
+          input_tokens: 100,
+          input_tokens_details: { cached_tokens: 0 },
+          output_tokens: 20,
+          output_tokens_details: { reasoning_tokens: 0 },
+          total_tokens: 120,
+        },
+      };
+      // Streamed as the Responses API streams it: the output items one by
+      // one, a message's text in pieces of a few characters.
+      let sequence = 0;
+      const send = (type: string, data: Record<string, unknown>) =>
+        response.write(`event: ${type}\ndata: ${JSON.stringify({ type, sequence_number: sequence++, ...data })}\n\n`);
+      response.writeHead(200, { 'content-type': 'text/event-stream' });
+      send('response.created', { response: { ...reply, status: 'in_progress', output: [] } });
+      output.forEach((item, index) => {
+        if (item.type !== 'message') {
+          send('response.output_item.added', { output_index: index, item });
+          send('response.output_item.done', { output_index: index, item });
+          return;
+        }
+        const [part] = item.content as { type: string; text: string }[];
+        const at = { output_index: index, content_index: 0, item_id: item.id };
+        send('response.output_item.added', {
+          output_index: index,
+          item: { ...item, status: 'in_progress', content: [] },
+        });
+        send('response.content_part.added', { ...at, part: { ...part, text: '' } });
+        for (const piece of (part?.text ?? '').match(/.{1,6}/gsu) ?? []) {
+          send('response.output_text.delta', { ...at, delta: piece, logprobs: [] });
+        }
+        send('response.output_text.done', { ...at, text: part?.text ?? '', logprobs: [] });
+        send('response.content_part.done', { ...at, part });
+        send('response.output_item.done', { output_index: index, item });
+      });
+      send('response.completed', { response: reply });
+      response.end();
     });
   });
   await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
@@ -210,7 +243,7 @@ describe('examples/hello-agent', () => {
       const port = await freePort();
       const runtime = await Runtime.create(services, {
         env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key' },
-        read: () => Promise.resolve(source),
+        read: (path) => (path === helloAgent ? Promise.resolve(source) : readFile(path, 'utf8')),
       });
       running.push(runtime);
       const { diagnostics } = await runtime.start(helloAgent);
@@ -230,6 +263,93 @@ describe('examples/hello-agent', () => {
         tools: [{ name: 'shipping-cost', description: 'Calculates the cost of shipping a parcel, in euros' }],
       });
       expect(openAI.requests).toHaveLength(2);
+    } finally {
+      await openAI.close();
+    }
+  });
+
+  it('serves its chat page, and streams the answer, with the conversation so far, to a client that asks', async () => {
+    const openAI = await openAIStandIn([
+      () => [
+        {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'shipping-cost',
+          arguments: JSON.stringify({ weight: 2, country: 'FR' }),
+        },
+      ],
+      () => [
+        {
+          type: 'message',
+          id: 'msg_1',
+          role: 'assistant',
+          status: 'completed',
+          content: [{ type: 'output_text', text: '{"answer":"To France it costs €11.00."}', annotations: [] }],
+        },
+      ],
+    ]);
+    try {
+      const source = (await readFile(helloAgent, 'utf8')).replace(
+        /(\n( *)model = "[^"]*")/,
+        `$1\n$2baseUrl = "${openAI.url}"`,
+      );
+      const port = await freePort();
+      const runtime = await Runtime.create(services, {
+        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key' },
+        read: (path) => (path === helloAgent ? Promise.resolve(source) : readFile(path, 'utf8')),
+      });
+      running.push(runtime);
+      expect((await runtime.start(helloAgent)).diagnostics).toEqual([]);
+
+      const page = await fetch(`http://127.0.0.1:${port}/`);
+      expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
+      expect(await page.text()).toBe(await readFile(join(root, 'examples/hello-agent/chat.html'), 'utf8'));
+
+      const history = [
+        { role: 'user', text: 'What does it cost to send a 2 kg parcel to Germany?' },
+        { role: 'assistant', text: 'It costs €9.50.' },
+      ];
+      const response = await fetch(`http://127.0.0.1:${port}/ask`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json', accept: 'text/event-stream' },
+        body: JSON.stringify({ question: 'And to France?', history }),
+      });
+      expect(response.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+      const events = (await response.text())
+        .split('\n\n')
+        .filter((frame) => frame.startsWith('event: '))
+        .map((frame) => {
+          const [event, data] = frame.split('\n');
+          return { event: event?.slice(7), data: JSON.parse(data?.slice(6) ?? 'null') as Record<string, unknown> };
+        });
+      expect(events.map(({ event }) => event)).toEqual(
+        expect.arrayContaining(['start', 'tool.started', 'tool.completed', 'partial', 'result']),
+      );
+      expect(events[0]?.event).toBe('start');
+      expect(events.find(({ event }) => event === 'tool.started')?.data).toMatchObject({
+        type: 'Agent',
+        component: 'shipping-assistant',
+        data: { tool: 'shipping-cost', turn: 1 },
+      });
+      // The answer as it is written: more of it in each partial value.
+      const partials = events.filter(({ event }) => event === 'partial').map(({ data }) => data.value);
+      expect(partials.length).toBeGreaterThan(0);
+      expect(partials.at(-1)).toEqual({ answer: 'To France it costs €11.00.' });
+      expect(events.at(-1)).toEqual({
+        event: 'result',
+        data: { status: 200, body: { answer: 'To France it costs €11.00.' } },
+      });
+
+      // The conversation reaches the model before the question.
+      expect(openAI.requests[0]).toMatchObject({
+        input: [
+          { role: 'user', content: history[0]?.text },
+          { role: 'assistant' },
+          { role: 'user', content: 'And to France?' },
+        ],
+        stream: true,
+      });
     } finally {
       await openAI.close();
     }

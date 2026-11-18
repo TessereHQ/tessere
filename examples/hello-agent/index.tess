@@ -1,13 +1,19 @@
 /*
-The smallest agent: an HTTP route hands a customer's question to an agent,
-which uses one workflow as its tool and answers in a fixed shape.
+A demo of a simple agent: an HTTP route hands a customer's question to an 
+agent, which uses a workflow as a tool and answers in a fixed shape.
 
 Run it with:
   OPENAI_API_KEY=... tessere run --script examples/hello-agent/index.tess
 
-Then ask it something:
+Then open the chat page, http://localhost:8080/, which shows the answer as
+the model writes it, or ask from a terminal:
   curl -X POST localhost:8080/ask -H 'content-type: application/json' \
     -d '{"question":"What does it cost to send a 2 kg parcel to Germany?"}'
+
+or to see the answer streamed as events, use:
+  curl -X POST localhost:8080/ask -H 'content-type: application/json' \
+    -d '{"question":"What does it cost to send a 2 kg parcel to Germany?"}' \
+    -N -H 'accept: text/event-stream'
 */
 Project {
   title = "Shipping assistant"
@@ -15,6 +21,9 @@ Project {
   Config {
     port = %env(PORT, "8080")%
     openai_api_key = %env(OPENAI_API_KEY)%
+    // The chat page, read from the file beside this script when the service
+    // starts.
+    chat_page = %file("chat.html")%
   }
 
   // The model the agent thinks with.
@@ -34,6 +43,23 @@ Project {
       }
 
       Routes [
+        // The chat page. The handler calls nothing: it only responds.
+        Route(chat) {
+          method = "GET"
+          path = "/"
+
+          Handlers [
+            Handler {
+              Responders [
+                Responder(page) {
+                  headers = { "content-type" = "text/html; charset=utf-8" }
+                  body = {{ config.chat_page }}
+                }
+              ]
+            }
+          ]
+        }
+
         Route(ask) {
           method = "POST"
           path = "/ask"
@@ -45,6 +71,16 @@ Project {
               Agent(@shipping-assistant) {
                 params = {
                   question = {{ request.body?.question }}
+                  // The conversation so far, which the chat page keeps.
+                  history = {{ request.body?.history ?? [] }}
+                }
+
+                // Streams to a client that asks for server-sent events: the
+                // answer as the model writes it, and when the agent uses a
+                // tool. Nothing else of the run is sent. Other clients get
+                // the JSON response.
+                Stream {
+                  events = ["tool.started", "tool.completed"]
                 }
               }
 
@@ -64,16 +100,30 @@ Project {
 
   Agents [
     Agent(shipping-assistant) {
-      description = "Answers questions about shipping costs"
+      description = "An agent that Answers questions about shipping costs"
       model = @openai
       instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+      // The earlier turns of the conversation, before the question.
+      messages = {{ params.history }}
       prompt = {{ params.question }}
+      maxTurns = 4
 
       Params {
         schema = {
           type = "object"
           properties = {
             question = { type = "string" }
+            history = {
+              type = "array"
+              items = {
+                type = "object"
+                properties = {
+                  role = { enum = ["user", "assistant"] }
+                  text = { type = "string" }
+                }
+                required = ["role", "text"]
+              }
+            }
           }
           required = ["question"]
         }
@@ -92,14 +142,11 @@ Project {
       }
 
       // The agent's tools are workflows of this project, or other agents.
-      // The model sees shipping-cost as a tool: the workflow's id is the
-      // tool's name, its description the tool's, and its Params schema the
-      // tool's input.
+      // The model can use the shipping-cost workflow as a tool: the workflow's 
+      // id is the tool's name and the workflow Params define to tool input.
       Tools [
         Workflow(@shipping-cost)
       ]
-
-      maxTurns = 4
     }
   ]
 

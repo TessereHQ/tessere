@@ -12,7 +12,7 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, parseLogLevel, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, DomainError, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import type { ValidateFunction } from 'ajv';
 import type { IStep, StepContext, StepOutcome } from './Context';
 import { checkValue, compileSchema } from './Schema';
@@ -164,6 +164,9 @@ export class Workflow implements IWorkflow {
     // not one of them, so its records name none until one of its own runs.
     return this.inScope({ workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
       const start = performance.now();
+      // A client following the run sees it start once its parameters are
+      // accepted, so that a rejected request is still answered as one.
+      this.context.get(PROGRESS)?.started(this.id);
       this.events.emit('workflow.started', () => ({ params }));
       try {
         const result = await this.runSteps(params, config);

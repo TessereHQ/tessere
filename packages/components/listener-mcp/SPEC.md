@@ -4,11 +4,13 @@ This document specifies the MCP listener, which lets agents elsewhere use a proj
 
 ## 1. Manifest
 
-| Script type            | Export        | Kind       | Constructed as                                                                 |
-| ---------------------- | ------------- | ---------- | ------------------------------------------------------------------------------ |
-| `McpListener`          | `McpListener` | `listener` | `(id, description, Config, Session, @Logger, $events)`, then `setTools(Tools)` |
-| `McpListener/Workflow` | `McpTool`     | `call`     | `(id, $target, description, params)`, with the id of the workflow it calls     |
-| `McpListener/Agent`    | `McpTool`     | `call`     | `(id, $target, description, params)`, with the id of the agent it calls        |
+| Script type            | Export              | Kind           | Constructed as                                                                           |
+| ---------------------- | ------------------- | -------------- | ---------------------------------------------------------------------------------------- |
+| `McpListener`          | `McpListener`       | `listener`     | `(id, description, Config, Session, @Logger, $events, $context)`, then `setTools(Tools)` |
+| `McpListener/Workflow` | `McpTool`           | `call`         | `(id, $target, description, params, Progress)`, with the id of the workflow it calls     |
+| `McpListener/Agent`    | `McpTool`           | `call`         | `(id, $target, description, params, Progress)`, with the id of the agent it calls        |
+| `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                       |
+| `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                              |
 
 Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`) and `drainTimeout` (10000 milliseconds). Its `Session` reads `request`; its tools' `params` read `request` and `session`.
 
@@ -19,7 +21,8 @@ Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`) and `drainTimeout
 - **LMCP-003** (MUST) The tools MUST be the calls in `Tools`, `Workflow(@id)` and `Agent(@id)`, whose `params` the script binds as an agent's tools do (AGT-011).
 - **LMCP-004** (MUST) `tools/call` MUST run the tool's workflow or agent through the `workflowResolver`, with the client's arguments and the bound parameters over them, and MUST give its result as JSON text, and as structured content when it is an object. Arguments the target rejects MUST give a result marked `isError` with the problems; a target that fails otherwise MUST give one without internal details (RSP-002). A tool the listener does not have MUST be a protocol error.
 - **LMCP-005** (MUST) `stop()` MUST stop accepting requests and let those in flight finish, for at most `drainTimeout` milliseconds, then close the connections still open and log a warning (LSN-002).
-- **LMCP-006** (MUST) The listener MUST emit `session.unmapped` (warn), `tool.completed` (info), `tool.rejected` (info, with `reason`: `unknown`, `mapping` or `parameters`) and `tool.failed` (error).
+- **LMCP-006** (MUST) The listener MUST emit `session.unmapped` (warn), `tool.completed` (info), `tool.rejected` (info, with `reason`: `unknown`, `mapping` or `parameters`), `tool.failed` (error) and `progress.event.failed` (warn, LMCP-007).
+- **LMCP-007** (MUST) A tool with a `Progress` block MUST tell a client that gives a progress token in a call's `_meta` of the run's events, as `notifications/progress` related to the call, before the result (RSP-004): the events the block names in `events`, and those its `Event` blocks take, chosen as for HTTP (LHTTP-018), through a progress channel (CORE-043). Each notification's `progress` MUST count the events sent, and its `message` MUST be the event's message, its name and its public data as JSON, or what an `Event` block's `data` gives: a string as it is, anything else as JSON. An agent's text MUST NOT be sent, nor a nested agent's, since MCP has no way to stream a tool's result. A call without a progress token, or a tool without the block, MUST send no notification. A block's expression that fails MUST send nothing for that event, and MUST be reported as `progress.event.failed`.
 
 ## 3. Debugging
 

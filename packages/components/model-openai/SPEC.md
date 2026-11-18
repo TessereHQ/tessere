@@ -12,9 +12,10 @@ Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (160
 
 ## 2. Behavior
 
-- **MDL-020** (MUST) `OpenAIModel` MUST call the Responses API through `openai`, sending the whole conversation on every turn rather than referring to an earlier response, so that the conversation stays with Tessere. It MUST NOT have OpenAI store responses (`store: false`), and MUST ask for reasoning in its encrypted form, to send it back with the conversation (MDL-002).
+- **MDL-020** (MUST) `OpenAIModel` MUST call the Responses API through `openai`, streamed (MDL-023), sending the whole conversation on every turn rather than referring to an earlier response, so that the conversation stays with Tessere. It MUST NOT have OpenAI store responses (`store: false`), and MUST ask for reasoning in its encrypted form, to send it back with the conversation (MDL-002).
 - **MDL-021** (MUST) It MUST send tools as function tools, with `strict` only where the schema qualifies (MDL-004), and `parallel_tool_calls` as the agent asks. It MUST ask for the shape of the final answer with a `json_schema` text format, unless `structuredOutput` is off, and for `effort` with `reasoning.effort`.
 - **MDL-022** (MUST) It MUST read function calls as tool calls, refusal content without text or calls as a refusal, and an incomplete response cut off at `max_output_tokens` as a reply cut off. Its usage MUST give the cached input tokens as `cached`.
+- **MDL-023** (MUST) It MUST stream the response (`responses.stream`), so that a long reply does not run into an HTTP timeout, pass the text of `response.output_text.delta` on to `onText` (MDL-007), and read the reply from the final response. The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
 
 ## Status
 

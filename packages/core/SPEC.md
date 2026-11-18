@@ -50,6 +50,11 @@ Requirements:
 
   These contracts MUST NOT depend on the logger: an event says what happened, and a subscriber decides what to do with it. They replace `EventDispatcher`, `AbstractEventEmitter`, `Event`, `SysEvent` and `AppEvent` of the earlier design, which MUST be removed.
 
+- **CORE-043** (MUST) Core MUST define the progress contracts, through which a client follows a run (RSP-004), so that the listener that sets a channel and the workflows, agents and framework that report to it need not depend on each other:
+  - `IProgress`: what a listener gives the code of a call, under the key `PROGRESS` (EXC-006). A workflow or agent calls `started(id)` once it has accepted its parameters, which gives the `ProgressRun` it reports its text with; an agent calls `text`, `partial` and `retry`. The framework's emitter asks `accepts(name, scope)` and gives `event(...)` a `ProgressEvent`, with a copy of its data and its public part (FW-012). Its `signal` is aborted when nobody follows the run any more.
+  - `ProgressOptions` and `ProgressEventForm`: what a client may see, as the script says it in a listener's `Stream` or `Progress` block, and an event in the script's own form (its `Event` blocks). `matchesEvent` matches a name against one with a `*` for a word.
+  - `ProgressChannel`: the part of a channel that every protocol shares: which runs and events reach the client, by the call's options (the call's own, or with `nested` those of the runs it calls; a nested agent's text only with `nestedText`), in which form, and in the order they happened. A listener extends it with how its protocol sends them.
+
 ## 5. Debugging
 
 To be specified. Each interface above will state its debug points and what it exposes at each, as set out in CORE-011; for v1 these may be shaped around VS Code debugging. Whether Core also provides abstract base classes that implement them (CORE-014) is open ([OQ-13](../../SPEC.md#oq-13-shared-abstractions-and-base-classes-in-core)).
@@ -142,7 +147,7 @@ The root node is the model. A value that is not plain data is an object with a `
 
 ## Status
 
-`src/` holds `IListener` with `ListenerContext`, `IConnector`, `IWorkflow` with `WorkflowSignature` and `JsonSchema`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the execution context contracts (`Session`, `ExecutionValues`, `EXECUTION_VALUES`, `ExecutionScope`, `ScopeKey`, `IExecutionContext`, `ExecutionInput`, `Execution`, `ExecutionStarter`), the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `APP_LOG_LEVEL`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
+`src/` holds `IListener` with `ListenerContext`, `IConnector`, `IWorkflow` with `WorkflowSignature` and `JsonSchema`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver`, `IExpressionEngine`, the execution context contracts (`Session`, `ExecutionValues`, `EXECUTION_VALUES`, `ExecutionScope`, `ScopeKey`, `IExecutionContext`, `ExecutionInput`, `Execution`, `ExecutionStarter`), the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `APP_LOG_LEVEL`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), the progress contracts (`IProgress`, `PROGRESS`, `ProgressRun`, `ProgressEvent`, `ProgressOptions`, `ProgressEventForm`, `ProgressChannel`, `matchesEvent`, CORE-043), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
 
 - `ConnectorRequest` and `ConnectorResponse` are `unknown` (CORE-007), and `IConnector.getDescription()` returns `string` while the other contracts return `string | undefined`.
 - There are no types for configuration schemas (CORE-006), debug points (CORE-011), or shared abstractions and base classes (CORE-013, CORE-014).

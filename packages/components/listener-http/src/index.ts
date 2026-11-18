@@ -6,3 +6,5 @@ export type { HttpMethod } from './Route';
 export { HttpResponder } from './HttpResponder';
 export { AgentCall, WorkflowCall } from './WorkflowCall';
 export type { HttpRequest, HttpResponse, IHttpResponder } from './Http';
+// The types of a call's Stream block, which other listeners share.
+export { ProgressEventForm, ProgressOptions } from '@tessere/core';
