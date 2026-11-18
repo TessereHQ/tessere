@@ -168,15 +168,17 @@ An initial proposal, to be adjusted as the components are built. Each component'
 
 **`HttpListener`** (`@tessere/listener-http`). Each request ends in exactly one of the five outcomes, so at `info` a request gives one record. All of them carry `method`, `path`, `statusCode` and `duration`, in milliseconds.
 
-| Event               | Level | When                                                                       | Further data                                                                               |
-| ------------------- | ----- | -------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
-| `request.received`  | debug | A request matched a route, before anything else happens                    | `route`. No `statusCode` or `duration` yet                                                 |
-| `session.unmapped`  | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004) | `route`, if the request matches one; `error`. Emitted first. No `statusCode` or `duration` |
-| `request.completed` | info  | A handler's responder answered the request                                 | `route`, `handler` and `responder` if they have ids, `workflow`                            |
-| `request.unmatched` | info  | No route matches the request (404), or only with another method (405)      | `allow`, for a 405; `responder`, if one replaced the response                              |
-| `request.malformed` | info  | The request cannot be read, such as a body that is not valid JSON          | `error`                                                                                    |
-| `request.rejected`  | info  | A handler cannot map the request to valid parameters (400)                 | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`            |
-| `request.failed`    | error | The request was answered with a 500                                        | `route`; `reason`: `workflow`, `store`, `responder` or `internal`; see below               |
+| Event                 | Level | When                                                                               | Further data                                                                               |
+| --------------------- | ----- | ---------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| `request.received`    | debug | A request matched a route, before anything else happens                            | `route`. No `statusCode` or `duration` yet                                                 |
+| `session.unmapped`    | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004)         | `route`, if the request matches one; `error`. Emitted first. No `statusCode` or `duration` |
+| `request.completed`   | info  | A handler's responder answered the request                                         | `route`, `handler` and `responder` if they have ids, `workflow`                            |
+| `request.unmatched`   | info  | No route matches the request (404), or only with another method (405)              | `allow`, for a 405; `responder`, if one replaced the response                              |
+| `request.malformed`   | info  | The request cannot be read, such as a body that is not valid JSON                  | `error`                                                                                    |
+| `request.rejected`    | info  | A handler cannot map the request to valid parameters (400)                         | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`            |
+| `request.failed`      | error | The request was answered with a 500                                                | `route`; `reason`: `workflow`, `store`, `responder` or `internal`; see below               |
+| `request.cancelled`   | info  | The client of a stream went away before its run finished, which was cancelled      | `route`, `handler`, and `workflow` or `agent`                                              |
+| `stream.event.failed` | warn  | An expression of a `Stream`'s `Event` block failed; nothing was sent for the event | `route`, `form`, `event`, `error`                                                          |
 
 The reasons a request fails: `workflow`, a handler's workflow failed, with `workflow`, its id (the workflow reports the error itself, in `workflow.failed`); `store`, a handler's store failed, with `error`; `responder`, no handler answered, or a responder failed, with `responder`, its id, and `error`; and `internal`, a fault the script did not cause, without details. A listener-level responder that replaces the response (LHTTP-015) is named as `responder`.
 
@@ -213,15 +215,17 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
-| Event               | Level | When                                                       | Data                                                             |
-| ------------------- | ----- | ---------------------------------------------------------- | ---------------------------------------------------------------- |
-| `agent.started`     | debug | A run started                                              | `params`                                                         |
-| `agent.completed`   | debug | A run ended with an answer                                 | `result`, `turns`, `duration`                                    |
-| `agent.failed`      | error | A run failed                                               | `error` (code and message), `duration`                           |
-| `turn.completed`    | debug | The model replied                                          | `turn`, `stop`, `tools` it called, `duration`                    |
-| `tool.completed`    | debug | A tool returned                                            | `tool`, `turn`, `duration`                                       |
-| `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told | `tool`, `turn`, `error`, `duration`                              |
-| `message.generated` | trace | The model's reply                                          | `turn`, `text`, `calls`. The only event with what the model said |
+| Event               | Level | When                                                                                  | Data                                                             |
+| ------------------- | ----- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `agent.started`     | debug | A run started                                                                         | `params`                                                         |
+| `agent.completed`   | debug | A run ended with an answer                                                            | `result`, `turns`, `duration`                                    |
+| `agent.failed`      | error | A run failed                                                                          | `error` (code and message), `duration`                           |
+| `agent.cancelled`   | info  | A run was cancelled: nobody follows it any more, as when a streaming client went away | `duration`                                                       |
+| `turn.completed`    | debug | The model replied                                                                     | `turn`, `stop`, `tools` it called, `duration`                    |
+| `tool.started`      | debug | The agent runs a tool the model asked for                                             | `tool`, `turn`                                                   |
+| `tool.completed`    | debug | A tool returned                                                                       | `tool`, `turn`, `duration`                                       |
+| `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told                            | `tool`, `turn`, `error`, `duration`                              |
+| `message.generated` | trace | The model's reply                                                                     | `turn`, `text`, `calls`. The only event with what the model said |
 
 **`AnthropicModel`**, **`OpenAIModel`** and every model type (MDL-005).
 
@@ -232,14 +236,15 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 
 **`McpListener`** (`@tessere/listener-mcp`).
 
-| Event              | Level | When                                                                       | Data                                                               |
-| ------------------ | ----- | -------------------------------------------------------------------------- | ------------------------------------------------------------------ |
-| `session.unmapped` | warn  | The session mapping failed                                                 | `error`                                                            |
-| `tool.completed`   | info  | A tool was called                                                          | `tool`, `duration`                                                 |
-| `tool.rejected`    | info  | The tool is unknown, or its arguments could not be mapped or are not valid | `tool`; `reason`: `unknown`, `mapping` or `parameters`; `problems` |
-| `tool.failed`      | error | The workflow or agent failed; the client is told without details           | `tool`, `error`, `duration`                                        |
+| Event                   | Level | When                                                                                | Data                                                               |
+| ----------------------- | ----- | ----------------------------------------------------------------------------------- | ------------------------------------------------------------------ |
+| `session.unmapped`      | warn  | The session mapping failed                                                          | `error`                                                            |
+| `tool.completed`        | info  | A tool was called                                                                   | `tool`, `duration`                                                 |
+| `tool.rejected`         | info  | The tool is unknown, or its arguments could not be mapped or are not valid          | `tool`; `reason`: `unknown`, `mapping` or `parameters`; `problems` |
+| `tool.failed`           | error | The workflow or agent failed; the client is told without details                    | `tool`, `error`, `duration`                                        |
+| `progress.event.failed` | warn  | An expression of a tool's `Progress` `Event` block failed; no notification was sent | `tool`, `form`, `event`, `error`                                   |
 
-The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
+A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
 `Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 

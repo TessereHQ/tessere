@@ -210,29 +210,33 @@ What a block may contain is declared by its type's schema in the manifest (CORE-
 - **DSL-042** (MUST) Defaults declared in the schema MUST be applied, so that the service model holds every value the component is instantiated with.
 - **DSL-043** (MUST) Each entry MUST be written in the form its property declares (CORE-028): an attribute as `name = value`, a data child or component child as a block, and a collection as `Name [ ... ]`. A data child holds only attributes, validated against the property's schema. Each block in a component child or collection MUST resolve to a type the property's `x-tessere.component` accepts (DSL-071), and MUST be validated against that type's own schema. Limits on a collection's size (`minItems`, `maxItems`) MUST be checked.
 - **DSL-044** (MUST) A name MUST NOT appear more than once in the same block, whether as an attribute, a child or a collection. A key MUST NOT appear more than once in the same object value.
-- **DSL-112** (MUST) A block whose type's schema names entries with `x-tessere.exactlyOne` (CORE-018) MUST give exactly one of them: none MUST be `DSL_MISSING_REQUIRED`, and more than one `DSL_EXCLUSIVE`.
+- **DSL-112** (MUST) A block whose type's schema names entries with `x-tessere.exactlyOne` (CORE-018) MUST give exactly one of them: none MUST be `DSL_MISSING_REQUIRED`, and more than one `DSL_EXCLUSIVE`. With `x-tessere.atMostOne`, it MAY give none, and more than one MUST be `DSL_EXCLUSIVE`.
+- **DSL-113** (MUST) A value whose schema has `x-tessere.events` names events, as a string or a list of strings, in which a `*` stands for one word of a name. Each MUST match an event that a type of the distribution declares, nested types included (CORE-039); one that matches none MUST be `DSL_UNKNOWN_EVENT`, so that a mistyped name does not silently match nothing.
+- **DSL-114** (MUST) A block MUST NOT have an id that its type's schema lists in `x-tessere.reservedIds`; one that does MUST be `DSL_INVALID_VALUE`, naming the reserved ids.
 - **DSL-045** (MUST) Whether an attribute or child is required MUST be defined only by the manifest. A script MUST NOT mark it, so markers such as `!` and `?` are not part of the syntax.
 - **DSL-046** (MUST) The order of blocks in a collection MUST be preserved in the service model.
 
 ## 5. Values
 
-| Value         | Syntax                                                               | Notes                                                  |
-| ------------- | -------------------------------------------------------------------- | ------------------------------------------------------ |
-| String        | `"Customer registration"`, `'POST'`                                  | Always quoted, with single or double quotes (DSL-053). |
-| Number        | `30`, `-1.5`, `2e3`, `0x1F`, `30_000`                                | As in JavaScript (DSL-104).                            |
-| Boolean, null | `true`, `false`, `null`                                              | `null` explicitly sets a value to null.                |
-| List          | `["firstname", "email"]`                                             |                                                        |
-| Object        | `{ type = "string" }`                                                | Keys as in DSL-033. One entry per line (DSL-032).      |
-| Reference     | `@customer-api`                                                      | Section 6.                                             |
-| Placeholder   | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%`            | DSL-052.                                               |
-| Expression    | `{{ workflow.status == "success" }}`, `(mus){{ <p>{{ name }}</p> }}` | Section 9.                                             |
-| Template      | `"Bearer {{ config.api_token }}"`                                    | A string containing expressions. Section 9.            |
+| Value         | Syntax                                                                      | Notes                                                  |
+| ------------- | --------------------------------------------------------------------------- | ------------------------------------------------------ |
+| String        | `"Customer registration"`, `'POST'`                                         | Always quoted, with single or double quotes (DSL-053). |
+| Number        | `30`, `-1.5`, `2e3`, `0x1F`, `30_000`                                       | As in JavaScript (DSL-104).                            |
+| Boolean, null | `true`, `false`, `null`                                                     | `null` explicitly sets a value to null.                |
+| List          | `["firstname", "email"]`                                                    |                                                        |
+| Object        | `{ type = "string" }`                                                       | Keys as in DSL-033. One entry per line (DSL-032).      |
+| Reference     | `@customer-api`                                                             | Section 6.                                             |
+| Placeholder   | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%`, `%file("path")%` | DSL-052.                                               |
+| Expression    | `{{ workflow.status == "success" }}`, `(mus){{ <p>{{ name }}</p> }}`        | Section 9.                                             |
+| Template      | `"Bearer {{ config.api_token }}"`                                           | A string containing expressions. Section 9.            |
 
 - **DSL-050** (MUST) Values MUST map to JSON types, so that they can be validated with JSON Schema (CORE-018).
 - **DSL-104** (MUST) A number literal MUST follow the rules of JavaScript numeric literals ([ECMAScript, Numeric Literals](https://tc39.es/ecma262/#sec-literals-numeric-literals)), apart from BigInt literals: a decimal integer, a decimal with a fraction or an exponent, or a hexadecimal (`0x`), binary (`0b`) or octal (`0o`) integer. A decimal number MAY start with `-`. Digits MAY be grouped with an underscore, the numeric separator, so that large values such as durations in milliseconds (NFR-014) are easy to read: `30_000`, `1_000.5`, `0xFF_FF`. An underscore MUST stand between two digits: a number MUST NOT end with one, have two in a row, have one next to `.`, the `e` of an exponent or a prefix such as `0x`, or have one after a leading `0`, so `30_`, `30__000`, `1_.5`, `0x_FF` and `0_1` MUST be errors. A number that runs directly into a letter or a second `.`, such as `30abc` or `1.5.2`, MUST be an error too. Separators MUST NOT change the value: `30_000` and `30000` MUST be the same number in the service model. Separators are for number literals in scripts only: a string converted to a number when the service starts, such as the value of `%env(...)%`, follows FW-003, so `"30_000"` is not converted.
 - **DSL-051** _Withdrawn._ Previously allowed strings without quotes (words such as `MIT` or `POST`). String literals are always quoted (DSL-053).
 - **DSL-053** (MUST) A string literal MUST be quoted, with single or double quotes, and MUST follow the rules of JavaScript string literals ([ECMAScript, String Literals](https://tc39.es/ecma262/#sec-literals-string-literals)), including their escape sequences and line continuations. Backtick template literals MUST NOT be used outside expressions. Inside a string literal, `\{{` MUST stand for a literal `{{`, so that it does not start an expression (DSL-091). Enum values are strings too, so they are quoted: `method = "POST"`.
 - **DSL-052** (MUST) A placeholder MUST be the whole value, and MUST be allowed only where the manifest permits it (`x-tessere.placeholders`, CORE-018). `%env(NAME)%` reads an environment variable, and `%secret(NAME)%` reads a secret through the configured secrets provider (FW-007). A value that is not set MUST fail the start of the service, naming it, unless the placeholder gives a default: `%env(NAME, "default")%` gives the default when the variable is not set. A variable that is set but empty is a value, and does not take the default. The default MUST be a string literal, since environment variables are strings, and MUST NOT contain an expression. `%secret(...)%` MUST NOT have a default, since the default would put the secret in the script. The DSL component MUST NOT resolve placeholders: it keeps them in the service model, and the runtime engine resolves them when it starts the service, so a script can be validated without its environment. A value from `%secret(...)%` MUST be marked as secret in the service model (NFR-002, WF-024).
+
+  `%file("path")%` reads the text of a file when the service starts, as UTF-8, such as a page or an agent's long instructions (OQ-29). Its path MUST be a string literal without an expression, relative to the directory of the script that holds the placeholder, and MUST NOT be absolute or leave that directory, so that a script cannot read files elsewhere on the machine: a path that does, MUST be `DSL_INVALID_VALUE`. Unlike the environment, the files belong to the project: the DSL component MUST read each through its reader when it validates the script, and report one it cannot read as `DSL_FILE_NOT_FOUND`, but it MUST NOT put the text in the service model, which keeps the path and the location of the placeholder. A file that cannot be read when the service starts MUST fail the start, naming the path and where the script reads it.
 
 In the standard distribution, only the project's `Config` permits placeholders. Components read configuration through expressions such as `{{ config.api_url }}`, so a script's dependencies on its environment are listed in one place.
 
@@ -347,6 +351,8 @@ The first error codes:
 | `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or a target of the wrong kind (DSL-060).                           |
 | `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle (DSL-111).                                         |
 | `DSL_EXCLUSIVE`            | A block gives more than one of the entries its type allows only one of (DSL-112).             |
+| `DSL_UNKNOWN_EVENT`        | A name of events matches no event a type declares (DSL-113).                                  |
+| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%` cannot be read (DSL-052).                                         |
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it is not permitted (DSL-102).           |
 | `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle (DSL-080 to DSL-084). |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that is not in scope (DSL-097).                                     |

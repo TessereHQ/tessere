@@ -4,6 +4,7 @@ export * from './Error';
 export * from './Logger';
 export * from './ExecutionContext';
 export * from './Event';
+export * from './Progress';
 export * from './Connector';
 export * from './Listener';
 export * from './Workflow';

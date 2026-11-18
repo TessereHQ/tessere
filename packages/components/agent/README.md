@@ -110,10 +110,14 @@ Steps [
 | `agent.started`     | debug | A run started, with its `params`                                       |
 | `agent.completed`   | debug | A run ended, with its `result`, `turns` and `duration`                 |
 | `agent.failed`      | error | A run failed, with its `error`                                         |
+| `agent.cancelled`   | info  | A run was cancelled, since nobody follows it any more                  |
 | `turn.completed`    | debug | The model replied, with `turn`, why it stopped and the tools it called |
+| `tool.started`      | debug | The agent runs a tool                                                  |
 | `tool.completed`    | debug | A tool returned                                                        |
 | `tool.failed`       | warn  | A tool failed or rejected its arguments. The model is told             |
 | `message.generated` | trace | What the model said. The only event that holds it                      |
+
+A client can follow a run as it happens, where a listener's `Stream` or `Progress` block lets it: the agent reports its start, its answer as the model writes it, and its retries, and the client sees the events above that the script names, with their public fields: `turns`, `duration`, `error.code`, `turn`, `stop`, `tools` and `tool`.
 
 ## For developers
 

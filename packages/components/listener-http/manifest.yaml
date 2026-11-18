@@ -33,6 +33,12 @@ types:
               default: 10000
               description: Milliseconds to let requests in flight finish when the service stops.
               x-tessere: { expression: instantiation }
+            keepAlive:
+              type: integer
+              minimum: 1
+              default: 15000
+              description: Milliseconds without an event after which a stream sends a comment, so that proxies keep it open.
+              x-tessere: { expression: instantiation }
           required: [port]
           additionalProperties: false
         # Reusable handlers, which run only where a route refers to them, as
@@ -95,6 +101,7 @@ types:
             workflow: { type: string, description: The workflow that handler called, if it called one }
             agent: { type: string, description: The agent that handler called, if it called one }
             responder: { type: string, description: The responder that answered, if it has an id }
+            streamed: { type: boolean, description: Whether the response was a stream of events, ended by this one }
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
@@ -161,12 +168,38 @@ types:
             agent: { type: string }
             responder: { type: string }
             error: { type: string }
+            streamed: { type: boolean, description: Whether the response was a stream of events, ended by this one }
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
             duration: { type: number, description: Milliseconds }
+      request.cancelled:
+        level: info
+        message: The client went away
+        description: The connection of a request answered with a stream closed before its run finished, which was cancelled.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            handler: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            method: { type: string }
+            path: { type: string }
+            duration: { type: number, description: Milliseconds }
+      stream.event.failed:
+        level: warn
+        message: An event could not be sent in the script's form
+        description: An expression of an Event block failed, so nothing was sent for the event. The stream goes on.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            form: { type: string, description: The id of the Event block }
+            event: { type: string }
+            error: { type: string }
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events]
+      args: [$id, description, Config, Session, '@Logger', $events, $context]
       # Collections can be injected after construction with method calls. The
       # listener-level handlers are not: routes refer to them.
       calls:
@@ -208,7 +241,8 @@ types:
         schema:
           type: object
           properties:
-            # The call of a workflow, or of an agent: one of the two.
+            # The call of a workflow, or of an agent: at most one of the two. A
+            # handler without one only responds, such as with a page.
             Workflow: { x-tessere: { component: { type: Workflow } } }
             Agent: { x-tessere: { component: { type: Agent } } }
             # Values to keep for the handlers after this one, in vars.
@@ -219,7 +253,7 @@ types:
               type: array
               items: { x-tessere: { component: { type: Responder } } }
           additionalProperties: false
-          x-tessere: { exactlyOne: [Workflow, Agent] }
+          x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
           args: [$id, Workflow, Agent, store, Responders]
         types:
@@ -239,9 +273,11 @@ types:
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params.schema }
+                # Streams the run to a client that asks for server-sent events.
+                Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, Stream]
           # The call of an agent, by a reference id: Agent(@my-agent). It is
           # not the agent itself. Its result is kept as agent.
           Agent:
@@ -256,9 +292,62 @@ types:
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params.schema }
+                # Streams the run, with the agent's text as it is written, to a
+                # client that asks for server-sent events.
+                Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, Stream]
+
+      # How a handler's call streams to a client that asks for server-sent
+      # events: what the client sees besides the answer. Nothing, unless the
+      # script names it.
+      Stream:
+        kind: stream
+        export: ProgressOptions
+        id: none
+        schema:
+          type: object
+          properties:
+            # Events to send, by name; a * stands for one word, as in tool.*.
+            events:
+              type: array
+              items: { type: string }
+              x-tessere: { events: true }
+            # Also the events of the workflows and agents the call runs.
+            nested: { type: boolean, default: false }
+            # Also the text of the agents the call runs. It can show a client
+            # what those agents see, such as what their tools return.
+            nestedText: { type: boolean, default: false }
+            # Events sent in the script's own form.
+            Events:
+              type: array
+              items: { x-tessere: { component: { type: Event } } }
+              x-tessere: { scope: [event] }
+          additionalProperties: false
+        construct:
+          args: [events, nested, nestedText, Events]
+
+      # An event sent in the script's own form, under the block's id.
+      Event:
+        kind: stream-event
+        export: ProgressEventForm
+        id: required
+        schema:
+          type: object
+          properties:
+            # The event, or with a *, the events, it takes.
+            on: { type: string, x-tessere: { events: true } }
+            # Without a condition, every event it takes.
+            condition: { x-tessere: { expression: runtime } }
+            # What the client receives. Without it, the event's usual form.
+            data: { x-tessere: { expression: runtime } }
+          required: ['on']
+          additionalProperties: false
+          x-tessere:
+            reservedIds: [start, text, partial, retry, result, error, nested-text, nested-partial, nested-retry]
+        construct:
+          args: [$id, 'on', condition, data]
 
       # Inside an HttpListener, "Responder" means this type.
       Responder:

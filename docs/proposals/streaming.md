@@ -1,6 +1,12 @@
 # Proposal: streaming runs to clients
 
-Status: draft, 2026-11-18. Revised twice the same day with the answers to the open questions:
+Status: accepted and implemented, 2026-11-18. The specification now holds its requirements: RSP-004, CORE-043, FW-012, EXC-006, DSL-052, DSL-112 to DSL-114, WF-044, AGT-008, AGT-015, MDL-007, MDL-013, MDL-023, LHTTP-016 to LHTTP-019 and LMCP-007, and [OQ-35](../../SPEC.md#oq-35-the-volume-of-a-stream) for the volume of a stream. Where the implementation differs from this text, the specification is authoritative. It differs in these details:
+
+- The shared part of a channel, `ProgressChannel`, with `ProgressOptions` and `ProgressEventForm`, is in Core, so that the HTTP and MCP listeners need not depend on each other.
+- The HTTP listener's `Config` has `keepAlive`, the milliseconds without an event after which a stream sends a comment (15000).
+- The MCP listener reports a failing `Event` block as `progress.event.failed`, and the DSL reports a file that cannot be read as `DSL_FILE_NOT_FOUND`.
+
+The draft was revised twice with the answers to its open questions:
 
 - Workflows and nested agents report progress, and the MCP listener sends progress notifications, each only where the script turns it on.
 - A handler may answer without a call.

@@ -2,7 +2,16 @@ import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ServiceModelExpression, ServiceModelNode, ServiceModelReference, ServiceModelValue } from '@tessere/core';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
 import type { Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
-import { EnvPlaceholder, Expression, IdReference, ListValue, NodeKind, SecretPlaceholder, Template } from './Node';
+import {
+  EnvPlaceholder,
+  Expression,
+  FilePlaceholder,
+  IdReference,
+  ListValue,
+  NodeKind,
+  SecretPlaceholder,
+  Template,
+} from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
 import { findAliasTarget, isReferenceRule } from './Definitions';
 import { cook, literalValue } from './Values';
@@ -235,6 +244,15 @@ class Build {
         source: 'env',
         name: value.name,
         ...(value.defaultValue === undefined ? {} : { default: value.defaultValue }),
+        secret: false,
+        ...(value.location === null ? {} : { location: value.location }),
+      };
+    }
+    if (value instanceof FilePlaceholder) {
+      return {
+        $__value__: 'placeholder',
+        source: 'file',
+        name: value.path,
         secret: false,
         ...(value.location === null ? {} : { location: value.location }),
       };

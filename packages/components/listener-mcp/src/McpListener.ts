@@ -5,16 +5,20 @@ import type { Socket } from 'node:net';
 import type {
   Config,
   Execution,
+  ExpressionContext,
   IEventEmitter,
+  IExecutionContext,
   ILogger,
   IListener,
   IResolver,
   ListenerContext,
+  ProgressOptions,
+  ProgressRun,
   WorkflowRequest,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
-import type { CallToolResult, McpHttpHandler } from '@modelcontextprotocol/server';
+import type { CallToolResult, McpHttpHandler, Notification } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
 import type { McpTool } from './Tool';
@@ -38,7 +42,11 @@ export type McpRequest = {
 };
 
 /** The events an MCP listener emits (LMCP-006). */
-export type McpListenerEvent = 'session.unmapped' | 'tool.completed' | 'tool.rejected' | 'tool.failed';
+export type McpListenerEvent =
+  'session.unmapped' | 'tool.completed' | 'tool.rejected' | 'tool.failed' | 'progress.event.failed';
+
+/** What a client gives to ask for progress on a call: a token, a string or a number. */
+type ProgressToken = string | number;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -51,6 +59,68 @@ function messageOf(error: unknown): string {
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
+}
+
+// The message of a progress notification for an event: what the script's
+// form gives, a string as it is, anything else as JSON; or for an event in
+// its default form, its message, its name and its public data.
+function progressMessage(name: string, data: unknown): string {
+  if (typeof data === 'string') {
+    return data;
+  }
+  const event = data as { message?: unknown; data?: unknown } | null;
+  if (name.includes('.') && typeof event?.message === 'string') {
+    return `${event.message} (${name}) ${JSON.stringify(event.data ?? {})}`;
+  }
+  return data === undefined ? 'null' : JSON.stringify(data);
+}
+
+// The channel of one tool call whose client asked for progress: it tells the
+// client of each event the tool's Progress block lets through, as a progress
+// notification. An agent's text is not sent: MCP has no way to stream a
+// tool's result.
+class McpProgressChannel extends ProgressChannel {
+  private sent = 0;
+
+  constructor(
+    target: string,
+    options: ProgressOptions,
+    values: () => ExpressionContext,
+    private readonly token: ProgressToken,
+    private readonly notify: (notification: Notification) => Promise<void>,
+    private readonly failed: (form: string, event: string, error: unknown) => void,
+  ) {
+    super(target, options, values);
+  }
+
+  override text(): void {
+    // Not sent over MCP.
+  }
+
+  override partial(): void {
+    // Not sent over MCP.
+  }
+
+  override retry(_run: ProgressRun): void {
+    // Not sent over MCP.
+  }
+
+  protected opened(): void {
+    // The response is the SDK's, which turns into a stream when a
+    // notification comes before the result.
+  }
+
+  protected async send(name: string, data: unknown): Promise<void> {
+    this.sent += 1;
+    await this.notify({
+      method: 'notifications/progress',
+      params: { progressToken: this.token, progress: this.sent, message: progressMessage(name, data) },
+    });
+  }
+
+  protected formFailed(form: string, event: string, error: unknown): void {
+    this.failed(form, event, error);
+  }
 }
 
 // A result for the calling agent: the value as JSON text, and as structured
@@ -89,6 +159,8 @@ export class McpListener implements IListener {
   /**
    * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for faults the script did not cause.
+   * @param context The execution context, in which a tool's run gets its
+   *   progress channel. Undefined for a listener that sends no progress.
    */
   constructor(
     private readonly id: string,
@@ -97,6 +169,7 @@ export class McpListener implements IListener {
     private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<McpListenerEvent>,
+    private readonly context?: IExecutionContext,
   ) {}
 
   getId(): string {
@@ -232,21 +305,27 @@ export class McpListener implements IListener {
       return { tools } as never;
     });
 
-    server.setRequestHandler('tools/call', async (request) => {
-      const { name, arguments: args = {} } = request.params;
+    server.setRequestHandler('tools/call', async (request, ctx) => {
+      const { name, arguments: args = {}, _meta: meta } = request.params;
       const tool = byName.get(name);
       if (tool === undefined) {
         this.events.emit('tool.rejected', { tool: name, reason: 'unknown' });
         throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
       }
-      return this.call(tool, args, context);
+      const token = meta?.progressToken;
+      return this.call(tool, args, context, token === undefined ? undefined : { token, notify: ctx.mcpReq.notify });
     });
     return server;
   }
 
   // Calls one tool: its workflow or agent, through the framework, with the
   // client's arguments and the parameters the script binds.
-  private async call(tool: McpTool, args: Record<string, unknown>, context: ListenerContext): Promise<CallToolResult> {
+  private async call(
+    tool: McpTool,
+    args: Record<string, unknown>,
+    context: ListenerContext,
+    progress: { token: ProgressToken; notify: (notification: Notification) => Promise<void> } | undefined,
+  ): Promise<CallToolResult> {
     const start = performance.now();
     const name = tool.getId();
     const values = this.current.getStore()?.values() ?? { config: context.config };
@@ -257,11 +336,33 @@ export class McpListener implements IListener {
       this.events.emit('tool.rejected', { tool: name, reason: 'mapping', problems: [messageOf(error)] });
       return errorOf('The arguments could not be mapped');
     }
+    // A client that asks for progress, on a tool that sends it, is told of
+    // the run's events as notifications.
+    const options = tool.getProgress();
+    const executions = this.context;
+    const channel =
+      progress === undefined || options === undefined || executions === undefined
+        ? undefined
+        : new McpProgressChannel(
+            name,
+            options,
+            () => this.current.getStore()?.values() ?? { config: context.config },
+            progress.token,
+            progress.notify,
+            (form, event, error) => {
+              this.events.emit('progress.event.failed', { tool: name, form, event, error: messageOf(error) });
+            },
+          );
+    const run = () => context.workflowResolver(name, params as WorkflowRequest);
     try {
-      const result = await context.workflowResolver(name, params as WorkflowRequest);
+      const result = await (channel === undefined || executions === undefined
+        ? run()
+        : executions.withValue(PROGRESS, channel, run));
+      await channel?.drained();
       this.events.emit('tool.completed', { tool: name, duration: since(start) });
       return resultOf(result);
     } catch (error) {
+      await channel?.drained();
       if (error instanceof WorkflowParamsError) {
         this.events.emit('tool.rejected', { tool: name, reason: 'parameters', problems: error.problems });
         return errorOf('The arguments are not valid', error.problems);

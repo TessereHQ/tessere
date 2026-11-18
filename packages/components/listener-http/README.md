@@ -86,6 +86,7 @@ HttpListener(customer-api) {
 | `port`         | required  | The port to listen on.                                                            |
 | `host`         | `0.0.0.0` | The address to listen on.                                                         |
 | `drainTimeout` | `10000`   | When the service stops, how many milliseconds requests in progress get to finish. |
+| `keepAlive`    | `15000`   | Milliseconds without an event after which a stream sends a comment.               |
 
 ### Routes
 
@@ -160,6 +161,24 @@ The listener answers on its own in these cases, with a body such as `{ "message"
 | 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes.                                             |
 | 400    | The body isn't valid JSON, or a handler can't build its workflow's parameters, or the workflow rejects them, for example a missing field. |
 | 500    | A workflow or a `store` fails, a responder fails, or no handler answers.                                                                  |
+
+### Streaming
+
+A handler's `Workflow(@id)` or `Agent(@id)` call with a `Stream` block answers a client that asks for server-sent events (`Accept: text/event-stream`) with a stream: `start`, an agent's answer as the model writes it (`text`, or `partial` for an agent with a `Result`), the events of the run the block names, and last the response the responders give, as `result`. Other clients get the response as usual.
+
+```hcl
+Agent(@shipping-assistant) {
+  params = {
+    question = {{ request.body?.question }}
+  }
+
+  Stream {
+    events = ["tool.started", "tool.completed"]
+  }
+}
+```
+
+Nothing of the run is sent unless the block names it, and an event is sent only with the fields of its data that its component marks as safe to show. `nested = true` adds the events of the workflows and agents the call runs, `nestedText = true` their agents' text, and `Event` blocks send an event in the script's own form. A handler can also call nothing, and only respond, as for a page or a health check. See [examples/hello-agent](../../../examples/hello-agent/index.tess) for a chat page, and the [SPEC](SPEC.md#streaming).
 
 ## License
 

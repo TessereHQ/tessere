@@ -1,3 +1,4 @@
+import { isAbsolute, normalize, sep } from 'node:path';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines } from '@tessere/core';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
@@ -11,6 +12,7 @@ import type {
 } from '@tessere/manifest';
 import {
   EnvPlaceholder,
+  FilePlaceholder,
   Expression,
   IdReference,
   ListValue,
@@ -21,7 +23,7 @@ import {
 } from './Node';
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
 import { aliasCandidates, findAliasTarget, isReferenceRule } from './Definitions';
-import { literalValue, valueProblem } from './Values';
+import { literalValue, plainValue, valueProblem } from './Values';
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
 
@@ -39,6 +41,8 @@ export type DiagnosticCode =
   | 'DSL_UNRESOLVED_REFERENCE'
   | 'DSL_REFERENCE_CYCLE'
   | 'DSL_EXCLUSIVE'
+  | 'DSL_UNKNOWN_EVENT'
+  | 'DSL_FILE_NOT_FOUND'
   | 'DSL_UNKNOWN_NAME'
   | 'DSL_UNKNOWN_CONFIG_KEY'
   | 'DSL_NOT_ALLOWED'
@@ -156,6 +160,37 @@ function findType(tables: readonly TypeTable[], name: string): ManifestType | un
   return undefined;
 }
 
+/**
+ * What is wrong with the path of a `%file(...)%`, or undefined: it must be
+ * relative, and stay inside the directory of the script that holds it.
+ */
+export function filePathProblem(path: string): string | undefined {
+  if (path === '' || isAbsolute(path) || /^[a-zA-Z]:/.test(path)) {
+    return `'${path}', which is not a path relative to the script`;
+  }
+  const normal = normalize(path);
+  if (normal === '..' || normal.startsWith(`..${sep}`) || normal.startsWith('../')) {
+    return `'${path}', which is outside the directory of the script`;
+  }
+  return undefined;
+}
+
+// The names of the events the types of a table declare, and their nested
+// types.
+function eventNamesOf(table: TypeTable, names = new Set<string>()): Set<string> {
+  for (const type of Object.values(table)) {
+    for (const name of Object.keys(type.events ?? {})) {
+      names.add(name);
+    }
+    eventNamesOf(type.types ?? {}, names);
+  }
+  return names;
+}
+
+function escapeRegExp(text: string): string {
+  return text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
 function listOf(names: Iterable<string>): string {
   return [...names].join(', ') || 'none';
 }
@@ -197,6 +232,8 @@ class Validation {
   private readonly rootTypeFound: ManifestType | undefined;
   private config: Node | undefined;
   private configKeys: readonly string[] = [];
+  // The names of the events every type declares, nested types included.
+  private readonly eventNames: ReadonlySet<string>;
 
   constructor(
     topLevel: TypeTable,
@@ -206,6 +243,7 @@ class Validation {
   ) {
     const type = root.name === rootType ? findType([topLevel], root.name) : undefined;
     this.rootTypeFound = type;
+    this.eventNames = eventNamesOf(topLevel);
     this.rootPlace = {
       types: [type?.types ?? {}, topLevel],
       scope: [],
@@ -484,6 +522,14 @@ class Validation {
     } else if (id === 'none' && node.id !== null) {
       this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
     }
+    const reserved = type.schema['x-tessere']?.reservedIds;
+    if (node.id !== null && !node.reference && reserved?.includes(node.id) === true) {
+      this.report(
+        'DSL_INVALID_VALUE',
+        `${node.name} cannot have the id '${node.id}', which is reserved: ${listOf(reserved)}`,
+        node.location,
+      );
+    }
   }
 
   // An alias stands for a definition of the same type in a collection of a
@@ -548,19 +594,20 @@ class Validation {
       this.report('DSL_MISSING_REQUIRED', `${node.name} is missing '${name}'`, node.location);
     }
 
-    // Entries of which the block gives exactly one, such as a handler's
-    // Workflow or Agent.
-    const exactlyOne = schema['x-tessere']?.exactlyOne;
-    if (exactlyOne === undefined) {
+    // Entries of which the block gives exactly one, or at most one, such as
+    // a handler's Workflow or Agent.
+    const options = schema['x-tessere'];
+    const exclusive = options?.exactlyOne ?? options?.atMostOne;
+    if (exclusive === undefined) {
       return;
     }
-    const given = exactlyOne.filter((name) => present.has(name));
-    if (given.length === 0) {
-      this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exactlyOne)}`, node.location);
+    const given = exclusive.filter((name) => present.has(name));
+    if (given.length === 0 && options?.exactlyOne !== undefined) {
+      this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exclusive)}`, node.location);
     } else if (given.length > 1) {
       this.report(
         'DSL_EXCLUSIVE',
-        `${node.name} takes only one of ${listOf(exactlyOne)}, not ${given.join(' and ')}`,
+        `${node.name} takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
         node.location,
       );
     }
@@ -767,11 +814,35 @@ class Validation {
       this.checkReference(value, schema, place, path);
     } else if (value instanceof EnvPlaceholder || value instanceof SecretPlaceholder) {
       this.checkPlaceholder(place, path, location);
+    } else if (value instanceof FilePlaceholder) {
+      this.checkPlaceholder(place, path, location);
+      if (filePathProblem(value.path) !== undefined) {
+        this.report('DSL_INVALID_VALUE', `'${path}' reads ${filePathProblem(value.path)}`, value.location ?? location);
+      }
     } else if (!place.unresolved && schema?.['x-tessere']?.reference !== undefined) {
       this.report('DSL_INVALID_VALUE', `'${path}' must be a reference, as in @my-id`, location);
     } else {
       this.checkSchema(value, schema, place, path, location);
+      if (!place.unresolved && schema?.['x-tessere']?.events === true) {
+        this.checkEventNames(value, path, location);
+      }
       this.visitNested(value, schema, place, path, location);
+    }
+  }
+
+  // Names of events, such as those a stream sends: each must match an event
+  // that a type of the distribution declares, so that a mistyped name does
+  // not silently match nothing.
+  private checkEventNames(value: AttributeValue, path: string, location: SourceLocation | null): void {
+    const plain = plainValue(value);
+    for (const name of [plain].flat()) {
+      if (typeof name !== 'string') {
+        continue;
+      }
+      const pattern = new RegExp(`^${name.split('*').map(escapeRegExp).join('[a-z0-9]+')}$`);
+      if (![...this.eventNames].some((event) => pattern.test(event))) {
+        this.report('DSL_UNKNOWN_EVENT', `'${path}' names '${name}', which no type declares as an event`, location);
+      }
     }
   }
 

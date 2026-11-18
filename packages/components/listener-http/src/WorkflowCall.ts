@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/core';
+import type { ExpressionContext, IResolver, ProgressOptions, WorkflowRequest } from '@tessere/core';
 
 /**
  * A handler's call of a workflow, with the parameters to pass it (LSN-008):
@@ -13,14 +13,22 @@ export class WorkflowCall {
    * @param workflowId The id of the workflow it calls, from `Workflow(@id)`.
    * @param params Produces the parameters from the execution's values.
    *   Undefined for none.
+   * @param stream What a client that asks for server-sent events sees of the
+   *   run. Undefined for a call that does not stream.
    */
   constructor(
     private readonly workflowId: string,
     private readonly params: IResolver | undefined,
+    private readonly stream?: ProgressOptions,
   ) {}
 
   getWorkflowId(): string {
     return this.workflowId;
+  }
+
+  /** How the call streams. Undefined for a call that does not. */
+  getStream(): ProgressOptions | undefined {
+    return this.stream;
   }
 
   /** @param context The execution's values. */

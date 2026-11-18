@@ -17,6 +17,7 @@ export { AgentError } from './Errors';
 export type { AgentErrorCode } from './Errors';
 export { outputInstruction, parseJson, toStrict, toStructuredOutput, withoutKeys } from './Schemas';
 export { checkStop, readAnswer, repairText } from './Answer';
+export { parsePartial } from './Partial';
 export { PromptStep } from './PromptStep';
 export type { PromptOutput } from './PromptStep';
 export { ToolCall } from './ToolCall';

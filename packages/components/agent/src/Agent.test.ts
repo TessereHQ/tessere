@@ -5,13 +5,15 @@ import type {
   ExecutionValues,
   IEventEmitter,
   IExecutionContext,
+  IProgress,
+  ProgressRun,
   IResolver,
   JsonSchema,
   LogInput,
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
 import { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';
 import type { AgentParams, AgentResult } from './Agent';
@@ -75,8 +77,9 @@ class Events implements IEventEmitter {
 }
 
 // What the scripted model does on a turn: answer with text, call tools, or
-// stop for another reason.
-type Turn = { text?: string; calls?: ToolCallPart[]; stop?: ModelReply['stop']; usage?: number };
+// stop for another reason. `pieces` is the text as it arrives, for a run that
+// is followed; without it, the text arrives at once.
+type Turn = { text?: string; pieces?: string[]; calls?: ToolCallPart[]; stop?: ModelReply['stop']; usage?: number };
 
 // A model that plays these turns in order, keeping each request it is given,
 // and the scope it was called in.
@@ -98,9 +101,12 @@ function scripted(...turns: (Turn | ((request: ModelRequest) => Turn))[]): IMode
         return Promise.reject(new Error('The script has no more turns'));
       }
       const turn = typeof next === 'function' ? next(request) : next;
+      for (const piece of turn.pieces ?? (turn.text === undefined ? [] : [turn.text])) {
+        request.onText?.(piece);
+      }
       const calls = turn.calls ?? [];
       return Promise.resolve({
-        message: { role: 'assistant', text: turn.text ?? '', calls },
+        message: { role: 'assistant', text: turn.text ?? turn.pieces?.join('') ?? '', calls },
         stop: turn.stop ?? (calls.length > 0 ? 'tool_calls' : 'end'),
         usage: { input: turn.usage ?? 10, output: 0, cached: 0 },
       });
@@ -233,6 +239,7 @@ describe('Agent', () => {
       'agent.started',
       'turn.completed',
       'message.generated',
+      'tool.started',
       'tool.completed',
       'turn.completed',
       'message.generated',
@@ -502,5 +509,124 @@ describe('TokenBudget', () => {
     unlimited.spend(30);
     expect([unlimited.remaining(), inner.remaining(), outer.remaining()]).toEqual([20, 20, 70]);
     expect(new TokenBudget(undefined, undefined).remaining()).toBe(Number.POSITIVE_INFINITY);
+  });
+});
+
+// A progress channel that records what a run reports to it.
+class Channel implements IProgress {
+  readonly controller = new AbortController();
+  readonly reported: unknown[][] = [];
+  private runs = 0;
+
+  get signal(): AbortSignal {
+    return this.controller.signal;
+  }
+
+  started(id: string): ProgressRun {
+    this.runs += 1;
+    const run = { id, run: this.runs };
+    this.reported.push(['started', id, run.run]);
+    return run;
+  }
+
+  text(run: ProgressRun, delta: string): void {
+    this.reported.push(['text', run.id, run.run, delta]);
+  }
+
+  partial(run: ProgressRun, value: unknown): void {
+    this.reported.push(['partial', run.id, run.run, value]);
+  }
+
+  retry(run: ProgressRun): void {
+    this.reported.push(['retry', run.id, run.run]);
+  }
+
+  accepts(): boolean {
+    return false;
+  }
+
+  event(): void {
+    // Events reach a channel through the framework's emitter, not tested here.
+  }
+}
+
+describe('Agent, followed through a progress channel', () => {
+  it('reports its start, and its answer as it is written, parsed as far as it goes', async () => {
+    const channel = new Channel();
+    const model = scripted({ pieces: ['{"answer":"It', ' costs', ' €9.50."}'] });
+    const result = await store.withValue(PROGRESS, channel, () => agent(model).run(ask('How much?'), {}));
+    expect(result).toEqual({ answer: 'It costs €9.50.' });
+    // The first piece at once; the others within 50 ms of it, so only the
+    // last of them, when the reply is complete.
+    expect(channel.reported).toEqual([
+      ['started', 'shipping-assistant', 1],
+      ['partial', 'shipping-assistant', 1, { answer: 'It' }],
+      ['partial', 'shipping-assistant', 1, { answer: 'It costs €9.50.' }],
+    ]);
+    expect(model.requests[0]?.onText).toBeInstanceOf(Function);
+  });
+
+  it('reports text as it arrives for an answer in text, and a retry before a repair turn', async () => {
+    const channel = new Channel();
+    const text = scripted({ pieces: ['It costs ', '€9.50.'] });
+    await store.withValue(PROGRESS, channel, () => agent(text, { result: undefined }).run(ask('How much?'), {}));
+    expect(channel.reported).toEqual([
+      ['started', 'shipping-assistant', 1],
+      ['text', 'shipping-assistant', 1, 'It costs '],
+      ['text', 'shipping-assistant', 1, '€9.50.'],
+    ]);
+
+    const repaired = new Channel();
+    const model = scripted({ text: 'Sentence first' }, { text: '{"answer":"€9.50"}' });
+    await store.withValue(PROGRESS, repaired, () => agent(model).run(ask('How much?'), {}));
+    expect(repaired.reported).toEqual([
+      ['started', 'shipping-assistant', 1],
+      ['retry', 'shipping-assistant', 1],
+      ['partial', 'shipping-assistant', 1, { answer: '€9.50' }],
+    ]);
+  });
+
+  it('gives the agents it calls the same channel, each run with its own number', async () => {
+    const channel = new Channel();
+    const advisor = agent(scripted({ pieces: ['Use a box.'] }), {
+      id: 'packaging-advisor',
+      result: undefined,
+    });
+    const model = scripted(
+      { calls: [call('packaging-advisor', { question: 'Box or bag?' })] },
+      { text: '{"answer":"A box."}' },
+    );
+    const assistant = agent(model, { tools: [new ToolCall('packaging-advisor', advisor, undefined, undefined)] });
+    await store.withValue(PROGRESS, channel, () => assistant.run(ask('How do I pack it?'), {}));
+    expect(channel.reported).toEqual([
+      ['started', 'shipping-assistant', 1],
+      ['started', 'packaging-advisor', 2],
+      ['text', 'packaging-advisor', 2, 'Use a box.'],
+      ['partial', 'shipping-assistant', 1, { answer: 'A box.' }],
+    ]);
+  });
+
+  it('stops when nobody follows its run any more, and reports it as cancelled', async () => {
+    const channel = new Channel();
+    const events = new Events();
+    const waiting: IModel = {
+      getId: () => 'model',
+      generate: (request) =>
+        new Promise((_, reject) => {
+          request.signal?.addEventListener('abort', () => {
+            reject(new Error('The request was aborted'));
+          });
+          channel.controller.abort();
+        }),
+    };
+    const run = store.withValue(PROGRESS, channel, () => agent(waiting, { events }).run(ask('How much?'), {}));
+    await expect(run).rejects.toMatchObject({ code: 'AGENT_CANCELLED' });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['agent.started', 'agent.cancelled']);
+  });
+
+  it('runs as before without a channel', async () => {
+    const model = scripted({ text: '{"answer":"€9.50"}' });
+    await agent(model).run(ask('How much?'), {});
+    expect(model.requests[0]?.onText).toBeUndefined();
   });
 });

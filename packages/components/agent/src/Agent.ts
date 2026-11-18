@@ -1,22 +1,25 @@
 import type {
   Config,
   IEventEmitter,
+  IProgress,
   IExecutionContext,
   IResolver,
   IWorkflow,
   JsonSchema,
   LogLevel,
   LogLevelName,
+  ProgressRun,
   WorkflowRequest,
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, parseLogLevel, ScopeKey, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, parseLogLevel, PROGRESS, ScopeKey, WorkflowParamsError } from '@tessere/core';
 import { checkValue, compileSchema, WorkflowResultError } from '@tessere/workflow';
 import type { ValidateFunction } from 'ajv';
 import { checkStop, readAnswer, repairText } from './Answer';
 import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
+import { parsePartial } from './Partial';
 import type { ToolCall } from './ToolCall';
 
 /** The events an agent emits (AGT-008). */
@@ -24,7 +27,9 @@ export type AgentEvent =
   | 'agent.started'
   | 'agent.completed'
   | 'agent.failed'
+  | 'agent.cancelled'
   | 'turn.completed'
+  | 'tool.started'
   | 'tool.completed'
   | 'tool.failed'
   | 'message.generated';
@@ -78,6 +83,10 @@ function errorData(error: unknown): { code?: string; message: string } {
   const code = (error as { code?: unknown } | null)?.code;
   return typeof code === 'string' ? { code, message: messageOf(error) } : { message: messageOf(error) };
 }
+
+// What a run passes the text of a turn to, for its progress channel, and
+// what it calls when the turn's reply is complete.
+type TextSink = { onText: (delta: string) => void; end: () => void };
 
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
@@ -192,13 +201,21 @@ export class Agent implements IWorkflow {
     const scoped = () =>
       this.context.within({ workflowId: this.id, stepId: undefined }, async () => {
         const start = performance.now();
+        // A client following the run sees it start once its parameters are
+        // accepted, and gets its text through the channel.
+        const progress = this.context.get(PROGRESS);
+        const run = progress?.started(this.id);
         this.events.emit('agent.started', () => ({ params }));
         try {
-          const { result, turns } = await this.converse(params, config);
+          const { result, turns } = await this.converse(params, config, progress, run);
           this.events.emit('agent.completed', () => ({ result, turns, duration: since(start) }));
           return result;
         } catch (error) {
-          this.events.emit('agent.failed', () => ({ error: errorData(error), duration: since(start) }));
+          if (error instanceof AgentError && error.code === 'AGENT_CANCELLED') {
+            this.events.emit('agent.cancelled', () => ({ duration: since(start) }));
+          } else {
+            this.events.emit('agent.failed', () => ({ error: errorData(error), duration: since(start) }));
+          }
           throw error;
         }
       });
@@ -223,10 +240,21 @@ export class Agent implements IWorkflow {
 
   // The conversation of one run: the model's turns, and the tools it asks
   // for, until it answers, within the agent's limits.
-  private async converse(params: WorkflowRequest, config: Config): Promise<{ result: unknown; turns: number }> {
+  private async converse(
+    params: WorkflowRequest,
+    config: Config,
+    progress: IProgress | undefined,
+    run: ProgressRun | undefined,
+  ): Promise<{ result: unknown; turns: number }> {
     const who = `agent '${this.id}'`;
     const context = { config, params };
-    const signal = AbortSignal.timeout(this.timeout ?? 120_000);
+    // The run ends when it is out of time, or when nobody follows it any more.
+    const timeout = AbortSignal.timeout(this.timeout ?? 120_000);
+    const signal = progress === undefined ? timeout : AbortSignal.any([timeout, progress.signal]);
+    const stopped = (): AgentError =>
+      progress?.signal.aborted === true
+        ? new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since nobody follows its run any more`)
+        : new AgentError('AGENT_TIMEOUT', `The ${who} took longer than ${this.timeout ?? 120_000} ms`);
     const budget =
       this.tokenBudget === undefined
         ? this.context.get(TOKEN_BUDGET)
@@ -247,6 +275,7 @@ export class Agent implements IWorkflow {
         throw new AgentError('AGENT_BUDGET', `The ${who} used up its token budget`);
       }
       const start = performance.now();
+      const text = this.textSink(progress, run);
       const reply = await this.inTime(
         this.model.generate({
           instructions: this.instructions,
@@ -255,9 +284,12 @@ export class Agent implements IWorkflow {
           output: this.signature.result,
           parallelTools: this.parallelTools ?? true,
           signal,
+          onText: text?.onText,
         }),
         signal,
+        stopped,
       );
+      text?.end();
       budget?.spend(reply.usage.input + reply.usage.output);
       messages.push(reply.message);
       this.report(turn, reply, start);
@@ -268,6 +300,7 @@ export class Agent implements IWorkflow {
         const results = await this.inTime(
           this.withBudget(budget, () => this.callTools(calls, byName, turn, config)),
           signal,
+          stopped,
         );
         messages.push({ role: 'tool', results });
         continue;
@@ -281,9 +314,59 @@ export class Agent implements IWorkflow {
         throw new WorkflowResultError(this.id, answer.problems);
       }
       repaired = true;
+      // What a client was shown of the answer is not the answer.
+      if (run !== undefined) {
+        progress?.retry(run);
+      }
       messages.push({ role: 'user', text: repairText(answer.problems) });
     }
     throw new AgentError('AGENT_TURN_LIMIT', `The ${who} did not answer within ${maxTurns} turns`);
+  }
+
+  // Where the text of a turn goes: to the progress channel, as text, or for
+  // an agent with a `Result`, as the answer parsed so far, at most every 50
+  // ms and always the last, so that a fast model does not flood the client.
+  private textSink(progress: IProgress | undefined, run: ProgressRun | undefined): TextSink | undefined {
+    if (progress === undefined || run === undefined) {
+      return undefined;
+    }
+    if (this.signature.result === undefined) {
+      return {
+        onText: (delta) => {
+          progress.text(run, delta);
+        },
+        end: () => undefined,
+      };
+    }
+    let text = '';
+    let sent: string | undefined;
+    let last = Number.NEGATIVE_INFINITY;
+    let pending = false;
+    const send = (): void => {
+      const value = parsePartial(text);
+      const json = value === undefined ? undefined : JSON.stringify(value);
+      if (json !== undefined && json !== sent) {
+        sent = json;
+        progress.partial(run, value);
+      }
+      last = performance.now();
+      pending = false;
+    };
+    return {
+      onText: (delta) => {
+        text += delta;
+        if (performance.now() - last >= 50) {
+          send();
+        } else {
+          pending = true;
+        }
+      },
+      end: () => {
+        if (pending) {
+          send();
+        }
+      },
+    };
   }
 
   // The tools of one run, with the parameters each binds from the agent's.
@@ -349,6 +432,7 @@ export class Agent implements IWorkflow {
       return failed({ error: `There is no tool '${call.name}'` }, `There is no tool '${call.name}'`);
     }
     const args = isRecord(call.input) ? call.input : {};
+    this.events.emit('tool.started', { tool: call.name, turn });
     try {
       const params = tool.call.paramsFor(args, tool.bound) as WorkflowRequest;
       const value = await tool.call.getTarget().run(params, config);
@@ -368,17 +452,19 @@ export class Agent implements IWorkflow {
     return budget === undefined ? fn() : this.context.withValue(TOKEN_BUDGET, budget, fn);
   }
 
-  // Waits for `promise`, unless the run is out of time first. A tool's
-  // workflow cannot be cancelled yet (WF-007), so it finishes on its own.
-  private inTime<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
-    const timedOut = () =>
-      new AgentError('AGENT_TIMEOUT', `The agent '${this.id}' took longer than ${this.timeout ?? 120_000} ms`);
+  // Waits for `promise`, unless the run is stopped first: out of time, or
+  // cancelled. A tool's workflow cannot be cancelled yet (WF-007), so it
+  // finishes on its own.
+  private inTime<T>(promise: Promise<T>, signal: AbortSignal, stopped: () => AgentError): Promise<T> {
     if (signal.aborted) {
-      return Promise.reject(timedOut());
+      // What the promise gives no longer matters, but its failure must not
+      // go unhandled.
+      promise.catch(() => undefined);
+      return Promise.reject(stopped());
     }
     return new Promise<T>((resolve, reject) => {
       const abort = () => {
-        reject(timedOut());
+        reject(stopped());
       };
       signal.addEventListener('abort', abort, { once: true });
       promise.then(
@@ -388,7 +474,7 @@ export class Agent implements IWorkflow {
         },
         (error: unknown) => {
           signal.removeEventListener('abort', abort);
-          reject(signal.aborted ? timedOut() : (error as Error));
+          reject(signal.aborted ? stopped() : (error as Error));
         },
       );
     });

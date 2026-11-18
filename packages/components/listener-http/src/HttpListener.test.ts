@@ -539,14 +539,33 @@ describe('handlers', () => {
     ]);
   });
 
-  it('call exactly one workflow or agent', () => {
+  it('call at most one workflow or agent', () => {
     const call = new WorkflowCall('w', undefined);
-    expect(() => new Handler(undefined, undefined, undefined, undefined, [])).toThrow(
-      'A handler calls exactly one workflow or agent',
-    );
+    expect(new Handler(undefined, undefined, undefined, undefined, undefined).getCall()).toBeUndefined();
     expect(() => new Handler(undefined, call, new AgentCall('a', undefined), undefined, [])).toThrow(
-      'A handler calls exactly one workflow or agent',
+      'A handler calls at most one workflow or agent',
     );
+  });
+
+  it('answer with their responders alone when they call nothing', async () => {
+    const page = new Handler(
+      undefined,
+      undefined,
+      undefined,
+      resolver(() => ({ page: 'home' })),
+      [
+        responder('page', {
+          headers: () => ({ 'content-type': 'text/html; charset=utf-8' }),
+          body: ({ vars }) => `<h1>${(vars as { page: string }).page}</h1>`,
+        }),
+      ],
+    );
+    const { url, calls, events } = await serve([route({ method: 'GET', path: '/', handlers: [page] })]);
+    const response = await fetch(`${url}/`);
+    expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
+    expect(await response.text()).toBe('<h1>home</h1>');
+    expect(calls.workflows).toEqual([]);
+    expect(events.outcomes()[0]).toMatchObject({ name: 'request.completed', data: { responder: 'page' } });
   });
 
   it('fail the request when a store does not give an object', async () => {

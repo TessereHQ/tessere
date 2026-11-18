@@ -315,6 +315,45 @@ describe('Builder', () => {
     ).rejects.toThrow("The environment variable 'PORT', read at main.tess:7:11, is not set");
   });
 
+  it('reads a file beside the script, and refuses one outside its directory or that cannot be read', async () => {
+    const reads: string[] = [];
+    const read = (path: string) => {
+      reads.push(path);
+      return path.endsWith('chat.html') ? Promise.resolve('<h1>Chat</h1>') : Promise.reject(new Error('ENOENT'));
+    };
+    const page = (name: string, file: string | null = '/app/scripts/main.tess') =>
+      new Builder(locator, {}, read)
+        .build(
+          node('Root', {
+            children: {
+              Config: node('Config', {
+                attributes: {
+                  page: {
+                    $__value__: 'placeholder',
+                    source: 'file',
+                    name,
+                    secret: false,
+                    ...(file === null ? {} : { location: { file, importChain: [], line: 2, column: 9 } }),
+                  },
+                },
+              }),
+            },
+          }),
+        )
+        .then((root) => ((root as Thing).args[2] as Settings).values);
+    expect(await page('chat.html')).toEqual({ page: '<h1>Chat</h1>' });
+    expect(await page('pages/../chat.html')).toEqual({ page: '<h1>Chat</h1>' });
+    expect(reads).toEqual(['/app/scripts/chat.html', '/app/scripts/chat.html']);
+    await expect(page('../keys/id_rsa')).rejects.toThrow(
+      "The file '../keys/id_rsa', read at /app/scripts/main.tess:3:10, is outside the directory of the script",
+    );
+    await expect(page('/etc/passwd')).rejects.toThrow('is outside the directory of the script');
+    await expect(page('missing.html')).rejects.toThrow(
+      "The file 'missing.html', read at /app/scripts/main.tess:3:10, cannot be read: ENOENT",
+    );
+    await expect(page('missing.html', null)).rejects.toThrow("The file 'missing.html' cannot be read: ENOENT");
+  });
+
   it('uses the default of a variable that is not set, and only then', async () => {
     const config = (env: Record<string, string>) =>
       build(

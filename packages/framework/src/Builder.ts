@@ -1,3 +1,5 @@
+import { readFile } from 'node:fs/promises';
+import { dirname, isAbsolute, join, resolve, sep } from 'node:path';
 import type {
   ExpressionContext,
   IResolver,
@@ -68,14 +70,19 @@ function messageOf(error: unknown): string {
  * type's class with them, as the type's manifest says.
  */
 export class Builder {
+  /**
+   * @param read Reads the files of `%file(...)%`. Defaults to reading them
+   *   from disk, as UTF-8 text.
+   */
   constructor(
     private readonly locator: IServiceLocator,
     private readonly env: Environment = process.env,
+    private readonly read: (path: string) => Promise<string> = (path) => readFile(path, 'utf8'),
   ) {}
 
   /** @throws BuildError naming the node that cannot be built. */
   build(model: ServiceModelNode): Promise<unknown> {
-    return new Build(this.locator, this.env).run(model);
+    return new Build(this.locator, this.env, this.read).run(model);
   }
 }
 
@@ -96,6 +103,7 @@ class Build {
   constructor(
     private readonly locator: IServiceLocator,
     private readonly env: Environment,
+    private readonly read: (path: string) => Promise<string>,
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
@@ -290,7 +298,7 @@ class Build {
   private async compileMarked(value: Marked, scope: readonly string[]): Promise<Evaluate> {
     switch (value[SERVICE_MODEL_VALUE_KEY]) {
       case 'placeholder': {
-        const resolved = this.placeholder(value);
+        const resolved = await this.placeholder(value);
         return () => Promise.resolve(resolved);
       }
       case 'reference': {
@@ -335,7 +343,10 @@ class Build {
   // A variable that is set but empty is a value, so it does not take the
   // default. Secrets are read from the environment for now, like env
   // placeholders.
-  private placeholder({ source, name, default: fallback, location }: ServiceModelPlaceholder): string {
+  private async placeholder({ source, name, default: fallback, location }: ServiceModelPlaceholder): Promise<string> {
+    if (source === 'file') {
+      return this.file(name, location);
+    }
     const value = this.env[name] ?? fallback;
     if (value === undefined) {
       const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
@@ -346,5 +357,22 @@ class Build {
       );
     }
     return value;
+  }
+
+  // The text of a file beside the script that reads it (DSL-052). The DSL
+  // has checked that the path stays inside the script's directory; the
+  // builder checks again, since a service model can be written by hand.
+  private async file(path: string, location: SourceLocation | undefined): Promise<string> {
+    const base = resolve(dirname(location?.file ?? join(process.cwd(), 'script')));
+    const file = resolve(base, path);
+    const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
+    if (isAbsolute(path) || (file !== base && !file.startsWith(base + sep))) {
+      throw new Error(`The file '${path}'${read} is outside the directory of the script`);
+    }
+    try {
+      return await this.read(file);
+    } catch (error) {
+      throw new Error(`The file '${path}'${read} cannot be read: ${messageOf(error)}`, { cause: error });
+    }
   }
 }

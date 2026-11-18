@@ -118,8 +118,9 @@ Every amount of time is in milliseconds: a setting such as `timeout = 30_000` wa
 | `%env(NAME)%`            | The environment variable `NAME`. The service doesn't start if it isn't set            |
 | `%env(NAME, "default")%` | The variable, or the default, a string, if it isn't set. An empty variable is a value |
 | `%secret(NAME)%`         | A secret: for now, the environment variable `NAME`. It can't have a default           |
+| `%file("path")%`         | The text of the file, relative to the script; it can't leave the script's directory   |
 
-Placeholders are read when the service starts. A placeholder is a whole value, never part of a string. To build a string from one, read it from another key with a template: `auth = "Bearer {{ config.api_token }}"`.
+Placeholders are read when the service starts. `tessere validate` checks that the file of a `%file(...)%` can be read, and reports `DSL_FILE_NOT_FOUND` otherwise; a path that is absolute or leaves the script's directory is `DSL_INVALID_VALUE`. A placeholder is a whole value, never part of a string. To build a string from one, read it from another key with a template: `auth = "Bearer {{ config.api_token }}"`.
 
 > **Not available yet.** Secrets from mounted files or secrets managers.
 
@@ -341,11 +342,12 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 
 `Config`:
 
-| Attribute      | Value                                                                                  | Required | Default   | Expression |
-| -------------- | -------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
-| `port`         | Integer, 1 to 65535                                                                    | Yes      |           | At start   |
-| `host`         | The address to listen on                                                               |          | `0.0.0.0` | At start   |
-| `drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more |          | `10000`   | At start   |
+| Attribute      | Value                                                                                       | Required | Default   | Expression |
+| -------------- | ------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `port`         | Integer, 1 to 65535                                                                         | Yes      |           | At start   |
+| `host`         | The address to listen on                                                                    |          | `0.0.0.0` | At start   |
+| `drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more      |          | `10000`   | At start   |
+| `keepAlive`    | Milliseconds without an event after which a stream sends a comment, so proxies keep it open |          | `15000`   | At start   |
 
 A request that matches a route runs its handlers in order: each maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
@@ -358,7 +360,7 @@ A request that matches a route runs its handlers in order: each maps the request
 
 A responder in the listener's `Responders` whose id is that of one of these responses replaces it: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status.
 
-Each request ends in exactly one of the events `request.completed`, `request.unmatched`, `request.malformed`, `request.rejected` or `request.failed` ([Events](#httplistener-events)).
+Each request ends in exactly one of the events `request.completed`, `request.unmatched`, `request.malformed`, `request.rejected` or `request.failed`, or `request.cancelled` for a stream whose client went away ([Events](#httplistener-events)).
 
 Each request is handled in an execution of its own, whose session ties together its log records ([Log records](#log-records)), including a request that matches no route. Tessere gives the session only its `id`. The `Session` block adds values of your own, taken from the request, which every record of the request holds in its `session`, beside the `id`, such as the id it came in with:
 
@@ -402,17 +404,17 @@ A path parameter matches one segment of the path, or part of one, as in `/files/
 
 ### Handler
 
-One step of answering a request: it calls a workflow or an agent, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
+One step of answering a request: it calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
 
 | Attribute | Value                                                               | Expression  |
 | --------- | ------------------------------------------------------------------- | ----------- |
 | `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
 
-| Entry        | Holds                                                                                     | Required       |
-| ------------ | ----------------------------------------------------------------------------------------- | -------------- |
-| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`. Its result is `workflow`        | One of the two |
-| `Agent`      | The call of an agent: `Agent(@id) { params = ... }`. Its result is `agent`                | One of the two |
-| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |                |
+| Entry        | Holds                                                                                     | Required               |
+| ------------ | ----------------------------------------------------------------------------------------- | ---------------------- |
+| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`. Its result is `workflow`        | At most one of the two |
+| `Agent`      | The call of an agent: `Agent(@id) { params = ... }`. Its result is `agent`                | At most one of the two |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |                        |
 
 ```hcl
 Handler {
@@ -433,6 +435,67 @@ Handler {
 ```
 
 `Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params` schema, and that every required one without a default is given. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
+
+A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect.
+
+A call can have a [Stream](#stream) block, which answers a client that asks for server-sent events with a stream of the run.
+
+### Stream
+
+How a handler's call, `Workflow(@id)` or `Agent(@id)`, streams to a client that asks for server-sent events (`Accept: text/event-stream`). Other clients get the response as without it. It takes no id. [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Attribute    | Value                                                                                                                                                                                                                                                                 | Default |
+| ------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------- |
+| `events`     | A list of the names of events to send, such as `"tool.started"`. A `*` stands for one word: `"tool.*"`, `"*.failed"`                                                                                                                                                  | None    |
+| `nested`     | Whether the events of the workflows and agents the call runs, at any depth, are sent too                                                                                                                                                                              | `false` |
+| `nestedText` | Whether what the models of the agents the call runs write is sent too. It can show a client what those agents see, such as what their tools return and their instructions, and nothing checks it on its way: turn it on only for a client entitled to see all of that | `false` |
+
+| Entry    | Holds                  |
+| -------- | ---------------------- |
+| `Events` | [Event](#event) blocks |
+
+The response starts, with status 200 and `Content-Type: text/event-stream`, once the workflow or agent has accepted its parameters; a request rejected before then gets the usual 400. The data of each event is JSON:
+
+| Event                                           | Data                                                                                                                                          |
+| ----------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------- |
+| `start`                                         | `{}`                                                                                                                                          |
+| `text`                                          | `{ "delta" }`: more of an agent's answer, for one without a `Result`                                                                          |
+| `partial`                                       | `{ "value" }`: the whole answer so far, for an agent with a `Result`. A preview, not checked                                                  |
+| `retry`                                         | `{}`: the answer didn't have its `Result`'s shape, and the model tries again; what was shown isn't the answer                                 |
+| An event in `events`, such as `tool.started`    | `{ "type", "component", "workflow", "step", "message", "data" }`, with only the public fields of its data ([Events](#events))                 |
+| The id of an [Event](#event) block              | What its `data` gives                                                                                                                         |
+| `nested-text`, `nested-partial`, `nested-retry` | As above, with the nested `agent`'s id and its `run`, with `nestedText`                                                                       |
+| `result`                                        | `{ "status", "body" }`: the response the responders give. It ends the stream                                                                  |
+| `error`                                         | `{ "status", "body" }`: the response the listener gives when the run or a responder fails, such as a 500, without details. It ends the stream |
+
+Headers a responder gives aren't sent. A comment, `: keep-alive`, is sent when nothing was sent for the listener's `keepAlive`. If the client goes away, an agent's run is cancelled.
+
+### Event
+
+An event of a run sent in your own form, under the block's id, inside a [Stream](#stream) or a [Progress](#mcplistener) block. It takes an id, which can't have a dot, nor be one of the stream's own events. [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Attribute   | Value                                                            | Required | Expression |
+| ----------- | ---------------------------------------------------------------- | -------- | ---------- |
+| `on`        | The name of the event it takes, or with a `*`, the events        | Yes      | —          |
+| `condition` | Whether it takes this one. Without it, every one                 |          | Per event  |
+| `data`      | What the client gets. Without it, the event as `events` sends it |          | Per event  |
+
+Its expressions read `event`: its `name`, `type`, `component`, `workflow`, `step`, `message` and `data`, with all of the data, not only the public fields; a field you write into `data` is sent. The first block that takes an event and whose condition holds sends it, and the event isn't also sent under its own name. A block whose expression fails sends nothing for that event, and the listener reports `stream.event.failed`.
+
+```hcl
+Stream {
+  events = ["tool.completed"]
+  Events [
+    Event(status) {
+      on = "tool.started"
+      data = {
+        text = "Looking up the price…"
+        tool = {{ event.data.tool }}
+      }
+    }
+  ]
+}
+```
 
 ### Responder
 
@@ -677,17 +740,19 @@ Asks a model once, and stores its answer in the state under the step's id: the t
 
 Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol. It takes an id. [Manifest](../packages/components/listener-mcp/manifest.yaml)
 
-| Entry                 | Value                                                                  | Required | Default   | Expression  |
-| --------------------- | ---------------------------------------------------------------------- | -------- | --------- | ----------- |
-| `description`         | String                                                                 |          |           | —           |
-| `Session`             | Attributes of each request's session, from `request`                   |          |           | Per request |
-| `Config.port`         | Integer                                                                | Yes      |           | At start    |
-| `Config.host`         | String                                                                 |          | `0.0.0.0` | At start    |
-| `Config.path`         | String starting with `/`                                               |          | `/mcp`    | At start    |
-| `Config.drainTimeout` | Integer, milliseconds                                                  |          | `10000`   | At start    |
-| `Tools`               | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params` | Yes      |           | Per request |
+| Entry                 | Value                                                                              | Required | Default   | Expression  |
+| --------------------- | ---------------------------------------------------------------------------------- | -------- | --------- | ----------- |
+| `description`         | String                                                                             |          |           | —           |
+| `Session`             | Attributes of each request's session, from `request`                               |          |           | Per request |
+| `Config.port`         | Integer                                                                            | Yes      |           | At start    |
+| `Config.host`         | String                                                                             |          | `0.0.0.0` | At start    |
+| `Config.path`         | String starting with `/`                                                           |          | `/mcp`    | At start    |
+| `Config.drainTimeout` | Integer, milliseconds                                                              |          | `10000`   | At start    |
+| `Tools`               | `Workflow(@id)` and `Agent(@id)`, each with `description`, `params` and `Progress` | Yes      |           | Per request |
 
 `request` holds the MCP request's `method`, `path` and `headers`. A tool's `params` read `request` and `session`.
+
+A tool's `Progress` block tells a client that asks for progress on a call, with a progress token, of the run's events, as progress notifications before the result. It takes `events`, `nested` and [Event](#event) blocks, as a [Stream](#stream) does, but no `nestedText`: an agent's text isn't sent over MCP. A notification's message is the event's message, its name and its public data as JSON, or what an `Event` block's `data` gives: a string as it is, anything else as JSON.
 
 ### Blocks not in the Standard Distribution yet
 
@@ -740,21 +805,25 @@ App records go to the `Logger` block's `Sinks`, or without them to the system lo
 
 ## Events
 
-The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component.
+The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component. A client that follows a run, through a [Stream](#stream) or a `Progress` block, gets an event only where the script names it, and only with its **public** fields, marked in bold below; the others are only logged.
 
 ### HttpListener events
 
 Each request ends in exactly one of the outcomes after `request.received`. All of them have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets.
 
-| Event               | Level   | When                                                                  | Further data                                                                             |
-| ------------------- | ------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `request.received`  | `debug` | A request matched a route, before anything else happens               | `route`. No `statusCode` or `duration` yet                                               |
-| `session.unmapped`  | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`  | `route`, if the request matches one; `error`. Comes first. No `statusCode` or `duration` |
-| `request.completed` | `info`  | A handler's responder answered the request                            | `route`, `workflow`; `handler` and `responder`, if they have ids                         |
-| `request.unmatched` | `info`  | No route matches the request (404), or only with another method (405) | `allow`, for a 405; `responder`, if one replaced the response                            |
-| `request.malformed` | `info`  | The request can't be read, such as a body that isn't valid JSON (400) | `error`                                                                                  |
-| `request.rejected`  | `info`  | A handler can't give its workflow valid parameters (400)              | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`          |
-| `request.failed`    | `error` | The request was answered with a 500                                   | `route`; `reason`: `workflow`, `store`, `responder` or `internal`                        |
+| Event                 | Level   | When                                                                                | Further data                                                                             |
+| --------------------- | ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| `request.received`    | `debug` | A request matched a route, before anything else happens                             | `route`. No `statusCode` or `duration` yet                                               |
+| `session.unmapped`    | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                | `route`, if the request matches one; `error`. Comes first. No `statusCode` or `duration` |
+| `request.completed`   | `info`  | A handler's responder answered the request                                          | `route`, `workflow`; `handler` and `responder`, if they have ids                         |
+| `request.unmatched`   | `info`  | No route matches the request (404), or only with another method (405)               | `allow`, for a 405; `responder`, if one replaced the response                            |
+| `request.malformed`   | `info`  | The request can't be read, such as a body that isn't valid JSON (400)               | `error`                                                                                  |
+| `request.rejected`    | `info`  | A handler can't give its workflow valid parameters (400)                            | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`          |
+| `request.failed`      | `error` | The request was answered with a 500                                                 | `route`; `reason`: `workflow`, `store`, `responder` or `internal`                        |
+| `request.cancelled`   | `info`  | The client of a stream went away before its run ended                               | `route`, `handler`, `workflow` or `agent`. No `statusCode`                               |
+| `stream.event.failed` | `warn`  | An expression of a `Stream`'s `Event` block failed; nothing was sent for that event | `route`, `form`, `event`, `error`. No `statusCode` or `duration`                         |
+
+`request.completed` and `request.failed` have `streamed: true` for a request answered with a stream.
 
 For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
 
@@ -762,39 +831,42 @@ For `request.failed`: with reason `workflow`, `workflow` names the workflow, whi
 
 The workflow also emits the events of its steps.
 
-| Event                | Level   | When                 | Data                                                                         |
-| -------------------- | ------- | -------------------- | ---------------------------------------------------------------------------- |
-| `workflow.started`   | `debug` | The workflow started | `params`, with defaults applied                                              |
-| `workflow.completed` | `debug` | The workflow ended   | `result`, `duration`                                                         |
-| `workflow.failed`    | `error` | The workflow failed  | `step`, if a step failed; `error`, with its `code` and `message`; `duration` |
-| `step.started`       | `debug` | A step started       | `type`, the step's type                                                      |
-| `step.completed`     | `debug` | A step ended         | `output`, what it produced; `duration`; `halted`, if it ended the workflow   |
-| `step.failed`        | `warn`  | A step failed        | `error`, with its `code` and `message`; `duration`                           |
+| Event                | Level   | When                 | Data                                                                                     |
+| -------------------- | ------- | -------------------- | ---------------------------------------------------------------------------------------- |
+| `workflow.started`   | `debug` | The workflow started | `params`, with defaults applied                                                          |
+| `workflow.completed` | `debug` | The workflow ended   | `result`, **`duration`**                                                                 |
+| `workflow.failed`    | `error` | The workflow failed  | **`step`**, if a step failed; `error`, with its **`code`** and `message`; **`duration`** |
+| `step.started`       | `debug` | A step started       | **`type`**, the step's type                                                              |
+| `step.completed`     | `debug` | A step ended         | `output`, what it produced; **`duration`**; **`halted`**, if it ended the workflow       |
+| `step.failed`        | `warn`  | A step failed        | `error`, with its **`code`** and `message`; **`duration`**                               |
 
 ### Agent events
 
-| Event               | Level | Data                                |
-| ------------------- | ----- | ----------------------------------- |
-| `agent.started`     | debug | `params`                            |
-| `agent.completed`   | debug | `result`, `turns`, `duration`       |
-| `agent.failed`      | error | `error`, `duration`                 |
-| `turn.completed`    | debug | `turn`, `stop`, `tools`, `duration` |
-| `tool.completed`    | debug | `tool`, `turn`, `duration`          |
-| `tool.failed`       | warn  | `tool`, `turn`, `error`, `duration` |
-| `message.generated` | trace | `turn`, `text`, `calls`             |
+| Event               | Level | Data                                                                                  |
+| ------------------- | ----- | ------------------------------------------------------------------------------------- |
+| `agent.started`     | debug | `params`                                                                              |
+| `agent.completed`   | debug | `result`, **`turns`**, **`duration`**                                                 |
+| `agent.failed`      | error | `error`, with its **`code`** and `message`; **`duration`**                            |
+| `agent.cancelled`   | info  | **`duration`**: nobody follows the run any more, as when a streaming client went away |
+| `turn.completed`    | debug | **`turn`**, **`stop`**, **`tools`**, **`duration`**                                   |
+| `tool.started`      | debug | **`tool`**, **`turn`**                                                                |
+| `tool.completed`    | debug | **`tool`**, **`turn`**, **`duration`**                                                |
+| `tool.failed`       | warn  | **`tool`**, **`turn`**, `error`, **`duration`**                                       |
+| `message.generated` | trace | `turn`, `text`, `calls`                                                               |
 
 ### Model events
 
-Every model type, such as `AnthropicModel` and `OpenAIModel`, emits `call.completed` (debug), with `model`, `stop`, `tokens` (`input`, `output`, `cached`) and `duration`, and `call.failed` (warn), with `model`, `error` and `duration`.
+Every model type, such as `AnthropicModel` and `OpenAIModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
 
 ### McpListener events
 
-| Event              | Level | Data                         |
-| ------------------ | ----- | ---------------------------- |
-| `session.unmapped` | warn  | `error`                      |
-| `tool.completed`   | info  | `tool`, `duration`           |
-| `tool.rejected`    | info  | `tool`, `reason`, `problems` |
-| `tool.failed`      | error | `tool`, `error`, `duration`  |
+| Event                   | Level | Data                                                                                 |
+| ----------------------- | ----- | ------------------------------------------------------------------------------------ |
+| `session.unmapped`      | warn  | `error`                                                                              |
+| `tool.completed`        | info  | `tool`, `duration`                                                                   |
+| `tool.rejected`         | info  | `tool`, `reason`, `problems`                                                         |
+| `tool.failed`           | error | `tool`, `error`, `duration`                                                          |
+| `progress.event.failed` | warn  | `tool`, `form`, `event`, `error`: an expression of a `Progress` `Event` block failed |
 
 ### LogStep events
 
@@ -839,6 +911,8 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or one of the wrong kind                                                                                                      |
 | `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle, such as two agents that are each other's tools                                                               |
 | `DSL_EXCLUSIVE`            | A block gives more than one of the entries it takes only one of, such as a handler's `Workflow` and `Agent`                                              |
+| `DSL_UNKNOWN_EVENT`        | A name in a `Stream`'s or `Progress`'s `events`, or an `Event`'s `on`, matches no event a block declares                                                 |
+| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%` can't be read                                                                                                                |
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
 | `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |

@@ -348,6 +348,16 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
           'x-tessere': { exactlyOne: ['first', 'second'] },
         },
       },
+      Optional: {
+        kind: 'caller',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: { first: { type: 'string' }, second: { type: 'string' } },
+          'x-tessere': { atMostOne: ['first', 'second'] },
+        },
+      },
     },
   };
   const toolValidator = new Validator([tools], engines, 'Project');
@@ -389,6 +399,79 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
     expect(run(callers(''))).toEqual(['DSL_MISSING_REQUIRED: Caller needs one of: first, second']);
     expect(run(callers('first = "1"\n second = "2"'))).toEqual([
       'DSL_EXCLUSIVE: Caller takes only one of first, second, not first and second',
+    ]);
+  });
+
+  it('takes none or one of the entries a type names in atMostOne, and reports several', () => {
+    const optional = (body: string) => `Project {\n Callers [\n Optional(x) {\n ${body}\n }\n ]\n}`;
+    expect(run(optional(''))).toEqual([]);
+    expect(run(optional('first = "a"'))).toEqual([]);
+    expect(run(optional('first = "a"\n second = "b"'))).toEqual([
+      'DSL_EXCLUSIVE: Optional takes only one of first, second, not first and second',
+    ]);
+  });
+});
+
+describe('streams: event names and reserved ids', () => {
+  const streams: Manifest = {
+    types: {
+      Project: {
+        kind: 'project',
+        id: 'none',
+        schema: { type: 'object', properties: { Listeners: list(ofKind('listener')) } },
+      },
+      Listener: {
+        kind: 'listener',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            events: { type: 'array', items: { type: 'string' }, 'x-tessere': { events: true } },
+            Events: list(ofType('Event')),
+          },
+        },
+        events: { 'request.completed': { level: 'info', message: 'Answered' } },
+        types: {
+          Event: {
+            kind: 'stream-event',
+            id: 'required',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { on: { type: 'string', 'x-tessere': { events: true } } },
+              'x-tessere': { reservedIds: ['start', 'result'] },
+            },
+            events: { 'tool.started': { level: 'debug', message: 'A tool was called' } },
+          },
+        },
+      },
+    },
+  };
+  const validator = new Validator([streams], engines, 'Project');
+  const run = (body: string) =>
+    validator
+      .validate(parse(`Project {\n Listeners [\n Listener(l) {\n ${body}\n }\n ]\n}`))
+      .map(({ code, message }) => `${code}: ${message}`);
+
+  it('accepts names that a type declares, nested types included, and patterns that match one', () => {
+    expect(run('events = ["request.completed", "tool.*", "*.started"]')).toEqual([]);
+    expect(run('Events [\n Event(status) {\n on = "tool.started"\n }\n ]')).toEqual([]);
+  });
+
+  it('reports names that no type declares', () => {
+    expect(run('events = ["tool.strated", "tool.*.x"]')).toEqual([
+      "DSL_UNKNOWN_EVENT: 'events' names 'tool.strated', which no type declares as an event",
+      "DSL_UNKNOWN_EVENT: 'events' names 'tool.*.x', which no type declares as an event",
+    ]);
+    expect(run('Events [\n Event(status) {\n on = "step.*"\n }\n ]')).toEqual([
+      "DSL_UNKNOWN_EVENT: 'on' names 'step.*', which no type declares as an event",
+    ]);
+  });
+
+  it('reports a block with an id its type reserves', () => {
+    expect(run('Events [\n Event(result) {\n on = "tool.started"\n }\n ]')).toEqual([
+      "DSL_INVALID_VALUE: Event cannot have the id 'result', which is reserved: start, result",
     ]);
   });
 });

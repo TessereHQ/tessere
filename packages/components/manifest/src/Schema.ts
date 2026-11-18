@@ -186,22 +186,53 @@ export class InvalidValuesError extends Error {
   }
 }
 
-// A block that must give exactly one of some entries, such as a handler's
-// Workflow or Agent (`x-tessere.exactlyOne`), and gives none or several.
-function exactlyOneProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
-  const names = schema['x-tessere']?.exactlyOne;
+// A block that must give exactly one of some entries
+// (`x-tessere.exactlyOne`), and gives none or several; or
+// at most one of them (`x-tessere.atMostOne`), such as a handler's Workflow or
+// Agent, and gives several.
+function exclusiveProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
+  const options = schema['x-tessere'];
+  const names = options?.exactlyOne ?? options?.atMostOne;
   if (names === undefined) {
     return [];
   }
   const given = names.filter((name) => values[name] !== undefined);
-  if (given.length === 1) {
-    return [];
+  if (given.length === 0 && options?.exactlyOne !== undefined) {
+    return [`One of ${names.join(', ')} is required`];
   }
-  return [
-    given.length === 0
-      ? `One of ${names.join(', ')} is required`
-      : `Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`,
-  ];
+  return given.length > 1 ? [`Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`] : [];
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+/**
+ * The part of an event's data that its schema marks as safe to show to
+ * clients (`x-tessere.public`): each marked property whole, and of an object
+ * property that is not marked, its own marked properties. Everything else is
+ * left out, as is all of the data when the schema marks nothing.
+ */
+export function publicPart(schema: ManifestSchema | undefined, value: unknown): Record<string, unknown> {
+  const part: Record<string, unknown> = {};
+  if (schema?.properties === undefined || !isRecord(value)) {
+    return part;
+  }
+  for (const [name, property] of Object.entries(schema.properties)) {
+    const field = value[name];
+    if (field === undefined) {
+      continue;
+    }
+    if (property['x-tessere']?.public === true) {
+      part[name] = field;
+      continue;
+    }
+    const nested = publicPart(property, field);
+    if (Object.keys(nested).length > 0) {
+      part[name] = nested;
+    }
+  }
+  return part;
 }
 
 /**
@@ -232,7 +263,7 @@ export class ValuesChecker {
     const given = Object.fromEntries(Object.entries(values).filter(([, value]) => value !== undefined));
     const converted = coerce(schema, given) as Record<string, unknown>;
     const problems = validate(converted) ? [] : (validate.errors ?? []).map((error) => describeError(error, converted));
-    problems.push(...exactlyOneProblems(type.schema, converted));
+    problems.push(...exclusiveProblems(type.schema, converted));
     if (problems.length > 0) {
       throw new InvalidValuesError([...new Set(problems)]);
     }

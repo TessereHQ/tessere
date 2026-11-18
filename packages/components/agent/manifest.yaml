@@ -108,8 +108,8 @@ types:
           type: object
           properties:
             result: {}
-            turns: { type: integer }
-            duration: { type: number, description: Milliseconds }
+            turns: { type: integer, x-tessere: { public: true } }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       agent.failed:
         level: error
         message: The agent failed
@@ -119,28 +119,50 @@ types:
             error:
               type: object
               properties:
-                code: { type: string }
+                code: { type: string, x-tessere: { public: true } }
                 message: { type: string }
-            duration: { type: number, description: Milliseconds }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
+      agent.cancelled:
+        level: info
+        message: The agent was cancelled
+        description: Nobody follows its run any more, such as when a client went away.
+        data:
+          type: object
+          properties:
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       turn.completed:
         level: debug
         message: The model replied
         data:
           type: object
           properties:
-            turn: { type: integer }
-            stop: { enum: [end, tool_calls, max_tokens, refusal] }
-            tools: { type: array, items: { type: string }, description: The tools the model called }
-            duration: { type: number, description: Milliseconds }
+            turn: { type: integer, x-tessere: { public: true } }
+            stop: { enum: [end, tool_calls, max_tokens, refusal], x-tessere: { public: true } }
+            tools:
+              {
+                type: array,
+                items: { type: string },
+                description: The tools the model called,
+                x-tessere: { public: true },
+              }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
+      tool.started:
+        level: debug
+        message: A tool was called
+        data:
+          type: object
+          properties:
+            tool: { type: string, x-tessere: { public: true } }
+            turn: { type: integer, x-tessere: { public: true } }
       tool.completed:
         level: debug
         message: A tool returned
         data:
           type: object
           properties:
-            tool: { type: string }
-            turn: { type: integer }
-            duration: { type: number, description: Milliseconds }
+            tool: { type: string, x-tessere: { public: true } }
+            turn: { type: integer, x-tessere: { public: true } }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       tool.failed:
         level: warn
         message: A tool failed
@@ -148,10 +170,10 @@ types:
         data:
           type: object
           properties:
-            tool: { type: string }
-            turn: { type: integer }
+            tool: { type: string, x-tessere: { public: true } }
+            turn: { type: integer, x-tessere: { public: true } }
             error: { type: string }
-            duration: { type: number, description: Milliseconds }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
       message.generated:
         level: trace
         message: The model's reply

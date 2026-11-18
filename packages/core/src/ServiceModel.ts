@@ -15,11 +15,13 @@ export const SERVICE_MODEL_VALUE_KEY = '$__value__';
 
 /**
  * A value only known when the service starts: `%env(NAME)%`,
- * `%env(NAME, "default")%` or `%secret(NAME)%` (DSL-052).
+ * `%env(NAME, "default")%`, `%secret(NAME)%` or `%file("path")%` (DSL-052).
+ * For a file, `name` is its path, relative to the directory of the script
+ * that `location` names.
  */
 export type ServiceModelPlaceholder = {
   [SERVICE_MODEL_VALUE_KEY]: 'placeholder';
-  source: 'env' | 'secret';
+  source: 'env' | 'secret' | 'file';
   name: string;
   /**
    * The value if the variable is not set. Absent if it must be set. Only an

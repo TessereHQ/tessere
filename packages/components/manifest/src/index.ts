@@ -16,5 +16,5 @@ export type {
   TypeTable,
 } from './Manifest';
 export { readManifest } from './Read';
-export { coerce, describeError, instanceSchema, InvalidValuesError, ValuesChecker } from './Schema';
+export { coerce, describeError, instanceSchema, InvalidValuesError, publicPart, ValuesChecker } from './Schema';
 export type { InstanceSchema } from './Schema';

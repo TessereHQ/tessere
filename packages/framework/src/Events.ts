@@ -1,11 +1,21 @@
-import type { ComponentEvent, IEventEmitter, IEventSubscriber, LogInput, LogLevel } from '@tessere/core';
-import { LOG_LEVEL_NAMES, parseLogLevel } from '@tessere/core';
-import type { ManifestAttributeValue, ManifestEvent, ManifestType } from '@tessere/manifest';
+import type {
+  ComponentEvent,
+  IEventEmitter,
+  IEventSubscriber,
+  IExecutionContext,
+  LogInput,
+  LogLevel,
+} from '@tessere/core';
+import { LOG_LEVEL_NAMES, parseLogLevel, PROGRESS } from '@tessere/core';
+import type { ManifestAttributeValue, ManifestEvent, ManifestSchema, ManifestType } from '@tessere/manifest';
+import { publicPart } from '@tessere/manifest';
 
-/** An event's level and message, as they are for one instance. */
+/** An event's level and message, as they are for one instance, and the schema of its data. */
 export type EventDeclaration = {
   level: LogLevel;
   message: string;
+  /** Which fields of its data are safe to show to clients (`x-tessere.public`). */
+  data?: ManifestSchema | undefined;
 };
 
 export function isSubscriber(value: unknown): value is IEventSubscriber {
@@ -110,16 +120,28 @@ export function declarationsOf(
     declarations.set(name, {
       level: parseLogLevel(valueOf(name, 'level', event.level)),
       message: valueOf(name, 'message', event.message),
+      data: event.data,
     });
   }
   return declarations;
+}
+
+// A copy of data, so that what a progress channel sends later is the data as
+// it was emitted. Data that cannot be copied, such as a function, is kept.
+function copyOf(value: unknown): unknown {
+  try {
+    return structuredClone(value);
+  } catch {
+    return value;
+  }
 }
 
 /**
  * The emitter of one instance (FW-012). It accepts the events the instance's
  * type declares, and delivers each one to every subscriber, synchronously and
  * in the async context of the code that emitted it, so that a subscriber can
- * read the session context.
+ * read the session context. It also offers each one to the progress channel
+ * of the code that emitted it, if that code has one (`PROGRESS`).
  */
 export class EventEmitter implements IEventEmitter {
   /**
@@ -131,6 +153,7 @@ export class EventEmitter implements IEventEmitter {
     private readonly component: string | undefined,
     private readonly declarations: ReadonlyMap<string, EventDeclaration>,
     private readonly subscribers: readonly IEventSubscriber[],
+    private readonly context?: IExecutionContext,
   ) {}
 
   emit(name: string, data?: LogInput): void {
@@ -139,7 +162,10 @@ export class EventEmitter implements IEventEmitter {
       // A programming error in the component, for its tests to find (LOG-024).
       throw new Error(`The type '${this.type}' does not declare the event '${name}'`);
     }
-    if (this.subscribers.length === 0) {
+    const progress = this.context?.get(PROGRESS);
+    const scope = progress === undefined ? undefined : this.context?.scope();
+    const offered = progress !== undefined && scope !== undefined && progress.accepts(name, scope);
+    if (this.subscribers.length === 0 && !offered) {
       return;
     }
 
@@ -183,6 +209,25 @@ export class EventEmitter implements IEventEmitter {
         }
       } catch (error) {
         console.error(`An event subscriber failed on '${name}':`, error);
+      }
+    }
+
+    // The channel decides what reaches its client; a channel that fails must
+    // not affect the component, as a subscriber must not.
+    if (offered) {
+      try {
+        progress.event({
+          name,
+          type: this.type,
+          component: this.component,
+          message: declaration.message,
+          workflow: scope.workflowId,
+          step: scope.stepId,
+          data: copyOf(event.data),
+          public: publicPart(declaration.data, event.data),
+        });
+      } catch (error) {
+        console.error(`A progress channel failed on '${name}':`, error);
       }
     }
   }

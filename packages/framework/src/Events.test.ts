@@ -1,7 +1,8 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, expect, it } from '@jest/globals';
-import type { ComponentEvent, IEventSubscriber } from '@tessere/core';
-import { LogLevel } from '@tessere/core';
+import type { ComponentEvent, IEventSubscriber, IProgress, ProgressEvent } from '@tessere/core';
+import { LogLevel, PROGRESS } from '@tessere/core';
+import { ExecutionContextStore } from './ExecutionContextStore';
 import { EventEmitter } from './Events';
 
 const declarations = new Map([['thing.happened', { level: LogLevel.INFO, message: 'The thing happened' }]]);
@@ -91,5 +92,121 @@ describe('EventEmitter', () => {
     expect(() => {
       emitter().emit('thing.vanished');
     }).toThrow("The type 'Thing' does not declare the event 'thing.vanished'");
+  });
+});
+
+describe('EventEmitter and a progress channel', () => {
+  const store = new ExecutionContextStore();
+  const tool = {
+    level: LogLevel.DEBUG,
+    message: 'A tool returned',
+    data: {
+      type: 'object',
+      properties: {
+        tool: { type: 'string', 'x-tessere': { public: true } },
+        output: {},
+        error: {
+          type: 'object',
+          properties: { code: { type: 'string', 'x-tessere': { public: true } }, message: { type: 'string' } },
+        },
+      },
+    },
+  };
+  // Runs `fn` in an execution of its own.
+  const inExecution = (fn: () => void): Promise<void> =>
+    store.execute({}, () => {
+      fn();
+      return Promise.resolve();
+    });
+  const toolEmitter = (...subscribers: IEventSubscriber[]) =>
+    new EventEmitter('Agent', 'assistant', new Map([['tool.completed', tool]]), subscribers, store);
+
+  // A channel that accepts the events it is told to, and keeps them, with
+  // the scopes it was asked about.
+  function channel(accepted: string[]): IProgress & { events: ProgressEvent[]; asked: unknown[] } {
+    const events: ProgressEvent[] = [];
+    const asked: unknown[] = [];
+    return {
+      events,
+      asked,
+      signal: new AbortController().signal,
+      started: (id) => ({ id, run: 1 }),
+      text: () => undefined,
+      partial: () => undefined,
+      retry: () => undefined,
+      accepts: (name, scope) => {
+        asked.push({ name, scope });
+        return accepted.includes(name);
+      },
+      event: (event) => events.push(event),
+    };
+  }
+
+  it('offers an event to the channel of the code that emitted it, with all its data and its public part', async () => {
+    const progress = channel(['tool.completed']);
+    const data = { tool: 'shipping-cost', output: { cost: 9.5 }, error: { code: 'X', message: 'secret' } };
+    await inExecution(() => {
+      store.withValue(PROGRESS, progress, () => {
+        store.within({ workflowId: 'assistant', stepId: 'ask' }, () => {
+          toolEmitter().emit('tool.completed', data);
+        });
+      });
+    });
+    data.output.cost = 0;
+    expect(progress.asked).toEqual([{ name: 'tool.completed', scope: { workflowId: 'assistant', stepId: 'ask' } }]);
+    expect(progress.events).toEqual([
+      {
+        name: 'tool.completed',
+        type: 'Agent',
+        component: 'assistant',
+        message: 'A tool returned',
+        workflow: 'assistant',
+        step: 'ask',
+        // A copy, as the data was when it was emitted.
+        data: { tool: 'shipping-cost', output: { cost: 9.5 }, error: { code: 'X', message: 'secret' } },
+        public: { tool: 'shipping-cost', error: { code: 'X' } },
+      },
+    ]);
+  });
+
+  it('does not build the data of an event the channel does not want, without subscribers', async () => {
+    const progress = channel([]);
+    let built = false;
+    await inExecution(() => {
+      store.withValue(PROGRESS, progress, () => {
+        toolEmitter().emit('tool.completed', () => {
+          built = true;
+          return {};
+        });
+      });
+    });
+    expect(progress.asked).toHaveLength(1);
+    expect(progress.events).toEqual([]);
+    expect(built).toBe(false);
+  });
+
+  it('keeps delivering to subscribers when a channel throws, and reports it', async () => {
+    const received: string[] = [];
+    const failing: IProgress = {
+      ...channel(['tool.completed']),
+      event: () => {
+        throw new Error('the client is gone');
+      },
+    };
+    const errors = await capturingErrors(() => {
+      void inExecution(() => {
+        store.withValue(PROGRESS, failing, () => {
+          toolEmitter({ receive: (event) => received.push(event.name) }).emit('tool.completed', {});
+        });
+      });
+    });
+    expect(received).toEqual(['tool.completed']);
+    expect(errors[0]?.[0]).toBe("A progress channel failed on 'tool.completed':");
+  });
+
+  it('offers nothing outside a run that has a channel', () => {
+    const received: string[] = [];
+    toolEmitter({ receive: (event) => received.push(event.name) }).emit('tool.completed', {});
+    expect(received).toEqual(['tool.completed']);
   });
 });

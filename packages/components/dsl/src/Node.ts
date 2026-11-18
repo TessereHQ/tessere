@@ -71,6 +71,22 @@ export class SecretPlaceholder {
   }
 }
 
+/**
+ * A `%file("path")%` value: the text of a file beside the script, read when
+ * the service starts.
+ */
+export class FilePlaceholder {
+  /** @param path Relative to the directory of the script that holds it. */
+  constructor(
+    public path: string,
+    public location: SourceLocation | null = null,
+  ) {}
+
+  toString(): string {
+    return `%file(${JSON.stringify(this.path)})%`;
+  }
+}
+
 /** An `@id` value: refers to the id of a `Type(id)` block elsewhere. */
 export class IdReference {
   constructor(
@@ -103,7 +119,15 @@ export class ObjectValue {
 }
 
 export type AttributeValue =
-  string | Expression | Template | EnvPlaceholder | SecretPlaceholder | IdReference | ListValue | ObjectValue;
+  | string
+  | Expression
+  | Template
+  | EnvPlaceholder
+  | SecretPlaceholder
+  | FilePlaceholder
+  | IdReference
+  | ListValue
+  | ObjectValue;
 
 export class Attribute {
   constructor(

@@ -181,7 +181,11 @@ The schema describes a block as an object, and each of its properties is one ent
 | `scope`        | A list of names, such as `[request]`                        | Names in scope for run-time expressions anywhere inside the value, besides `config` and those of enclosing properties                                                              |
 | `placeholders` | `true`                                                      | The value may be a placeholder, such as `%env(NAME)%`. Only `Config` uses it, so that a script reads its environment in one place                                                  |
 | `keysOf`       | `{ reference, schema, partial? }`                           | The keys of this object must be parameters of the schema, such as `Params.schema`, of the definition a reference points to; with `partial`, they needn't include the required ones |
-| `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries, such as a handler's `Workflow` or `Agent`                                                                                              |
+| `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries                                                                                                                                         |
+| `atMostOne`    | A list of entry names, on a type's schema                   | A block gives one of these entries or none, such as a handler's `Workflow` or `Agent`                                                                                              |
+| `events`       | `true`                                                      | The value names events, with `*` for a word; each must match an event a type declares                                                                                              |
+| `reservedIds`  | A list of ids, on a type's schema                           | Ids a block of the type can't have, such as the names a stream uses itself                                                                                                         |
+| `public`       | `true`, on a property of an event's `data`                  | The field is safe to show to a client that follows a run                                                                                                                           |
 
 Schemas use a profile of JSON Schema 2020-12 (CORE-029): `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `title`, `description`, `examples`, and `$defs` with `$ref` at the top level. Combinators and conditionals, such as `oneOf` and `if`, are not allowed: the DSL checks schemas itself, at a precise place in the script, and this profile keeps every rule one it can explain.
 
@@ -314,6 +318,8 @@ this.events.emit('step.completed', () => ({ output: summarize(outcome), duration
 
 Event names, and their levels, are part of the component's public interface: renaming one, removing it or changing its level is a breaking change.
 
+A script can let a client that follows a run, through a listener's `Stream` or `Progress` block, see your events (RSP-004). It sees only the fields of an event's data that the manifest marks `x-tessere: { public: true }`. Mark what holds neither personal data nor internal details, such as a name, a count or a duration, and never parameters, results, outputs or error messages; leave a field unmarked when in doubt. List the public fields in your SPEC. Marking a field public, or no longer public, changes what clients see, so treat it as you treat the event's name.
+
 Whether something is an event or a system record:
 
 | Write a system record when...                                              | Emit an event when...                                                       |
@@ -417,6 +423,8 @@ For each event, a listener:
 
 What a route, a handler or a responder is depends on the protocol, so the listener's package declares those types and their interfaces. It can reuse `Handler` from `@tessere/project` if its handlers need nothing else.
 
+A listener that lets a client follow a run (RSP-004) runs the workflow with a progress channel, set under Core's `PROGRESS` key with the `withValue` of its `$context`, around its call of `workflowResolver`. Workflows and agents report their start and an agent's text to it, and the framework's emitter offers it every event emitted during the run. Extend Core's `ProgressChannel`, which decides from the script's `ProgressOptions` what reaches the client, in which form and in which order; implement `opened`, which a run's start calls, `send`, which delivers one item in the protocol, and `formFailed`. Wait for `drained()` before sending the response, and call `cancel()` when the client goes away. Declare the `Stream`-like block and its `Event` blocks as nested types of kind `stream` and `stream-event`, exported as Core's `ProgressOptions` and `ProgressEventForm`. The HTTP listener's `EventStream` and the MCP listener's progress channel are the examples.
+
 ### Connectors
 
 A connector implements `IConnector`, and makes one call to another system for each `do(request)`. Declare the request and response types it uses, even though `IConnector` types them as `unknown` (CORE-007), and document them for script authors, since a `ConnectorStep`'s `options` are the request and its stored value is the response. Emit an event for each call, and one for a call that fails for good, without secrets in the data. A connector is created once and shared by every step that refers to it, so it must not keep state between calls that one call could see from another.
@@ -466,6 +474,8 @@ export class MistralModel extends AbstractModel {
   }
 }
 ```
+
+Stream the reply from the provider, and call `request.onText` with each piece of its text as it arrives, so that a client can follow the run (MDL-007); a long reply then doesn't run into an HTTP timeout either. Mark the public fields of your `call.completed`, as the existing model types do.
 
 The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists what every model type does: send the conversation unchanged, send back a reply it made in the provider's own form (`native`), never force a tool call, convert schemas with `toStrict` and `toStructuredOutput`, and use the same names for the same settings. Its manifest declares `call.completed` and `call.failed` as `AnthropicModel`'s does. Test it against a local stand-in for the provider's API, through the SDK's `baseURL`, as `@tessere/model-anthropic` does. Supporting another provider changes nothing else: not the DSL, not the agents.
 

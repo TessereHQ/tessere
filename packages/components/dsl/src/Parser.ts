@@ -2,6 +2,7 @@ import type { ExpressionEngines } from '@tessere/core';
 import {
   Attribute,
   EnvPlaceholder,
+  FilePlaceholder,
   Expression,
   IdReference,
   ListValue,
@@ -273,6 +274,10 @@ export class Parser {
       const start = this.location();
       return new SecretPlaceholder(this.parsePlaceholder().name, start);
     }
+    if (this.is(TokenType.PLACEHOLDER_FILE)) {
+      const start = this.location();
+      return new FilePlaceholder(this.parseFilePlaceholder(), start);
+    }
     if (this.is(TokenType.ID_REFERENCE)) {
       const reference = new IdReference(this.value().slice(1), this.location());
       this.advance();
@@ -450,6 +455,24 @@ export class Parser {
     }
     this.advance();
     return { name, defaultValue: unquote(quoted) };
+  }
+
+  // The path of a file placeholder: literal text, which cannot hold an
+  // expression.
+  private parseFilePlaceholder(): string {
+    const raw = this.value();
+    const quoted = /^%file\(\s*([\s\S]*?)\s*\)%$/.exec(raw)?.[1] ?? '""';
+    const expression = unescapedExpressionStart(quoted);
+    if (expression !== -1) {
+      const { line, column } = this.positionAt(raw, raw.indexOf(quoted) + expression);
+      throw new UnexpectedTokenException(
+        new Token(this.currentToken.type, raw, line, column),
+        this.source,
+        'The path of a file cannot contain an expression: write \\{{ for a literal {{',
+      );
+    }
+    this.advance();
+    return unquote(quoted);
   }
 
   private parseList(): ListValue {

@@ -436,7 +436,7 @@ export class ServiceLocator implements IServiceLocator {
         );
       }
       if (arg === '$events') {
-        emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers);
+        emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers, this.context);
         return emitter;
       }
       if (arg === '$context') {
