@@ -13,6 +13,7 @@ import type {
   Session,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, LogLevel } from '@tessere/core';
+import type { AppLogTarget } from '.';
 import { AppLog, Logger } from '.';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
@@ -344,7 +345,7 @@ describe('Logger', () => {
     });
 
     it('needs a logger that has an app log', () => {
-      expect(() => new AppLog('info', undefined, undefined, {} as Logger)).toThrow('cannot configure an app log');
+      expect(() => new AppLog('info', undefined, undefined, {} as AppLogTarget)).toThrow('cannot configure an app log');
     });
 
     it('replaces the app layout of the distribution with its own', async () => {
