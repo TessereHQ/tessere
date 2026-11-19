@@ -8,6 +8,7 @@ export * from './Progress';
 export * from './Connector';
 export * from './Listener';
 export * from './Workflow';
+export * from './Schema';
 export * from './Project';
 export * from './Resolver';
 export * from './Expression';

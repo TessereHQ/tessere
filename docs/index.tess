@@ -64,31 +64,35 @@ Project {
     Workflow(greet) {
       description = "Greets someone by name."
 
-      // The parameters and the result, in JSON Schema. A default is applied
-      // when the parameter is not given.
+      // The parameters and the result, as schemas: a property may be left out
+      // unless it says required = true, and a default is applied when the
+      // parameter is not given.
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            name = { type = "string" }
-            shout = {
-              type = "boolean"
-              default = false
-            }
+        Properties [
+          Property(name) {
+            description = "Somebody's name."
+            type = "string"
+            required = true
           }
-          required = ["name"]
-        }
+          Property(shout) {
+            description = "If somebody should shout it, or not."
+            type = "boolean"
+            default = false
+          }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            message = { type = "string" }
-            refused = { type = "boolean" }
+        Properties [
+          Property(message) {
+            type = "string"
+            required = true
           }
-          required = ["message", "refused"]
-        }
+          Property(refused) {
+            type = "boolean"
+            required = true
+          }
+        ]
       }
 
       // `params` and `state` are in scope in every step. Each step's value is

@@ -231,6 +231,9 @@ class Build {
     scope: readonly string[],
   ): Promise<unknown> {
     const inner = [...scope, ...scopeOf(schema)];
+    if (schema?.['x-tessere']?.schema !== undefined) {
+      return this.schemaBlock(value, schema, inner);
+    }
     if (schema?.['x-tessere']?.expression === 'runtime') {
       return this.resolver(value, inner);
     }
@@ -251,6 +254,39 @@ class Build {
     const entries: [string, unknown][] = [];
     for (const [key, entry] of Object.entries(value)) {
       entries.push([key, await this.convert(entry, propertyOf(schema, key), inner)]);
+    }
+    return Object.fromEntries(entries);
+  }
+
+  // A schema block, such as a workflow's `Params` (DSL-115): its `schema` is
+  // data, the condition of each of its `rules` a resolver, and its other
+  // entries, such as a `Result`'s `resolver`, what the manifest declares.
+  private async schemaBlock(
+    value: ServiceModelValue,
+    property: ManifestSchema,
+    scope: readonly string[],
+  ): Promise<unknown> {
+    if (value === null || typeof value !== 'object' || Array.isArray(value) || isMarked(value)) {
+      return value;
+    }
+    const entries: [string, unknown][] = [];
+    for (const [key, entry] of Object.entries(value)) {
+      if (key === 'schema') {
+        entries.push([key, structuredClone(entry)]);
+      } else if (key === 'rules' && Array.isArray(entry)) {
+        const rules: unknown[] = [];
+        for (const rule of entry) {
+          const { condition = null, error = null, ...rest } = rule as Record<string, ServiceModelValue>;
+          rules.push({
+            ...((await this.convert(rest, undefined, scope)) as Record<string, unknown>),
+            condition: await this.resolver(condition, scope),
+            error: await this.convert(error, undefined, scope),
+          });
+        }
+        entries.push([key, rules]);
+      } else {
+        entries.push([key, await this.convert(entry, propertyOf(property, key), scope)]);
+      }
     }
     return Object.fromEntries(entries);
   }

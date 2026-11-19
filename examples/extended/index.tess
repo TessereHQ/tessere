@@ -643,25 +643,23 @@ Project {
       prompt = {{ params.question }}
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            question = { type = "string" }
+        Properties [
+          Property(question) {
+            type = "string"
+            required = true
           }
-          required = ["question"]
-        }
+        ]
       }
 
       // The shape of the answer: asked of the model as structured output,
       // and checked like any workflow's result.
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            answer = { type = "string" }
+        Properties [
+          Property(answer) {
+            type = "string"
+            required = true
           }
-          required = ["answer"]
-        }
+        ]
       }
 
       // The tools: workflows of this project, and other agents. There is no
@@ -691,30 +689,49 @@ Project {
       prompt = "How should I pack this: {{ params.item }}"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            item = {
-              type = "string"
-              description = "What is being sent, such as a glass vase"
-            }
+        Properties [
+          Property(item) {
+            type = "string"
+            description = "What is being sent, such as a glass vase"
+            required = true
           }
-          required = ["item"]
-        }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            advice = { type = "string" }
+        Properties [
+          Property(advice) {
+            type = "string"
+            required = true
           }
-          required = ["advice"]
-        }
+        ]
       }
 
       // An agent without tools is a specialist with its own model and
       // instructions.
+    }
+  ]
+
+  // Named schemas: shapes several workflows or agents share, written once
+  // and referred to as type = @name. A schema's id is unique in the project,
+  // whatever its kind, so schemas are named after things, workflows after
+  // actions.
+  Schemas [
+    Schema(error) {
+      Properties [
+        Property(type) {
+          type = "string"
+          description = "The error type"
+        }
+        Property(code) {
+          type = "string"
+          description = "The error code"
+        }
+        Property(description) {
+          type = "string"
+          description = "A description of the error"
+        }
+      ]
     }
   ]
 
@@ -725,15 +742,14 @@ Project {
       description = "Validate a valid bearer token"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            auth = {
-              type = "string"
-              description = "Bearer token string"
-            }
+        Properties [
+          Property(auth) {
+            type = "string"
+            description = "Bearer token string"
+            // A secret: left out of the log's records of the workflow.
+            sensitive = true
           }
-        }
+        ]
       }
 
       Result {
@@ -741,10 +757,8 @@ Project {
         // a boolean literal, meaning that the workflow state is a literal
         // and when accessed from the execution context, the "workflow" is
         // just that literal value.
-        schema = {
-          type = "boolean"
-          description = "If auth validates or not"
-        }
+        type = "boolean"
+        description = "If auth validates or not"
 
         // The resolver has access to config, params and state, the values of
         // the steps that ran, by their ids, and the util helpers. It cannot read
@@ -762,17 +776,13 @@ Project {
       // This is an example if params as a literal. As we can see in the resolver
       // we use "params" directly as the parameter value.
       Params {
-        schema = {
-          type = "string"
-          description = "The request Id"
-        }
+        type = "string"
+        description = "The request Id"
       }
 
       Result {
-        schema = {
-          type = "boolean"
-          description = "If the request ID validated"
-        }
+        type = "boolean"
+        description = "If the request ID validated"
 
         resolver = {{ /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params)  }}
       }
@@ -781,71 +791,48 @@ Project {
     Workflow(my-workflow) {
       description = "A simple workflow"
 
-      // Workflow params are expressed in jsonschema.
+      // Workflow params are a schema: each property is a Property block, and
+      // a property may be left out unless it says required = true. An object
+      // accepts only the properties it declares.
       Params {
-        schema = {
-          type = "object"
-          required = ["firstname", "email"]
-          properties = {
-            firstname = {
-              type = "string"
-              description = "A parameter for the workflow"
-            }
-
-            lastname = {
-              type = "string"
-              description = "Another parameter for the workflow"
-            }
-
-            email = {
-              type = "string"
-              format = "email"
-              description = "An email parameter for the workflow"
-            }
+        Properties [
+          Property(firstname) {
+            type = "string"
+            description = "A parameter for the workflow"
+            required = true
           }
-        }
+          Property(lastname) {
+            type = "string"
+            description = "Another parameter for the workflow"
+          }
+          Property(email) {
+            format = "email"
+            description = "An email parameter for the workflow"
+            required = true
+          }
+        ]
       }
 
-      // Workflow results are expressed in jsonschema.
+      // A workflow's result is a schema too. Properties implies that the
+      // result is an object, and Items that errors is a list.
       Result {
-        schema = {
-          type = "object"
-          required = ["status"]
-          properties = {
-            status = {
-              type = "string"
-              description = "The status of the workflow"
-            }
-
-            message = {
-              type = "string"
-              description = "A message from the workflow"
-            }
-
-            errors = {
-              type = "array"
-              items = {
-                type = "object"
-                properties = {
-                  type = {
-                    type = "string"
-                    description = "The error type"
-                  }
-
-                  code = {
-                    type = "string"
-                    description = "The error code"
-                  }
-
-                  description = {
-                    type = "string"
-                    description = "A description of the error"
-                  }
-                }
-              }
+        Properties [
+          Property(status) {
+            type = "string"
+            description = "The status of the workflow"
+            required = true
+          }
+          Property(message) {
+            type = "string"
+            description = "A message from the workflow"
+          }
+          Property(errors) {
+            // Each error has the shape of the named schema `error`.
+            Items {
+              type = @error
             }
           }
-        }
+        ]
 
         // The resolver is where the final workflow result is created. The
         // resolver can be a literal but also an expression. An expression
@@ -933,32 +920,51 @@ Project {
       description = "Calculates the cost of shipping a parcel, in euros"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            weight = {
-              type = "number"
-              exclusiveMinimum = 0
-              description = "The parcel's weight in kilograms"
-            }
-            country = {
-              enum = ["NL", "DE", "FR"]
-              description = "The destination, as an ISO country code"
+        Properties [
+          Property(weight) {
+            type = "number"
+            exclusiveMinimum = 0
+            description = "The parcel's weight in kilograms"
+            required = true
+          }
+          Property(country) {
+            enum = ["NL", "DE", "FR"]
+            description = "The destination, as an ISO country code"
+            required = true
+          }
+        ]
+
+        // Rules check what a schema can't, once the parameters have its
+        // shape: here, that a parcel to France weighs at most 20 kg. A rule
+        // that doesn't hold rejects the parameters with its error, whose
+        // attributes are the script's own.
+        Rules [
+          Rule(france-weight) {
+            // The parameter the rule is about, reported with its error.
+            // tessere validate checks that it is one. A rule can also give
+            // `when`, the parameters that must be given for it to run, such
+            // as an optional one its condition reads.
+            path = "weight"
+            condition = {{ params.country !== "FR" || params.weight <= 20 }}
+            error = {
+              code = "TOO_HEAVY"
+              message = "A parcel to France weighs at most 20 kg"
             }
           }
-          required = ["weight", "country"]
-        }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            cost = { type = "number" }
-            currency = { const = "EUR" }
+        Properties [
+          Property(cost) {
+            type = "number"
+            required = true
           }
-          required = ["cost", "currency"]
-        }
+          Property(currency) {
+            enum = ["EUR"]
+            required = true
+          }
+        ]
 
         resolver = {{
           const rates = {
@@ -978,13 +984,12 @@ Project {
       description = "Answers a support ticket, unless it is spam"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            text = { type = "string" }
+        Properties [
+          Property(text) {
+            type = "string"
+            required = true
           }
-          required = ["text"]
-        }
+        ]
       }
 
       Steps [
@@ -996,13 +1001,12 @@ Project {
           prompt = "Which team should handle this support ticket? {{ params.text }}"
 
           Output {
-            schema = {
-              type = "object"
-              properties = {
-                team = { enum = ["shipping", "returns", "spam"] }
+            Properties [
+              Property(team) {
+                enum = ["shipping", "returns", "spam"]
+                required = true
               }
-              required = ["team"]
-            }
+            ]
           }
         }
 

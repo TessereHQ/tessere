@@ -1,6 +1,6 @@
-import { checkValue } from '@tessere/workflow';
-import type { SchemaCheck } from '@tessere/workflow';
-import type { ValidateFunction } from 'ajv';
+import type { Problem, Schema, SchemaFormats } from '@tessere/core';
+import { checkValue } from '@tessere/schema';
+import type { SchemaCheck } from '@tessere/schema';
 import { AgentError } from './Errors';
 import type { ModelReply } from './Model';
 import { parseJson } from './Schemas';
@@ -25,18 +25,19 @@ export function checkStop(reply: ModelReply, who: string): void {
  * The value of a final answer: the text, without a schema, or the JSON it
  * holds, checked against the schema, with the schema's defaults applied.
  */
-export function readAnswer(text: string, validate: ValidateFunction | undefined): SchemaCheck {
-  if (validate === undefined) {
+export function readAnswer(text: string, schema: Schema | undefined, formats?: SchemaFormats): SchemaCheck {
+  if (schema === undefined) {
     return { ok: true, value: text };
   }
   const value = parseJson(text);
   if (value === undefined) {
-    return { ok: false, problems: ['The answer is not JSON'] };
+    return { ok: false, problems: [{ path: '', code: 'type', message: 'The answer is not JSON' }] };
   }
-  return checkValue(validate, value, 'The answer');
+  return checkValue(schema, value, { formats, what: 'The answer' });
 }
 
 /** What the model is told when its answer does not have the shape asked for, so that it answers again. */
-export function repairText(problems: readonly string[]): string {
-  return `Your answer does not have the shape asked for: ${problems.join('; ')}. Answer again, as JSON that has it.`;
+export function repairText(problems: readonly Problem[]): string {
+  const sentences = problems.map(({ message }) => message).join('; ');
+  return `Your answer does not have the shape asked for: ${sentences}. Answer again, as JSON that has it.`;
 }

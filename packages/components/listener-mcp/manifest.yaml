@@ -13,7 +13,7 @@ $defs:
         type: object
         x-tessere:
           expression: runtime
-          keysOf: { reference: $id, schema: Params.schema, partial: true }
+          keysOf: { reference: $id, schema: Params, partial: true }
       # What a client that asks for progress is told of the run, as progress
       # notifications. Nothing, without it.
       Progress: { x-tessere: { component: { type: Progress } } }

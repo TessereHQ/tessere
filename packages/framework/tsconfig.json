@@ -5,5 +5,15 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../components/manifest" }, { "path": "../core" }]
+  "references": [
+    {
+      "path": "../components/manifest"
+    },
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../components/schema"
+    }
+  ]
 }

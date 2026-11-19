@@ -748,7 +748,7 @@ describe('built-in responses', () => {
     const { url, events } = await serve(
       [route({ handlers: [handler('my-workflow', { responders: [responder('never', { statusCode: 418 })] })] })],
       () => {
-        throw new WorkflowParamsError('my-workflow', ["'name' is required"]);
+        throw new WorkflowParamsError('my-workflow', [{ path: 'name', code: 'required', message: 'name is required' }]);
       },
     );
     const response = await post(`${url}/things`, {});
@@ -757,7 +757,12 @@ describe('built-in responses', () => {
     expect(events.outcomes()).toMatchObject([
       {
         name: 'request.rejected',
-        data: { route: 'my-route', reason: 'parameters', problems: ["'name' is required"], statusCode: 400 },
+        data: {
+          route: 'my-route',
+          reason: 'parameters',
+          problems: [{ path: 'name', code: 'required', message: 'name is required' }],
+          statusCode: 400,
+        },
       },
     ]);
   });
@@ -878,7 +883,7 @@ describe('listener-level responders', () => {
     const { url } = await serve(
       [route()],
       () => {
-        throw new WorkflowParamsError('my-workflow', ['bad']);
+        throw new WorkflowParamsError('my-workflow', [{ message: 'bad' }]);
       },
       { responders },
     );

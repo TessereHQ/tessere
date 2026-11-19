@@ -1,5 +1,6 @@
 import type { Config } from '.';
 import { DomainError } from './Error';
+import type { Schema, SchemaFormats } from './Schema';
 
 /**
  * The parameters a workflow is started with (WF-002): its only input, by the
@@ -10,9 +11,6 @@ export type WorkflowRequest = Record<string, unknown> | string | number | boolea
 /** What a workflow returns when it finishes, as its result declares (WF-008). */
 export type WorkflowResult = unknown;
 
-/** A JSON Schema, draft 2020-12, as a script writes it. */
-export type JsonSchema = Readonly<Record<string, unknown>>;
-
 /**
  * What a workflow says about itself to the components that call it, such as
  * an agent that offers it to a model as a tool, or a listener that lists it
@@ -22,9 +20,35 @@ export type JsonSchema = Readonly<Record<string, unknown>>;
 export type WorkflowSignature = {
   readonly id: string;
   readonly description?: string | undefined;
-  readonly params?: JsonSchema | undefined;
-  readonly result?: JsonSchema | undefined;
+  readonly params?: Schema | undefined;
+  readonly result?: Schema | undefined;
+  /**
+   * The formats of the distribution that the schemas may name, so that a
+   * caller can describe them, such as in the JSON Schema it exports
+   * (SCH-040). Undefined for the built-in formats only.
+   */
+  readonly formats?: SchemaFormats | undefined;
 };
+
+/**
+ * What is wrong with a workflow's parameters: a problem its schema finds
+ * (SCH-030), or a rule of its `Params` that doesn't hold (WF-045), as
+ * `{ rule, path?, error }`, whose `error` is the script's own.
+ */
+export type ParamsProblem = Readonly<Record<string, unknown>>;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// A problem as a sentence: its message, or its error's, or else as JSON.
+function sentenceOf(problem: ParamsProblem): string {
+  const { message, error } = problem;
+  if (typeof message === 'string') {
+    return message;
+  }
+  return isRecord(error) && typeof error.message === 'string' ? error.message : JSON.stringify(problem);
+}
 
 /**
  * A WorkflowResolver runs a workflow, given its id and parameters, and returns
@@ -60,12 +84,15 @@ export interface IWorkflow {
 export class WorkflowParamsError extends DomainError {
   readonly code = 'WORKFLOW_INVALID_PARAMS';
 
-  /** @param problems One message for each invalid parameter. */
+  /**
+   * @param problems What is wrong: the problems the schema finds, or the
+   *   errors of the rules that don't hold, never both.
+   */
   constructor(
     workflowId: string,
-    readonly problems: readonly string[],
+    readonly problems: readonly ParamsProblem[],
   ) {
-    super(`The parameters of workflow '${workflowId}' are not valid: ${problems.join('; ')}`);
+    super(`The parameters of workflow '${workflowId}' are not valid: ${problems.map(sentenceOf).join('; ')}`);
     this.name = 'WorkflowParamsError';
   }
 }

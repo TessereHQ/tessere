@@ -134,7 +134,7 @@ function resultOf(value: unknown): CallToolResult {
 
 // A result that tells the calling agent what went wrong, so that it can
 // recover, without internal details (RSP-002).
-function errorOf(error: string, problems?: readonly string[]): CallToolResult {
+function errorOf(error: string, problems?: readonly unknown[]): CallToolResult {
   return {
     content: [{ type: 'text', text: JSON.stringify(problems === undefined ? { error } : { error, problems }) }],
     isError: true,

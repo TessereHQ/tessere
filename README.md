@@ -48,6 +48,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/model-openai`          | [packages/components/model-openai](packages/components/model-openai)                   | OpenAI models, through the OpenAI Responses API                    |
 | `@tessere/manifest`              | [packages/components/manifest](packages/components/manifest)                           | Reads component manifests and checks values against them           |
 | `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |
+| `@tessere/schema`                | [packages/components/schema](packages/components/schema)                               | The schema language of scripts: checks values, exports JSON Schema |
 | `@tessere/sink-console`          | [packages/components/sink-console](packages/components/sink-console)                   | Console log sink                                                   |
 | `@tessere/sink-splunk`           | [packages/components/sink-splunk](packages/components/sink-splunk)                     | Splunk log sink                                                    |
 | `@tessere/validator-jsonschema`  | [packages/components/validator-jsonschema](packages/components/validator-jsonschema)   | JSON Schema validator                                              |

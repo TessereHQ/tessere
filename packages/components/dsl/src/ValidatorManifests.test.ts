@@ -118,7 +118,7 @@ const manifest: Manifest = {
       schema: {
         type: 'object',
         properties: {
-          Params: { type: 'object', properties: { schema: { type: 'object' } } },
+          Params: { 'x-tessere': { schema: true } },
           Steps: { type: 'array', items: component('field') },
         },
       },
@@ -142,7 +142,7 @@ const manifest: Manifest = {
             type: 'object',
             additionalProperties: { 'x-tessere': { expression: 'runtime' } },
             'x-tessere': {
-              keysOf: { reference: 'flow', schema: 'Params.schema' },
+              keysOf: { reference: 'flow', schema: 'Params' },
             },
           },
         },
@@ -540,23 +540,20 @@ describe('where expressions, placeholders and references are allowed', () => {
 });
 
 describe('keysOf', () => {
-  // A handler of the flow `f`, whose Params schema has these properties, all
-  // of them required unless named in `optional`.
-  function handler(params: string, properties: string, optional: string[] = []): string {
-    const required = properties
-      .split('\n')
-      .map((line) => /^\s*([a-z]+) =/.exec(line)?.[1])
-      .filter((name): name is string => name !== undefined && !optional.includes(name));
+  // A handler of the flow `f`, whose Params have these properties, each with
+  // these entries, all of them required unless named in `optional`.
+  function handler(params: string, properties: Record<string, string[]>, optional: string[] = []): string {
+    const blocks = Object.entries(properties).map(
+      ([name, entries]) => `Property(${name}) {
+              ${[...entries, ...(optional.includes(name) ? [] : ['required = true'])].join('\n              ')}
+            }`,
+    );
     return project(`Flows [
       Flow(f) {
         Params {
-          schema = {
-            type = "object"
-            properties = {
-              ${properties}
-            }
-            required = [${required.map((name) => `"${name}"`).join(', ')}]
-          }
+          Properties [
+            ${blocks.join('\n            ')}
+          ]
         }
       }
     ]
@@ -568,20 +565,21 @@ describe('keysOf', () => {
     ]`);
   }
 
-  const one = 'a = { type = "string" }';
+  const one = { a: ['type = "string"'] };
 
   it('accepts exactly the parameters the schema declares', () => {
-    expect(diagnostics(handler('params = {\n a = 1\n}', one))).toEqual([]);
+    expect(diagnostics(handler('params = {\n a = "x"\n}', one))).toEqual([]);
+    expect(diagnostics(handler('params = {\n a = {{ config }}\n}', one))).toEqual([]);
   });
 
   it('rejects a key the schema does not declare', () => {
-    expect(diagnostics(handler('params = {\n a = 1\n b = 2\n}', one))).toEqual([
+    expect(diagnostics(handler('params = {\n a = "x"\n b = 2\n}', one))).toEqual([
       "DSL_INVALID_VALUE: 'b' is not one of the Params of @f. Available: a",
     ]);
   });
 
   it('rejects a missing required key', () => {
-    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { type = "string" }`))).toEqual([
+    expect(diagnostics(handler('params = {\n a = "x"\n}', { ...one, c: ['type = "string"'] }))).toEqual([
       "DSL_MISSING_REQUIRED: 'c' is required by the Params of @f",
     ]);
   });
@@ -591,18 +589,58 @@ describe('keysOf', () => {
   });
 
   it('does not require a key that is optional, or has a default', () => {
-    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { type = "string" }`, ['c']))).toEqual([]);
-    expect(diagnostics(handler('params = {\n a = 1\n}', `${one}\nc = { default = 1 }`))).toEqual([]);
+    expect(diagnostics(handler('params = {\n a = "x"\n}', { ...one, c: ['type = "string"'] }, ['c']))).toEqual([]);
+    expect(
+      diagnostics(handler('params = {\n a = "x"\n}', { ...one, c: ['type = "integer"', 'default = 1'] }, ['c'])),
+    ).toEqual([]);
   });
 
-  it('does not compare keys with a schema of something other than an object', () => {
+  it('checks values written as literals against their parameters, at any depth', () => {
+    const typed = {
+      a: ['type = "string"'],
+      n: ['type = "integer"', 'minimum = 1'],
+      country: ['enum = ["NL", "DE"]'],
+    };
+    expect(diagnostics(handler('params = {\n a = 1\n n = 0\n country = "BE"\n}', typed))).toEqual([
+      "DSL_INVALID_VALUE: 'params.a' must be a string",
+      "DSL_INVALID_VALUE: 'params.n' must be at least 1",
+      "DSL_INVALID_VALUE: 'params.country' must be one of NL, DE",
+    ]);
+    // A template gives text, which is checked against what the parameter takes.
+    expect(diagnostics(handler('params = {\n a = "x"\n n = "{{ config }}"\n country = "NL"\n}', typed))).toEqual([
+      "DSL_INVALID_VALUE: 'params.n' is text, but must be an integer",
+    ]);
+  });
+
+  it('checks the keys of nested objects, and the items of lists and the values of maps', () => {
+    const nested = {
+      address: ['Properties [\n Property(city) {\n type = "string"\n required = true\n }\n ]'],
+      tags: ['Items {\n type = "string"\n }'],
+      rates: ['Values {\n type = "number"\n }'],
+    };
+    const given = `params = {
+      address = {
+        town = "Utrecht"
+      }
+      tags = ["a", 1]
+      rates = {
+        NL = "high"
+      }
+    }`;
+    expect(diagnostics(handler(given, nested))).toEqual([
+      "DSL_INVALID_VALUE: 'address.town' is not a property of the Params of @f. Available: city",
+      "DSL_MISSING_REQUIRED: 'address.city' is required by the Params of @f",
+      "DSL_INVALID_VALUE: 'params.tags[1]' must be a string",
+      "DSL_INVALID_VALUE: 'params.rates.NL' must be a number",
+    ]);
+  });
+
+  it('checks a value written whole against parameters that are not an object', () => {
     const source = (params: string, type: string) =>
       project(`Flows [
       Flow(f) {
         Params {
-          schema = {
-            type = "${type}"
-          }
+          type = "${type}"
         }
       }
     ]
@@ -612,7 +650,9 @@ describe('keysOf', () => {
         ${params}
       }
     ]`);
-    expect(diagnostics(source('params = {\n a = 1\n}', 'string'))).toEqual([]);
+    expect(diagnostics(source('params = {\n a = 1\n}', 'string'))).toEqual([
+      "DSL_INVALID_VALUE: 'params' must be a string",
+    ]);
     expect(diagnostics(source('', 'string'))).toEqual([]);
   });
 

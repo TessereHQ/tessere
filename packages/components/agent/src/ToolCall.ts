@@ -1,6 +1,6 @@
 import type { ExpressionContext, IResolver, IWorkflow } from '@tessere/core';
+import { toJsonSchema, withoutProperties } from '@tessere/schema';
 import type { ToolDefinition } from './Model';
-import { withoutKeys } from './Schemas';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -60,16 +60,24 @@ export class ToolCall {
    */
   isWrapped(): boolean {
     const { params } = this.target.getSignature();
-    return params !== undefined && params.type !== 'object' && !isRecord(params.properties);
+    return params !== undefined && params.type !== 'object';
   }
 
-  /** The tool as the model sees it, without the parameters the script binds. */
+  /**
+   * The tool as the model sees it, without the parameters the script binds,
+   * its input in JSON Schema (SCH-040).
+   */
   definition(bound: Readonly<Record<string, unknown>>): ToolDefinition {
     const signature = this.target.getSignature();
-    const params = signature.params ?? { type: 'object', properties: {}, additionalProperties: false };
+    const params = signature.params ?? { type: 'object', properties: [] };
     const input = this.isWrapped()
-      ? { type: 'object', properties: { value: params }, required: ['value'], additionalProperties: false }
-      : withoutKeys(params, Object.keys(bound));
+      ? {
+          type: 'object',
+          properties: { value: toJsonSchema(params, signature.formats) },
+          required: ['value'],
+          additionalProperties: false,
+        }
+      : toJsonSchema(withoutProperties(params, Object.keys(bound)), signature.formats);
     return {
       name: this.id,
       description: this.description ?? signature.description ?? '',

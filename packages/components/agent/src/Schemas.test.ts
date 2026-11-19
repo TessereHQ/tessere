@@ -1,28 +1,11 @@
 import { describe, expect, it } from '@jest/globals';
-import { outputInstruction, parseJson, toStrict, toStructuredOutput, withoutKeys } from './Schemas';
+import { outputInstruction, parseJson, toStrict, toStructuredOutput } from './Schemas';
 
 const order = {
   type: 'object',
   properties: { customerId: { type: 'string' }, status: { enum: ['open', 'shipped'] } },
   required: ['customerId'],
 };
-
-describe('withoutKeys', () => {
-  it('leaves out the properties a script binds, and their requirement', () => {
-    expect(withoutKeys(order, ['customerId'])).toEqual({
-      type: 'object',
-      properties: { status: { enum: ['open', 'shipped'] } },
-      required: [],
-    });
-  });
-
-  it('gives a schema as it is when there is nothing to leave out, or it is not of an object', () => {
-    expect(withoutKeys(order, [])).toBe(order);
-    const text = { type: 'string' };
-    expect(withoutKeys(text, ['a'])).toBe(text);
-    expect(withoutKeys({ type: 'object', properties: { a: {} } }, ['a'])).toEqual({ type: 'object', properties: {} });
-  });
-});
 
 describe('toStructuredOutput', () => {
   it('drops the constraints providers leave out, and closes every object, at any depth', () => {

@@ -78,25 +78,29 @@ Project {
       // logLevel = "debug"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            item = { type = "string" }
-            quantity = { type = "integer" }
+        Properties [
+          Property(item) {
+            type = "string"
+            required = true
           }
-          required = ["item", "quantity"]
-        }
+          Property(quantity) {
+            type = "integer"
+            required = true
+          }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            accepted = { type = "boolean" }
-            message = { type = "string" }
+        Properties [
+          Property(accepted) {
+            type = "boolean"
+            required = true
           }
-          required = ["accepted", "message"]
-        }
+          Property(message) {
+            type = "string"
+            required = true
+          }
+        ]
       }
 
       Steps [

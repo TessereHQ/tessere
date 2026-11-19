@@ -109,36 +109,37 @@ Project {
       maxTurns = 4
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            question = { type = "string" }
-            history = {
-              type = "array"
-              items = {
-                type = "object"
-                properties = {
-                  role = { enum = ["user", "assistant"] }
-                  text = { type = "string" }
+        Properties [
+          Property(question) {
+            type = "string"
+            required = true
+          }
+          Property(history) {
+            Items {
+              Properties [
+                Property(role) {
+                  enum = ["user", "assistant"]
+                  required = true
                 }
-                required = ["role", "text"]
-              }
+                Property(text) {
+                  type = "string"
+                  required = true
+                }
+              ]
             }
           }
-          required = ["question"]
-        }
+        ]
       }
 
       // The shape of the answer: asked of the model as structured output,
       // and checked like any workflow's result.
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            answer = { type = "string" }
+        Properties [
+          Property(answer) {
+            type = "string"
+            required = true
           }
-          required = ["answer"]
-        }
+        ]
       }
 
       // The agent's tools are workflows of this project, or other agents.
@@ -155,32 +156,32 @@ Project {
       description = "Calculates the cost of shipping a parcel, in euros"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            weight = {
-              type = "number"
-              exclusiveMinimum = 0
-              description = "The parcel's weight in kilograms"
-            }
-            country = {
-              enum = ["NL", "DE", "FR"]
-              description = "The destination, as an ISO country code"
-            }
+        Properties [
+          Property(weight) {
+            type = "number"
+            exclusiveMinimum = 0
+            description = "The parcel's weight in kilograms"
+            required = true
           }
-          required = ["weight", "country"]
-        }
+          Property(country) {
+            enum = ["NL", "DE", "FR"]
+            description = "The destination, as an ISO country code"
+            required = true
+          }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            cost = { type = "number" }
-            currency = { const = "EUR" }
+        Properties [
+          Property(cost) {
+            type = "number"
+            required = true
           }
-          required = ["cost", "currency"]
-        }
+          Property(currency) {
+            enum = ["EUR"]
+            required = true
+          }
+        ]
 
         // A workflow without steps goes straight to its resolver.
         resolver = {{

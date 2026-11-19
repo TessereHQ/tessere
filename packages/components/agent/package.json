@@ -47,7 +47,7 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
-    "@tessere/workflow": "^0",
-    "ajv": "^8.20.0"
+    "@tessere/schema": "^0",
+    "@tessere/workflow": "^0"
   }
 }

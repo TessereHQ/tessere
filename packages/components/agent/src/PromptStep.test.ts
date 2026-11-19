@@ -1,4 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
+import type { Schema } from '@tessere/core';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
 import { PromptStep } from './PromptStep';
@@ -25,8 +26,11 @@ function scripted(...texts: string[]): IModel & { requests: ModelRequest[] } {
 
 const context = { config: {}, params: { text: 'My parcel is late' }, state: {} };
 const prompt = { resolve: () => Promise.resolve(`Which team? ${context.params.text}`) };
-const output = {
-  schema: { type: 'object', properties: { team: { enum: ['orders', 'returns'] } }, required: ['team'] },
+const output: { schema: Schema } = {
+  schema: {
+    type: 'object',
+    properties: [{ name: 'team', schema: { type: 'string', enum: ['orders', 'returns'] }, required: true }],
+  },
 };
 
 describe('PromptStep', () => {
@@ -44,7 +48,13 @@ describe('PromptStep', () => {
     const model = scripted('{"team":"orders"}');
     const step = new PromptStep('triage', undefined, model, undefined, prompt, output, 'debug');
     expect(await step.run(context)).toEqual({ kind: 'value', value: { team: 'orders' } });
-    expect(model.requests[0]?.output).toBe(output.schema);
+    // The model is asked for the answer's shape in JSON Schema.
+    expect(model.requests[0]?.output).toEqual({
+      type: 'object',
+      properties: { team: { type: 'string', enum: ['orders', 'returns'] } },
+      required: ['team'],
+      additionalProperties: false,
+    });
     expect(model.requests[0]?.instructions).toBe('');
   });
 
@@ -69,7 +79,10 @@ describe('PromptStep', () => {
 
   it('refuses an Output schema that is not valid', () => {
     expect(
-      () => new PromptStep('triage', undefined, scripted(), undefined, prompt, { schema: { type: 'nonsense' } }),
+      () =>
+        new PromptStep('triage', undefined, scripted(), undefined, prompt, {
+          schema: { type: 'nonsense' } as unknown as Schema,
+        }),
     ).toThrow("The Output schema of step 'triage' is not valid");
   });
 });

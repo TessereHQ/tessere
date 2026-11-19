@@ -15,23 +15,21 @@ Agents [
     prompt = {{ params.question }}
 
     Params {
-      schema = {
-        type = "object"
-        properties = {
-          question = { type = "string" }
+      Properties [
+        Property(question) {
+          type = "string"
+          required = true
         }
-        required = ["question"]
-      }
+      ]
     }
 
     Result {
-      schema = {
-        type = "object"
-        properties = {
-          answer = { type = "string" }
+      Properties [
+        Property(answer) {
+          type = "string"
+          required = true
         }
-        required = ["answer"]
-      }
+      ]
     }
 
     Tools [
@@ -49,8 +47,8 @@ Agents [
 | `instructions`  |                | The system prompt. Evaluated once, when the service starts. Long text can be written as `(mus){{ ... }}` |
 | `prompt`        | params as JSON | The message the model answers, for each run, with `params` in scope                                      |
 | `messages`      |                | Earlier turns of a conversation, a list of `{ role, text }`, with `params` in scope                      |
-| `Params`        |                | The JSON Schema of the agent's parameters, as a workflow's                                               |
-| `Result`        |                | The JSON Schema of its answer. Without it, the answer is text                                            |
+| `Params`        |                | The schema of the agent's parameters, with its `Rules`, as a workflow's                                  |
+| `Result`        |                | The schema of its answer, asked of the model as JSON Schema. Without it, the answer is text              |
 | `Tools`         |                | `Workflow(@id)` and `Agent(@id)`, each with an optional `description` and `params`                       |
 | `maxTurns`      | `10`           | The most turns one run may take                                                                          |
 | `timeout`       | `120_000`      | Milliseconds one run may take, with its tools                                                            |
@@ -82,13 +80,12 @@ Steps [
     prompt = "Which team should handle this ticket? {{ params.text }}"
 
     Output {
-      schema = {
-        type = "object"
-        properties = {
-          team = { enum = ["shipping", "returns"] }
+      Properties [
+        Property(team) {
+          enum = ["shipping", "returns"]
+          required = true
         }
-        required = ["team"]
-      }
+      ]
     }
   }
 

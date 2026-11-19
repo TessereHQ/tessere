@@ -123,7 +123,13 @@ It reports:
   the wrong form or more than once, and a value that does not match its schema.
 - An expression, placeholder or reference where the manifest does not permit one.
 - Keys of an object that do not match the schema it is tied to, such as the
-  `params` of a handler's `Workflow(@id)` and that workflow's `Params` schema.
+  `params` of a handler's `Workflow(@id)` and that workflow's `Params`, and
+  values written as literals that do not match it.
+- Schema blocks, such as `Params`, with a keyword the schema language does not
+  have, a type that conflicts with what its keywords imply, or a default that
+  does not match it.
+- A property an expression reads that the schema of what it reads does not
+  declare, such as `params.nmae`.
 - An `@id` that is not defined directly in a collection of the root block, or
   is not of the kind the manifest expects, and ids repeated there.
 - An alias, such as `Handler(@check)`, that stands for no definition of its type
@@ -242,25 +248,24 @@ Project {
 
   Workflows [
     Workflow(greet) {
-      // Workflow params and results are expressed in JSON Schema.
+      // Workflow params and results are schemas: an object's properties are
+      // Property blocks, optional unless they say required = true.
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            name = { type = "string" }
+        Properties [
+          Property(name) {
+            type = "string"
+            required = true
           }
-          required = ["name"]
-        }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            message = { type = "string" }
+        Properties [
+          Property(message) {
+            type = "string"
+            required = true
           }
-          required = ["message"]
-        }
+        ]
       }
 
       // The result is the value of the last step.
@@ -278,7 +283,7 @@ Project {
 }
 ```
 
-[examples/extended/index.tess](../../../examples/extended/index.tess) shows every part of the syntax, with comments on each: the execution flow of a request, reusable handlers and the aliases routes run them with, the calls of workflows, responders that replace the listener's own responses, workflows with JSON Schema parameters and results, and the app log's layout.
+[examples/extended/index.tess](../../../examples/extended/index.tess) shows every part of the syntax, with comments on each: the execution flow of a request, reusable handlers and the aliases routes run them with, the calls of workflows, responders that replace the listener's own responses, workflows with schemas of their parameters and results, rules and named schemas, and the app log's layout.
 
 ## License
 

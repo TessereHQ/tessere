@@ -16,31 +16,30 @@ types:
     id: required
     schema:
       type: object
+      # Inside the workflow, params has the shape its Params give (DSL-094).
+      x-tessere: { schemas: { params: { child: Params } } }
       properties:
         description: { type: string }
         logLevel: { $ref: '#/$defs/logLevel' }
-        # The parameters the workflow is started with (WF-002): a JSON Schema
-        # they must match, whose defaults are applied. Without it, the
-        # workflow takes no parameters. Inside the workflow, they are params.
+        # The parameters the workflow is started with (WF-002): a schema
+        # they must match, whose defaults are applied, and the rules they
+        # must meet besides (WF-045). Without it, the workflow takes no
+        # parameters. Inside the workflow, they are params.
         Params:
-          type: object
-          properties:
-            schema: { type: object }
-          required: [schema]
-          additionalProperties: false
-        # What the workflow returns (WF-008, WF-042): a JSON Schema the result
+          # The rules' conditions read params, and a durable workflow checks
+          # them again when it replays (DSL-102).
+          x-tessere: { schema: { rules: true }, scope: [params], deterministic: true }
+        # What the workflow returns (WF-008, WF-042): a schema the result
         # must match, and the resolver that produces it from the parameters
         # and the state, once the steps have run. Without a resolver, the
-        # result is the value of the last step.
+        # result is the value of the last step. A Result that only resolves
+        # leaves the result unchecked.
         Result:
-          type: object
           properties:
-            schema: { type: object }
             resolver: { x-tessere: { expression: runtime } }
-          additionalProperties: false
           # A durable workflow replays its expressions, so they must give the
           # same value on every run (DSL-102).
-          x-tessere: { scope: [params, state], deterministic: true }
+          x-tessere: { schema: { optional: true }, scope: [params, state], deterministic: true }
         # A workflow without steps goes straight to its Result.
         Steps:
           type: array
@@ -113,7 +112,7 @@ types:
                 message: { type: string }
             duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
     construct:
-      args: [$id, description, Params, Result, Steps, $context, $events, logLevel]
+      args: [$id, description, Params, Result, Steps, $context, $events, logLevel, $formats]
 
   ConnectorStep:
     kind: step
@@ -149,12 +148,12 @@ types:
         description: { type: string }
         logLevel: { $ref: '#/$defs/logLevel' }
         workflow: { x-tessere: { reference: workflow } }
-        # The other workflow's parameters. As an object, its keys are checked
-        # against that workflow's Params schema.
+        # The other workflow's parameters. Written as an object, its keys and
+        # literal values are checked against that workflow's Params.
         params:
           x-tessere:
             expression: runtime
-            keysOf: { reference: workflow, schema: Params.schema }
+            keysOf: { reference: workflow, schema: Params }
       required: [workflow]
       additionalProperties: false
     construct:

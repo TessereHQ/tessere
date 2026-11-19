@@ -249,9 +249,15 @@ types:
             store:
               type: object
               x-tessere: { expression: runtime }
+            # The handler's responders read the result of its call, which has
+            # the shape of the Result of what it calls (DSL-094).
             Responders:
               type: array
               items: { x-tessere: { component: { type: Responder } } }
+              x-tessere:
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
@@ -272,7 +278,7 @@ types:
                 params:
                   x-tessere:
                     expression: runtime
-                    keysOf: { reference: $id, schema: Params.schema }
+                    keysOf: { reference: $id, schema: Params }
                 # Streams the run to a client that asks for server-sent events.
                 Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
@@ -291,7 +297,7 @@ types:
                 params:
                   x-tessere:
                     expression: runtime
-                    keysOf: { reference: $id, schema: Params.schema }
+                    keysOf: { reference: $id, schema: Params }
                 # Streams the run, with the agent's text as it is written, to a
                 # client that asks for server-sent events.
                 Stream: { x-tessere: { component: { type: Stream } } }

@@ -8,24 +8,35 @@ It provides `Workflow`, which runs its steps in order and returns a result, and 
 
 ```hcl
 Workflow(greet) {
-  // The parameters and the result, in JSON Schema.
+  // The parameters and the result, as schemas. A property may be left out
+  // unless it says required = true.
   Params {
-    schema = {
-      type = "object"
-      properties = {
-        name = { type = "string" }
+    Properties [
+      Property(name) {
+        type = "string"
+        required = true
       }
-      required = ["name"]
-    }
+    ]
+    // Conditions the parameters must meet besides their shape, with the
+    // error to report when one doesn't hold.
+    Rules [
+      Rule(not-empty) {
+        // The parameter the rule is about, reported with its error.
+        path = "name"
+        condition = {{ params.name.trim() !== "" }}
+        error = {
+          message = "name must not be empty"
+        }
+      }
+    ]
   }
 
   Result {
-    schema = {
-      type = "object"
-      properties = {
-        message = { type = "string" }
+    Properties [
+      Property(message) {
+        type = "string"
       }
-    }
+    ]
     // Builds the result from params and state, the values of the steps by id.
     resolver = {{ ({ message: `${state.greeting}, ${params.name}!` }) }}
   }
@@ -38,7 +49,7 @@ Workflow(greet) {
 }
 ```
 
-The workflow checks its parameters against `Params` before any step runs, applying their defaults, and its result against `Result` when it ends. Without a `resolver`, the result is the value of the last step; a `HaltStep` that ends the workflow gives the result itself. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
+The workflow checks its parameters against `Params` before any step runs, applying their defaults, and then against its `Rules`, and its result against `Result` when it ends. The schema language is described in the [Reference](../../../docs/reference.md#schemas). Without a `resolver`, the result is the value of the last step; a `HaltStep` that ends the workflow gives the result itself. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
 
 ## Installation
 

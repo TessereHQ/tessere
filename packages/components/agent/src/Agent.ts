@@ -5,17 +5,20 @@ import type {
   IExecutionContext,
   IResolver,
   IWorkflow,
-  JsonSchema,
   LogLevel,
   LogLevelName,
   ProgressRun,
+  Schema,
+  SchemaFormats,
   WorkflowRequest,
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, parseLogLevel, PROGRESS, ScopeKey, WorkflowParamsError } from '@tessere/core';
-import { checkValue, compileSchema, WorkflowResultError } from '@tessere/workflow';
-import type { ValidateFunction } from 'ajv';
+import { redact, toJsonSchema } from '@tessere/schema';
+import type { JsonSchema } from '@tessere/schema';
+import { assertSchema, ParamsChecker, WorkflowResultError } from '@tessere/workflow';
+import type { WorkflowParams } from '@tessere/workflow';
 import { checkStop, readAnswer, repairText } from './Answer';
 import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
@@ -34,11 +37,11 @@ export type AgentEvent =
   | 'tool.failed'
   | 'message.generated';
 
-/** An agent's `Params` block (WF-002): what its parameters must match. */
-export type AgentParams = { schema: JsonSchema };
+/** An agent's `Params` block (WF-002, WF-045): what its parameters must match, and the rules they must meet. */
+export type AgentParams = WorkflowParams;
 
 /** An agent's `Result` block: the shape of its answer (WF-008). */
-export type AgentResult = { schema?: JsonSchema | undefined };
+export type AgentResult = { schema?: Schema | undefined };
 
 /**
  * The tokens an agent's run may still spend, shared with the agents it calls
@@ -126,8 +129,10 @@ type Tool = { call: ToolCall; bound: Readonly<Record<string, unknown>>; definiti
  * does, and each tool's workflow in its own.
  */
 export class Agent implements IWorkflow {
-  private readonly params: ValidateFunction | undefined;
-  private readonly result: ValidateFunction | undefined;
+  private readonly params: ParamsChecker;
+  private readonly result: Schema | undefined;
+  // The shape of the answer, as the model is asked for it (SCH-040).
+  private readonly format: JsonSchema | undefined;
   private readonly signature: WorkflowSignature;
   private readonly logLevel: LogLevel | undefined;
   private readonly tools: readonly ToolCall[];
@@ -148,6 +153,7 @@ export class Agent implements IWorkflow {
    * @param parallelTools Whether the model may call several tools in one
    *   turn. True if not given.
    * @param context The execution context, in which the agent sets its scope.
+   * @param formats The formats of the distribution, `$formats` (SCH-021).
    * @throws Error if a schema is not valid, or `logLevel` is not a level.
    */
   constructor(
@@ -167,12 +173,15 @@ export class Agent implements IWorkflow {
     private readonly context: IExecutionContext,
     private readonly events: IEventEmitter<AgentEvent>,
     logLevel?: LogLevelName,
+    private readonly formats?: SchemaFormats,
   ) {
-    const compile = (schema: JsonSchema, what: string): ValidateFunction =>
-      compileSchema(schema, `The ${what} schema of agent '${id}'`);
-    this.params = params === undefined ? undefined : compile(params.schema, 'Params');
-    this.result = result?.schema === undefined ? undefined : compile(result.schema, 'Result');
-    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema });
+    this.params = new ParamsChecker(id, `agent '${id}'`, params, formats);
+    if (result?.schema !== undefined) {
+      assertSchema(result.schema, `The Result schema of agent '${id}'`, formats);
+    }
+    this.result = result?.schema;
+    this.format = result?.schema === undefined ? undefined : toJsonSchema(result.schema, formats);
+    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.tools = tools ?? [];
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
   }
@@ -196,7 +205,7 @@ export class Agent implements IWorkflow {
   async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
     // Checked before the run starts, so that a listener rejects the event
     // (LSN-009). The agent has not started, so it emits nothing.
-    const params = this.checkParams(request);
+    const params = await this.params.check(request, config);
 
     const scoped = () =>
       this.context.within({ workflowId: this.id, stepId: undefined }, async () => {
@@ -205,10 +214,15 @@ export class Agent implements IWorkflow {
         // accepted, and gets its text through the channel.
         const progress = this.context.get(PROGRESS);
         const run = progress?.started(this.id);
-        this.events.emit('agent.started', () => ({ params }));
+        // Values the schemas mark sensitive are left out of the events (WF-024).
+        this.events.emit('agent.started', () => ({ params: redact(this.params.getSchema(), params) }));
         try {
           const { result, turns } = await this.converse(params, config, progress, run);
-          this.events.emit('agent.completed', () => ({ result, turns, duration: since(start) }));
+          this.events.emit('agent.completed', () => ({
+            result: redact(this.result, result),
+            turns,
+            duration: since(start),
+          }));
           return result;
         } catch (error) {
           if (error instanceof AgentError && error.code === 'AGENT_CANCELLED') {
@@ -220,22 +234,6 @@ export class Agent implements IWorkflow {
         }
       });
     return this.logLevel === undefined ? scoped() : this.context.withValue(APP_LOG_LEVEL, this.logLevel, scoped);
-  }
-
-  // The parameters to run with, with the defaults of `Params` applied. An
-  // agent without `Params` takes none, or an empty object.
-  private checkParams(request: WorkflowRequest | undefined): WorkflowRequest {
-    if (this.params === undefined) {
-      if (request === undefined || request === null || (isRecord(request) && Object.keys(request).length === 0)) {
-        return {};
-      }
-      throw new WorkflowParamsError(this.id, ['The agent takes no parameters']);
-    }
-    const checked = checkValue(this.params, request, 'The parameters');
-    if (!checked.ok) {
-      throw new WorkflowParamsError(this.id, checked.problems);
-    }
-    return checked.value as WorkflowRequest;
   }
 
   // The conversation of one run: the model's turns, and the tools it asks
@@ -281,7 +279,7 @@ export class Agent implements IWorkflow {
           instructions: this.instructions,
           messages,
           tools: tools.map(({ definition }) => definition),
-          output: this.signature.result,
+          output: this.format,
           parallelTools: this.parallelTools ?? true,
           signal,
           onText: text?.onText,
@@ -306,7 +304,7 @@ export class Agent implements IWorkflow {
         continue;
       }
 
-      const answer = readAnswer(reply.message.text, this.result);
+      const answer = readAnswer(reply.message.text, this.result, this.formats);
       if (answer.ok) {
         return { result: answer.value, turns: turn };
       }

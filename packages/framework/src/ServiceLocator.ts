@@ -2,8 +2,9 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExpressionEngines, IEventSubscriber, IExpressionEngine } from '@tessere/core';
+import type { ExpressionEngines, IEventSubscriber, IExpressionEngine, SchemaFormats } from '@tessere/core';
 import { linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
+import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
 import { declarationsOf, EventEmitter, eventProblems, isSubscriber } from './Events';
@@ -98,6 +99,32 @@ function messageOf(error: unknown): string {
 function isComponent(schema: ManifestType['schema'], name: string): boolean {
   const property = schema.properties?.[name];
   return selectorsOf(property) !== undefined || selectorsOf(property?.items) !== undefined;
+}
+
+// The formats the packages add to the schema language (SCH-021): a pattern,
+// as data, or a check, as an export of the package that declares it. A
+// format's name is unique in the distribution, and can't be a built-in one's.
+function formatsOf(components: readonly ComponentPackage[]): SchemaFormats {
+  const formats: Record<string, SchemaFormats[string]> = {};
+  const owners = new Map<string, string>();
+  for (const component of components) {
+    for (const [name, declaration] of Object.entries(component.manifest.formats ?? {})) {
+      if (Object.hasOwn(BUILT_IN_FORMATS, name)) {
+        throw new Error(`The package '${component.name}' declares the format '${name}', which is built in`);
+      }
+      const other = owners.get(name);
+      if (other !== undefined) {
+        throw new Error(`The packages '${other}' and '${component.name}' both declare the format '${name}'`);
+      }
+      try {
+        formats[name] = formatOf(name, declaration, component.module);
+      } catch (error) {
+        throw new Error(`The package '${component.name}': ${messageOf(error)}`, { cause: error });
+      }
+      owners.set(name, component.name);
+    }
+  }
+  return formats;
 }
 
 // Loads one entry of the definition's `components`: the package's component
@@ -252,6 +279,11 @@ export class ServiceLocator implements IServiceLocator {
   private readonly services: Readonly<Record<string, unknown>>;
   private readonly subscribers: readonly IEventSubscriber[];
   private readonly checker = new ValuesChecker();
+  /**
+   * The formats the distribution's packages add to the schema language
+   * (SCH-021), which components receive as `$formats`.
+   */
+  readonly formats: SchemaFormats;
 
   /**
    * @throws Error if two packages provide the same type, a type's class is
@@ -320,6 +352,8 @@ export class ServiceLocator implements IServiceLocator {
     if (!Object.hasOwn(engines.engines, engines.default)) {
       throw new Error(`The default expression engine '${engines.default}' is not one of the engines`);
     }
+
+    this.formats = formatsOf(components);
   }
 
   /**
@@ -420,7 +454,8 @@ export class ServiceLocator implements IServiceLocator {
     // Construct the instance with the arguments `construct` lists, then call
     // the methods it lists, in order (CORE-020). `$target` is the instance
     // the block's reference id refers to, `$events` the instance's own
-    // emitter (FW-012), created once, and `$context` the service's executions
+    // emitter (FW-012), created once, `$formats` the formats of the
+    // distribution (SCH-021), and `$context` the service's executions
     // (EXC-002).
     let emitter: EventEmitter | undefined;
     const argument = (arg: string): unknown => {
@@ -441,6 +476,9 @@ export class ServiceLocator implements IServiceLocator {
       }
       if (arg === '$context') {
         return this.context;
+      }
+      if (arg === '$formats') {
+        return this.formats;
       }
       if (arg.startsWith('@')) {
         return this.getService(arg.slice(1));

@@ -49,6 +49,11 @@ types:
         Agents:
           type: array
           items: { x-tessere: { component: { kind: agent } } }
+        # Named schemas, written Schema(name) { ... }, which schemas anywhere
+        # in the project refer to as type = @name (DSL-120).
+        Schemas:
+          type: array
+          items: { x-tessere: { schema: true, id: required } }
       required: [title, Listeners]
       additionalProperties: false
     construct:
@@ -88,7 +93,7 @@ types:
           type: object
           x-tessere:
             expression: runtime
-            keysOf: { reference: [workflow, agent], schema: Params.schema }
+            keysOf: { reference: [workflow, agent], schema: Params }
       additionalProperties: false
       x-tessere: { exactlyOne: [workflow, agent] }
     construct:

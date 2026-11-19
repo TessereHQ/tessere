@@ -51,7 +51,7 @@ const handler: ManifestType = {
         properties: {
           params: {
             type: 'object',
-            'x-tessere': { expression: 'runtime', keysOf: { reference: '$id', schema: 'Params.schema' } },
+            'x-tessere': { expression: 'runtime', keysOf: { reference: '$id', schema: 'Params' } },
           },
         },
       },
@@ -78,7 +78,7 @@ const manifest: Manifest = {
       id: 'required',
       schema: {
         type: 'object',
-        properties: { Params: { type: 'object', properties: { schema: { type: 'object' } } } },
+        properties: { Params: { 'x-tessere': { schema: true } } },
       },
     },
     Connector: { kind: 'connector', id: 'required', schema: { type: 'object' } },
@@ -134,13 +134,12 @@ function project(listener: string): string {
   Workflows [
     Workflow(w) {
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            a = { type = "string" }
+        Properties [
+          Property(a) {
+            type = "string"
+            required = true
           }
-          required = ["a"]
-        }
+        ]
       }
     }
   ]
@@ -310,7 +309,7 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
           type: 'object',
           'x-tessere': {
             expression: 'runtime',
-            keysOf: { reference: '$id', schema: 'Params.schema', partial: true },
+            keysOf: { reference: '$id', schema: 'Params', partial: true },
           },
         },
       },
@@ -332,7 +331,7 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
         schema: {
           type: 'object',
           properties: {
-            Params: { type: 'object', properties: { schema: { type: 'object' } } },
+            Params: { 'x-tessere': { schema: true } },
             Tools: list(ofType('Tool')),
           },
         },
@@ -362,7 +361,7 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
   };
   const toolValidator = new Validator([tools], engines, 'Project');
   const params =
-    'Params {\n schema = {\n type = "object"\n properties = {\n a = { type = "string" }\n b = { type = "string" }\n }\n required = ["a", "b"]\n }\n }';
+    'Params {\n Properties [\n Property(a) {\n type = "string"\n required = true\n }\n Property(b) {\n type = "string"\n required = true\n }\n ]\n }';
   const run = (source: string) =>
     toolValidator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
   const workflows = (...bodies: string[]) => `Project {\n Workflows [\n ${bodies.join('\n')}\n ]\n}`;

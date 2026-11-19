@@ -9,6 +9,7 @@ export type {
   ManifestCall,
   ManifestConstruct,
   ManifestEvent,
+  ManifestFormat,
   ManifestLevel,
   ManifestSchema,
   ManifestType,

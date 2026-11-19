@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import type { IWorkflow, JsonSchema } from '@tessere/core';
+import type { IWorkflow, Schema } from '@tessere/core';
 import { ToolCall } from './ToolCall';
 
-function workflow(params: JsonSchema | undefined, description?: string): IWorkflow {
+function workflow(params: Schema | undefined, description?: string): IWorkflow {
   return {
     getId: () => 'find-orders',
     getDescription: () => description,
@@ -11,10 +11,12 @@ function workflow(params: JsonSchema | undefined, description?: string): IWorkfl
   };
 }
 
-const orders = {
+const orders: Schema = {
   type: 'object',
-  properties: { customerId: { type: 'string' }, status: { type: 'string' } },
-  required: ['customerId', 'status'],
+  properties: [
+    { name: 'customerId', schema: { type: 'string' }, required: true },
+    { name: 'status', schema: { type: 'string' }, required: true },
+  ],
 };
 
 describe('ToolCall', () => {
@@ -27,7 +29,12 @@ describe('ToolCall', () => {
     expect(call.definition(bound)).toEqual({
       name: 'find-orders',
       description: 'Lists orders',
-      inputSchema: { type: 'object', properties: { status: { type: 'string' } }, required: ['status'] },
+      inputSchema: {
+        type: 'object',
+        properties: { status: { type: 'string' } },
+        required: ['status'],
+        additionalProperties: false,
+      },
     });
     expect(call.paramsFor({ status: 'open', customerId: 'someone else' }, bound)).toEqual({
       status: 'open',

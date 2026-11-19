@@ -237,7 +237,9 @@ describe('a streaming call', () => {
   it('answers with the usual 400 when the run rejects its parameters before it starts', async () => {
     const { url } = await serve((_progress, _framework, params) =>
       Promise.reject(
-        new WorkflowParamsError('assistant', [`'question' is required, not in ${JSON.stringify(params)}`]),
+        new WorkflowParamsError('assistant', [
+          { path: 'question', code: 'required', message: `question is required, not in ${JSON.stringify(params)}` },
+        ]),
       ),
     );
     const response = await ask(url, {});
