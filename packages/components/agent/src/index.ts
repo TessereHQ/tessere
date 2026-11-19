@@ -15,7 +15,7 @@ export { AbstractModel } from './AbstractModel';
 export type { ModelEvent } from './AbstractModel';
 export { AgentError } from './Errors';
 export type { AgentErrorCode } from './Errors';
-export { outputInstruction, parseJson, toStrict, toStructuredOutput, withoutKeys } from './Schemas';
+export { outputInstruction, parseJson, toStrict, toStructuredOutput } from './Schemas';
 export { checkStop, readAnswer, repairText } from './Answer';
 export { parsePartial } from './Partial';
 export { PromptStep } from './PromptStep';

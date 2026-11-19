@@ -5,17 +5,20 @@ import type {
   IExecutionContext,
   IResolver,
   IWorkflow,
-  JsonSchema,
   LogLevel,
   LogLevelName,
+  Problem,
+  Schema,
+  SchemaFormats,
   WorkflowRequest,
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
-import type { ValidateFunction } from 'ajv';
+import { APP_LOG_LEVEL, DomainError, parseLogLevel, PROGRESS } from '@tessere/core';
+import { checkValue, redact } from '@tessere/schema';
 import type { IStep, StepContext, StepOutcome } from './Context';
-import { checkValue, compileSchema } from './Schema';
+import { assertSchema, ParamsChecker } from './Params';
+import type { WorkflowParams } from './Params';
 import { State } from './State';
 
 export type { IStep, StepContext, StepOutcome } from './Context';
@@ -28,9 +31,8 @@ export { HaltStep } from './Step/HaltStep';
 export { LogStep } from './Step/LogStep';
 export type { LogStepEvent } from './Step/LogStep';
 export { WorkflowStep } from './Step/WorkflowStep';
-export { checkValue, compileSchema } from './Schema';
-export type { SchemaCheck } from './Schema';
-export type { JsonSchema } from '@tessere/core';
+export { assertSchema, ParamsChecker } from './Params';
+export type { ParamsRule, WorkflowParams } from './Params';
 
 /** A workflow produced a result that does not match its `Result` (WF-008). */
 export class WorkflowResultError extends DomainError {
@@ -38,9 +40,9 @@ export class WorkflowResultError extends DomainError {
 
   constructor(
     workflowId: string,
-    readonly problems: readonly string[],
+    readonly problems: readonly Problem[],
   ) {
-    super(`The result of workflow '${workflowId}' is not valid: ${problems.join('; ')}`);
+    super(`The result of workflow '${workflowId}' is not valid: ${problems.map(({ message }) => message).join('; ')}`);
     this.name = 'WorkflowResultError';
   }
 }
@@ -49,18 +51,11 @@ export class WorkflowResultError extends DomainError {
 export type WorkflowEvent =
   'workflow.started' | 'workflow.completed' | 'workflow.failed' | 'step.started' | 'step.completed' | 'step.failed';
 
-/** A workflow's `Params` block (WF-002): what its parameters must match. */
-export type WorkflowParams = { schema: JsonSchema };
-
 /**
  * A workflow's `Result` block (WF-008, WF-042): what its result must match,
  * and the resolver that produces it from `config`, `params` and `state`.
  */
-export type WorkflowResultSpec = { schema?: JsonSchema | undefined; resolver?: IResolver | undefined };
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
+export type WorkflowResultSpec = { schema?: Schema | undefined; resolver?: IResolver | undefined };
 
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
@@ -98,8 +93,8 @@ class StepFailure extends Error {
  * (WF-041), so that step types need not.
  */
 export class Workflow implements IWorkflow {
-  private readonly params: ValidateFunction | undefined;
-  private readonly result: ValidateFunction | undefined;
+  private readonly params: ParamsChecker;
+  private readonly result: Schema | undefined;
   private readonly signature: WorkflowSignature;
   private readonly resolver: IResolver | undefined;
   private readonly steps: readonly IStep[];
@@ -116,6 +111,8 @@ export class Workflow implements IWorkflow {
    *   and its steps set their scope (EXC-005).
    * @param logLevel The workflow's `logLevel` attribute (LOG-014). Undefined to
    *   keep the level of the app log.
+   * @param formats The formats of the distribution, `$formats`, which the
+   *   schemas may name (SCH-021). Undefined for the built-in ones only.
    * @throws Error if `logLevel` is not a level, or a schema is not valid.
    */
   constructor(
@@ -127,12 +124,14 @@ export class Workflow implements IWorkflow {
     private readonly context: IExecutionContext,
     private readonly events: IEventEmitter<WorkflowEvent>,
     logLevel?: LogLevelName,
+    private readonly formats?: SchemaFormats,
   ) {
-    const compile = (schema: JsonSchema, what: string): ValidateFunction =>
-      compileSchema(schema, `The ${what} schema of workflow '${id}'`);
-    this.params = params === undefined ? undefined : compile(params.schema, 'Params');
-    this.result = result?.schema === undefined ? undefined : compile(result.schema, 'Result');
-    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema });
+    this.params = new ParamsChecker(id, `workflow '${id}'`, params, formats);
+    if (result?.schema !== undefined) {
+      assertSchema(result.schema, `The Result schema of workflow '${id}'`, formats);
+    }
+    this.result = result?.schema;
+    this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.resolver = result?.resolver;
     this.steps = steps ?? [];
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
@@ -155,10 +154,10 @@ export class Workflow implements IWorkflow {
   }
 
   async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
-    // Check the parameters against `Params`. The caller turns the error into
-    // its own response, such as a 400 from an HTTP listener. The workflow has
-    // not started, so it emits nothing.
-    const params = this.checkParams(request);
+    // Check the parameters against `Params`, and its rules. The caller turns
+    // the error into its own response, such as a 400 from an HTTP listener.
+    // The workflow has not started, so it emits nothing.
+    const params = await this.params.check(request, config);
 
     // A workflow that a step runs has steps of its own: the caller's step is
     // not one of them, so its records name none until one of its own runs.
@@ -167,10 +166,11 @@ export class Workflow implements IWorkflow {
       // A client following the run sees it start once its parameters are
       // accepted, so that a rejected request is still answered as one.
       this.context.get(PROGRESS)?.started(this.id);
-      this.events.emit('workflow.started', () => ({ params }));
+      // Values the schemas mark sensitive are left out of the events (WF-024).
+      this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
       try {
         const result = await this.runSteps(params, config);
-        this.events.emit('workflow.completed', () => ({ result, duration: since(start) }));
+        this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration: since(start) }));
         return result;
       } catch (thrown) {
         const failure = thrown instanceof StepFailure ? thrown : undefined;
@@ -184,23 +184,6 @@ export class Workflow implements IWorkflow {
         throw error;
       }
     });
-  }
-
-  // The parameters to run with: as given, with the defaults of `Params`
-  // applied, if they match it. A workflow without `Params` takes none, or an
-  // empty object, and runs with an empty object.
-  private checkParams(request: WorkflowRequest | undefined): WorkflowRequest {
-    if (this.params === undefined) {
-      if (request === undefined || request === null || (isRecord(request) && Object.keys(request).length === 0)) {
-        return {};
-      }
-      throw new WorkflowParamsError(this.id, ['The workflow takes no parameters']);
-    }
-    const checked = checkValue(this.params, request, 'The parameters');
-    if (!checked.ok) {
-      throw new WorkflowParamsError(this.id, checked.problems);
-    }
-    return checked.value as WorkflowRequest;
   }
 
   // Runs the steps in order. Each step's value is stored in the state under
@@ -238,7 +221,7 @@ export class Workflow implements IWorkflow {
     if (this.result === undefined) {
       return result;
     }
-    const checked = checkValue(this.result, result, 'The result');
+    const checked = checkValue(this.result, result, { formats: this.formats, what: 'The result' });
     if (!checked.ok) {
       throw new WorkflowResultError(this.id, checked.problems);
     }

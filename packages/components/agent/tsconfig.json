@@ -5,5 +5,15 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../../core" }, { "path": "../workflow" }]
+  "references": [
+    {
+      "path": "../../core"
+    },
+    {
+      "path": "../workflow"
+    },
+    {
+      "path": "../schema"
+    }
+  ]
 }

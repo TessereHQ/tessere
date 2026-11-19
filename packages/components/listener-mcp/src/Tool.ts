@@ -1,4 +1,6 @@
-import type { ExpressionContext, IResolver, IWorkflow, JsonSchema, ProgressOptions } from '@tessere/core';
+import type { ExpressionContext, IResolver, IWorkflow, ProgressOptions } from '@tessere/core';
+import { toJsonSchema, withoutProperties } from '@tessere/schema';
+import type { JsonSchema } from '@tessere/schema';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -66,33 +68,30 @@ export class McpTool {
   // one string, which a tool's input, always an object, gives as its value.
   private isWrapped(): boolean {
     const { params } = this.target.getSignature();
-    return params !== undefined && params.type !== 'object' && !isRecord(params.properties);
+    return params !== undefined && params.type !== 'object';
   }
 
   /**
-   * The tool as clients see it: its input without the parameters the script
-   * binds, and its output when the result is an object, as MCP requires.
+   * The tool as clients see it, in JSON Schema (SCH-040): its input without
+   * the parameters the script binds, and its output when the result is an
+   * object, as MCP requires.
    */
   definition(bound: Readonly<Record<string, unknown>>): McpToolDefinition {
-    const { description, params, result } = this.target.getSignature();
-    let inputSchema: JsonSchema = params ?? { type: 'object', properties: {} };
-    if (this.isWrapped()) {
-      inputSchema = { type: 'object', properties: { value: params }, required: ['value'] };
-    } else if (isRecord(inputSchema.properties)) {
-      const keys = Object.keys(bound);
-      const properties = Object.fromEntries(
-        Object.entries(inputSchema.properties).filter(([key]) => !keys.includes(key)),
-      );
-      const required = Array.isArray(inputSchema.required)
-        ? inputSchema.required.filter((key) => typeof key === 'string' && !keys.includes(key))
-        : undefined;
-      inputSchema = { ...inputSchema, properties, ...(required === undefined ? {} : { required }) };
-    }
+    const { description, params, result, formats } = this.target.getSignature();
+    const inputSchema: JsonSchema =
+      params !== undefined && this.isWrapped()
+        ? {
+            type: 'object',
+            properties: { value: toJsonSchema(params, formats) },
+            required: ['value'],
+            additionalProperties: false,
+          }
+        : toJsonSchema(withoutProperties(params ?? { type: 'object', properties: [] }, Object.keys(bound)), formats);
     return {
       name: this.id,
       description: this.description ?? description ?? '',
       inputSchema,
-      ...(result?.type === 'object' ? { outputSchema: result } : {}),
+      ...(result?.type === 'object' ? { outputSchema: toJsonSchema(result, formats) } : {}),
     };
   }
 

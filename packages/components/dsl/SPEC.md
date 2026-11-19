@@ -111,27 +111,27 @@ Workflow(register-customer) {
     description = "Registers a new customer"
 
     Params {
-      schema = {
-        type = "object"
-        properties = {
-          firstname = { type = "string" }
-          email = {
-            type = "string"
-            format = "email"
-          }
+      Properties [
+        Property(firstname) {
+          type = "string"
+          required = true
         }
-        required = ["firstname", "email"]
-      }
+        Property(email) {
+          format = "email"
+          required = true
+        }
+      ]
     }
 
     Result {
-      schema = {
-        type = "object"
-        properties = {
-          status = { type = "string" }
-          message = { type = "string" }
+      Properties [
+        Property(status) {
+          type = "string"
         }
-      }
+        Property(message) {
+          type = "string"
+        }
+      ]
     }
 
     Steps [
@@ -253,7 +253,7 @@ A reference, `@id`, refers to another definition by its id: a connector from a s
 - **DSL-108** (MUST) An alias MUST resolve to the nearest definition: among the entries of the collections of the blocks enclosing it, the nearest block first and the root last, the first that has the alias's type name and id and is not an alias itself. A definition MAY be written before or after the alias.
 - **DSL-109** (MUST) A collection MAY require an id of every block it holds, other than an alias, with `x-tessere.id: required` on its `items` (CORE-018), whatever the id rule of the block's type, so that a type can need an id where it is reused, such as a listener's `Handlers`, and not where it is written once, such as a route's.
 
-- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. The named schema of that definition, such as its `Params { schema }`, MUST be an object schema for the keys to be checked: each key MUST be one of its `properties`, and each property it lists as `required` and that has no `default` MUST have a key. A definition without the schema takes no keys. A schema of something other than an object, and a value that is one expression, are checked only when they are used. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008). Keys declared `partial` MUST be properties of the schema, but need not include the required ones: an agent's tool binds some of its workflow's parameters, and the model gives the rest.
+- **DSL-063** (MUST) An object attribute whose schema declares `x-tessere.keysOf` (CORE-018) MUST have its keys checked against the definition referenced by the named attribute of the same block. The named schema block of that definition, such as its `Params` (DSL-115), MUST be an object schema for the keys to be checked: each key MUST be one of its properties, and each property that is `required` and has no `default` MUST have a key. A definition without the block takes no keys. Each value written as a literal, at any depth, MUST be checked against the schema of its property, and the keys of an object written as a literal against the properties of its schema, as the keys of the attribute are; a template is text, and MUST be refused where the schema takes no string. A value written whole, for a schema of something other than an object, MUST be checked against the schema in the same way. A value that is an expression is checked when it is used. For example, a route's `Handler` maps exactly the parameters its workflow declares (DSL-012, LSN-008). Keys declared `partial` MUST be properties of the schema, but need not include the required ones: an agent's tool binds some of its workflow's parameters, and the model gives the rest.
 
 - **DSL-111** (MUST) Definitions in the root block's collections MUST NOT refer to each other in a cycle, directly or through others, such as two agents that are each other's tools, or a workflow whose step runs itself. A reference counts if it resolves to a definition of the kind expected, whether written as an attribute's value or as a block's id (DSL-107). Each cycle MUST be reported once, as `DSL_REFERENCE_CYCLE`, at its first reference, naming the definitions in it.
 
@@ -322,7 +322,7 @@ This section defines how expressions are delimited, where they may appear and ho
 - **DSL-093** (MUST) The DSL component MUST check that expressions are delimited correctly, and MUST check their contents through their engine, reporting problems at their place in the script. It MUST keep each expression's source text, engine and location in the service model.
 - **DSL-098** (MUST) An expression MAY select its engine with an indicator directly before `{{`, as in `(mus){{ ... }}`. Without one, it MUST use the distribution's default engine. An indicator MUST be one the distribution registers (CORE-035), and an unknown indicator MUST be an error that lists the available ones. Text in a string literal that looks like an indicator MUST remain text.
 - **DSL-099** (MUST) The attributes of the project's `Config` MUST be evaluated from top to bottom. Reading a key of `config` that is not defined, or from an expression in `Config`, one that is not defined above it, MUST be an error. It MUST be reported during validation wherever the engine can tell which key is read, and otherwise when the expression is evaluated.
-- **DSL-094** (SHOULD) Where an expression's result type can be known before it runs, it SHOULD be checked against the attribute's schema. Otherwise the check happens when the value is known (FW-003).
+- **DSL-094** (SHOULD) Where an expression's result type can be known before it runs, it SHOULD be checked against the attribute's schema. Otherwise the check happens when the value is known (FW-003). What an expression reads of a name whose shape a schema gives MUST be checked against the schema (DSL-122).
 
 ## 10. Output
 
@@ -337,33 +337,48 @@ The DSL component's output is the service model (CORE-015), specified in [Core S
 
 The first error codes:
 
-| Code                       | Raised when                                                                                   |
-| -------------------------- | --------------------------------------------------------------------------------------------- |
-| `DSL_SYNTAX`               | The text does not match the grammar.                                                          |
-| `DSL_UNKNOWN_TYPE`         | A type name does not resolve (DSL-070, DSL-071).                                              |
-| `DSL_TYPE_NOT_ACCEPTED`    | A type is not accepted by its child or collection (DSL-071).                                  |
-| `DSL_ID_REQUIRED`          | A type requires an id and none is given, or forbids one and one is (DSL-040).                 |
-| `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child or collection is not declared (DSL-041, DSL-043).                         |
-| `DSL_MISSING_REQUIRED`     | A required attribute or child is missing (DSL-041, DSL-043).                                  |
-| `DSL_INVALID_VALUE`        | A value does not match its schema (DSL-041).                                                  |
-| `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object (DSL-044).                       |
-| `DSL_DUPLICATE_ID`         | An id is not unique (DSL-061).                                                                |
-| `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or a target of the wrong kind (DSL-060).                           |
-| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle (DSL-111).                                         |
-| `DSL_EXCLUSIVE`            | A block gives more than one of the entries its type allows only one of (DSL-112).             |
-| `DSL_UNKNOWN_EVENT`        | A name of events matches no event a type declares (DSL-113).                                  |
-| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%` cannot be read (DSL-052).                                         |
-| `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it is not permitted (DSL-102).           |
-| `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle (DSL-080 to DSL-084). |
-| `DSL_UNKNOWN_NAME`         | An expression uses a name that is not in scope (DSL-097).                                     |
-| `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that is not defined, or not yet defined (DSL-099).      |
-| `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects its contents (DSL-093, DSL-098).     |
-| `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body with no `return` (DSL-091).          |
+| Code                       | Raised when                                                                                               |
+| -------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `DSL_SYNTAX`               | The text does not match the grammar.                                                                      |
+| `DSL_UNKNOWN_TYPE`         | A type name does not resolve (DSL-070, DSL-071).                                                          |
+| `DSL_TYPE_NOT_ACCEPTED`    | A type is not accepted by its child or collection (DSL-071).                                              |
+| `DSL_ID_REQUIRED`          | A type requires an id and none is given, or forbids one and one is (DSL-040).                             |
+| `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child or collection is not declared (DSL-041, DSL-043).                                     |
+| `DSL_MISSING_REQUIRED`     | A required attribute or child is missing (DSL-041, DSL-043).                                              |
+| `DSL_INVALID_VALUE`        | A value does not match its schema (DSL-041).                                                              |
+| `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object (DSL-044).                                   |
+| `DSL_DUPLICATE_ID`         | An id is not unique (DSL-061).                                                                            |
+| `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or a target of the wrong kind (DSL-060).                                       |
+| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle (DSL-111).                                                     |
+| `DSL_EXCLUSIVE`            | A block gives more than one of the entries its type allows only one of (DSL-112).                         |
+| `DSL_UNKNOWN_EVENT`        | A name of events matches no event a type declares (DSL-113).                                              |
+| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%` cannot be read (DSL-052).                                                     |
+| `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it is not permitted (DSL-102).                       |
+| `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle (DSL-080 to DSL-084).             |
+| `DSL_UNKNOWN_NAME`         | An expression uses a name that is not in scope (DSL-097).                                                 |
+| `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that is not defined, or not yet defined (DSL-099).                  |
+| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given (DSL-121). |
+| `DSL_UNKNOWN_PROPERTY`     | An expression reads a property that the schema of what it reads doesn't declare (DSL-122).                |
+| `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects its contents (DSL-093, DSL-098).                 |
+| `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body with no `return` (DSL-091).                      |
 
 ## 12. Formatting
 
 - **DSL-096** (SHOULD) The DSL component SHOULD provide a formatter that applies the canonical formatting (DSL-016): two-space indentation, one entry per line, a blank line between blocks in a collection, and string literals in double quotes unless that needs more escapes than single quotes. The formatter MUST preserve comments and MUST be idempotent.
 
+## 13. Schemas
+
+A script writes the shape of a value in the schema language of scripts, whose meaning the [schema SPEC](../schema/SPEC.md) defines: a workflow's and an agent's `Params` and `Result`, a prompt step's `Output`, and the project's named schemas. These blocks are part of the DSL, as references and expressions are, rather than components or data children: a manifest only marks where they go. The design is in [the proposal](../../../docs/proposals/schemas.md).
+
+- **DSL-115** (MUST) A child, or each block of a collection, whose property declares `x-tessere.schema` (CORE-018) MUST be read as a schema block, with the rules of this section, rather than as a data child. Besides the entries of the schema language, it MUST take the entries the property declares, such as a `Result`'s `resolver`, which are checked as the manifest says. A schema block MUST give a schema, unless the property marks it `optional`, such as a workflow's `Result` that only resolves. In the service model, a schema block MUST be an object holding its `schema` (SCH-001), with every type written out and every named schema it refers to written out in place, its `rules`, if any (DSL-121), and its own entries.
+- **DSL-116** (MUST) A schema block MUST take only the keywords of the language: `type`, `title`, `description`, `examples`, `nullable`, `sensitive`, `enum`, `format`, `minLength`, `maxLength`, `pattern`, `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`, `minItems`, `maxItems`, `uniqueItems` and `additionalProperties`; and the children `Properties`, a collection, and `Items` and `Values`, blocks without an id. Any other entry MUST be `DSL_UNKNOWN_ATTRIBUTE`, listing those it takes. A keyword's value MUST be written as plain data: an expression, a placeholder or a reference MUST be `DSL_NOT_ALLOWED`, except a reference in `type` (DSL-120). A value of the wrong kind, such as a negative `minLength`, a `pattern` that is not a valid regular expression, or a `format` that no one defines, MUST be `DSL_INVALID_VALUE`.
+- **DSL-117** (MUST) An object's `Properties` MUST hold `Property(name)` blocks, whose id is the property's name, unless it gives another one with `name`, such as `"@type"`. Names MUST be unique in their `Properties`; a name given twice MUST be `DSL_DUPLICATE_ID`. Only a property MUST take `required`, `default` and `name`.
+- **DSL-118** (MUST) A keyword MUST imply its type (SCH-004): `Properties` and `additionalProperties` an object, `Items` and the limits of a list an array, `Values` a map, the limits of a string a string, the limits of a number a number, a `format` its base type, and an `enum` the type of its values. A `type` that differs from what a keyword implies, and keywords that imply different types, MUST be `DSL_INVALID_VALUE`, an integer being a number. A schema block with no type, given or implied, MUST be `DSL_MISSING_REQUIRED`.
+- **DSL-119** (MUST) A property's `default`, and each of a schema's `examples`, MUST match the schema, checked by the engine of `@tessere/schema` (SCH-032), with the pattern-based formats the distribution's manifests declare (SCH-021); one that doesn't MUST be `DSL_INVALID_VALUE`. A property with a `default` MUST NOT also be `required`.
+- **DSL-120** (MUST) The project's named schemas are `Schema(name)` blocks in a collection whose items declare `x-tessere.schema`, such as the project's `Schemas`. Their ids MUST be unique across the project, as those of other definitions (DSL-061). A schema MUST refer to one as `type = @name`, which MUST resolve to a named schema (DSL-060); a schema that refers to one MAY add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property `required`, `default` and `name`. Named schemas MUST NOT refer to each other in a cycle (DSL-111).
+- **DSL-121** (MUST) A schema block whose property declares `x-tessere.schema.rules` MAY give `Rules` (WF-045): a collection of `Rule(name)` blocks, with names unique in it, each with a `condition`, an expression with the names the property puts in scope, an `error`, an object of plain values, and optionally `when`, a path or a list of paths, and `path`, one path. A path (SCH-033) MUST name a parameter of the block's schema, through the properties of objects; one that names no parameter MUST be `DSL_UNKNOWN_PROPERTY`, and one that goes through something other than an object, or isn't a path, `DSL_INVALID_VALUE`. A `when` that names a parameter always given, required or with a default at every step, and never null, MUST be reported as a warning, `DSL_NO_EFFECT`. A rule without its `condition` or its `error` MUST be `DSL_MISSING_REQUIRED`, and another schema block that gives `Rules` MUST be `DSL_UNKNOWN_ATTRIBUTE`.
+- **DSL-122** (MUST) Where a block or a property declares `x-tessere.schemas` (CORE-018), each name it lists MUST have the shape of the schema block it names, such as a workflow's `params` the shape of its `Params`, and the `workflow` a handler's responders read the shape of the `Result` of what the handler calls. Each property an expression there reads of the name, as its engine reports what it reads (CORE-035), MUST be one the schema declares, or `DSL_UNKNOWN_PROPERTY`. Reading MUST stop at a map, whose keys are data, at an object that takes other keys, and at a value of any other type, whose own properties, such as `length`, are not the schema's. An engine that cannot tell everything an expression reads is not checked.
+
 ## Status
 
-`src/` contains the tokenizer, the parser, `ParserLoader`, `Validator`, `ServiceModelBuilder` and `Dsl`, which runs them in order and together they cover [sections 3 to 11](#3-lexical-structure). Defaults are applied to attributes and to the keys of objects, not to children or collections, which no manifest gives a default. `format` is treated as an annotation and not enforced, as JSON Schema does by default. An expression's result is not yet checked against its attribute's schema (DSL-094), except that a template is a string. The parser stops at the first syntax error (DSL-101), and diagnostics give where a problem starts, at the start of the expression for those about expressions, rather than a full range (DSL-100). The formatter (DSL-096) is not implemented. This document is a first draft; the grammar, the manifest keywords it relies on (CORE-018) and the service model (CORE-015) will be refined together.
+`src/` contains the tokenizer, the parser, `ParserLoader`, `Validator`, `ServiceModelBuilder` and `Dsl`, which runs them in order and together they cover [sections 3 to 11](#3-lexical-structure), and `Schemas` and `SchemaValidation`, which read and check schema blocks ([section 13](#13-schemas)). Defaults are applied to attributes and to the keys of objects, not to children or collections, which no manifest gives a default. In a manifest's schemas, `format` is treated as an annotation and not enforced, as JSON Schema does by default; in a script's schemas, it is always checked (SCH-020). An expression's result is not yet checked against its attribute's schema (DSL-094), except that a template is a string; what it reads of a schema's shape is (DSL-122). The parser stops at the first syntax error (DSL-101), and diagnostics give where a problem starts, at the start of the expression for those about expressions, rather than a full range (DSL-100). The formatter (DSL-096) is not implemented. This document is a first draft; the grammar, the manifest keywords it relies on (CORE-018) and the service model (CORE-015) will be refined together.

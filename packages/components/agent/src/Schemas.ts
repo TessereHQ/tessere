@@ -1,23 +1,7 @@
-import type { JsonSchema } from '@tessere/core';
+import type { JsonSchema } from '@tessere/schema';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
-/**
- * A schema of an object without some of its properties, such as a tool's
- * parameters without those a script binds, which the model neither chooses
- * nor sees. A schema that is not of an object is given as it is.
- */
-export function withoutKeys(schema: JsonSchema, keys: readonly string[]): JsonSchema {
-  if (keys.length === 0 || !isRecord(schema.properties)) {
-    return schema;
-  }
-  const properties = Object.fromEntries(Object.entries(schema.properties).filter(([key]) => !keys.includes(key)));
-  const required = Array.isArray(schema.required)
-    ? schema.required.filter((key) => typeof key === 'string' && !keys.includes(key))
-    : undefined;
-  return { ...schema, properties, ...(required === undefined ? {} : { required }) };
 }
 
 // The keywords a provider's structured output and strict mode leave out:

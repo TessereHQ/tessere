@@ -1,4 +1,4 @@
-import type { JsonSchema } from '@tessere/core';
+import type { JsonSchema } from '@tessere/schema';
 
 /** A tool the model asks to call, with the arguments it chose. */
 export type ToolCallPart = {

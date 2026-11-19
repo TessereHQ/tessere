@@ -393,6 +393,60 @@ describe('new ServiceLocator', () => {
   });
 });
 
+describe('the formats of a distribution (SCH-021)', () => {
+  const checker: Record<string, ManifestType> = {
+    Checker: { kind: 'thing', export: 'Thing', id: 'none', schema: {}, construct: { args: ['$formats'] } },
+  };
+  const formatsOf = (...components: ComponentPackage[]) =>
+    new ServiceLocator({ root: 'Checker', components, engines }).formats;
+
+  it('gives $formats the formats its packages declare, as a pattern or as an export', async () => {
+    const isEven = (value: unknown) => (value as number) % 2 === 0;
+    const component: ComponentPackage = {
+      name: 'a',
+      manifest: {
+        types: checker,
+        formats: {
+          sku: { type: 'string', pattern: '[A-Z]{3}', description: 'A product code' },
+          even: { type: 'integer', export: 'isEven' },
+        },
+      },
+      module: { Thing, isEven },
+    };
+    const located = new ServiceLocator({ root: 'Checker', components: [component], engines });
+    const { sku, even } = located.formats;
+    expect(sku?.test('ABC')).toBe(true);
+    expect(sku?.test('abc')).toBe(false);
+    expect(sku).toMatchObject({ type: 'string', pattern: '[A-Z]{3}', description: 'A product code' });
+    expect(even?.test(2)).toBe(true);
+    const instance = (await located.instantiate('Checker', { properties: {} })) as Thing;
+    expect(instance.args[0]).toBe(located.formats);
+  });
+
+  it('refuses a format that is built in, declared twice, or not valid', () => {
+    const declaring = (
+      name: string,
+      formats: NonNullable<ComponentPackage['manifest']['formats']>,
+    ): ComponentPackage => ({
+      name,
+      manifest: { types: name === 'a' ? checker : {}, formats },
+      module: { Thing },
+    });
+    expect(() => formatsOf(declaring('a', { email: { type: 'string', pattern: '.+' } }))).toThrow(
+      "The package 'a' declares the format 'email', which is built in",
+    );
+    expect(() =>
+      formatsOf(
+        declaring('a', { sku: { type: 'string', pattern: '.+' } }),
+        declaring('b', { sku: { type: 'string', pattern: '.+' } }),
+      ),
+    ).toThrow("The packages 'a' and 'b' both declare the format 'sku'");
+    expect(() => formatsOf(declaring('a', { sku: { type: 'string', export: 'missing' } }))).toThrow(
+      "The package 'a': The format 'sku' names the export 'missing', which is not a function",
+    );
+  });
+});
+
 describe('ServiceLocator.create', () => {
   // A distribution in a temporary folder: a services.yaml, and one component
   // package, installed next to it, that provides the root type and an engine.

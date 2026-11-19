@@ -48,6 +48,7 @@
   "dependencies": {
     "@modelcontextprotocol/node": "^2.1.2",
     "@modelcontextprotocol/server": "^2.4.0",
-    "@tessere/core": "^0"
+    "@tessere/core": "^0",
+    "@tessere/schema": "^0"
   }
 }

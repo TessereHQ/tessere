@@ -90,6 +90,23 @@ const types: Record<string, ManifestType> = {
     },
     construct: { args: ['$id', 'mapping', 'to'] },
   },
+  // A block with schema blocks, such as a workflow (DSL-115).
+  Flow: {
+    kind: 'flow',
+    export: 'Thing',
+    id: 'none',
+    schema: {
+      properties: {
+        Params: { 'x-tessere': { schema: { rules: true }, scope: ['params'] } },
+        Result: {
+          properties: { resolver: { 'x-tessere': { expression: 'runtime' } } },
+          'x-tessere': { schema: { optional: true }, scope: ['state'] },
+        },
+        Plain: { 'x-tessere': { schema: true } },
+      },
+    },
+    construct: { args: ['Params', 'Result', 'Plain'] },
+  },
   // A block whose id refers to a definition, such as an agent's tool.
   Call: {
     kind: 'thing',
@@ -128,6 +145,50 @@ async function build(root: ServiceModelNode, env: NodeJS.ProcessEnv = {}): Promi
 }
 
 describe('Builder', () => {
+  it('passes a schema block as its schema, rules whose conditions are resolvers, and its own entries', async () => {
+    compiled.length = 0;
+    const schema = { type: 'object', properties: [{ name: 'n', schema: { type: 'integer' } }] };
+    const flow = await build(
+      node('Flow', {
+        attributes: {
+          Params: {
+            schema,
+            rules: [
+              {
+                id: 'big',
+                when: ['n'],
+                path: 'n',
+                condition: expression('params.n > 1'),
+                error: { message: 'n must be big' },
+              },
+            ],
+          },
+          Result: { resolver: expression('state.n') },
+          Plain: 'as it is',
+        },
+      }),
+    );
+    const [params, result, plain] = flow.args as [
+      { schema: unknown; rules: { id: string; when: unknown; path: unknown; condition: IResolver; error: unknown }[] },
+      { resolver: IResolver },
+      unknown,
+    ];
+    expect(params.schema).toEqual(schema);
+    expect(params.schema).not.toBe(schema);
+    const [rule] = params.rules;
+    expect(rule?.id).toBe('big');
+    expect([rule?.when, rule?.path]).toEqual([['n'], 'n']);
+    expect(rule?.error).toEqual({ message: 'n must be big' });
+    expect(await rule?.condition.resolve({ config: {}, params: { n: 2 } })).toBe(true);
+    expect(await result.resolver.resolve({ config: {}, state: { n: 7 } })).toBe(7);
+    expect(plain).toBe('as it is');
+    // A rule's condition reads params, the resolver state.
+    expect(compiled).toEqual([
+      ['config', 'params'],
+      ['config', 'state'],
+    ]);
+  });
+
   it('passes construct.args in order, and calls methods after', async () => {
     const child = node('Thing', { id: 'child' });
     const items = [node('Thing', { id: 'a' }), node('Thing', { id: 'b' })];

@@ -54,23 +54,21 @@ Project {
   Workflows [
     Workflow(greet) {
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            name = { type = "string" }
+        Properties [
+          Property(name) {
+            type = "string"
+            required = true
           }
-          required = ["name"]
-        }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            message = { type = "string" }
+        Properties [
+          Property(message) {
+            type = "string"
+            required = true
           }
-          required = ["message"]
-        }
+        ]
       }
 
       Steps [

@@ -48,34 +48,34 @@ Project {
       description = "Calculates the cost of shipping a parcel, in euros"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            weight = {
-              type = "number"
-              exclusiveMinimum = 0
-              description = "The parcel's weight in kilograms"
-            }
-            country = {
-              enum = ["NL", "DE", "FR"]
-              description = "The destination, as an ISO country code"
-            }
+        Properties [
+          Property(weight) {
+            type = "number"
+            exclusiveMinimum = 0
+            description = "The parcel's weight in kilograms"
+            required = true
           }
-          required = ["weight", "country"]
-        }
+          Property(country) {
+            enum = ["NL", "DE", "FR"]
+            description = "The destination, as an ISO country code"
+            required = true
+          }
+        ]
       }
 
       // A result that is an object is also given to clients as structured
       // content, with this schema as the tool's output schema.
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            cost = { type = "number" }
-            currency = { const = "EUR" }
+        Properties [
+          Property(cost) {
+            type = "number"
+            required = true
           }
-          required = ["cost", "currency"]
-        }
+          Property(currency) {
+            enum = ["EUR"]
+            required = true
+          }
+        ]
 
         resolver = {{
           const rates = {
@@ -94,26 +94,22 @@ Project {
       description = "The delivery time to a country"
 
       Params {
-        schema = {
-          type = "object"
-          properties = {
-            country = {
-              enum = ["NL", "DE", "FR"]
-              description = "The destination, as an ISO country code"
-            }
+        Properties [
+          Property(country) {
+            enum = ["NL", "DE", "FR"]
+            description = "The destination, as an ISO country code"
+            required = true
           }
-          required = ["country"]
-        }
+        ]
       }
 
       Result {
-        schema = {
-          type = "object"
-          properties = {
-            days = { type = "integer" }
+        Properties [
+          Property(days) {
+            type = "integer"
+            required = true
           }
-          required = ["days"]
-        }
+        ]
 
         resolver = {{
           const days = { NL: 1, DE: 2, FR: 3 }

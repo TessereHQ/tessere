@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import type { IWorkflow, JsonSchema } from '@tessere/core';
+import type { IWorkflow, Schema } from '@tessere/core';
 import { McpTool } from './Tool';
 
-function workflow(params: JsonSchema | undefined, result?: JsonSchema, description?: string): IWorkflow {
+function workflow(params: Schema | undefined, result?: Schema, description?: string): IWorkflow {
   return {
     getId: () => 'w',
     getDescription: () => description,
@@ -18,7 +18,7 @@ describe('McpTool', () => {
     expect(tool.definition({})).toEqual({
       name: 'w',
       description: '',
-      inputSchema: { type: 'object', properties: {} },
+      inputSchema: { type: 'object', properties: {}, additionalProperties: false },
     });
     expect(
       new McpTool('w', workflow(undefined, undefined, 'Does w'), undefined, undefined).definition({}),
@@ -30,14 +30,23 @@ describe('McpTool', () => {
   it('leaves out bound parameters from an object without required ones, and gives no output for other results', () => {
     const tool = new McpTool(
       'w',
-      workflow({ type: 'object', properties: { a: {}, b: {} } }, { type: 'string' }),
+      workflow(
+        {
+          type: 'object',
+          properties: [
+            { name: 'a', schema: { type: 'any' } },
+            { name: 'b', schema: { type: 'any' } },
+          ],
+        },
+        { type: 'string' },
+      ),
       'Replaced',
       undefined,
     );
     expect(tool.definition({ a: 1 })).toEqual({
       name: 'w',
       description: 'Replaced',
-      inputSchema: { type: 'object', properties: { b: {} } },
+      inputSchema: { type: 'object', properties: { b: {} }, additionalProperties: false },
     });
     expect(tool.paramsFor({ a: 2, b: 3 }, { a: 1 })).toEqual({ a: 1, b: 3 });
   });
@@ -51,6 +60,7 @@ describe('McpTool', () => {
       type: 'object',
       properties: { value: { type: 'string' } },
       required: ['value'],
+      additionalProperties: false,
     });
     expect(tool.paramsFor({ value: 'x' }, {})).toBe('x');
   });

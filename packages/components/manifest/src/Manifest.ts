@@ -14,15 +14,30 @@ export type SchemaOptions = {
   scope?: string[];
   placeholders?: boolean;
   /**
-   * The keys of this object are checked against the parameters a JSON Schema
-   * declares (DSL-063): the schema in `schema`, a child's attribute written as
-   * `Child.attribute`, such as `Params.schema`, of the definition that the
-   * attribute `reference` refers to, or the first of several such attributes
-   * that the block gives. With `partial`, the keys must be
-   * parameters, but need not include the required ones, as for the
-   * parameters a script binds and a model gives the rest of.
+   * The keys of this object are checked against the parameters a schema
+   * declares (DSL-063): the schema block named in `schema`, such as `Params`,
+   * of the definition that the attribute `reference` refers to, or the first
+   * of several such attributes that the block gives. With `partial`, the
+   * keys must be parameters, but need not include the required ones, as for
+   * the parameters a script binds and a model gives the rest of.
    */
   keysOf?: { reference: string | string[]; schema: string; partial?: boolean };
+  /**
+   * The child, or each block of the collection, is written in the schema
+   * language of scripts (DSL-115), such as a workflow's `Params`. Its other
+   * entries are those `properties` declares, such as a `Result`'s
+   * `resolver`. `rules` lets it give `Rules` (WF-045), and `optional` lets it
+   * give no schema at all, as a workflow's `Result` that only resolves.
+   */
+  schema?: true | { rules?: boolean; optional?: boolean };
+  /**
+   * Names whose shape a schema block gives, inside this block or property
+   * (DSL-094): for each name, the child schema block of the block it belongs
+   * to, such as `params` from `{ child: Params }`; or, with `of`, that schema
+   * block of the definition a child refers to, such as `workflow` from
+   * `{ child: Workflow, of: Result }`.
+   */
+  schemas?: Record<string, { child: string; of?: string }>;
   /**
    * On a type's schema: entries of which a block gives exactly one, such as a
    * handler's `Workflow` or `Agent`.
@@ -103,7 +118,8 @@ export type ManifestCall = {
 export type ManifestConstruct = {
   /**
    * Properties by name, `$id`, `$target` (the instance a block written
-   * `Type(@id)` refers to), `$attributes`, `$events`, `$context`, or shared
+   * `Type(@id)` refers to), `$attributes`, `$events`, `$context`, `$formats`
+   * (the formats of the distribution, SCH-021), or shared
    * services as `@Name`.
    */
   args?: string[];
@@ -141,10 +157,23 @@ export type ManifestType = {
   types?: Record<string, ManifestType>;
 };
 
+/**
+ * A format that a component package adds to the schema language (SCH-021):
+ * a pattern, as data, or a check, as an export of the package.
+ */
+export type ManifestFormat = {
+  type: 'string' | 'number' | 'integer' | 'boolean' | 'object' | 'array' | 'map' | 'any';
+  description?: string;
+  pattern?: string;
+  export?: string;
+};
+
 /** A component's `manifest.yaml`, as data (CORE-016). */
 export type Manifest = {
   $defs?: Record<string, ManifestSchema>;
   types: Record<string, ManifestType>;
+  /** The formats the package adds to the schema language, by name (SCH-021). */
+  formats?: Record<string, ManifestFormat>;
 };
 
 const REF_PREFIX = '#/$defs/';

@@ -10,7 +10,7 @@ import type {
   ILogger,
   IResolver,
   IWorkflow,
-  JsonSchema,
+  Schema,
   ListenerContext,
   LogInput,
   ScopeKey,
@@ -54,7 +54,7 @@ class Events implements IEventEmitter {
   }
 }
 
-function workflow(id: string, params: JsonSchema | undefined, result?: JsonSchema): IWorkflow {
+function workflow(id: string, params: Schema | undefined, result?: Schema): IWorkflow {
   return {
     getId: () => id,
     getDescription: () => `The ${id} workflow`,
@@ -63,10 +63,12 @@ function workflow(id: string, params: JsonSchema | undefined, result?: JsonSchem
   };
 }
 
-const orders: JsonSchema = {
+const orders: Schema = {
   type: 'object',
-  properties: { customerId: { type: 'string' }, status: { type: 'string' } },
-  required: ['customerId', 'status'],
+  properties: [
+    { name: 'customerId', schema: { type: 'string' }, required: true },
+    { name: 'status', schema: { type: 'string' }, required: true },
+  ],
 };
 
 // Executions as the framework starts them: with the request, and the session
@@ -183,13 +185,23 @@ describe('McpListener', () => {
         {
           name: 'find-orders',
           description: 'Lists the customer orders',
-          inputSchema: { type: 'object', properties: { status: { type: 'string' } }, required: ['status'] },
-          outputSchema: { type: 'object' },
+          inputSchema: {
+            type: 'object',
+            properties: { status: { type: 'string' } },
+            required: ['status'],
+            additionalProperties: false,
+          },
+          outputSchema: { type: 'object', properties: {}, additionalProperties: false },
         },
         {
           name: 'lookup',
           description: 'The lookup workflow',
-          inputSchema: { type: 'object', properties: { value: { type: 'string' } }, required: ['value'] },
+          inputSchema: {
+            type: 'object',
+            properties: { value: { type: 'string' } },
+            required: ['value'],
+            additionalProperties: false,
+          },
         },
       ],
     });
@@ -234,12 +246,17 @@ describe('McpListener', () => {
       [new McpTool('find-orders', workflow('find-orders', orders), undefined, undefined)],
       (id, params) =>
         (params as { status?: string }).status === undefined
-          ? Promise.reject(new WorkflowParamsError(id, ["'status' is required"]))
+          ? Promise.reject(
+              new WorkflowParamsError(id, [{ path: 'status', code: 'required', message: 'status is required' }]),
+            )
           : Promise.reject(new Error('database password is wrong')),
     );
     expect((await rpc('tools/call', { name: 'find-orders', arguments: {} })).result).toEqual({
       content: [
-        { type: 'text', text: '{"error":"The arguments are not valid","problems":["\'status\' is required"]}' },
+        {
+          type: 'text',
+          text: '{"error":"The arguments are not valid","problems":[{"path":"status","code":"required","message":"status is required"}]}',
+        },
       ],
       isError: true,
     });
@@ -250,7 +267,11 @@ describe('McpListener', () => {
     expect(events.emitted).toMatchObject([
       {
         name: 'tool.rejected',
-        data: { tool: 'find-orders', reason: 'parameters', problems: ["'status' is required"] },
+        data: {
+          tool: 'find-orders',
+          reason: 'parameters',
+          problems: [{ path: 'status', code: 'required', message: 'status is required' }],
+        },
       },
       { name: 'tool.failed', data: { tool: 'find-orders', error: 'database password is wrong' } },
     ]);

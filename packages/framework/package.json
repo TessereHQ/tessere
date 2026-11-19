@@ -43,6 +43,7 @@
   "dependencies": {
     "@tessere/core": "^0",
     "@tessere/manifest": "^0",
+    "@tessere/schema": "^0",
     "yaml": "^2.9.1"
   }
 }

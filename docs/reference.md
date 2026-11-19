@@ -10,6 +10,7 @@ The details of everything a script author uses: the `tessere` command, the scrip
 - [Script syntax](#script-syntax)
 - [Values](#values)
 - [Expressions](#expressions)
+- [Schemas](#schemas)
 - [Blocks](#blocks)
 - [Log records](#log-records)
 - [Events](#events)
@@ -132,6 +133,7 @@ Placeholders are read when the service starts. `tessere validate` checks that th
 | ------------------------- | ------------------------------------------ |
 | `Handler.workflow`        | A workflow, in the project's `Workflows`   |
 | `ConnectorStep.connector` | A connector, in the project's `Connectors` |
+| A schema's `type`         | A named schema, in the project's `Schemas` |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance.
 
@@ -163,6 +165,7 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | A listener's `Session`                             | `config`, `request`                                |
 | A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars` |
 | A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                        |
+| The `Rules` of a workflow's or an agent's `Params` | `config`, `params`                                 |
 | The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`     |
 
 | Name       | What it is                                                                             |
@@ -221,6 +224,170 @@ body = (mus){{
 
 A Mustache template always gives a string. `{{name}}` escapes HTML, which suits HTML and XML; `{{{name}}}` doesn't escape. Partials are not supported, and the properties `constructor`, `prototype` and `__proto__` are refused. Only the names at the top level of a template are checked against the names in scope, since a tag inside a section can read the section's value.
 
+## Schemas
+
+A schema describes the shape of a value: a workflow's or an agent's parameters, in `Params`, and result, in `Result`, and a prompt step's answer, in `Output`. Each of these blocks is a schema itself. Tessere checks values against it, and gives MCP clients and models its JSON Schema. [Specification](../packages/components/schema/SPEC.md)
+
+```hcl
+Params {
+  Properties [
+    Property(weight) {
+      type = "number"
+      exclusiveMinimum = 0
+      description = "The parcel's weight in kilograms"
+      required = true
+    }
+    Property(country) {
+      enum = ["NL", "DE", "FR"]
+      required = true
+    }
+    Property(express) {
+      type = "boolean"
+      default = false
+    }
+  ]
+}
+```
+
+### Types
+
+| `type`      | Accepts                                                        | Implied by                                                          |
+| ----------- | -------------------------------------------------------------- | ------------------------------------------------------------------- |
+| `"string"`  | A string                                                       | `minLength`, `maxLength`, `pattern`, a format, an `enum` of strings |
+| `"number"`  | A number                                                       | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`        |
+| `"integer"` | A number without a fractional part                             | An `enum` of integers                                               |
+| `"boolean"` | `true` or `false`                                              |                                                                     |
+| `"object"`  | An object with the properties its `Properties` declares        | `Properties`, `additionalProperties`                                |
+| `"array"`   | A list whose items each match its `Items`                      | `Items`, `minItems`, `maxItems`, `uniqueItems`                      |
+| `"map"`     | An object whose keys are data, and whose values match `Values` | `Values`                                                            |
+| `"any"`     | Any value, unchecked                                           |                                                                     |
+| `@name`     | What the named schema `name` accepts                           |                                                                     |
+
+`type` is needed only where nothing implies it. A `type` that differs from what a keyword implies, or keywords that imply different types, are an error; an integer is a number. `null` is accepted only with `nullable = true`, or by `"any"`.
+
+### Keywords
+
+| Keyword                                | For               | Meaning                                                                                  |
+| -------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------- |
+| `minLength`, `maxLength`               | Strings           | The length in characters, counted as code points                                         |
+| `pattern`                              | Strings           | A JavaScript regular expression, with the `u` flag, that the **whole** string must match |
+| `format`                               | Its base type     | One of the [formats](#formats)                                                           |
+| `minimum`, `maximum`                   | Numbers           | Bounds the value may equal                                                               |
+| `exclusiveMinimum`, `exclusiveMaximum` | Numbers           | Bounds the value must not equal                                                          |
+| `minItems`, `maxItems`                 | Lists             | How many items there may be                                                              |
+| `uniqueItems`                          | Lists             | `true`: no two items are equal                                                           |
+| `enum`                                 | Strings, integers | The values allowed, all of one type                                                      |
+| `additionalProperties`                 | Objects           | `true`: keys the object doesn't declare are accepted, unchecked                          |
+| `nullable`                             | Any               | `true`: `null` is accepted too                                                           |
+| `sensitive`                            | Any               | `true`: the value holds a secret or personal data, and is left out of logs and events    |
+| `description`, `title`                 | Any               | Documentation, for people, models and MCP clients                                        |
+| `examples`                             | Any               | A list of example values, each of which must match the schema                            |
+
+A property also takes:
+
+| Keyword    | Meaning                                                                                   |
+| ---------- | ----------------------------------------------------------------------------------------- |
+| `required` | `true`: the property must be given. Without it, the property may be left out              |
+| `default`  | The value the property gets when it is left out. A property with a default isn't required |
+| `name`     | The property's name, when it can't be the block's id, such as `"@type"`                   |
+
+A keyword's value is written as plain data: an expression, a placeholder or a reference is an error, except `type = @name`. A keyword that doesn't apply to the schema's type, such as `maxLength` on a number, is an error.
+
+### Properties, lists and maps
+
+- An object's properties are `Property(name)` blocks in its `Properties`. A property's name is its block's id, unique in its `Properties`, and they keep their order. Expressions read them as `params.weight`, or `params["x-request-id"]` for a name with `-`.
+- An object accepts only the properties it declares, unless it says `additionalProperties = true`.
+- A default applies when a property is left out, inside objects that are there, including one a default gives. It is a literal value, and must match the property's schema.
+- An array's items are an `Items` block, and a map's values a `Values` block, each a schema of its own:
+
+```hcl
+Property(tags) {
+  Items {
+    type = "string"
+  }
+  uniqueItems = true
+}
+Property(rates) {
+  Values {
+    type = "number"
+  }
+}
+```
+
+### Named schemas
+
+A shape several workflows or agents share is written once, in the project's `Schemas`, and referred to as `type = @name`:
+
+```hcl
+Schemas [
+  Schema(address) {
+    Properties [
+      Property(city) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+]
+```
+
+A schema that refers to a named one can add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property `required`, `default` and `name`. Named schemas can't refer to each other in a cycle. Their ids are unique across the project, whatever the kind of definition, and `Schemas` can live in a file of its own: `Schemas [ import "./schemas.tess" ]`.
+
+### Formats
+
+| Format         | Accepts                                                             |
+| -------------- | ------------------------------------------------------------------- |
+| `date`         | A date, as RFC 3339 writes it, such as `2026-11-19`                 |
+| `time`         | A time with an offset, such as `09:30:00Z`                          |
+| `date-time`    | A date and time with an offset, such as `2026-11-19T09:30:00+01:00` |
+| `duration`     | An ISO 8601 duration, such as `P3DT4H`                              |
+| `email`        | An email address, as the HTML specification defines a valid one     |
+| `hostname`     | A host name                                                         |
+| `ipv4`, `ipv6` | An IP address                                                       |
+| `uri`          | An absolute URI                                                     |
+| `uuid`         | A UUID of any version, in upper or lower case                       |
+
+Each is for strings, and always checked. A distribution can add formats of its own, declared in a component's manifest. A value stays as it is: a `date-time` is a string in `params`, not a date.
+
+### Rules
+
+A workflow's or an agent's `Params` can give `Rules`, for what a schema can't state, such as a quantity that must be a multiple of 24.
+
+| Entry       | Value                                                                                                       | Required |
+| ----------- | ----------------------------------------------------------------------------------------------------------- | -------- |
+| `condition` | What must hold, an expression that reads `config` and `params`                                              | Yes      |
+| `error`     | An object of plain values, whose attributes are the script's own                                            | Yes      |
+| `when`      | The path of a parameter, or a list of them, that must be given, present and not `null`, for the rule to run |          |
+| `path`      | The path of the parameter the rule is about, reported with its error                                        |          |
+
+```hcl
+Rules [
+  Rule(australian-number) {
+    when = "account"
+    path = "account.number"
+    condition = {{ params.account.country !== "AU" || params.account.number.startsWith("61") }}
+    error = {
+      code = "INVALID_ACCOUNT_NUMBER"
+      message = "The number of an Australian account must start with 61"
+    }
+  }
+]
+```
+
+A path is written as an expression reads it, such as `account.number`, or `headers["x-request-id"]` for a name with `-`, through the properties of objects. `tessere validate` checks that each names a parameter, and warns about a `when` that names one always given, required or with a default.
+
+Rules run once the parameters match the schema, with its defaults applied. Each rule whose condition doesn't hold is reported as `{ "rule", "path", "error" }`: its name, its `path` if it gives one, and its error. The parameters are then rejected, as parameters of the wrong shape are. A condition that can't be evaluated is a mistake in the script, and the workflow fails.
+
+### Problems
+
+A value that doesn't match its schema gives a problem for each value that is wrong: its `path`, as an expression reads it, such as `items[2].quantity`; a `code`, such as `required`, `type`, `unknown`, `enum`, `format` or the name of a limit; and a `message`, such as `items[2].quantity must be at least 1`. A message never shows the value. Parameters that are rejected give the problems, or the errors of the rules that don't hold, to the log, to MCP clients and to models.
+
+Strings aren't converted: a handler converts what a protocol sends as text, as in `page = {{ Number(request.query.page) }}`.
+
+### JSON Schema
+
+MCP clients and models get a workflow's `Params` and `Result` as JSON Schema, which accepts exactly what the schema does: every type written out, the `required` properties listed, closed objects with `additionalProperties: false`, and each pattern wrapped in `^(?:…)$`. A format checked in code is only named, and rules aren't part of it: describe them in a `description`, which callers read.
+
 ## Blocks
 
 Each section below describes one block: the package that provides it, where it goes, whether it takes an id, and its entries.
@@ -270,8 +437,9 @@ The root block of every script. It holds the service's configuration, its app lo
 | `Connectors` | Connectors, such as [HttpConnector](#httpconnector) |                   |
 | `Listeners`  | Listeners, such as [HttpListener](#httplistener)    | Yes, at least one |
 | `Workflows`  | Workflows, [Workflow](#workflow)                    |                   |
+| `Schemas`    | Named schemas, `Schema(name)` ([Schemas](#schemas)) |                   |
 
-Connectors and workflows are referred to by their id, from anywhere in the script.
+Connectors, workflows and named schemas are referred to by their id, from anywhere in the script.
 
 ### Config
 
@@ -434,7 +602,7 @@ Handler {
 }
 ```
 
-`Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params` schema, and that every required one without a default is given. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
+`Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params`, that every required one without a default is given, and that each value written as a literal, at any depth, matches its property's schema. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
 
 A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect.
 
@@ -578,31 +746,29 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 
 | Entry    | Holds                                                                                                     | Required | Names in scope              |
 | -------- | --------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
-| `Params` | `schema`: a JSON Schema the parameters must match, with defaults                                          |          |                             |
-| `Result` | `schema`: a JSON Schema the result must match; `resolver`: what gives the result, per run                 |          | `config`, `params`, `state` |
+| `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides             |          | `config`, `params`          |
+| `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                    |          | `config`, `params`, `state` |
 | `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [ConnectorStep](#connectorstep), [LogStep](#logstep) |          | `config`, `params`, `state` |
 
 How a workflow runs:
 
-1. It checks the parameters against the `Params` schema, and applies its defaults. Parameters that don't match are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
+1. It checks the parameters against the `Params` schema, and applies its defaults, and then against its `Rules`. Parameters that don't match, or don't meet a rule, are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
 2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id. A workflow without steps goes straight to its result.
-3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. If `Result` has a `schema`, the result is checked against it, and a result that doesn't match fails the workflow.
+3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. If `Result` gives a schema, the result is checked against it, and a result that doesn't match fails the workflow. A `Result` that gives only a `resolver` leaves the result unchecked.
 
 ```hcl
 Workflow(check-id) {
   Params {
-    schema = {
-      type = "string"
-    }
+    type = "string"
   }
   Result {
-    schema = {
-      type = "boolean"
-    }
+    type = "boolean"
     resolver = {{ params.length === 36 }}
   }
 }
 ```
+
+Values its schemas mark `sensitive` are left out of the events `workflow.started` and `workflow.completed`.
 
 A step that fails ends the workflow, which fails with the step's error.
 
@@ -702,8 +868,8 @@ A workflow whose steps a model chooses at run time. It takes an id, which handle
 | `instructions`  | String: the system prompt                                              | Yes      |                | At start   |
 | `prompt`        | The message the model answers                                          |          | params as JSON | Per run    |
 | `messages`      | A list of `{ role, text }`: earlier turns                              |          |                | Per run    |
-| `Params`        | `schema`: a JSON Schema of its parameters                              |          | None           | —          |
-| `Result`        | `schema`: a JSON Schema of its answer                                  |          | Text           | —          |
+| `Params`        | A [schema](#schemas) of its parameters, with `Rules`, as a workflow's  |          | None           | —          |
+| `Result`        | A [schema](#schemas) of its answer                                     |          | Text           | —          |
 | `Tools`         | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params` |          | None           | Per run    |
 | `maxTurns`      | Integer                                                                |          | `10`           | At start   |
 | `timeout`       | Integer, milliseconds                                                  |          | `120000`       | At start   |
@@ -734,7 +900,7 @@ Asks a model once, and stores its answer in the state under the step's id: the t
 | `model`        | A reference to a model                               | Yes      | —          |
 | `instructions` | String: the system prompt                            |          | At start   |
 | `prompt`       | The message                                          | Yes      | Per step   |
-| `Output`       | `schema`: a JSON Schema of the answer                |          | —          |
+| `Output`       | A [schema](#schemas) of the answer                   |          | —          |
 
 ### McpListener
 
@@ -916,6 +1082,8 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
 | `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |
+| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given                                                           |
+| `DSL_UNKNOWN_PROPERTY`     | An expression reads a property that the schema of what it reads doesn't declare, such as `params.nmae`                                                   |
 | `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects what is in it                                                                                   |
 | `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body without a `return`                                                                              |
 

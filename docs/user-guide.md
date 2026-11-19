@@ -124,12 +124,11 @@ Workflow(greet) {
   description = "Greets someone by name."
 
   Params {
-    schema = {
-      type = "object"
-      properties = {
-        name = { type = "string" }
+    Properties [
+      Property(name) {
+        type = "string"
       }
-    }
+    ]
   }
 
   Steps [
@@ -524,26 +523,25 @@ Workflow(place-order) {
   description = "Accepts an order if there is enough stock."
 
   Params {
-    schema = {
-      type = "object"
-      properties = {
-        item = { type = "string" }
-        quantity = {
-          type = "integer"
-          default = 1
-        }
+    Properties [
+      Property(item) {
+        type = "string"
+        required = true
       }
-      required = ["item"]
-    }
+      Property(quantity) {
+        type = "integer"
+        minimum = 1
+        default = 1
+      }
+    ]
   }
 
   Result {
-    schema = {
-      type = "object"
-      properties = {
-        accepted = { type = "boolean" }
+    Properties [
+      Property(accepted) {
+        type = "boolean"
       }
-    }
+    ]
   }
 
   Steps [
@@ -554,9 +552,34 @@ Workflow(place-order) {
 
 ### Parameters and result
 
-`Params` declares the parameters, and `Result` the result, each with a `schema` in [JSON Schema](https://json-schema.org): usually an object with a property for each parameter or field, which `required` lists if it must be given, and `default` gives a value for when it isn't. The parameters can also be one value, such as a string, with a schema such as `{ type = "string" }`. A workflow without `Params` takes no parameters.
+`Params` declares the parameters, and `Result` the result, each as a schema: usually an object, with a `Property` block for each parameter or field in its `Properties`. A property may be left out unless it says `required = true`, and `default` gives a value for when it is. An object takes only the properties it declares. The parameters can also be one value, such as a string, with `type = "string"`. A workflow without `Params` takes no parameters.
+
+Each keyword implies its type, so `type` is needed only where nothing else says it: `Properties` makes an object, `Items` a list, `minLength` or `format = "email"` a string. A keyword the language doesn't have, or one of another type, such as `maxLength` on a number, is reported when you validate. The [Reference](reference.md#schemas) lists every type, keyword and format.
 
 The workflow checks its parameters before it runs any step, and applies their defaults: parameters that don't match are rejected, and the HTTP listener answers 400. When the workflow ends, it checks its result in the same way. A result that doesn't match is a mistake in the script, so the listener answers 500.
+
+For what a schema can't say, such as a quantity that must be a multiple of 24, or a date that must come after another, `Params` can give `Rules`. Each has a `condition`, which reads `params`, and the `error` to report when it doesn't hold, whose attributes are yours:
+
+```hcl
+Params {
+  Properties [
+    ...
+  ]
+  Rules [
+    Rule(whole-boxes) {
+      path = "quantity"
+      condition = {{ params.quantity % 24 === 0 }}
+      error = {
+        message = "quantity must be a multiple of 24"
+      }
+    }
+  ]
+}
+```
+
+`path` names the parameter the rule is about, and is reported with the rule's name and its error; `tessere validate` checks that it is a parameter. A rule that reads an optional parameter can say `when = "account"`, so that it runs only when `account` is given, and its condition needn't check for it.
+
+A shape several workflows share, such as an address, can be written once in the project's `Schemas`, as `Schema(address) { ... }`, and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, and is left out of the log.
 
 `Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one. A workflow can have a resolver and no steps at all.
 
@@ -691,23 +714,21 @@ Agents [
     prompt = {{ params.question }}
 
     Params {
-      schema = {
-        type = "object"
-        properties = {
-          question = { type = "string" }
+      Properties [
+        Property(question) {
+          type = "string"
+          required = true
         }
-        required = ["question"]
-      }
+      ]
     }
 
     Result {
-      schema = {
-        type = "object"
-        properties = {
-          answer = { type = "string" }
+      Properties [
+        Property(answer) {
+          type = "string"
+          required = true
         }
-        required = ["answer"]
-      }
+      ]
     }
 
     Tools [

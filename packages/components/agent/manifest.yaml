@@ -5,13 +5,6 @@ $defs:
   logLevel:
     enum: [trace, debug, info, warn, error, fatal]
     x-tessere: { expression: instantiation }
-  # A JSON Schema, draft 2020-12, of parameters or of an answer.
-  schema:
-    type: object
-    properties:
-      schema: { type: object }
-    required: [schema]
-    additionalProperties: false
   # The call of a workflow or an agent as a tool (AGT-010). Its params are
   # values the script binds: the model neither chooses nor sees them. Their
   # keys must be parameters of what the tool calls, but need not include the
@@ -26,7 +19,7 @@ $defs:
         type: object
         x-tessere:
           expression: runtime
-          keysOf: { reference: $id, schema: Params.schema, partial: true }
+          keysOf: { reference: $id, schema: Params, partial: true }
     additionalProperties: false
 
 types:
@@ -40,6 +33,8 @@ types:
     id: required
     schema:
       type: object
+      # Inside the agent, params has the shape its Params give (DSL-094).
+      x-tessere: { schemas: { params: { child: Params } } }
       properties:
         # For people, and for the model when the agent is another agent's tool.
         description: { type: string }
@@ -55,15 +50,14 @@ types:
         # Earlier turns of a conversation, as a list of { role, text }, before
         # the prompt.
         messages: { x-tessere: { expression: runtime, scope: [params] } }
-        # The agent's parameters (WF-002), its only input.
-        Params: { $ref: '#/$defs/schema' }
+        # The agent's parameters (WF-002), its only input, and the rules they
+        # must meet besides (WF-045).
+        Params:
+          x-tessere: { schema: { rules: true }, scope: [params], deterministic: true }
         # The shape of the answer (WF-008): asked of the model as structured
         # output, and checked. Without it, the answer is text.
         Result:
-          type: object
-          properties:
-            schema: { type: object }
-          additionalProperties: false
+          x-tessere: { schema: true }
         # The workflows and agents the model may call, as Workflow(@id) and
         # Agent(@id). The parameters a tool binds read the agent's params.
         Tools:
@@ -202,6 +196,7 @@ types:
         - $context
         - $events
         - logLevel
+        - $formats
     types:
       # Inside an agent's Tools, Workflow means the call of a workflow, not a
       # workflow: Workflow(@my-workflow).
@@ -237,7 +232,7 @@ types:
         params:
           x-tessere:
             expression: runtime
-            keysOf: { reference: agent, schema: Params.schema }
+            keysOf: { reference: agent, schema: Params }
       required: [agent]
       additionalProperties: false
     construct:
@@ -260,8 +255,9 @@ types:
         # state.
         prompt: { x-tessere: { expression: runtime } }
         # The shape of the answer. Without it, the answer is text.
-        Output: { $ref: '#/$defs/schema' }
+        Output:
+          x-tessere: { schema: true }
       required: [model, prompt]
       additionalProperties: false
     construct:
-      args: [$id, description, model, instructions, prompt, Output, logLevel]
+      args: [$id, description, model, instructions, prompt, Output, logLevel, $formats]

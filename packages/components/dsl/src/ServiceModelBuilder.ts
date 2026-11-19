@@ -1,5 +1,11 @@
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
-import type { ServiceModelExpression, ServiceModelNode, ServiceModelReference, ServiceModelValue } from '@tessere/core';
+import type {
+  SchemaFormats,
+  ServiceModelExpression,
+  ServiceModelNode,
+  ServiceModelReference,
+  ServiceModelValue,
+} from '@tessere/core';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
 import type { Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
 import {
@@ -14,7 +20,9 @@ import {
 } from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
 import { findAliasTarget, isReferenceRule } from './Definitions';
-import { cook, literalValue } from './Values';
+import { childOf, manifestFormats, readSchema } from './Schemas';
+import type { NamedSchemas } from './Schemas';
+import { cook, literalValue, plainValue } from './Values';
 
 // A table of types, with the qualified name of the type that declares them.
 type TypeScope = {
@@ -59,6 +67,7 @@ function defaultsOf(schema: ManifestSchema | undefined, present: ReadonlySet<str
 /** Turns a validated script into a service model (CORE-015). */
 export class ServiceModelBuilder {
   private readonly topLevel: TypeTable;
+  private readonly formats: SchemaFormats;
 
   /** @param defaultEngine The indicator of the distribution's default engine. */
   constructor(
@@ -66,6 +75,7 @@ export class ServiceModelBuilder {
     private readonly defaultEngine: string,
   ) {
     this.topLevel = linkManifests(manifests);
+    this.formats = manifestFormats(manifests);
   }
 
   /**
@@ -73,7 +83,7 @@ export class ServiceModelBuilder {
    * @throws Error if the script does not match the manifests.
    */
   build(root: Node): ServiceModelNode {
-    return new Build(this.topLevel, this.defaultEngine).run(root);
+    return new Build(this.topLevel, this.defaultEngine, this.formats).run(root);
   }
 }
 
@@ -83,10 +93,14 @@ class Build {
   private readonly definitions = new Map<string, ServiceModelNode>();
   // The blocks enclosing the one being filled, the root first.
   private readonly ancestors: Node[] = [];
+  // The project's named schemas, by id (DSL-120).
+  private readonly schemas = new Map<string, Node>();
+  private readonly named: NamedSchemas = (id) => this.schemas.get(id);
 
   constructor(
     private readonly topLevel: TypeTable,
     private readonly defaultEngine: string,
+    private readonly formats: SchemaFormats,
   ) {}
 
   run(root: Node): ServiceModelNode {
@@ -107,6 +121,14 @@ class Build {
         continue;
       }
       const items = propertyOf(schema, collection.name)?.items;
+      if (items?.['x-tessere']?.schema !== undefined) {
+        for (const member of collection.children) {
+          if (member.id !== null) {
+            this.schemas.set(member.id, member);
+          }
+        }
+        continue;
+      }
       if (selectorsOf(items) === undefined) {
         continue;
       }
@@ -191,11 +213,15 @@ class Build {
       const property = propertyOf(schema, child.name);
       if (child.kind === NodeKind.Collection) {
         const items = property?.items;
-        if (selectorsOf(items) === undefined) {
+        if (items?.['x-tessere']?.schema !== undefined) {
+          attributes.push([child.name, child.children.map((member) => this.namedSchema(member))]);
+        } else if (selectorsOf(items) === undefined) {
           attributes.push([child.name, child.children.map((member) => this.data(member, items))]);
         } else {
           children.push([child.name, child.children.map((member) => this.component(member, scopes))]);
         }
+      } else if (property?.['x-tessere']?.schema !== undefined) {
+        attributes.push([child.name, this.schemaBlock(child, property)]);
       } else if (selectorsOf(property) === undefined) {
         // A data child is data, with no type or kind of its own.
         attributes.push([child.name, this.data(child, property)]);
@@ -207,6 +233,50 @@ class Build {
     const present = new Set([...attributes, ...children].map(([name]) => name));
     model.attributes = Object.fromEntries([...attributes, ...defaultsOf(schema, present)]);
     model.children = Object.fromEntries(children);
+  }
+
+  // A schema block, such as a workflow's `Params` (DSL-115): its `schema`,
+  // the `rules` of its `Rules`, if any (WF-045), and its own entries, such as
+  // a `Result`'s `resolver`. A block that gives no schema has none.
+  private schemaBlock(node: Node, property: ManifestSchema): ServiceModelValue {
+    const value: Record<string, ServiceModelValue> = {};
+    const schema = readSchema(node, this.named, this.formats);
+    if (schema !== undefined) {
+      value.schema = structuredClone(schema) as unknown as ServiceModelValue;
+    }
+    const rules = childOf(node, 'Rules', NodeKind.Collection);
+    if (rules !== undefined) {
+      value.rules = rules.children.map((rule) => {
+        const entry = (name: string): ServiceModelValue => {
+          const attribute = rule.attributes.find((each) => each.name === name);
+          return attribute === undefined ? null : this.convert(attribute.value, undefined);
+        };
+        const when = rule.attributes.find((each) => each.name === 'when')?.value;
+        const path = rule.attributes.find((each) => each.name === 'path')?.value;
+        const paths = when === undefined ? undefined : plainValue(when);
+        return {
+          id: rule.id ?? '',
+          ...(paths === undefined ? {} : { when: [paths].flat() as ServiceModelValue[] }),
+          ...(path === undefined ? {} : { path: plainValue(path) as ServiceModelValue }),
+          condition: entry('condition'),
+          error: entry('error'),
+        };
+      });
+    }
+    for (const attribute of node.attributes) {
+      const declared = property.properties?.[attribute.name];
+      if (declared !== undefined && Object.hasOwn(property.properties ?? {}, attribute.name)) {
+        value[attribute.name] = this.convert(attribute.value, declared);
+      }
+    }
+    return Object.fromEntries(Object.entries(value));
+  }
+
+  // A named schema of the project's `Schemas` (DSL-120), as data: its id and
+  // its schema. A block that refers to it has it written out in place.
+  private namedSchema(node: Node): ServiceModelValue {
+    const schema = readSchema(node, this.named, this.formats) ?? { type: 'any' };
+    return { id: node.id ?? '', schema: structuredClone(schema) as unknown as ServiceModelValue };
   }
 
   private data(node: Node, schema: ManifestSchema | undefined): ServiceModelValue {

@@ -1,6 +1,7 @@
 import { isAbsolute, normalize, sep } from 'node:path';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
-import type { ExpressionEngines } from '@tessere/core';
+import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
+import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
 import type {
   ComponentSelector,
@@ -23,7 +24,10 @@ import {
 } from './Node';
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
 import { aliasCandidates, findAliasTarget, isReferenceRule } from './Definitions';
-import { literalValue, plainValue, valueProblem } from './Values';
+import { manifestFormats, readSchema } from './Schemas';
+import type { NamedSchemas } from './Schemas';
+import { SchemaValidation } from './SchemaValidation';
+import { plainValue, valueProblem } from './Values';
 
 export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
 
@@ -44,6 +48,8 @@ export type DiagnosticCode =
   | 'DSL_UNKNOWN_EVENT'
   | 'DSL_FILE_NOT_FOUND'
   | 'DSL_UNKNOWN_NAME'
+  | 'DSL_UNKNOWN_PROPERTY'
+  | 'DSL_NO_EFFECT'
   | 'DSL_UNKNOWN_CONFIG_KEY'
   | 'DSL_NOT_ALLOWED'
   | 'DSL_INVALID_EXPRESSION'
@@ -89,6 +95,8 @@ type Place = {
   data: boolean;
   /** Expressions must give the same value on every run (DSL-102). */
   deterministic: boolean;
+  /** The names whose shape a schema gives here, such as `params` (DSL-094). */
+  shapes: ReadonlyMap<string, Schema>;
   /**
    * Below something already reported as unknown or wrongly written. Nothing is
    * known about what is allowed here, so only what does not depend on the
@@ -202,6 +210,7 @@ function listOf(names: Iterable<string>): string {
  */
 export class Validator {
   private readonly topLevel: TypeTable;
+  private readonly formats: SchemaFormats;
 
   /** @param rootType The type of a script's root block (DSL-072). */
   constructor(
@@ -210,11 +219,12 @@ export class Validator {
     private readonly rootType: string,
   ) {
     this.topLevel = linkManifests(manifests);
+    this.formats = manifestFormats(manifests);
   }
 
   /** @param root The root block, with its imports already spliced in. */
   validate(root: Node): Diagnostic[] {
-    return new Validation(this.topLevel, this.engines, this.rootType, root).run();
+    return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root).run();
   }
 }
 
@@ -234,13 +244,34 @@ class Validation {
   private configKeys: readonly string[] = [];
   // The names of the events every type declares, nested types included.
   private readonly eventNames: ReadonlySet<string>;
+  // Checks the blocks written in the schema language (DSL-115).
+  private readonly schemas: SchemaValidation<Place>;
+  // The project's named schemas, by id (DSL-120).
+  private readonly named: NamedSchemas = (id) => {
+    const definition = this.definitions.get(id);
+    return definition?.kind === 'schema' ? definition.node : undefined;
+  };
 
   constructor(
     topLevel: TypeTable,
     private readonly engines: ExpressionEngines,
     private readonly rootType: string,
+    private readonly formats: SchemaFormats,
     private readonly root: Node,
   ) {
+    this.schemas = new SchemaValidation<Place>({
+      report: (code, message, location, severity) => {
+        this.report(code, message, location, severity);
+      },
+      formats,
+      named: this.named,
+      checkReference: (reference) => {
+        this.checkTarget(reference.id, 'schema', reference.location);
+      },
+      visitDeclared: (name, value, property, place, location) => {
+        this.visitValue(value, property, enter(place, property), name, location);
+      },
+    });
     const type = root.name === rootType ? findType([topLevel], root.name) : undefined;
     this.rootTypeFound = type;
     this.eventNames = eventNamesOf(topLevel);
@@ -252,6 +283,7 @@ class Validation {
       configKeys: [],
       data: false,
       deterministic: false,
+      shapes: new Map(),
       unresolved: type === undefined,
     };
   }
@@ -305,6 +337,10 @@ class Validation {
           this.reportDuplicateId(member.id, member.location);
           continue;
         }
+        if (items?.['x-tessere']?.schema !== undefined) {
+          this.definitions.set(member.id, { node: member, kind: 'schema' });
+          continue;
+        }
         const type = selectorsOf(items) ? findType(this.rootPlace.types, member.name) : undefined;
         this.definitions.set(member.id, { node: member, kind: type?.kind });
       }
@@ -344,7 +380,7 @@ class Validation {
     }
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
-      const { property, inner } = this.enterEntry(name, 'attribute', node.name, location, schema, place);
+      const { property, inner } = this.enterEntry(name, 'attribute', node, location, schema, place);
       // Config is evaluated top to bottom: only keys above this one exist yet.
       this.visitValue(
         value,
@@ -364,7 +400,7 @@ class Validation {
     const { property, inner } = this.enterEntry(
       child.name,
       isCollection ? 'collection' : 'block',
-      parent.name,
+      parent,
       child.location,
       schema,
       place,
@@ -392,11 +428,12 @@ class Validation {
   private enterEntry(
     name: string,
     form: Form,
-    owner: string,
+    node: Node,
     location: SourceLocation | null,
     schema: ManifestSchema | undefined,
     place: Place,
   ): { property: ManifestSchema | undefined; inner: Place } {
+    const owner = node.name;
     if (place.unresolved) {
       return { property: undefined, inner: place };
     }
@@ -432,7 +469,40 @@ class Validation {
       this.report('DSL_UNKNOWN_ATTRIBUTE', `'${name}' must be written as ${written(expected, name)}`, location);
       return { property: undefined, inner: unresolved };
     }
-    return { property, inner: enter(place, property) };
+    return { property, inner: this.withShapes(enter(place, property), property, node) };
+  }
+
+  // The names whose shape a schema block gives inside a block or a property
+  // (DSL-094), such as a workflow's `params`, or the `workflow` a handler's
+  // responders read.
+  private withShapes(place: Place, schema: ManifestSchema | undefined, node: Node): Place {
+    const names = schema?.['x-tessere']?.schemas;
+    if (names === undefined) {
+      return place;
+    }
+    const shapes = new Map(place.shapes);
+    for (const [name, { child, of }] of Object.entries(names)) {
+      const shape = this.shapeOf(node, child, of);
+      if (shape === undefined) {
+        shapes.delete(name);
+      } else {
+        shapes.set(name, shape);
+      }
+    }
+    return { ...place, shapes };
+  }
+
+  private shapeOf(node: Node, child: string, of: string | undefined): Schema | undefined {
+    const block = node.children.find((each) => each.kind === NodeKind.Instance && each.name === child);
+    if (block === undefined) {
+      return undefined;
+    }
+    if (of === undefined) {
+      return readSchema(block, this.named, this.formats);
+    }
+    const definition = block.reference && block.id !== null ? this.definitions.get(block.id) : undefined;
+    const target = definition?.node.children.find((each) => each.kind === NodeKind.Instance && each.name === of);
+    return target === undefined ? undefined : readSchema(target, this.named, this.formats);
   }
 
   // A component block is described by its own type; a data child, by the
@@ -442,6 +512,20 @@ class Validation {
   private visitChild(node: Node, property: ManifestSchema | undefined, place: Place, member?: Member): void {
     if (place.unresolved) {
       this.visitBlock(node, undefined, place);
+      return;
+    }
+    const options = property?.['x-tessere']?.schema;
+    if (property !== undefined && options !== undefined) {
+      this.ancestors.push({ node, types: place.types });
+      try {
+        this.schemas.root(node, property, place, {
+          rules: typeof options === 'object' && options.rules === true,
+          optional: typeof options === 'object' && options.optional === true,
+          named: member !== undefined,
+        });
+      } finally {
+        this.ancestors.pop();
+      }
       return;
     }
     const selectors = selectorsOf(property);
@@ -462,11 +546,11 @@ class Validation {
       return;
     }
     this.checkId(node, type, member);
-    this.visitBlock(node, type.schema, {
-      ...place,
-      types: [type.types ?? {}, ...place.types],
-      data: false,
-    });
+    this.visitBlock(
+      node,
+      type.schema,
+      this.withShapes({ ...place, types: [type.types ?? {}, ...place.types], data: false }, type.schema, node),
+    );
   }
 
   private resolveType(node: Node, selectors: readonly ComponentSelector[], place: Place): ManifestType | undefined {
@@ -665,11 +749,12 @@ class Validation {
     }
   }
 
-  // An object can be tied to the parameters a JSON Schema of the definition
+  // An object can be tied to the parameters a schema block of the definition
   // another attribute refers to declares, such as a handler's params to its
-  // workflow's `Params { schema }` (DSL-063). A definition without the schema
-  // takes no parameters. A schema that is not of an object, and a value that
-  // is not written as an object, are left to be checked when they are used.
+  // workflow's `Params` (DSL-063). A definition without the block takes no
+  // parameters. Each key must be a parameter, each required one without a
+  // default must be given, and a value written as a literal, at any depth,
+  // must match its parameter's schema. Expressions are checked when they run.
   private checkKeysOf(node: Node, schema: ManifestSchema): void {
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const keysOf = property['x-tessere']?.keysOf;
@@ -697,14 +782,12 @@ class Validation {
         continue;
       }
       const attribute = attributes.get(name);
-      if (attribute !== undefined && !(attribute.value instanceof ObjectValue)) {
-        continue;
-      }
-      const given = attribute?.value instanceof ObjectValue ? attribute.value.entries : [];
       const location = attribute?.location ?? node.location;
-      const [childName = '', schemaName = ''] = keysOf.schema.split('.');
-      const child = definition.node.children.find((each) => each.kind === NodeKind.Instance && each.name === childName);
+      const child = definition.node.children.find(
+        (each) => each.kind === NodeKind.Instance && each.name === keysOf.schema,
+      );
       if (child === undefined) {
+        const given = attribute?.value instanceof ObjectValue ? attribute.value.entries : [];
         for (const { name: key, location: keyLocation } of given) {
           this.report(
             'DSL_INVALID_VALUE',
@@ -714,62 +797,99 @@ class Validation {
         }
         continue;
       }
-      const declared = child.attributes.find((each) => each.name === schemaName)?.value;
-      if (declared instanceof ObjectValue) {
-        this.compareKeys(given, declared, `${childName} of @${reference.id}`, location, keysOf.partial === true);
+      const params = readSchema(child, this.named, this.formats);
+      if (params === undefined) {
+        continue;
       }
+      const source = `${keysOf.schema} of @${reference.id}`;
+      const partial = keysOf.partial === true;
+      if (attribute === undefined) {
+        if (params.type === 'object') {
+          this.checkMapping(new ObjectValue([]), params, { source, name, partial }, '', location);
+        }
+        continue;
+      }
+      this.checkMapping(attribute.value, params, { source, name, partial }, '', location);
     }
   }
 
-  // Compares the keys given with the properties an object schema declares:
-  // each key must be one of them, and, unless the keys are partial, each
-  // required one without a default must be given.
-  private compareKeys(
-    given: readonly Attribute[],
-    declared: ObjectValue,
-    source: string,
+  // Checks a value mapped to a schema, such as a handler's params, as far as
+  // it is written as literals: the keys of its objects, the required ones,
+  // and its literal values. What an expression gives is checked when it runs.
+  private checkMapping(
+    value: AttributeValue,
+    schema: Schema,
+    mapping: { source: string; name: string; partial: boolean },
+    path: string,
     location: SourceLocation | null,
-    partial: boolean,
   ): void {
-    const entries = new Map(declared.entries.map(({ name, value }) => [name, value]));
-    const type = entries.get('type');
-    if (type !== undefined && (typeof type !== 'string' || literalValue(type) !== 'object')) {
+    const { source, name, partial } = mapping;
+    const inner = { ...mapping, partial: false };
+    if (value instanceof ObjectValue && schema.type === 'object') {
+      const properties = schema.properties ?? [];
+      const names = properties.map((each) => each.name);
+      for (const entry of value.entries) {
+        const at = keyPath(path, entry.name);
+        const property = properties.find((each) => each.name === entry.name);
+        if (property === undefined) {
+          if (schema.additionalProperties !== true) {
+            this.report(
+              'DSL_INVALID_VALUE',
+              path === ''
+                ? `'${entry.name}' is not one of the ${source}. Available: ${listOf(names)}`
+                : `'${at}' is not a property of the ${source}. Available: ${listOf(names)}`,
+              entry.location ?? location,
+            );
+          }
+          continue;
+        }
+        this.checkMapping(entry.value, property.schema, inner, at, entry.location ?? location);
+      }
+      // Partial keys, such as the parameters a script binds for a tool, leave
+      // the rest to whoever gives them.
+      if (!partial) {
+        const keys = new Set(value.entries.map((entry) => entry.name));
+        for (const property of properties) {
+          if (property.required !== true || hasDefault(property) || keys.has(property.name)) {
+            continue;
+          }
+          this.report(
+            'DSL_MISSING_REQUIRED',
+            `'${keyPath(path, property.name)}' is required by the ${source}`,
+            location,
+          );
+        }
+      }
       return;
     }
-    const properties = entries.get('properties');
-    const members = properties instanceof ObjectValue ? properties.entries : [];
-    const ids = members.map(({ name }) => name);
-    for (const { name, location: keyLocation } of given) {
-      if (ids.includes(name)) {
-        continue;
+    if (value instanceof ObjectValue && schema.type === 'map' && schema.values !== undefined) {
+      const values = schema.values;
+      for (const entry of value.entries) {
+        this.checkMapping(entry.value, values, inner, keyPath(path, entry.name), entry.location ?? location);
       }
-      this.report(
-        'DSL_INVALID_VALUE',
-        `'${name}' is not one of the ${source}. Available: ${listOf(ids)}`,
-        keyLocation ?? location,
-      );
-    }
-    // Partial keys, such as the parameters a script binds for a tool, leave
-    // the rest to whoever gives them.
-    if (partial) {
       return;
     }
-    const required = entries.get('required');
-    const names =
-      required instanceof ListValue
-        ? required.items.flatMap((item) => {
-            const value = typeof item === 'string' ? literalValue(item) : undefined;
-            return typeof value === 'string' ? [value] : [];
-          })
-        : [];
-    const keys = new Set(given.map(({ name }) => name));
-    for (const id of names) {
-      const member = members.find((each) => each.name === id)?.value;
-      const hasDefault = member instanceof ObjectValue && member.entries.some(({ name }) => name === 'default');
-      if (keys.has(id) || hasDefault) {
-        continue;
+    if (value instanceof ListValue && schema.type === 'array' && schema.items !== undefined) {
+      const items = schema.items;
+      value.items.forEach((item, index) => {
+        this.checkMapping(item, items, inner, `${path}[${index}]`, location);
+      });
+      return;
+    }
+    const subject = `'${path === '' ? name : `${name}.${path}`}'`;
+    if (value instanceof Template) {
+      if (schema.type !== 'string' && schema.type !== 'any') {
+        this.report('DSL_INVALID_VALUE', `${subject} is text, but must be ${typeNoun(schema.type)}`, location);
       }
-      this.report('DSL_MISSING_REQUIRED', `'${id}' is required by the ${source}`, location);
+      return;
+    }
+    const plain = plainValue(value);
+    if (plain === undefined) {
+      return;
+    }
+    const checked = checkValue(schema, plain, { formats: this.formats, what: subject });
+    if (!checked.ok) {
+      this.report('DSL_INVALID_VALUE', checked.problems.map(({ message }) => message).join('; '), location);
     }
   }
 
@@ -1012,7 +1132,7 @@ class Validation {
     // The names the expression will be compiled with (DSL-092).
     const given = place.timing === 'instantiation' ? [] : place.scope;
     const scope = place.unresolved ? undefined : [CONFIG, ...new Set(given)];
-    const { errors, warnings, reads, deterministic } = engine.check(expression.source, scope);
+    const { errors, warnings, reads, readsComplete, deterministic } = engine.check(expression.source, scope);
     for (const { message } of errors) {
       this.report('DSL_INVALID_EXPRESSION', `Invalid expression: ${message}`, location);
     }
@@ -1040,9 +1160,48 @@ class Validation {
     }
     if (!place.unresolved) {
       this.checkNamesInScope(names, place, location);
+      if (readsComplete) {
+        this.checkShapes(reads, place, location);
+      }
     }
     for (const key of keys) {
       this.checkConfigKey(key, place, location);
+    }
+  }
+
+  // The properties an expression reads of a name whose shape a schema
+  // gives, such as `params.weight` in a workflow (DSL-094): each must be one
+  // the schema declares. Reading stops at a value whose keys are data, and
+  // at a string, a list or any value, whose own properties, such as `length`,
+  // are not the schema's.
+  private checkShapes(reads: readonly string[], place: Place, location: SourceLocation | null): void {
+    for (const read of reads) {
+      const [root = '', ...parts] = read.split('.');
+      let schema = place.shapes.get(root);
+      let path = root;
+      for (const part of parts) {
+        if (schema === undefined) {
+          break;
+        }
+        if (schema.type === 'map') {
+          schema = schema.values;
+        } else if (schema.type === 'object' && schema.additionalProperties !== true) {
+          const properties = schema.properties ?? [];
+          const property = properties.find(({ name }) => name === part);
+          if (property === undefined) {
+            this.report(
+              'DSL_UNKNOWN_PROPERTY',
+              `'${read}' reads '${part}', which ${path} doesn't have. Available: ${listOf(properties.map(({ name }) => name))}`,
+              location,
+            );
+            break;
+          }
+          schema = property.schema;
+        } else {
+          break;
+        }
+        path = `${path}.${part}`;
+      }
     }
   }
 

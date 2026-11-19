@@ -8,7 +8,7 @@ import type {
   IProgress,
   ProgressRun,
   IResolver,
-  JsonSchema,
+  Schema,
   LogInput,
   ScopeKey,
   Session,
@@ -118,10 +118,33 @@ function resolver(read: (context: Record<string, unknown>) => unknown): IResolve
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
-const shippingParams: JsonSchema = {
+// A schema of an object whose properties all have a schema, and are
+// required unless `optional` names them.
+function object(properties: Record<string, Schema>, optional: string[] = []): Schema {
+  return {
+    type: 'object',
+    properties: Object.entries(properties).map(([name, schema]) => ({
+      name,
+      schema,
+      ...(optional.includes(name) ? {} : { required: true }),
+    })),
+  };
+}
+
+const shippingParams = object({
+  weight: { type: 'number', exclusiveMinimum: 0 },
+  country: { type: 'string', enum: ['NL', 'DE', 'FR'] },
+});
+
+// The same, as the model is given it, in JSON Schema.
+const shippingInput = {
   type: 'object',
-  properties: { weight: { type: 'number', exclusiveMinimum: 0 }, country: { enum: ['NL', 'DE', 'FR'] } },
+  properties: {
+    weight: { type: 'number', exclusiveMinimum: 0 },
+    country: { type: 'string', enum: ['NL', 'DE', 'FR'] },
+  },
   required: ['weight', 'country'],
+  additionalProperties: false,
 };
 
 // The shipping-cost workflow of the proposal's example.
@@ -149,12 +172,8 @@ function shippingCost(seen: unknown[] = []): Workflow {
   );
 }
 
-const question: AgentParams = {
-  schema: { type: 'object', properties: { question: { type: 'string' } }, required: ['question'] },
-};
-const answer: AgentResult = {
-  schema: { type: 'object', properties: { answer: { type: 'string' } }, required: ['answer'] },
-};
+const question: AgentParams = { schema: object({ question: { type: 'string' } }) };
+const answer: AgentResult = { schema: object({ answer: { type: 'string' } }) };
 
 type Options = {
   id?: string;
@@ -219,10 +238,15 @@ describe('Agent', () => {
         {
           name: 'shipping-cost',
           description: 'Calculates the cost of shipping a parcel, in euros',
-          inputSchema: shippingParams,
+          inputSchema: shippingInput,
         },
       ],
-      output: answer.schema,
+      output: {
+        type: 'object',
+        properties: { answer: { type: 'string' } },
+        required: ['answer'],
+        additionalProperties: false,
+      },
       parallelTools: true,
     });
     expect(second?.messages.at(-1)).toEqual({
@@ -279,7 +303,7 @@ describe('Agent', () => {
     expect(rejected.results[0]?.isError).toBe(true);
     expect(JSON.parse(rejected.results[0]?.output ?? '')).toEqual({
       error: 'The arguments are not valid',
-      problems: ["'country' must be equal to one of the allowed values"],
+      problems: [{ path: 'country', code: 'enum', message: 'country must be one of NL, DE, FR' }],
     });
     expect(events.named('tool.failed')[0]?.data).toMatchObject({ tool: 'shipping-cost', turn: 1 });
   });
@@ -315,7 +339,7 @@ describe('Agent', () => {
       'Call it for every price',
       resolver(({ params }) => ({ country: (params as { home: string }).home })),
     );
-    const params = { schema: { type: 'object', properties: { question: {}, home: {} } } };
+    const params = { schema: object({ question: { type: 'any' }, home: { type: 'any' } }, ['question', 'home']) };
     await agent(model, { tools: [tool], params }).run({ question: '?', home: 'NL' }, {});
     expect(model.requests[0]?.tools[0]).toEqual({
       name: 'shipping-cost',
@@ -324,6 +348,7 @@ describe('Agent', () => {
         type: 'object',
         properties: { weight: { type: 'number', exclusiveMinimum: 0 } },
         required: ['weight'],
+        additionalProperties: false,
       },
     });
     expect(seen).toMatchObject([{ params: { weight: 1, country: 'NL' } }]);
@@ -453,8 +478,8 @@ describe('Agent', () => {
       'You advise on packing.',
       resolver(({ params }) => `How should I pack this: ${(params as { item: string }).item}`),
       undefined,
-      { schema: { type: 'object', properties: { item: { type: 'string' } }, required: ['item'] } },
-      { schema: { type: 'object', properties: { advice: { type: 'string' } }, required: ['advice'] } },
+      { schema: object({ item: { type: 'string' } }) },
+      { schema: object({ advice: { type: 'string' } }) },
       undefined,
       undefined,
       undefined,

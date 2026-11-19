@@ -300,28 +300,29 @@ Workflow(greet) {
   description = "Greets someone by name."
 
   Params {
-    schema = {
-      type = "object"
-      properties = {
-        name = { type = "string" }
-        shout = {
-          type = "boolean"
-          default = false
-        }
+    Properties [
+      Property(name) {
+        type = "string"
+        required = true
       }
-      required = ["name"]
-    }
+      Property(shout) {
+        type = "boolean"
+        default = false
+      }
+    ]
   }
 
   Result {
-    schema = {
-      type = "object"
-      properties = {
-        message = { type = "string" }
-        refused = { type = "boolean" }
+    Properties [
+      Property(message) {
+        type = "string"
+        required = true
       }
-      required = ["message", "refused"]
-    }
+      Property(refused) {
+        type = "boolean"
+        required = true
+      }
+    ]
   }
 
   Steps [
@@ -330,7 +331,7 @@ Workflow(greet) {
 }
 ```
 
-`Params` and `Result` each have a `schema`, in [JSON Schema](https://json-schema.org). The workflow checks its parameters against it before it runs any step. A missing or mistyped parameter is rejected, and the HTTP listener answers 400. `default` fills in a parameter that is not given. The result is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500.
+`Params` and `Result` are each a schema: here an object, with a `Property` block for each of its properties. A property may be left out unless it says `required = true`, and `default` fills in one that is not given. The workflow checks its parameters against `Params` before it runs any step. A missing, mistyped or unknown parameter is rejected, and the HTTP listener answers 400. The result is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500. The [Reference](reference.md#schemas) lists everything a schema can say.
 
 ### 4.4 Steps and state
 

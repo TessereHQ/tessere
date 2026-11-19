@@ -13,7 +13,8 @@ import type {
   Session,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, LogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
-import type { IStep, JsonSchema, WorkflowResultSpec } from '.';
+import type { Schema } from '@tessere/core';
+import type { IStep, ParamsRule, WorkflowResultSpec } from '.';
 import { DataStep, HaltStep, LogStep, Workflow, WorkflowResultError, WorkflowStep } from '.';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
@@ -94,12 +95,16 @@ function resolver(read: (context: ExpressionContext) => unknown): IResolver {
 }
 
 // A schema for an object with these properties, all of them required unless
-// `optional` names them.
-function object(properties: Record<string, JsonSchema>, optional: string[] = []): JsonSchema {
+// `optional` names them. A property's `default` goes on the property.
+function object(properties: Record<string, Schema & { default?: unknown }>, optional: string[] = []): Schema {
   return {
     type: 'object',
-    properties,
-    required: Object.keys(properties).filter((name) => !optional.includes(name)),
+    properties: Object.entries(properties).map(([name, { default: fallback, ...schema }]) => ({
+      name,
+      schema,
+      ...(optional.includes(name) ? {} : { required: true }),
+      ...(Object.hasOwn(properties[name] ?? {}, 'default') ? { default: fallback } : {}),
+    })),
   };
 }
 
@@ -107,10 +112,16 @@ const store = new Sessions();
 
 function workflow(
   steps: IStep[] | undefined,
-  options: { params?: JsonSchema; result?: WorkflowResultSpec; events?: Events; logLevel?: LogLevelName } = {},
+  options: {
+    params?: Schema;
+    rules?: ParamsRule[];
+    result?: WorkflowResultSpec;
+    events?: Events;
+    logLevel?: LogLevelName;
+  } = {},
 ): Workflow {
   const events = options.events ?? new Events(store);
-  const params = options.params === undefined ? undefined : { schema: options.params };
+  const params = options.params === undefined ? undefined : { schema: options.params, rules: options.rules };
   return new Workflow('greet', undefined, params, options.result, steps, store, events, options.logLevel);
 }
 
@@ -192,7 +203,9 @@ describe('Workflow', () => {
       { params: { type: 'string' } },
     );
     expect(await echo.run('abc', {})).toBe('abc');
-    await expect(echo.run(undefined, {})).rejects.toMatchObject({ problems: ['The parameters must be string'] });
+    await expect(echo.run(undefined, {})).rejects.toMatchObject({
+      problems: [{ path: '', code: 'required', message: 'The parameters must be given' }],
+    });
   });
 
   it('reports its start to a progress channel once its parameters are accepted', async () => {
@@ -233,27 +246,23 @@ describe('Workflow', () => {
         ),
       ],
       {
-        params: {
-          ...object(
-            { name: { type: 'string' }, age: { type: 'integer' }, email: { type: 'string', format: 'email' } },
-            ['age', 'email'],
-          ),
-          additionalProperties: false,
-        },
+        params: object(
+          { name: { type: 'string' }, age: { type: 'integer' }, email: { type: 'string', format: 'email' } },
+          ['age', 'email'],
+        ),
       },
     );
     const run = greet.run({ age: 1.5, email: 'nope', extra: true, address: { city: 1 } }, {});
     await expect(run).rejects.toBeInstanceOf(WorkflowParamsError);
     const problems = await run.catch((error: unknown) => (error as WorkflowParamsError).problems);
-    expect([...(problems as string[])].sort()).toEqual(
-      [
-        "'name' is required",
-        "'extra' is not declared",
-        "'address' is not declared",
-        "'age' must be integer",
-        '\'email\' must match format "email"',
-      ].sort(),
-    );
+    // In the order of the properties, then the keys the schema doesn't declare.
+    expect(problems).toEqual([
+      { path: 'name', code: 'required', message: 'name is required' },
+      { path: 'age', code: 'type', message: 'age must be an integer' },
+      { path: 'email', code: 'format', message: 'email must be an email address' },
+      { path: 'extra', code: 'unknown', message: 'extra is not a property. Available: name, age, email' },
+      { path: 'address', code: 'unknown', message: 'address is not a property. Available: name, age, email' },
+    ]);
   });
 
   it('names a nested value by its path', async () => {
@@ -261,16 +270,16 @@ describe('Workflow', () => {
       params: object({ address: object({ city: { type: 'string' } }) }),
     });
     await expect(greet.run({ address: { city: 1 } }, {})).rejects.toMatchObject({
-      problems: ["'address.city' must be string"],
+      problems: [{ path: 'address.city', code: 'type', message: 'address.city must be a string' }],
     });
     await expect(greet.run({ address: {} }, {})).rejects.toMatchObject({
-      problems: ["'address.city' is required"],
+      problems: [{ path: 'address.city', code: 'required', message: 'address.city is required' }],
     });
   });
 
   it('rejects parameters that are not an object when its schema wants one', async () => {
     await expect(workflow(undefined, { params: object({}) }).run('x', {})).rejects.toThrow(
-      "The parameters of workflow 'greet' are not valid: The parameters must be object",
+      "The parameters of workflow 'greet' are not valid: The parameters must be an object",
     );
   });
 
@@ -284,15 +293,225 @@ describe('Workflow', () => {
     expect(await none.run(undefined, {})).toEqual({});
     expect(await none.run({}, {})).toEqual({});
     expect(await none.run(null, {})).toEqual({});
-    await expect(none.run({ a: 1 }, {})).rejects.toMatchObject({ problems: ['The workflow takes no parameters'] });
-    await expect(none.run('x', {})).rejects.toMatchObject({ problems: ['The workflow takes no parameters'] });
+    const takesNone = { problems: [{ message: 'The workflow takes no parameters' }] };
+    await expect(none.run({ a: 1 }, {})).rejects.toMatchObject(takesNone);
+    await expect(none.run('x', {})).rejects.toMatchObject(takesNone);
+  });
+
+  describe('rules', () => {
+    const rule = (id: string, holds: (params: Record<string, number>) => unknown): ParamsRule => ({
+      id,
+      path: 'quantity',
+      condition: resolver(({ params }) => holds(params as Record<string, number>)),
+      error: { message: `${id} does not hold` },
+    });
+    const quantity = object({ quantity: { type: 'integer' } });
+
+    it('runs with parameters that meet every rule', async () => {
+      const echo = workflow(
+        [
+          new DataStep(
+            'out',
+            resolver(({ params }) => params),
+          ),
+        ],
+        { params: quantity, rules: [rule('boxes', ({ quantity: n = 0 }) => n % 24 === 0)] },
+      );
+      expect(await echo.run({ quantity: 48 }, {})).toEqual({ quantity: 48 });
+    });
+
+    it('rejects parameters with each rule that does not hold, its path, and its error as the script writes it', async () => {
+      const greet = workflow(undefined, {
+        params: quantity,
+        rules: [
+          rule('boxes', ({ quantity: n = 0 }) => n % 24 === 0),
+          rule('small', ({ quantity: n = 0 }) => n < 10),
+          rule('positive', ({ quantity: n = 0 }) => n > 0),
+        ],
+      });
+      const run = greet.run({ quantity: 30 }, {});
+      await expect(run).rejects.toBeInstanceOf(WorkflowParamsError);
+      await expect(run).rejects.toMatchObject({
+        problems: [
+          { rule: 'boxes', path: 'quantity', error: { message: 'boxes does not hold' } },
+          { rule: 'small', path: 'quantity', error: { message: 'small does not hold' } },
+        ],
+      });
+      await expect(run).rejects.toThrow(
+        "The parameters of workflow 'greet' are not valid: boxes does not hold; small does not hold",
+      );
+    });
+
+    it('runs a rule only when the parameters its when names are given, and not null', async () => {
+      const account: Schema = {
+        type: 'object',
+        properties: [
+          {
+            name: 'account',
+            schema: {
+              type: 'object',
+              nullable: true,
+              properties: [
+                { name: 'country', schema: { type: 'string' } },
+                { name: 'number', schema: { type: 'string', nullable: true } },
+              ],
+            },
+          },
+        ],
+      };
+      const ran: unknown[] = [];
+      const check = workflow(undefined, {
+        params: account,
+        rules: [
+          {
+            id: 'australian-number',
+            when: ['account.country', 'account.number'],
+            condition: resolver(({ params }) => {
+              ran.push(params);
+              return false;
+            }),
+            error: { code: 'INVALID' },
+          },
+        ],
+      });
+      for (const params of [
+        {},
+        { account: null },
+        { account: { country: 'AU' } },
+        { account: { country: 'AU', number: null } },
+      ]) {
+        expect(await check.run(params, {})).toBeNull();
+      }
+      expect(ran).toEqual([]);
+      await expect(check.run({ account: { country: 'AU', number: '12' } }, {})).rejects.toMatchObject({
+        problems: [{ rule: 'australian-number', error: { code: 'INVALID' } }],
+      });
+      // An error without a message is shown as JSON.
+      await expect(check.run({ account: { country: 'AU', number: '12' } }, {})).rejects.toThrow(
+        '{"rule":"australian-number","error":{"code":"INVALID"}}',
+      );
+    });
+
+    it('refuses a rule whose when or path names no parameter', () => {
+      const named = (when: string[] | undefined, path?: string) =>
+        workflow(undefined, {
+          params: quantity,
+          rules: [{ id: 'r', when, path, condition: resolver(() => true), error: {} }],
+        });
+      expect(() => named(['quantity'], 'quantity')).not.toThrow();
+      expect(() => named(['qty'])).toThrow("The rule 'r' of workflow 'greet' names 'qty', which is not a parameter");
+      expect(() => named(undefined, 'quantity.x')).toThrow("names 'quantity.x', which is not a parameter");
+      expect(() => named(['a..b'])).toThrow("names 'a..b', which is not a parameter");
+    });
+
+    it('reads config and params, with defaults applied, and only once the schema holds', async () => {
+      const seen: unknown[] = [];
+      const greet = workflow(undefined, {
+        params: object({ quantity: { type: 'integer', default: 24 } }, ['quantity']),
+        rules: [
+          {
+            id: 'seen',
+            condition: resolver((context) => {
+              seen.push(context);
+              return true;
+            }),
+            error: { code: 'never' },
+          },
+        ],
+      });
+      await greet.run({}, { limit: 1 });
+      expect(seen).toEqual([{ config: { limit: 1 }, params: { quantity: 24 } }]);
+      await expect(greet.run({ quantity: 'x' }, {})).rejects.toMatchObject({ problems: [{ code: 'type' }] });
+      expect(seen).toHaveLength(1);
+    });
+
+    it('fails, rather than rejects, when a condition cannot be evaluated', async () => {
+      const broken = workflow(undefined, {
+        params: quantity,
+        rules: [
+          {
+            id: 'broken',
+            condition: resolver(() => {
+              throw new Error('no such value');
+            }),
+            error: {},
+          },
+        ],
+      });
+      const run = broken.run({ quantity: 1 }, {});
+      await expect(run).rejects.not.toBeInstanceOf(WorkflowParamsError);
+      await expect(run).rejects.toThrow("The rule 'broken' of workflow 'greet' cannot be evaluated: no such value");
+    });
+  });
+
+  it('leaves values its schemas mark sensitive out of its events', async () => {
+    const events = new Events(store);
+    const login = workflow(
+      [
+        new DataStep(
+          'out',
+          resolver(() => ({ user: 'ada', session: 'secret-session' })),
+        ),
+      ],
+      {
+        events,
+        params: object({ user: { type: 'string' }, password: { type: 'string', sensitive: true } }),
+        result: {
+          schema: object({ user: { type: 'string' }, session: { type: 'string', sensitive: true } }),
+        },
+      },
+    );
+    await login.run({ user: 'ada', password: 'hunter2' }, {});
+    const data = events.emitted.filter(({ name }) => name.startsWith('workflow.')).map((event) => event.data);
+    expect(data[0]).toEqual({ params: { user: 'ada' } });
+    expect(data[1]).toMatchObject({ result: { user: 'ada' } });
+    expect(JSON.stringify(data)).not.toContain('secret');
+  });
+
+  it('checks the formats of the distribution that its schemas name', async () => {
+    const formats = {
+      sku: {
+        type: 'string' as const,
+        pattern: '[A-Z]{3}-\\d{4}',
+        test: (value: unknown) => /^[A-Z]{3}-\d{4}$/.test(String(value)),
+      },
+    };
+    const order = new Workflow(
+      'order',
+      undefined,
+      { schema: object({ sku: { type: 'string', format: 'sku' } }) },
+      undefined,
+      undefined,
+      store,
+      new Events(store),
+      undefined,
+      formats,
+    );
+    expect(order.getSignature().formats).toBe(formats);
+    expect(await order.run({ sku: 'ABC-1234' }, {})).toBeNull();
+    await expect(order.run({ sku: 'abc' }, {})).rejects.toMatchObject({
+      problems: [{ path: 'sku', code: 'format', message: "sku must be in the format 'sku'" }],
+    });
+    expect(
+      () =>
+        new Workflow(
+          'order',
+          undefined,
+          { schema: object({ sku: { type: 'string', format: 'sku' } }) },
+          undefined,
+          undefined,
+          store,
+          new Events(store),
+        ),
+    ).toThrow("'sku' is not a format");
   });
 
   it('refuses a schema that is not valid when it is built', () => {
-    expect(() => workflow(undefined, { params: { type: 'nonsense' } })).toThrow(
-      "The Params schema of workflow 'greet' is not valid",
+    const nonsense = { type: 'nonsense' } as unknown as Schema;
+    expect(() => workflow(undefined, { params: nonsense })).toThrow(
+      "The Params schema of workflow 'greet' is not valid: 'nonsense' is not a type",
     );
-    expect(() => workflow(undefined, { result: { schema: { type: 'nonsense' } } })).toThrow(
+    expect(() => workflow(undefined, { result: { schema: nonsense } })).toThrow(
       "The Result schema of workflow 'greet' is not valid",
     );
   });
@@ -345,7 +564,9 @@ describe('Workflow', () => {
       },
     );
     await expect(bad.run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
-    await expect(bad.run({}, {})).rejects.toMatchObject({ problems: ["'message' must be string"] });
+    await expect(bad.run({}, {})).rejects.toMatchObject({
+      problems: [{ path: 'message', code: 'type', message: 'message must be a string' }],
+    });
   });
 
   it('gives the result its resolver produces, from config, params and state, and nothing else', async () => {
