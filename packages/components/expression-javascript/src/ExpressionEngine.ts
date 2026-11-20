@@ -64,7 +64,9 @@ class Resolver implements IResolver {
 }
 
 function functionBody(analysis: Analysis): string {
-  const result = transformFromAstSync(analysis.file, undefined, {
+  // The source text only feeds source maps and error code frames, which this
+  // compile step uses neither of.
+  const result = transformFromAstSync(analysis.file, '', {
     ast: false,
     babelrc: false,
     code: true,
