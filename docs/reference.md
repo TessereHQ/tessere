@@ -181,7 +181,7 @@ A reference gives the block itself: every reference to a block, and the block, a
 | --------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
 | **At start**    | Once, when the service starts, before the block is created | `Config`, `HttpListener`'s `Config`, `HttpConnector`'s `Config`, `logLevel` |
 | **Per request** | By the listener, for each request                          | `Handler.params`, `HttpResponder`'s `condition`, `headers` and `body`       |
-| **Per step**    | By the workflow, each time the step runs                   | `DataStep.source`, `HaltStep.condition`, `ConnectorStep.options`            |
+| **Per step**    | By the workflow, each time the step runs                   | `DataStep.resolver`, `HaltStep.condition`, `ConnectorStep.options`          |
 
 The project's `Config` is evaluated first, from top to bottom, so that every other expression can read `config`.
 
@@ -437,6 +437,8 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Workflow](#workflow)             | `@tessere/workflow`        | `Project.Workflows`                             |
 | [DataStep](#datastep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
 | [HaltStep](#haltstep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [DelayStep](#delaystep)           | `@tessere/workflow`        | `Workflow.Steps`                                |
+| [BundleStep](#bundlestep)         | `@tessere/workflow`        | `Workflow.Steps`, `BundleStep.Steps`            |
 | [ConnectorStep](#connectorstep)   | `@tessere/workflow`        | `Workflow.Steps`                                |
 | [LogStep](#logstep)               | `@tessere/workflow`        | `Workflow.Steps`                                |
 | [WorkflowStep](#workflowstep)     | `@tessere/workflow`        | `Workflow.Steps`                                |
@@ -774,17 +776,17 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 | `description` | String                                               | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | At start   |
 
-| Entry    | Holds                                                                                                     | Required | Names in scope              |
-| -------- | --------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
-| `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides             |          | `config`, `params`          |
-| `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                    |          | `config`, `params`, `state` |
-| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [ConnectorStep](#connectorstep), [LogStep](#logstep) |          | `config`, `params`, `state` |
+| Entry    | Holds                                                                                                                                                                                        | Required | Names in scope              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
+| `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides                                                                                                |          | `config`, `params`          |
+| `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                                                                                                       | Yes      | `config`, `params`, `state` |
+| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [DelayStep](#delaystep), [ConnectorStep](#connectorstep), [LogStep](#logstep), [WorkflowStep](#workflowstep), [BundleStep](#bundlestep) |          | `config`, `params`, `state` |
 
 How a workflow runs:
 
 1. It checks the parameters against the `Params` schema, and applies its defaults, and then against its `Rules`. Parameters that don't match, or don't meet a rule, are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
 2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id. A workflow without steps goes straight to its result.
-3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. If `Result` gives a schema, the result is checked against it, and a result that doesn't match fails the workflow. A `Result` that gives only a `resolver` leaves the result unchecked.
+3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. The result is checked against the `Result`'s schema, and a result that doesn't match fails the workflow, a halt's result too. Every workflow gives a `Result` with a schema, so that its callers, such as handlers, steps, agents and MCP clients, know what they get; one whose result isn't checked says so with `type = "any"`.
 
 ```hcl
 Workflow(check-id) {
@@ -804,7 +806,7 @@ A step that fails ends the workflow, which fails with the step's error.
 
 `logLevel` sets the app log's level while the workflow runs, for everything emitted meanwhile, including by the connectors its steps call. A step's own `logLevel` replaces it while that step runs.
 
-> **Not available yet.** Branches, loops, error handling, calling another workflow (a `WorkflowStep` exists, but scripts can't use it yet) and durable workflows.
+> **Not available yet.** Branches, loops, error handling and durable workflows.
 
 ### DataStep
 
@@ -813,7 +815,7 @@ Computes a value, and stores it in the state under the step's id. It takes an id
 | Attribute  | Value                                                | Required | Expression |
 | ---------- | ---------------------------------------------------- | -------- | ---------- |
 | `logLevel` | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
-| `source`   | Any value                                            | Yes      | Per step   |
+| `resolver` | Any value                                            | Yes      | Per step   |
 
 ### HaltStep
 
@@ -823,9 +825,73 @@ Ends the workflow early when a condition holds. It takes an id. [Manifest](../pa
 | ----------- | ---------------------------------------------------- | -------- | ------- | ---------- |
 | `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |         | At start   |
 | `condition` | Any value, taken as true or false                    | Yes      |         | Per step   |
-| `handler`   | Any value: the workflow's result                     |          | `null`  | Per step   |
+| `resolver`  | Any value: the workflow's result                     |          | `null`  | Per step   |
 
-When the condition holds, the workflow ends, and its result is the value of `handler`. Otherwise the step stores `false` and the workflow goes on.
+When the condition holds, the workflow ends, and its result is the value of `resolver`, in place of what the `Result`'s resolver would give; it is still checked against the `Result`'s schema. Otherwise the step stores `false` and the workflow goes on.
+
+### DelayStep
+
+Waits a number of milliseconds, and stores that number in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                | Required | Expression |
+| ------------- | ---------------------------------------------------- | -------- | ---------- |
+| `description` | String                                               |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
+| `duration`    | Integer from 0 to 2147483647: milliseconds           | Yes      | Per step   |
+
+```hcl
+DelayStep(backoff) {
+  duration = {{ params.retryAfterSeconds * 1000 }}
+}
+```
+
+The step stores the duration it was given, not the time it measured, so a later step can read it, as `state.backoff` here. A duration written as a number is checked by `tessere validate`. A computed one that isn't a whole number in that range fails the step with `WORKFLOW_INVALID_DELAY`. The wait happens in the service's process: it holds the run, and doesn't survive a restart.
+
+### BundleStep
+
+Groups steps. It runs them one after another, or all at once if `concurrent` is `true`, and once all of them have finished, stores what its `resolver` builds from their values in the state under the bundle's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Entry         | Value                                                | Required | Default | Expression |
+| ------------- | ---------------------------------------------------- | -------- | ------- | ---------- |
+| `description` | String                                               |          |         | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |         | At start   |
+| `concurrent`  | `true` to run the steps all at once                  |          | `false` | —          |
+| `Steps`       | One or more steps, of any type, bundles too          | Yes      |         | —          |
+| `resolver`    | Any value: the bundle's value                        | Yes      |         | Per step   |
+
+```hcl
+BundleStep(profile) {
+  concurrent = true
+  Steps [
+    ConnectorStep(user) {
+      connector = @users
+      options = {
+        path = {{ `/users/${params.userId}` }}
+      }
+    }
+    ConnectorStep(orders) {
+      connector = @orders
+      options = {
+        path = {{ `/orders?user=${params.userId}` }}
+      }
+    }
+  ]
+  resolver = {{ ({ name: state.user.body.name, orders: state.orders.body }) }}
+}
+```
+
+What `state` holds, besides `config` and `params`, which every step and resolver reads:
+
+| Where                         | `state` holds                                                      |
+| ----------------------------- | ------------------------------------------------------------------ |
+| A step of a bundle            | The steps before the bundle, and the bundle's steps before it      |
+| A step of a concurrent bundle | The steps before the bundle                                        |
+| The bundle's `resolver`       | The steps before the bundle, and every step of the bundle          |
+| A step after the bundle       | The steps before it, with the bundle's value under the bundle's id |
+
+The steps of a bundle are its own: the steps after it read `state.profile`, not `state.user`. Step ids must differ across the whole workflow, inside bundles too, or `tessere validate` reports `DSL_DUPLICATE_ID`.
+
+If a step fails, the bundle and the workflow fail, and the app log names the step that failed. In a concurrent bundle, that happens at once: the other steps go on until they end, and their results are discarded. A [HaltStep](#haltstep) in a bundle ends the workflow, and the bundle's `resolver` doesn't run. If several steps of a concurrent bundle halt, the first of them in the script gives the result.
 
 ### ConnectorStep
 
@@ -865,6 +931,17 @@ Runs another workflow, and stores its result in the state under the step's id. I
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                               |          | At start   |
 | `workflow`    | A reference to a workflow                                                          | Yes      | —          |
 | `params`      | The workflow's parameters; as an object, its keys are checked against its `Params` |          | Per step   |
+
+```hcl
+WorkflowStep(address) {
+  workflow = @lookup-address
+  params = {
+    customerId = {{ params.customerId }}
+  }
+}
+```
+
+The other workflow checks its parameters as it does for a handler. If it rejects them, the step fails with `WORKFLOW_STEP_INVALID_PARAMS`, and so does the workflow that runs it: the client's request was valid, and the script gave the wrong values, so an HTTP listener answers 500, not 400. The other workflow emits its own events, with its own id and its steps' ids. Workflows that call each other in a cycle, or one that calls itself, are rejected with `DSL_REFERENCE_CYCLE`.
 
 ### AnthropicModel
 

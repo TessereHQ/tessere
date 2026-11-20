@@ -60,15 +60,15 @@ Each block has a **type**, such as `HttpListener`, which a component provides. T
 
 The types a script can use come from its **distribution**: Tessere packaged with a chosen set of components. The **Standard Distribution**, the npm package `@tessere/runtime`, provides the `tessere` command and these blocks:
 
-| Package                   | Blocks                                                           |
-| ------------------------- | ---------------------------------------------------------------- |
-| `@tessere/project`        | `Project`                                                        |
-| `@tessere/config`         | `Config`                                                         |
-| `@tessere/listener-http`  | `HttpListener`, `Route`, `Handler`, `Responder`, `HttpResponder` |
-| `@tessere/workflow`       | `Workflow`, `DataStep`, `HaltStep`, `ConnectorStep`, `LogStep`   |
-| `@tessere/connector-http` | `HttpConnector`                                                  |
-| `@tessere/logger`         | `Logger`                                                         |
-| `@tessere/sink-console`   | `ConsoleSink`                                                    |
+| Package                   | Blocks                                                                                                    |
+| ------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `@tessere/project`        | `Project`                                                                                                 |
+| `@tessere/config`         | `Config`                                                                                                  |
+| `@tessere/listener-http`  | `HttpListener`, `Route`, `Handler`, `Responder`, `HttpResponder`                                          |
+| `@tessere/workflow`       | `Workflow`, `DataStep`, `HaltStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep` |
+| `@tessere/connector-http` | `HttpConnector`                                                                                           |
+| `@tessere/logger`         | `Logger`                                                                                                  |
+| `@tessere/sink-console`   | `ConsoleSink`                                                                                             |
 
 An organization that needs other components, such as a connector to its own systems, builds a distribution of its own ([Internals](internals.md#building-a-distribution)). Scripts are written the same way for every distribution, but a script can only use the blocks its distribution offers.
 
@@ -131,9 +131,13 @@ Workflow(greet) {
     ]
   }
 
+  Result {
+    type = "string"
+  }
+
   Steps [
     DataStep(message) {
-      source = {{ `Hello, ${params.name}!` }}
+      resolver = {{ `Hello, ${params.name}!` }}
     }
   ]
 }
@@ -309,7 +313,7 @@ params = {
 Expressions are JavaScript by default: one expression, whose result is the value, or several statements, whose `return` gives the value:
 
 ```hcl
-source = {{
+resolver = {{
   const adults = params.people.filter((person) => person.age >= 18)
   return { count: adults.length, names: adults.map((person) => person.name) }
 }}
@@ -320,7 +324,7 @@ source = {{
 An expression can only appear where its block's type allows one, and the type says when it is evaluated:
 
 - **When the service starts**: the project's `Config`, and settings such as a listener's port, a connector's address or a log level. Each is evaluated once, and can only read `config`.
-- **For each request or step**: a handler's `params`, a responder's `condition` and `body`, a step's `source`, and so on. These are evaluated every time, with the names of their place in scope.
+- **For each request or step**: a handler's `params`, a responder's `condition` and `body`, a `DataStep`'s `resolver`, and so on. These are evaluated every time, with the names of their place in scope.
 
 The [Reference](reference.md#blocks) says which attributes take an expression, and when it is evaluated.
 
@@ -588,7 +592,7 @@ Workflow(place-order) {
 
 ### Parameters and result
 
-`Params` declares the parameters, and `Result` the result, each as a schema: usually an object, with a `Property` block for each parameter or field in its `Properties`. A property may be left out unless it says `required = true`, and `default` gives a value for when it is. An object takes only the properties it declares. The parameters can also be one value, such as a string, with `type = "string"`. A workflow without `Params` takes no parameters.
+`Params` declares the parameters, and `Result` the result, each as a schema: usually an object, with a `Property` block for each parameter or field in its `Properties`. A property may be left out unless it says `required = true`, and `default` gives a value for when it is. An object takes only the properties it declares. The parameters can also be one value, such as a string, with `type = "string"`. A workflow without `Params` takes no parameters. Every workflow has a `Result`, so that whoever calls it knows what it gets; a workflow whose result shouldn't be checked says so with `type = "any"`.
 
 Each keyword implies its type, so `type` is needed only where nothing else says it: `Properties` makes an object, `Items` a list, `minLength` or `format = "email"` a string. A keyword the language doesn't have, or one of another type, such as `maxLength` on a number, is reported when you validate. The [Reference](reference.md#schemas) lists every type, keyword and format.
 
@@ -617,41 +621,92 @@ Params {
 
 A shape several workflows share, such as an address, can be written once in the project's `Schemas`, as `Schema(address) { ... }`, and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, and is left out of the log.
 
-`Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one. A workflow can have a resolver and no steps at all.
+`Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one. That includes a `HaltStep` that doesn't halt, which produces `false`, so end with the step that builds the result, or give a resolver. A workflow can have a resolver and no steps at all.
 
 ### Steps and state
 
 The steps run one after another. Each step that produces a value stores it in the state under the step's id, so the steps after it read it as `state.<id>`, and so does the `Result`'s `resolver`.
 
-| Step            | What it does                                                                                                           |
-| --------------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `DataStep`      | Computes a value with its `source`                                                                                     |
-| `HaltStep`      | Ends the workflow when its `condition` holds, with what its `handler` gives as the result. Otherwise it stores `false` |
-| `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))    |
-| `LogStep`       | Writes a record to the app log, and produces no value ([Logging](#logging))                                            |
+| Step            | What it does                                                                                                            |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `DataStep`      | Computes a value with its `resolver`                                                                                    |
+| `HaltStep`      | Ends the workflow when its `condition` holds, with what its `resolver` gives as the result. Otherwise it stores `false` |
+| `DelayStep`     | Waits its `duration`, in milliseconds, and stores it                                                                    |
+| `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))     |
+| `LogStep`       | Writes a record to the app log, and produces no value ([Logging](#logging))                                             |
+| `WorkflowStep`  | Runs another workflow of the project with the `params` it maps, and stores its result                                   |
+| `BundleStep`    | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                    |
 
 ```hcl
 Steps [
   HaltStep(stranger) {
     condition = {{ params.name === "stranger" }}
-    handler = {{ ({ message: "I don't talk to strangers", refused: true }) }}
+    resolver = {{ ({ message: "I don't talk to strangers", refused: true }) }}
   }
   DataStep(text) {
-    source = {{ `${config.greeting}, ${params.name}!` }}
+    resolver = {{ `${config.greeting}, ${params.name}!` }}
   }
   DataStep(reply) {
-    source = {{ ({ message: state.text, refused: false }) }}
+    resolver = {{ ({ message: state.text, refused: false }) }}
   }
 ]
 ```
 
 Steps read `config`, `params` and `state`, and nothing about the request that started the workflow: whatever a workflow needs from the request, the handler passes as a parameter.
 
+A `WorkflowStep` runs another workflow, so that one workflow can be used by several. Its `params` are checked against the other workflow's `Params`, as a handler's are:
+
+```hcl
+Steps [
+  WorkflowStep(address) {
+    workflow = @lookup-address
+    params = {
+      customerId = {{ params.customerId }}
+    }
+  }
+  DataStep(price) {
+    resolver = {{ state.address.country === "NL" ? 10 : 25 }}
+  }
+]
+```
+
+If the other workflow rejects the parameters it is given, the workflow that called it fails, and the HTTP listener answers 500: the mistake is in the script, not in the request.
+
+A `BundleStep` groups steps, and builds one value from theirs with its `resolver`. With `concurrent = true`, its steps run at the same time, so a workflow that needs two systems doesn't wait for one before it asks the other:
+
+```hcl
+Steps [
+  BundleStep(profile) {
+    concurrent = true
+    Steps [
+      ConnectorStep(user) {
+        connector = @users
+        options = {
+          path = {{ `/users/${params.userId}` }}
+        }
+      }
+      ConnectorStep(orders) {
+        connector = @orders
+        options = {
+          path = {{ `/orders?user=${params.userId}` }}
+        }
+      }
+    ]
+    resolver = {{ ({ name: state.user.body.name, orders: state.orders.body }) }}
+  }
+  DataStep(summary) {
+    resolver = {{ `${state.profile.name} has ${state.profile.orders.length} orders` }}
+  }
+]
+```
+
+The steps of a bundle read the state of the steps before it, and, unless the bundle is concurrent, those before them in the bundle. Its `resolver` reads all of them. The steps after the bundle read only its value, `state.profile`: what is inside it is its own. Step ids must differ across the whole workflow, inside bundles too. [examples/steps](../examples/steps) shows bundles, sub-workflows and delays working together.
+
 ### When a step fails
 
 If a step fails, for example because its expression throws or its connector can't reach the other system, the workflow stops and fails. The HTTP listener answers 500, and the app log records which step failed, and why.
 
-> **Not available yet.** Branches, loops, handling errors within a workflow, calling one workflow from another, and durable workflows that survive a restart are planned.
+> **Not available yet.** Branches, loops, handling errors within a workflow, and durable workflows that survive a restart are planned.
 
 ## Calling other systems
 
@@ -692,7 +747,7 @@ The step stores the response under its id: `state.stock.status`, the status code
 ```hcl
 HaltStep(unknown_item) {
   condition = {{ state.stock.status === 404 }}
-  handler = {{ ({ accepted: false, message: "No such item" }) }}
+  resolver = {{ ({ accepted: false, message: "No such item" }) }}
 }
 ```
 
@@ -1033,6 +1088,6 @@ The Reference lists [every diagnostic code](reference.md#diagnostics).
 ## Where to go next
 
 - The [Reference](reference.md): every block, attribute, command and event.
-- The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
+- The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); [steps](../examples/steps), for bundles, sub-workflows and delays; and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
 - [Internals](internals.md), to build components and distributions.
 - The [specification](../SPEC.md), for the whole design and what is planned.

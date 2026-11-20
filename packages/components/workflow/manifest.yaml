@@ -30,24 +30,29 @@ types:
           # them again when it replays (DSL-102).
           x-tessere: { schema: { rules: true }, scope: [params], deterministic: true }
         # What the workflow returns (WF-008, WF-042): a schema the result
-        # must match, and the resolver that produces it from the parameters
-        # and the state, once the steps have run. Without a resolver, the
-        # result is the value of the last step. A Result that only resolves
-        # leaves the result unchecked.
+        # must match, which every workflow gives, so that its callers know
+        # what they get, and the resolver that produces it from the
+        # parameters and the state, once the steps have run. Without a
+        # resolver, the result is the value of the last step that produced
+        # one. A workflow whose result is not checked says so, with
+        # type = "any".
         Result:
           properties:
             resolver: { x-tessere: { expression: runtime } }
           # A durable workflow replays its expressions, so they must give the
           # same value on every run (DSL-102).
-          x-tessere: { schema: { optional: true }, scope: [params, state], deterministic: true }
+          x-tessere: { schema: true, scope: [params, state], deterministic: true }
         # A workflow without steps goes straight to its Result.
         Steps:
           type: array
           minItems: 1
           items: { x-tessere: { component: { kind: step } } }
           # Names in scope for run-time expressions anywhere inside the steps,
-          # which must give the same value on every run (DSL-102).
-          x-tessere: { scope: [params, state], deterministic: true }
+          # which must give the same value on every run (DSL-102). Steps
+          # share the workflow's state, so their ids must differ at any
+          # depth, in the steps a step holds too (WF-022).
+          x-tessere: { scope: [params, state], deterministic: true, uniqueIds: true }
+      required: [Result]
       additionalProperties: false
     # The workflow emits the events of its steps too, so that step types need
     # not (WF-041). Every record also carries the workflow's and the step's ids,
@@ -169,11 +174,13 @@ types:
       properties:
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { x-tessere: { expression: runtime } }
-        handler: { x-tessere: { expression: runtime } }
+        # The workflow's result when the step ends it, in place of what the
+        # Result's resolver would give.
+        resolver: { x-tessere: { expression: runtime } }
       required: [condition]
       additionalProperties: false
     construct:
-      args: [$id, condition, handler, logLevel]
+      args: [$id, condition, resolver, logLevel]
 
   DataStep:
     kind: step
@@ -184,11 +191,68 @@ types:
       type: object
       properties:
         logLevel: { $ref: '#/$defs/logLevel' }
-        source: { x-tessere: { expression: runtime } }
-      required: [source]
+        resolver: { x-tessere: { expression: runtime } }
+      required: [resolver]
       additionalProperties: false
     construct:
-      args: [$id, source, logLevel]
+      args: [$id, resolver, logLevel]
+
+  # Groups steps: runs them one after another or all at once, and once all
+  # have finished, stores what its resolver builds from them under its id.
+  # Its steps read the state before the bundle, and steps after it read only
+  # the bundle's value. Their scope, and that they must be deterministic,
+  # come from the workflow's Steps, which enclose them.
+  BundleStep:
+    kind: step
+    export: BundleStep
+    description: Runs steps one after another or all at once, and builds one value from theirs.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        # Whether the steps run all at once rather than one after another. A
+        # plain value, so that a reviewer sees how the bundle runs.
+        concurrent:
+          type: boolean
+          default: false
+        Steps:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { kind: step } } }
+        # Builds the bundle's value, once all its steps have finished, from
+        # the state before the bundle and the values of its steps.
+        resolver: { x-tessere: { expression: runtime } }
+      required: [Steps, resolver]
+      additionalProperties: false
+    construct:
+      args: [$id, description, Steps, concurrent, resolver, logLevel]
+
+  # Waits a number of milliseconds, and stores that number under the step's
+  # id. The wait happens in the process; long waits that do not hold
+  # resources are for durable workflows (DUR-007).
+  DelayStep:
+    kind: step
+    export: DelayStep
+    description: Waits a number of milliseconds and stores that number.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        # Milliseconds. The most is what Node's timers can wait, about 24.8
+        # days. A computed duration is checked when the step runs.
+        duration:
+          type: integer
+          minimum: 0
+          maximum: 2147483647
+          x-tessere: { expression: runtime }
+      required: [duration]
+      additionalProperties: false
+    construct:
+      args: [$id, description, duration, logLevel]
 
   # Writes an app record on purpose (LOG-015). It produces no value, so it
   # leaves the state and the workflow's result as they were.

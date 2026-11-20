@@ -96,7 +96,7 @@ A response with an error status, such as 404 or 500, doesn't fail the step, so c
 ```hcl
 HaltStep(unknown_item) {
   condition = {{ state.stock.status === 404 }}
-  handler = {{ ({ accepted: false, message: "No such item" }) }}
+  resolver = {{ ({ accepted: false, message: "No such item" }) }}
 }
 ```
 

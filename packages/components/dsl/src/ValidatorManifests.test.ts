@@ -120,6 +120,10 @@ const manifest: Manifest = {
         properties: {
           Params: { 'x-tessere': { schema: true } },
           Steps: { type: 'array', items: component('field') },
+          // Ids anywhere inside Trees must differ; inside Forests, only
+          // those side by side.
+          Trees: collection('tree', { 'x-tessere': { uniqueIds: true } }),
+          Forests: collection('tree'),
         },
       },
       types: {
@@ -165,6 +169,14 @@ const manifest: Manifest = {
       },
     },
     Nested: { kind: 'x', id: 'none', schema: { type: 'object' } },
+    Tree: {
+      kind: 'tree',
+      id: 'optional',
+      schema: {
+        type: 'object',
+        properties: { Branches: collection('tree') },
+      },
+    },
   },
 };
 
@@ -283,6 +295,39 @@ describe('ids', () => {
 
   it('rejects an id on a data child', () => {
     expect(check('Data(a) {\n port = 1\n}')).toEqual(['DSL_ID_REQUIRED: Data does not take an id']);
+  });
+});
+
+describe('uniqueIds', () => {
+  const flow = (collection: string, trees: string) =>
+    check(`Flows [\n Flow(f) {\n ${collection} [\n ${trees}\n ]\n }\n]`);
+
+  it('rejects an id used again anywhere inside the collection', () => {
+    expect(
+      flow(
+        'Trees',
+        'Tree(a) {\n Branches [\n Tree(b) {}\n Tree {\n Branches [\n Tree(a) {}\n ]\n }\n ]\n }\n Tree(c) {\n Branches [\n Tree(b) {}\n ]\n }',
+      ),
+    ).toEqual([
+      "DSL_DUPLICATE_ID: The id 'a' is already used by another definition",
+      "DSL_DUPLICATE_ID: The id 'b' is already used by another definition",
+    ]);
+  });
+
+  it('reports blocks side by side with the same id once', () => {
+    expect(flow('Trees', 'Tree(a) {\n Branches [\n Tree(b) {}\n Tree(b) {}\n ]\n }')).toEqual([
+      "DSL_DUPLICATE_ID: The id 'b' is already used by another definition",
+    ]);
+  });
+
+  it('checks only blocks side by side in a collection without it', () => {
+    expect(flow('Forests', 'Tree(a) {\n Branches [\n Tree(a) {}\n ]\n }')).toEqual([]);
+  });
+
+  it('accepts ids that differ at every depth', () => {
+    expect(
+      flow('Trees', 'Tree(a) {\n Branches [\n Tree(b) {}\n Tree {\n Branches [\n Tree(c) {}\n ]\n }\n ]\n }'),
+    ).toEqual([]);
   });
 });
 

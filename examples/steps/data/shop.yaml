@@ -1,0 +1,39 @@
+# What the stand-in systems know. A real service would ask real systems;
+# here, the backend routes in index.tess answer from this file.
+
+customers:
+  ada:
+    name: Ada Lovelace
+    country: NL
+  grace:
+    name: Grace Hopper
+    country: US
+
+orders:
+  ada:
+    - { id: o-101, total: 24.5 }
+    - { id: o-102, total: 12.0 }
+  grace:
+    - { id: o-201, total: 99.0 }
+
+loyalty:
+  ada: { tier: gold, discount: 0.1 }
+  grace: { tier: none, discount: 0 }
+
+# Prices in euros, weights in kilograms.
+catalog:
+  tea: { name: Earl Grey, price: 4.5, weight: 0.25 }
+  pot: { name: Teapot, price: 20, weight: 1.2 }
+  cups: { name: Two cups, price: 9, weight: 0.6 }
+
+shipping:
+  NL: { base: 4.95, perKg: 1 }
+  US: { base: 14.95, perKg: 4 }
+  default: { base: 19.95, perKg: 5 }
+
+# How long each stand-in system takes to answer, in milliseconds.
+latency:
+  customers: 300
+  orders: 300
+  loyalty: 300
+  payments: 100

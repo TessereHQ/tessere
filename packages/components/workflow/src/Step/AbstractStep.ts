@@ -1,6 +1,6 @@
 import type { LogLevel, LogLevelName } from '@tessere/core';
 import { parseLogLevel } from '@tessere/core';
-import type { IStep, StepContext, StepOutcome } from '../Context';
+import type { IStep, IStepRunner, StepContext, StepOutcome } from '../Context';
 
 export abstract class AbstractStep implements IStep {
   private readonly logLevel: LogLevel | undefined;
@@ -35,5 +35,6 @@ export abstract class AbstractStep implements IStep {
     return this.logLevel;
   }
 
-  abstract run(context: StepContext): Promise<StepOutcome>;
+  /** @param runner Runs the steps this step holds, if any; most steps leave it out. */
+  abstract run(context: StepContext, runner: IStepRunner): Promise<StepOutcome>;
 }

@@ -1,0 +1,830 @@
+// Workflow steps in a small tea shop: BundleStep, run one after another and
+// all at once, WorkflowStep, DelayStep, HaltStep and DataStep. README.md,
+// next to this file, walks through each scenario.
+//
+// The script runs two HTTP listeners. The shop, on PORT, is what clients
+// call. The other, on PORT + 1, stands in for the shop's other systems: a
+// customer database, an order history, a loyalty programme and a payment
+// provider. The shop's workflows reach them through an HttpConnector, as they
+// would reach real ones, which would only change its baseUrl. Each stand-in
+// waits a while before it answers, so that running calls at once makes a
+// difference you can time.
+//
+// Run it with:   tessere run --script examples/steps/index.tess
+// Then call it:  curl localhost:8080/customers/ada
+//                curl -X POST localhost:8080/checkout -H 'content-type: application/json' -d '{"customerId":"ada","items":[{"sku":"tea","quantity":2},{"sku":"pot","quantity":1}]}'
+Project {
+  title = "Steps"
+  description = "A tea shop that shows how workflow steps fit together."
+
+  Config {
+    port = %env(PORT, "8080")%
+    // The stand-in systems listen on the next port.
+    backend_port = {{ Number(config.port) + 1 }}
+    // The shop's data, and how long its stand-in systems take to answer.
+    shop = %yaml("data/shop.yaml")%
+  }
+
+  Connectors [
+    // The shop's other systems: here, the systems listener below.
+    HttpConnector(backend) {
+      Config {
+        baseUrl = "http://127.0.0.1:{{ config.backend_port }}"
+        timeout = 5_000
+      }
+    }
+  ]
+
+  Listeners [
+    // The shop, which clients call.
+    HttpListener(shop) {
+      Config {
+        port = {{ Number(config.port) }}
+      }
+
+      Routes [
+        // What the shop knows about a customer, from three systems at once.
+        Route(customer) {
+          method = "GET"
+          path = "/customers/{customerId}"
+
+          Handlers [
+            Handler {
+              Workflow(@customer-overview) {
+                params = {
+                  customerId = {{ request.params.customerId }}
+                }
+              }
+
+              Responders [
+                Responder(unknown) {
+                  condition = {{ !workflow.found }}
+                  statusCode = 404
+                  body = {{ workflow }}
+                }
+                Responder(found) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        // What shipping a parcel costs. The checkout runs the same workflow.
+        Route(shipping) {
+          method = "GET"
+          path = "/shipping/{country}"
+
+          Handlers [
+            Handler {
+              Workflow(@quote-shipping) {
+                params = {
+                  country = {{ request.params.country }}
+                  weight = {{ Number(request.query.weight ?? 1) }}
+                }
+              }
+
+              Responders [
+                Responder(quote) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        // Prices a basket, charges the customer, and waits for the payment
+        // to settle.
+        Route(checkout) {
+          method = "POST"
+          path = "/checkout"
+
+          Handlers [
+            Handler {
+              Workflow(@checkout) {
+                params = {
+                  customerId = {{ request.body?.customerId }}
+                  items = {{ request.body?.items }}
+                }
+              }
+
+              Responders [
+                Responder(unknown-customer) {
+                  condition = {{ workflow.error === "unknown-customer" }}
+                  statusCode = 404
+                  body = {{ workflow }}
+                }
+                Responder(unknown-item) {
+                  condition = {{ workflow.error === "unknown-item" }}
+                  statusCode = 422
+                  body = {{ workflow }}
+                }
+                Responder(placed) {
+                  statusCode = 201
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+      ]
+    }
+
+    // The stand-in systems, on a port of their own. Each waits as long as
+    // data/shop.yaml says, then answers from it.
+    HttpListener(systems) {
+      Config {
+        port = {{ config.backend_port }}
+      }
+
+      Routes [
+        Route(backend-customer) {
+          method = "GET"
+          path = "/customers/{customerId}"
+
+          Handlers [
+            Handler {
+              Workflow(@backend-customer) {
+                params = {{ request.params.customerId }}
+              }
+
+              Responders [
+                Responder(missing) {
+                  condition = {{ workflow === null }}
+                  statusCode = 404
+                  body = {
+                    message = "No such customer"
+                  }
+                }
+                Responder(customer) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        Route(backend-orders) {
+          method = "GET"
+          path = "/orders"
+
+          Handlers [
+            Handler {
+              Workflow(@backend-orders) {
+                params = {{ request.query.customer ?? "" }}
+              }
+
+              Responders [
+                Responder(orders) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        Route(backend-loyalty) {
+          method = "GET"
+          path = "/loyalty/{customerId}"
+
+          Handlers [
+            Handler {
+              Workflow(@backend-loyalty) {
+                params = {{ request.params.customerId }}
+              }
+
+              Responders [
+                Responder(loyalty) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        Route(backend-pay) {
+          method = "POST"
+          path = "/payments"
+
+          Handlers [
+            Handler {
+              Workflow(@backend-pay) {
+                params = {
+                  customerId = {{ request.body?.customerId }}
+                  amount = {{ request.body?.amount }}
+                }
+              }
+
+              Responders [
+                Responder(accepted) {
+                  statusCode = 202
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+
+        Route(backend-payment) {
+          method = "GET"
+          path = "/payments/{paymentId}"
+
+          Handlers [
+            Handler {
+              Workflow(@backend-payment) {
+                params = {{ request.params.paymentId }}
+              }
+
+              Responders [
+                Responder(payment) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+
+  Workflows [
+    // Scenario 1: a concurrent bundle. Three systems are asked at once, so
+    // the answer takes as long as the slowest of them, not all three added
+    // up.
+    Workflow(customer-overview) {
+      description = "What the shop knows about a customer."
+
+      Params {
+        Properties [
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+
+      // Every way the workflow ends gives this shape: the halt for a
+      // customer the shop doesn't know, with found = false and the
+      // customerId, and the last step, overview, with the rest. Without a
+      // resolver, the result is the value of the last step that produced
+      // one.
+      Result {
+        Properties [
+          Property(found) {
+            type = "boolean"
+            required = true
+          }
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+          Property(name) {
+            type = "string"
+          }
+          Property(country) {
+            type = "string"
+          }
+          Property(orders) {
+            Items {
+              Properties [
+                Property(id) {
+                  type = "string"
+                  required = true
+                }
+                Property(total) {
+                  type = "number"
+                  required = true
+                }
+              ]
+            }
+          }
+          Property(loyalty) {
+            Properties [
+              Property(tier) {
+                type = "string"
+                required = true
+              }
+              Property(discount) {
+                type = "number"
+                required = true
+              }
+            ]
+          }
+        ]
+      }
+
+      Steps [
+        BundleStep(sources) {
+          description = "Ask the three systems at once"
+          concurrent = true
+
+          Steps [
+            ConnectorStep(profile) {
+              connector = @backend
+              options = {
+                method = "GET"
+                path = {{ `customers/${params.customerId}` }}
+              }
+            }
+            ConnectorStep(orders) {
+              connector = @backend
+              options = {
+                method = "GET"
+                path = "orders"
+                query = {
+                  customer = {{ params.customerId }}
+                }
+              }
+            }
+            ConnectorStep(loyalty) {
+              connector = @backend
+              options = {
+                method = "GET"
+                path = {{ `loyalty/${params.customerId}` }}
+              }
+            }
+          ]
+
+          // After all steps have been executed we can read the three responses as 
+          // state.profile, state.orders and state.loyalty. The steps that follow this
+          // bundle step see only what this gives, as state.sources (i.e. the ID of
+          // this step).
+          resolver = {{
+            if (state.profile.status !== 200) {
+              return null
+            }
+
+            return {
+              ...state.profile.data,
+              orders: state.orders.data,
+              loyalty: state.loyalty.data
+            }
+          }}
+        }
+
+        HaltStep(missing) {
+          // Did the bundle step before this step resolve into null?
+          condition = {{ state.sources === null }}
+          resolver = {{ ({ found: false, customerId: params.customerId }) }}
+        }
+
+        DataStep(overview) {
+          resolver = {{ ({ found: true, customerId: params.customerId, ...state.sources }) }}
+        }
+      ]
+    }
+
+    // Scenario 2: a workflow of its own, which a route runs, and which the
+    // checkout runs with a WorkflowStep.
+    Workflow(quote-shipping) {
+      description = "What shipping a parcel to a country costs."
+
+      Params {
+        Properties [
+          Property(country) {
+            type = "string"
+            required = true
+          }
+          Property(weight) {
+            type = "number"
+            description = "Kilograms"
+            minimum = 0
+            required = true
+          }
+        ]
+      }
+
+      // The last step's value: quote.
+      Result {
+        Properties [
+          Property(country) {
+            type = "string"
+            required = true
+          }
+          Property(weight) {
+            type = "number"
+            required = true
+          }
+          Property(cost) {
+            type = "number"
+            description = "Euros"
+            required = true
+          }
+        ]
+      }
+
+      Steps [
+        DataStep(rate) {
+          resolver = {{ config.shop.shipping[params.country] ?? config.shop.shipping.default }}
+        }
+        DataStep(quote) {
+          resolver = {{
+            const cost = state.rate.base + state.rate.perKg * params.weight
+            return {
+              country: params.country,
+              weight: params.weight,
+              cost: Math.round(cost * 100) / 100
+            }
+          }}
+        }
+      ]
+    }
+
+    // Scenario 3: everything together.
+    Workflow(checkout) {
+      description = "Prices a basket, charges the customer, and waits for the payment to settle."
+
+      Params {
+        Properties [
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+          Property(items) {
+            type = "array"
+            minItems = 1
+            required = true
+            Items {
+              Properties [
+                Property(sku) {
+                  type = "string"
+                  required = true
+                }
+                Property(quantity) {
+                  type = "integer"
+                  minimum = 1
+                  required = true
+                }
+              ]
+            }
+          }
+        ]
+      }
+
+      Result {
+        // The order, or, when a HaltStep ends the workflow, an error. A
+        // halt's result is checked against this schema too, so both fit in
+        // one shape, whose properties are all optional.
+        Properties [
+          Property(customer) {
+            type = "string"
+          }
+          Property(lines) {
+            Items {
+              Properties [
+                Property(name) {
+                  type = "string"
+                  required = true
+                }
+                Property(quantity) {
+                  type = "integer"
+                  required = true
+                }
+                Property(amount) {
+                  type = "number"
+                  required = true
+                }
+              ]
+            }
+          }
+          Property(subtotal) {
+            type = "number"
+          }
+          Property(discount) {
+            type = "number"
+          }
+          Property(shipping) {
+            type = "number"
+          }
+          Property(total) {
+            type = "number"
+          }
+          Property(payment) {
+            Properties [
+              Property(id) {
+                type = "string"
+                required = true
+              }
+              Property(status) {
+                type = "string"
+                required = true
+              }
+              Property(waited) {
+                type = "integer"
+                description = "Milliseconds"
+                required = true
+              }
+            ]
+          }
+          // Set only when a HaltStep ends the workflow.
+          Property(error) {
+            enum = ["unknown-customer", "unknown-item"]
+          }
+          Property(customerId) {
+            type = "string"
+          }
+          Property(skus) {
+            Items {
+              type = "string"
+            }
+          }
+        ]
+
+        // Only what the steps at the top level stored is in state here: the
+        // bundle's value is state.lookup, and state.lines or state.customer
+        // are its own.
+        resolver = {{
+          return {
+            customer: state.lookup.customer.name,
+            lines: state.lookup.basket.lines.map(({ name, quantity, amount }) => ({ name, quantity, amount })),
+            ...state.total,
+            payment: {
+              id: state.confirmation.data.id,
+              status: state.confirmation.data.status,
+              waited: state.backoff
+            }
+          }
+        }}
+      }
+      
+      Steps [
+        // Looking up the customer and pricing the basket don't depend on
+        // each other, so they run at once. Looking up the customer is itself
+        // a workflow, which asks three systems at once: bundles nest, and so
+        // do workflows.
+        BundleStep(lookup) {
+          concurrent = true
+
+          Steps [
+            WorkflowStep(customer) {
+              workflow = @customer-overview
+              params = {
+                customerId = {{ params.customerId }}
+              }
+            }
+
+            // One after another, the default: each step reads the ones
+            // before it.
+            BundleStep(basket) {
+              Steps [
+                DataStep(lines) {
+                  resolver = {{
+                    return params.items.map((item) => {
+                      const product = config.shop.catalog[item.sku]
+                      return product === undefined
+                        ? { sku: item.sku, known: false }
+                        : {
+                            sku: item.sku,
+                            known: true,
+                            name: product.name,
+                            quantity: item.quantity,
+                            amount: product.price * item.quantity,
+                            weight: product.weight * item.quantity
+                          }
+                    })
+                  }}
+                }
+
+                // A halt inside a bundle ends the whole workflow, with this
+                // as its result. The bundle's resolver doesn't run.
+                HaltStep(unknown-item) {
+                  condition = {{ state.lines.some((line) => !line.known) }}
+                  resolver = {{
+                    return {
+                      error: "unknown-item",
+                      skus: state.lines.filter((line) => !line.known).map((line) => line.sku)
+                    }
+                  }}
+                }
+
+                DataStep(subtotal) {
+                  resolver = {{ state.lines.reduce((sum, line) => sum + line.amount, 0) }}
+                }
+
+                DataStep(weight) {
+                  resolver = {{ state.lines.reduce((sum, line) => sum + line.weight, 0) }}
+                }
+              ]
+
+              resolver = {{ ({ lines: state.lines, subtotal: state.subtotal, weight: state.weight }) }}
+            }
+          ]
+
+          resolver = {{ ({ customer: state.customer, basket: state.basket }) }}
+        }
+
+        HaltStep(unknown-customer) {
+          condition = {{ !state.lookup.customer.found }}
+          resolver = {{ ({ error: "unknown-customer", customerId: params.customerId }) }}
+        }
+
+        // Runs quote-shipping, and stores its result as state.shipping.
+        WorkflowStep(shipping) {
+          workflow = @quote-shipping
+          params = {
+            country = {{ state.lookup.customer.country }}
+            weight = {{ state.lookup.basket.weight }}
+          }
+        }
+
+        DataStep(total) {
+          resolver = {{
+            const { subtotal } = state.lookup.basket
+            const discount = subtotal * state.lookup.customer.loyalty.discount
+            const total = subtotal - discount + state.shipping.cost
+            return {
+              subtotal,
+              discount: Math.round(discount * 100) / 100,
+              shipping: state.shipping.cost,
+              total: Math.round(total * 100) / 100
+            }
+          }}
+        }
+
+        ConnectorStep(payment) {
+          connector = @backend
+          options = {
+            method = "POST"
+            path = "payments"
+            body = {
+              customerId = {{ params.customerId }}
+              amount = {{ state.total.total }}
+            }
+          }
+        }
+
+        // The payment system says how long to wait before asking whether a
+        // payment has settled. The step stores that number, so the result
+        // can report it.
+        DelayStep(backoff) {
+          description = "Wait as long as the payment system asks"
+          duration = {{ state.payment.data.retryAfterMs }}
+        }
+
+        ConnectorStep(confirmation) {
+          connector = @backend
+          options = {
+            method = "GET"
+            path = {{ `payments/${state.payment.data.id}` }}
+          }
+        }
+      ]
+    }
+
+    // The stand-in systems. Each DelayStep makes its system as slow as
+    // data/shop.yaml says.
+    Workflow(backend-customer) {
+      Params {
+        type = "string"
+      }
+      // null for a customer the system doesn't know.
+      Result {
+        nullable = true
+        Properties [
+          Property(name) {
+            type = "string"
+            required = true
+          }
+          Property(country) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DelayStep(customer-latency) {
+          duration = {{ config.shop.latency.customers }}
+        }
+        DataStep(customer) {
+          resolver = {{ config.shop.customers[params] ?? null }}
+        }
+      ]
+    }
+
+    Workflow(backend-orders) {
+      Params {
+        type = "string"
+      }
+      Result {
+        Items {
+          Properties [
+            Property(id) {
+              type = "string"
+              required = true
+            }
+            Property(total) {
+              type = "number"
+              required = true
+            }
+          ]
+        }
+      }
+      Steps [
+        DelayStep(orders-latency) {
+          duration = {{ config.shop.latency.orders }}
+        }
+        DataStep(found) {
+          resolver = {{ config.shop.orders[params] ?? [] }}
+        }
+      ]
+    }
+
+    Workflow(backend-loyalty) {
+      Params {
+        type = "string"
+      }
+      Result {
+        Properties [
+          Property(tier) {
+            type = "string"
+            required = true
+          }
+          Property(discount) {
+            type = "number"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DelayStep(loyalty-latency) {
+          duration = {{ config.shop.latency.loyalty }}
+        }
+        DataStep(membership) {
+          resolver = {{ config.shop.loyalty[params] ?? { tier: "none", discount: 0 } }}
+        }
+      ]
+    }
+
+    Workflow(backend-pay) {
+      Params {
+        Properties [
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+          Property(amount) {
+            type = "number"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(id) {
+            type = "string"
+            required = true
+          }
+          Property(status) {
+            type = "string"
+            required = true
+          }
+          Property(retryAfterMs) {
+            type = "integer"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DelayStep(pay-latency) {
+          duration = {{ config.shop.latency.payments }}
+        }
+        DataStep(pending) {
+          resolver = {{
+            return {
+              id: `pay-${params.customerId}-${Math.round(params.amount * 100)}`,
+              status: "pending",
+              retryAfterMs: 250
+            }
+          }}
+        }
+      ]
+    }
+
+    Workflow(backend-payment) {
+      Params {
+        type = "string"
+      }
+      Result {
+        Properties [
+          Property(id) {
+            type = "string"
+            required = true
+          }
+          Property(status) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DelayStep(payment-latency) {
+          duration = {{ config.shop.latency.payments }}
+        }
+        DataStep(settled) {
+          resolver = {{ ({ id: params, status: "settled" }) }}
+        }
+      ]
+    }
+  ]
+}

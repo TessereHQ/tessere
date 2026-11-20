@@ -339,15 +339,15 @@ Workflow(greet) {
 Steps [
   HaltStep(stranger) {
     condition = {{ params.name === "stranger" }}
-    handler = {{
+    resolver = {{
       return { message: "I don't talk to strangers", refused: true }
     }}
   }
   DataStep(text) {
-    source = {{ `${config.greeting}, ${params.name}!` }}
+    resolver = {{ `${config.greeting}, ${params.name}!` }}
   }
   DataStep(reply) {
-    source = {{
+    resolver = {{
       return {
         message: params.shout ? state.text.toUpperCase() : state.text,
         refused: false
@@ -360,7 +360,7 @@ Steps [
 The steps run in order:
 
 - A **`DataStep`** computes a value. The workflow stores it in the state under the step's id, so later steps read it as `state.<id>`. Here `reply` reads `state.text`.
-- A **`HaltStep`** ends the workflow when its `condition` holds, with what `handler` returns as the result. Otherwise it stores `false` and the workflow continues.
+- A **`HaltStep`** ends the workflow when its `condition` holds, with what its `resolver` returns as the result. Otherwise it stores `false` and the workflow continues.
 
 The workflow's result is the value of the last step that ran: `reply`'s object, or the halt step's. `Result` could also build it from `params` and `state` with a `resolver`.
 
@@ -528,6 +528,7 @@ await runtime.close();
 | How to write scripts and run the services   | The [User Guide](user-guide.md)                                                                                     |
 | Which blocks exist, and every attribute     | The [Reference](reference.md)                                                                                       |
 | What a service logs, in a service that runs | [`examples/logging`](../examples/logging)                                                                           |
+| Bundles, sub-workflows and delays, at work  | [`examples/steps`](../examples/steps)                                                                               |
 | A larger script with every feature          | [`examples/extended/index.tess`](../examples/extended/index.tess) (it validates, but uses parts that don't run yet) |
 | How Tessere is built, and how to extend it  | [Internals](internals.md)                                                                                           |
 | The whole design                            | [`SPEC.md`](../SPEC.md)                                                                                             |

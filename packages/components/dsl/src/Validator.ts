@@ -259,6 +259,8 @@ class Validation {
   // The blocks enclosing the one being visited, the root first, so that an
   // alias can find the definition it stands for (DSL-108).
   private readonly ancestors: Ancestor[] = [];
+  // The blocks reported for an id another block uses, each reported once.
+  private readonly duplicates = new Set<Node>();
   private readonly rootPlace: Place;
   private readonly rootTypeFound: ManifestType | undefined;
   private config: Node | undefined;
@@ -358,7 +360,7 @@ class Validation {
           continue;
         }
         if (this.definitions.has(member.id)) {
-          this.reportDuplicateId(member.id, member.location);
+          this.reportDuplicateBlock(member, member.id);
           continue;
         }
         if (items?.['x-tessere']?.schema !== undefined) {
@@ -442,6 +444,9 @@ class Validation {
     }
     if (parent !== this.root) {
       this.checkSiblingIds(child.children);
+    }
+    if (property?.['x-tessere']?.uniqueIds === true) {
+      this.checkNestedIds(child.children);
     }
     if (!inner.unresolved) {
       this.checkItemCount(child, property);
@@ -927,15 +932,44 @@ class Validation {
 
   private checkSiblingIds(blocks: readonly Node[]): void {
     const seen = new Set<string>();
-    for (const { id, location } of blocks) {
-      if (id === null) {
+    for (const block of blocks) {
+      if (block.id === null) {
         continue;
       }
-      if (seen.has(id)) {
-        this.reportDuplicateId(id, location);
+      if (seen.has(block.id)) {
+        this.reportDuplicateBlock(block, block.id);
       }
-      seen.add(id);
+      seen.add(block.id);
     }
+  }
+
+  // The ids of the blocks anywhere inside a collection whose manifest says
+  // `uniqueIds`, such as a workflow's steps and the steps they hold (WF-022).
+  // A block whose id is a reference, as in Type(@id), has no id of its own.
+  private checkNestedIds(blocks: readonly Node[]): void {
+    const seen = new Set<string>();
+    const visit = (nodes: readonly Node[]): void => {
+      for (const node of nodes) {
+        if (node.kind === NodeKind.Instance && node.id !== null && !node.reference) {
+          if (seen.has(node.id)) {
+            this.reportDuplicateBlock(node, node.id);
+          }
+          seen.add(node.id);
+        }
+        visit(node.children);
+      }
+    };
+    visit(blocks);
+  }
+
+  // Reports a block whose id another uses, once, though both the check of its
+  // siblings and that of an enclosing collection find it.
+  private reportDuplicateBlock(block: Node, id: string): void {
+    if (this.duplicates.has(block)) {
+      return;
+    }
+    this.duplicates.add(block);
+    this.reportDuplicateId(id, block.location);
   }
 
   private reportDuplicateId(id: string, location: SourceLocation | null): void {

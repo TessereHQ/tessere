@@ -276,7 +276,7 @@ Project {
       // The result is the value of the last step.
       Steps [
         DataStep(message) {
-          source = {{
+          resolver = {{
             return {
               message: `${config.greeting}, ${params.name}!`
             }

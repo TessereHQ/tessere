@@ -1,0 +1,44 @@
+### What the shop knows about Ada, from three systems at once
+GET http://localhost:8080/customers/ada
+
+### A customer the shop doesn't know: 404
+GET http://localhost:8080/customers/nobody
+
+### What shipping 2 kg to the US costs
+GET http://localhost:8080/shipping/US?weight=2
+
+### Check out a basket
+POST http://localhost:8080/checkout
+Content-Type: application/json
+
+{
+  "customerId": "ada",
+  "items": [
+    { "sku": "tea", "quantity": 2 },
+    { "sku": "pot", "quantity": 1 }
+  ]
+}
+
+### A basket with an item the shop doesn't sell: 422
+POST http://localhost:8080/checkout
+Content-Type: application/json
+
+{
+  "customerId": "ada",
+  "items": [
+    { "sku": "tea", "quantity": 2 },
+    { "sku": "mug", "quantity": 1 }
+  ]
+}
+
+### A customer the shop doesn't know: 404
+POST http://localhost:8080/checkout
+Content-Type: application/json
+
+{
+  "customerId": "nobody",
+  "items": [{ "sku": "tea", "quantity": 1 }]
+}
+
+### Ask a stand-in system directly, on the next port
+GET http://localhost:8081/customers/grace
