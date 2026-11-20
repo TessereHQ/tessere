@@ -63,7 +63,7 @@ member     = block | import ;
 import     = "import" String ;
 
 value      = String | Number | Boolean | Null | list | object | Reference
-           | EnvPlaceholder | SecretPlaceholder | Expression ;
+           | EnvPlaceholder | SecretPlaceholder | FilePlaceholder | Expression ;
 list       = "[" [ value { "," value } ] "]" ;
 object     = "{" [ pair { NL pair } ] "}" ;
 pair       = ( Key | String ) "=" value ;
@@ -81,6 +81,7 @@ pair       = ( Key | String ) "=" value ;
 | `Reference`         | `@` followed by an `Id`                                                         |
 | `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
 | `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
+| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                 |
 | `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
 
 - **Names.** A name that starts with a capital letter is a block's type, a child block or a collection. One that starts with a lower-case letter or `_` is an attribute.
@@ -103,6 +104,7 @@ pair       = ( Key | String ) "=" value ;
 | Object      | `{` one `key = value` per line `}`                        | Everywhere                                                   |
 | Reference   | `@id`                                                     | Where an attribute takes one, such as a handler's `workflow` |
 | Placeholder | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%` | Only in the project's `Config`                               |
+| File        | `%file("path")%`, `%json("path")%`, `%yaml("path")%`      | Where a literal is, with the exceptions in [Files](#files)   |
 | Expression  | `{{ ... }}`, `(mus){{ ... }}`                             | Where an attribute takes one ([Blocks](#blocks) says which)  |
 | Template    | `"text {{ ... }} text"`                                   | Where an expression is allowed                               |
 
@@ -119,11 +121,38 @@ Every amount of time is in milliseconds: a setting such as `timeout = 30_000` wa
 | `%env(NAME)%`            | The environment variable `NAME`. The service doesn't start if it isn't set            |
 | `%env(NAME, "default")%` | The variable, or the default, a string, if it isn't set. An empty variable is a value |
 | `%secret(NAME)%`         | A secret: for now, the environment variable `NAME`. It can't have a default           |
-| `%file("path")%`         | The text of the file, relative to the script; it can't leave the script's directory   |
 
-Placeholders are read when the service starts. `tessere validate` checks that the file of a `%file(...)%` can be read, and reports `DSL_FILE_NOT_FOUND` otherwise; a path that is absolute or leaves the script's directory is `DSL_INVALID_VALUE`. A placeholder is a whole value, never part of a string. To build a string from one, read it from another key with a template: `auth = "Bearer {{ config.api_token }}"`.
+Placeholders are read when the service starts. A placeholder is a whole value, never part of a string. To build a string from one, read it from another key with a template: `auth = "Bearer {{ config.api_token }}"`.
 
 > **Not available yet.** Secrets from mounted files or secrets managers.
+
+### Files
+
+A file beside the script gives a value, read when the service starts:
+
+| Value            | Gives                                                                   |
+| ---------------- | ----------------------------------------------------------------------- |
+| `%file("path")%` | The text of the file, as UTF-8                                          |
+| `%json("path")%` | The data the file holds, as JSON                                        |
+| `%yaml("path")%` | The data the file holds, as one YAML 1.2 document, such as `rates.yaml` |
+
+```hcl
+Responder(page) {
+  headers = { "content-type" = "text/html; charset=utf-8" }
+  body = %file("chat.html")%
+}
+```
+
+The files belong to the project, unlike its environment, so a file can be read anywhere a literal can be written, including inside a list or an object, and in `Config`. The exceptions are values that must be known when you validate, and references:
+
+- a schema's keywords, and a rule's `when` and `path`;
+- names of events, such as a `Stream`'s `events`;
+- a log step's `level` and `message`;
+- an attribute that takes a reference, such as an agent's `model`.
+
+An expression can't read a file. To use one in an expression, read it into `Config`, and the expression reads `config.<key>`.
+
+The path is a string, relative to the directory of the script that reads it, and can't be absolute or leave that directory: such a path is `DSL_INVALID_VALUE`. `tessere validate` reports a file that can't be read as `DSL_FILE_NOT_FOUND`, and a file that isn't valid JSON or YAML as `DSL_INVALID_FILE`. YAML is read with its core schema: `no` is a string, and a duplicate key, a second document or a YAML 1.1 tag such as `!!binary` is an error. The data is checked against what the attribute takes when the service starts, as any value is then.
 
 ### References
 
@@ -443,7 +472,7 @@ Connectors, workflows and named schemas are referred to by their id, from anywhe
 
 ### Config
 
-The project's configuration: the values the service depends on, under keys you choose. It is the only block where placeholders are allowed, and it takes no id. [Manifest](../packages/components/config/manifest.yaml)
+The project's configuration: the values the service depends on, under keys you choose. It is the only block where `%env(...)%` and `%secret(...)%` are allowed, and it takes no id. [Manifest](../packages/components/config/manifest.yaml)
 
 ```hcl
 Config {
@@ -454,7 +483,7 @@ Config {
 }
 ```
 
-Each attribute is a key, named like any attribute. Its value can be plain data, a placeholder, or an expression or template evaluated at start, which reads `config` with the keys above it. The keys are evaluated once, from top to bottom. Every expression in the script can read them as `config.<key>`.
+Each attribute is a key, named like any attribute. Its value can be plain data, a placeholder, a [file](#files), or an expression or template evaluated at start, which reads `config` with the keys above it. The keys are evaluated once, from top to bottom. Every expression in the script can read them as `config.<key>`.
 
 ### Logger
 
@@ -1078,7 +1107,8 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle, such as two agents that are each other's tools                                                               |
 | `DSL_EXCLUSIVE`            | A block gives more than one of the entries it takes only one of, such as a handler's `Workflow` and `Agent`                                              |
 | `DSL_UNKNOWN_EVENT`        | A name in a `Stream`'s or `Progress`'s `events`, or an `Event`'s `on`, matches no event a block declares                                                 |
-| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%` can't be read                                                                                                                |
+| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%`, `%json(...)%` or `%yaml(...)%` can't be read                                                                                |
+| `DSL_INVALID_FILE`         | The file of a `%json(...)%` or `%yaml(...)%` isn't valid JSON or YAML                                                                                    |
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
 | `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |

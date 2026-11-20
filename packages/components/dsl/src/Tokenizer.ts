@@ -1,4 +1,5 @@
 import type { ExpressionEngines } from '@tessere/core';
+import type { FileSource } from './Node';
 
 export enum TokenType {
   NEW_LINE,
@@ -132,9 +133,9 @@ const spec: SpecRule[] = [
   // matches up to the name; the tokenizer reads the rest (DSL-052).
   new SpecRule(new RegExp(`^%env\\(${ID}`), TokenType.PLACEHOLDER_ENV),
   new SpecRule(new RegExp(`^%secret\\(${ID}`), TokenType.PLACEHOLDER_SECRET),
-  // %file("path"): the rule matches up to the parenthesis; the tokenizer
-  // reads the path, a string, and the closing )%.
-  new SpecRule(/^%file\(/, TokenType.PLACEHOLDER_FILE),
+  // %file("path"), %json("path") and %yaml("path"): the rule matches up to
+  // the parenthesis; the tokenizer reads the path, a string, and the closing )%.
+  new SpecRule(/^%(?:file|json|yaml)\(/, TokenType.PLACEHOLDER_FILE),
 
   // Reference to an id
   new SpecRule(new RegExp(`^@${ID}`), TokenType.ID_REFERENCE),
@@ -193,6 +194,13 @@ const spec: SpecRule[] = [
   // Identifier
   new SpecRule(new RegExp(`^[${NAME_START}][${NAME_PART}]*`), TokenType.IDENTIFIER),
 ];
+
+// How each file placeholder is written, for the errors that show it.
+const FILE_EXAMPLES: Readonly<Record<FileSource, string>> = {
+  file: '%file("prompt.md")%',
+  json: '%json("rates.json")%',
+  yaml: '%yaml("rates.yaml")%',
+};
 
 export class Tokenizer {
   private index = 0;
@@ -349,9 +357,10 @@ export class Tokenizer {
     return source.slice(0, i + 2);
   }
 
-  // The rest of a file placeholder after `%file(`: its path, a string
-  // literal, and the closing `)%`, on one line.
+  // The rest of a file placeholder after `%file(`, `%json(` or `%yaml(`: its
+  // path, a string literal, and the closing `)%`, on one line.
   private extractFilePlaceholder(source: string, start: number): string {
+    const example = FILE_EXAMPLES[source.slice(1, start - 1) as FileSource];
     let i = start;
     const skipSpaces = () => {
       while (source.charAt(i) === ' ' || source.charAt(i) === '\t') {
@@ -368,12 +377,12 @@ export class Tokenizer {
     skipSpaces();
     const quote = source.charAt(i);
     if (quote !== '"' && quote !== "'") {
-      throw fail('The path of a file must be a string, as in %file("prompt.md")%');
+      throw fail(`The path of a file must be a string, as in ${example}`);
     }
     i += this.extractString(source.slice(i), quote).length;
     skipSpaces();
     if (!source.startsWith(')%', i)) {
-      throw fail('Expected )% to close the placeholder, as in %file("prompt.md")%');
+      throw fail(`Expected )% to close the placeholder, as in ${example}`);
     }
     return source.slice(0, i + 2);
   }

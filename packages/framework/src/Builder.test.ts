@@ -415,6 +415,54 @@ describe('Builder', () => {
     await expect(page('missing.html', null)).rejects.toThrow("The file 'missing.html' cannot be read: ENOENT");
   });
 
+  it('reads the data of a JSON or YAML file, and names a file that does not hold it', async () => {
+    const files: Record<string, string> = {
+      '/app/scripts/rates.json': '\uFEFF{ "NL": { "base": 4.5 }, "DE": [1, 2] }',
+      '/app/scripts/rates.yaml': 'NL:\n  base: 4.5\nDE: [1, 2]\n',
+      '/app/scripts/empty.yaml': '',
+      '/app/scripts/broken.json': '{ "NL": }',
+      '/app/scripts/twice.yaml': 'NL: 1\nNL: 2\n',
+      '/app/scripts/binary.yaml': 'key: !!binary aGk=\n',
+    };
+    const read = (path: string) => {
+      const text = files[path];
+      return text === undefined ? Promise.reject(new Error('ENOENT')) : Promise.resolve(text);
+    };
+    const data = (source: 'json' | 'yaml', name: string) =>
+      new Builder(locator, {}, read)
+        .build(
+          node('Root', {
+            children: {
+              Config: node('Config', {
+                attributes: {
+                  rates: {
+                    $__value__: 'placeholder',
+                    source,
+                    name,
+                    secret: false,
+                    location: { file: '/app/scripts/main.tess', importChain: [], line: 2, column: 9 },
+                  },
+                },
+              }),
+            },
+          }),
+        )
+        .then((root) => (((root as Thing).args[2] as Settings).values as { rates: unknown }).rates);
+    const rates = { NL: { base: 4.5 }, DE: [1, 2] };
+    expect(await data('json', 'rates.json')).toEqual(rates);
+    expect(await data('yaml', 'rates.yaml')).toEqual(rates);
+    expect(await data('yaml', 'empty.yaml')).toBeNull();
+    await expect(data('json', 'broken.json')).rejects.toThrow(
+      "The file 'broken.json', read at /app/scripts/main.tess:3:10, is not valid JSON: ",
+    );
+    await expect(data('yaml', 'twice.yaml')).rejects.toThrow(
+      "The file 'twice.yaml', read at /app/scripts/main.tess:3:10, is not valid YAML: Map keys must be unique at line 2, column 1",
+    );
+    await expect(data('yaml', 'binary.yaml')).rejects.toThrow('is not valid YAML: ');
+    await expect(data('json', '../rates.json')).rejects.toThrow('is outside the directory of the script');
+    await expect(data('yaml', 'missing.yaml')).rejects.toThrow("The file 'missing.yaml', read at");
+  });
+
   it('uses the default of a variable that is not set, and only then', async () => {
     const config = (env: Record<string, string>) =>
       build(

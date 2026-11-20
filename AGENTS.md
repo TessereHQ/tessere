@@ -3,6 +3,7 @@
 ## Access boundaries
 
 - Keep all writes inside this project. Do not request unsandboxed execution or add writable directories outside the project.
+- Never delete or overwrite the root `.env` file. Do not move, rename, truncate, or regenerate it, and do not use shell commands or tools to change it. If a task appears to require changing environment configuration, stop and ask for instructions without modifying `.env`.
 - `.codex/config.toml` defines the sandbox permissions. Keep home-directory reads limited to this project and `~/.nvm`, as in `.claude/settings.json`.
 - Treat `.git`, `.agents`, `.codex`, and `.aws` as read-only during normal work. Configuration changes require the client's protected-path approval.
 - Do not install Node versions or global npm packages into `~/.nvm`. Report a missing runtime instead.

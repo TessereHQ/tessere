@@ -21,9 +21,6 @@ Project {
   Config {
     port = %env(PORT, "8080")%
     openai_api_key = %env(OPENAI_API_KEY)%
-    // The chat page, read from the file beside this script when the service
-    // starts.
-    chat_page = %file("chat.html")%
   }
 
   // The model the agent thinks with.
@@ -53,7 +50,9 @@ Project {
               Responders [
                 Responder(page) {
                   headers = { "content-type" = "text/html; charset=utf-8" }
-                  body = {{ config.chat_page }}
+                  // The chat page, read from the file beside this script
+                  // when the service starts.
+                  body = %file("chat.html")%
                 }
               ]
             }
@@ -102,7 +101,7 @@ Project {
     Agent(shipping-assistant) {
       description = "An agent that Answers questions about shipping costs"
       model = @openai
-      instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+      instructions = %file("INSTRUCTIONS.md")%
       // The earlier turns of the conversation, before the question.
       messages = {{ params.history }}
       prompt = {{ params.question }}

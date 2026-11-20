@@ -1,4 +1,10 @@
 {
+  "permissions": {
+    "deny": [
+      "Edit(.env)",
+      "Write(.env)"
+    ]
+  },
   "sandbox": {
     "enabled": true,
     "failIfUnavailable": true,

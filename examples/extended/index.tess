@@ -37,11 +37,13 @@ Project {
     anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
     openai_api_key = %secret(OPENAI_API_KEY)%
     openai_model = %env(OPENAI_MODEL, "gpt-5")%
-    // The text of a file beside the script, read when the service starts:
-    // long instructions are easier to write and review in a file of their
-    // own. The path is relative to this script, and cannot leave its
-    // directory.
-    packaging_instructions = %file("prompts/packaging-advisor.md")%
+    // The data of a file beside the script, read when the service starts.
+    // %yaml(...)% and %json(...)% read a file as data, and %file(...)% as
+    // text. Unlike %env(...)%, they can be written anywhere a literal can:
+    // these rates are here because an expression reads them, the
+    // shipping-cost workflow's resolver. The path is relative to this
+    // script, and cannot leave its directory.
+    shipping_rates = %yaml("data/shipping-rates.yaml")%
 
     // An object value is written with `=`, as every attribute is. A
     // placeholder's default is a string, since environment variables are.
@@ -684,8 +686,10 @@ Project {
     Agent(packaging-advisor) {
       description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
       model = @claude-fast
-      // Read from prompts/packaging-advisor.md, through the project's Config.
-      instructions = {{ config.packaging_instructions }}
+      // The text of prompts/packaging-advisor.md, read when the service
+      // starts: long instructions are easier to write and review in a file
+      // of their own.
+      instructions = %file("prompts/packaging-advisor.md")%
       prompt = "How should I pack this: {{ params.item }}"
 
       Params {
@@ -966,13 +970,9 @@ Project {
           }
         ]
 
+        // The rates are in data/shipping-rates.yaml, read into Config.
         resolver = {{
-          const rates = {
-            NL: { base: 4.5, perKg: 1 },
-            DE: { base: 5.5, perKg: 2 },
-            FR: { base: 6, perKg: 2.5 }
-          }
-          const rate = rates[params.country]
+          const rate = config.shipping_rates[params.country]
           return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
         }}
       }

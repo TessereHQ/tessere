@@ -47,6 +47,7 @@ export type DiagnosticCode =
   | 'DSL_EXCLUSIVE'
   | 'DSL_UNKNOWN_EVENT'
   | 'DSL_FILE_NOT_FOUND'
+  | 'DSL_INVALID_FILE'
   | 'DSL_UNKNOWN_NAME'
   | 'DSL_UNKNOWN_PROPERTY'
   | 'DSL_NO_EFFECT'
@@ -89,6 +90,11 @@ type Place = {
   scope: readonly string[];
   timing: ExpressionTiming | undefined;
   placeholders: boolean;
+  /**
+   * The value must be known when the script is validated, such as the names
+   * of events, so it cannot be read from a file (DSL-052).
+   */
+  fixed: boolean;
   /** Keys of the project's Config that can be read here (DSL-099). */
   configKeys: readonly string[];
   /** Inside a data child, which holds only attributes (DSL-043). */
@@ -149,6 +155,7 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
     scope: [...place.scope, ...(options.scope ?? [])],
     timing: options.expression ?? place.timing,
     placeholders: options.placeholders ?? place.placeholders,
+    fixed: place.fixed || options.events === true,
     deterministic: options.deterministic ?? place.deterministic,
   };
 }
@@ -191,6 +198,20 @@ function eventNamesOf(table: TypeTable, names = new Set<string>()): Set<string> 
       names.add(name);
     }
     eventNamesOf(type.types ?? {}, names);
+  }
+  return names;
+}
+
+// The attributes whose values a type's events take as their level or message
+// (CORE-039), which must be known when the script is validated.
+function eventAttributesOf(type: ManifestType): Set<string> {
+  const names = new Set<string>();
+  for (const { level, message } of Object.values(type.events ?? {})) {
+    for (const value of [level, message]) {
+      if (typeof value === 'object') {
+        names.add(value.attribute);
+      }
+    }
   }
   return names;
 }
@@ -280,6 +301,7 @@ class Validation {
       scope: [],
       timing: undefined,
       placeholders: false,
+      fixed: false,
       configKeys: [],
       data: false,
       deterministic: false,
@@ -304,10 +326,12 @@ class Validation {
     } else {
       this.checkId(this.root, this.rootTypeFound);
     }
-    this.visitBlock(this.root, this.rootSchema, {
-      ...this.rootPlace,
-      configKeys: this.configKeys,
-    });
+    this.visitBlock(
+      this.root,
+      this.rootSchema,
+      { ...this.rootPlace, configKeys: this.configKeys },
+      this.rootTypeFound === undefined ? undefined : eventAttributesOf(this.rootTypeFound),
+    );
     this.checkCycles();
     return this.diagnostics;
   }
@@ -359,16 +383,22 @@ class Validation {
     this.configKeys = this.config?.attributes.map(({ name }) => name) ?? [];
   }
 
-  private visitBlock(node: Node, schema: ManifestSchema | undefined, place: Place): void {
+  /** @param fixed Attributes whose values must be known when validating. */
+  private visitBlock(
+    node: Node,
+    schema: ManifestSchema | undefined,
+    place: Place,
+    fixed: ReadonlySet<string> = new Set(),
+  ): void {
     this.ancestors.push({ node, types: place.types });
     try {
-      this.visitBody(node, schema, place);
+      this.visitBody(node, schema, place, fixed);
     } finally {
       this.ancestors.pop();
     }
   }
 
-  private visitBody(node: Node, schema: ManifestSchema | undefined, place: Place): void {
+  private visitBody(node: Node, schema: ManifestSchema | undefined, place: Place, fixed: ReadonlySet<string>): void {
     this.checkNames(node);
     // Ids directly in the root's collections are checked project-wide instead.
     if (node !== this.root) {
@@ -381,11 +411,12 @@ class Validation {
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
       const { property, inner } = this.enterEntry(name, 'attribute', node, location, schema, place);
+      const at = fixed.has(name) ? { ...inner, fixed: true } : inner;
       // Config is evaluated top to bottom: only keys above this one exist yet.
       this.visitValue(
         value,
         property,
-        node === this.config ? { ...inner, configKeys: this.configKeys.slice(0, index) } : inner,
+        node === this.config ? { ...at, configKeys: this.configKeys.slice(0, index) } : at,
         name,
         location,
       );
@@ -550,6 +581,7 @@ class Validation {
       node,
       type.schema,
       this.withShapes({ ...place, types: [type.types ?? {}, ...place.types], data: false }, type.schema, node),
+      eventAttributesOf(type),
     );
   }
 
@@ -935,10 +967,7 @@ class Validation {
     } else if (value instanceof EnvPlaceholder || value instanceof SecretPlaceholder) {
       this.checkPlaceholder(place, path, location);
     } else if (value instanceof FilePlaceholder) {
-      this.checkPlaceholder(place, path, location);
-      if (filePathProblem(value.path) !== undefined) {
-        this.report('DSL_INVALID_VALUE', `'${path}' reads ${filePathProblem(value.path)}`, value.location ?? location);
-      }
+      this.checkFile(value, schema, place, path, location);
     } else if (!place.unresolved && schema?.['x-tessere']?.reference !== undefined) {
       this.report('DSL_INVALID_VALUE', `'${path}' must be a reference, as in @my-id`, location);
     } else {
@@ -1070,6 +1099,35 @@ class Validation {
       `A placeholder is not allowed in '${path}'. Set it in Config and read it with {{ config.name }}`,
       location,
     );
+  }
+
+  // A file belongs to the project, unlike its environment, so it can give any
+  // value a literal can (DSL-052). Its value is only known when the service
+  // starts, though: it cannot stand for a reference, nor for a value that
+  // must be known when the script is validated.
+  private checkFile(
+    file: FilePlaceholder,
+    schema: ManifestSchema | undefined,
+    place: Place,
+    path: string,
+    location: SourceLocation | null,
+  ): void {
+    const problem = filePathProblem(file.path);
+    if (problem !== undefined) {
+      this.report('DSL_INVALID_VALUE', `'${path}' reads ${problem}`, file.location ?? location);
+    }
+    if (place.unresolved) {
+      return;
+    }
+    if (schema?.['x-tessere']?.reference !== undefined) {
+      this.report('DSL_INVALID_VALUE', `'${path}' must be a reference, as in @my-id`, location);
+    } else if (place.fixed) {
+      this.report(
+        'DSL_NOT_ALLOWED',
+        `A file is not allowed in '${path}', whose value must be known when the script is validated`,
+        location,
+      );
+    }
   }
 
   private checkReference(reference: IdReference, schema: ManifestSchema | undefined, place: Place, path: string): void {
