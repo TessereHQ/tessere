@@ -133,6 +133,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/workflow`              | `packages/components/workflow`              | Components        |
 | `@tessere/agent`                 | `packages/components/agent`                 | Components        |
 | `@tessere/model-anthropic`       | `packages/components/model-anthropic`       | Components        |
+| `@tessere/model-bedrock`         | `packages/components/model-bedrock`         | Components        |
 | `@tessere/model-openai`          | `packages/components/model-openai`          | Components        |
 | `@tessere/validator-jsonschema`  | `packages/components/validator-jsonschema`  | Components        |
 | `@tessere/dsl`                   | `packages/components/dsl`                   | Components        |

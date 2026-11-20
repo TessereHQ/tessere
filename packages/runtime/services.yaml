@@ -14,6 +14,7 @@ components:
   - '@tessere/connector-http'
   - '@tessere/agent'
   - '@tessere/model-anthropic'
+  - '@tessere/model-bedrock'
   - '@tessere/model-openai'
   - '@tessere/validator-jsonschema'
   - '@tessere/logger'

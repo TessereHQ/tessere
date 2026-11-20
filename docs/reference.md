@@ -442,6 +442,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [WorkflowStep](#workflowstep)     | `@tessere/workflow`        | `Workflow.Steps`                                |
 | [AnthropicModel](#anthropicmodel) | `@tessere/model-anthropic` | `Project.Models`                                |
 | [OpenAIModel](#openaimodel)       | `@tessere/model-openai`    | `Project.Models`                                |
+| [BedrockModel](#bedrockmodel)     | `@tessere/model-bedrock`   | `Project.Models`                                |
 | [Agent](#agent)                   | `@tessere/agent`           | `Project.Agents`                                |
 | [AgentStep](#agentstep)           | `@tessere/agent`           | `Workflow.Steps`                                |
 | [PromptStep](#promptstep)         | `@tessere/agent`           | `Workflow.Steps`                                |
@@ -885,6 +886,20 @@ Claude models, through the Anthropic API, for agents and prompt steps. It takes 
 
 OpenAI models, through the OpenAI Responses API. It takes an id. Its `Config` has the same entries as [AnthropicModel](#anthropicmodel)'s, with `organization`, the organization the calls are billed to, and `effort` of `none`, `minimal`, `low`, `medium`, `high`, `xhigh` or `max`. [Manifest](../packages/components/model-openai/manifest.yaml)
 
+### BedrockModel
+
+Models on Amazon Bedrock, such as Claude, Amazon Nova or Llama, through the Converse API. It takes an id. Its `Config` has the same entries as [AnthropicModel](#anthropicmodel)'s, except that `apiKey` is optional, with these besides. Without `apiKey` or a key pair, the calls are signed with the default AWS credentials, such as the role the service runs as. [Manifest](../packages/components/model-bedrock/manifest.yaml)
+
+| Entry                    | Value                                                                         | Required | Default | Expression |
+| ------------------------ | ----------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `Config.region`          | The AWS region, such as `us-east-1`                                           | Yes      |         | At start   |
+| `Config.model`           | The model's id, an inference profile's id, or an ARN                          | Yes      |         | At start   |
+| `Config.apiKey`          | String, a Bedrock API key                                                     |          |         | At start   |
+| `Config.accessKeyId`     | String, with `secretAccessKey` the credentials that sign the calls            |          |         | At start   |
+| `Config.secretAccessKey` | String                                                                        |          |         | At start   |
+| `Config.sessionToken`    | String, the session token of temporary credentials                            |          |         | At start   |
+| `Config.promptCaching`   | Boolean, whether the instructions and the conversation are marked for caching |          | `true`  | —          |
+
 ### Agent
 
 A workflow whose steps a model chooses at run time. It takes an id, which handlers, steps and other agents refer to. [Manifest](../packages/components/agent/manifest.yaml)
@@ -1051,7 +1066,7 @@ The workflow also emits the events of its steps.
 
 ### Model events
 
-Every model type, such as `AnthropicModel` and `OpenAIModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
+Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
 
 ### McpListener events
 

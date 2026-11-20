@@ -45,6 +45,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/listener-postgres`     | [packages/components/listener-postgres](packages/components/listener-postgres)         | PostgreSQL listener                                                |
 | `@tessere/logger`                | [packages/components/logger](packages/components/logger)                               | The logger: system and app logging, delivered to log sinks         |
 | `@tessere/model-anthropic`       | [packages/components/model-anthropic](packages/components/model-anthropic)             | Claude models, through the Anthropic API                           |
+| `@tessere/model-bedrock`         | [packages/components/model-bedrock](packages/components/model-bedrock)                 | Models on Amazon Bedrock, through the Converse API                 |
 | `@tessere/model-openai`          | [packages/components/model-openai](packages/components/model-openai)                   | OpenAI models, through the OpenAI Responses API                    |
 | `@tessere/manifest`              | [packages/components/manifest](packages/components/manifest)                           | Reads component manifests and checks values against them           |
 | `@tessere/project`               | [packages/components/project](packages/components/project)                             | The root of a script; instantiates and starts its components       |

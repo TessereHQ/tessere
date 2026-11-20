@@ -1,0 +1,103 @@
+# Manifest of @tessere/model-bedrock: the types it provides to scripts (CORE-016).
+types:
+  BedrockModel:
+    kind: model
+    export: BedrockModel
+    description: Models on Amazon Bedrock, through the Converse API.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            region:
+              type: string
+              description: The AWS region, such as us-east-1.
+              x-tessere: { expression: instantiation }
+            model:
+              type: string
+              description: The model's id, an inference profile's id, or an ARN.
+              examples: [anthropic.claude-opus-5-5, amazon.nova-pro-v1:0]
+              x-tessere: { expression: instantiation }
+            apiKey:
+              type: string
+              description: A Bedrock API key. Without it, AWS credentials sign the calls.
+              x-tessere: { expression: instantiation }
+            accessKeyId:
+              type: string
+              description: With secretAccessKey, the credentials that sign the calls. Without them, the default AWS credentials, such as an IAM role.
+              x-tessere: { expression: instantiation }
+            secretAccessKey: { type: string, x-tessere: { expression: instantiation } }
+            sessionToken:
+              type: string
+              description: The session token of temporary credentials.
+              x-tessere: { expression: instantiation }
+            effort:
+              enum: [low, medium, high, xhigh, max]
+              description: How much the model thinks before it answers, for models that support it. Without it, the model's default.
+            maxTokens:
+              type: integer
+              minimum: 1
+              default: 16000
+              description: The most tokens one reply may have.
+              x-tessere: { expression: instantiation }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 120000
+              description: Milliseconds one call may wait for the API before it fails.
+              x-tessere: { expression: instantiation }
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 2
+              description: How many times a call that fails for a passing reason, such as a rate limit, is tried again.
+              x-tessere: { expression: instantiation }
+            baseUrl:
+              type: string
+              format: uri
+              description: Another address for the provider's API, such as a VPC endpoint.
+              x-tessere: { expression: instantiation }
+            structuredOutput:
+              type: boolean
+              default: true
+              description: Whether the final answer is asked for as structured output. Turn it off where it is not available.
+            promptCaching:
+              type: boolean
+              default: true
+              description: Whether the instructions and the conversation are marked for caching. Turn it off where it is not available.
+          required: [region, model]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # One event for each call, the same for every model type (MDL-005).
+    events:
+      call.completed:
+        level: debug
+        message: The model replied
+        data:
+          type: object
+          properties:
+            model: { type: string, x-tessere: { public: true } }
+            stop: { enum: [end, tool_calls, max_tokens, refusal], x-tessere: { public: true } }
+            tokens:
+              x-tessere: { public: true }
+              type: object
+              properties:
+                input: { type: integer }
+                output: { type: integer }
+                cached: { type: integer, description: "Of the input, the tokens read from the provider's cache" }
+            duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
+      call.failed:
+        level: warn
+        message: The call to the model failed
+        data:
+          type: object
+          properties:
+            model: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, description, Config, $events]

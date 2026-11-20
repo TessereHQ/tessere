@@ -1,0 +1,24 @@
+# @tessere/model-bedrock specification
+
+This document specifies `BedrockModel`, which calls models on Amazon Bedrock through the Converse API. It is part of the Tessere specification: read [section 3.8 of the top-level SPEC.md](../../../SPEC.md#38-models-and-agents) and the requirements every model type meets, in the [agent SPEC, section 3](../agent/SPEC.md#3-models), first.
+
+## 1. Manifest
+
+| Script type    | Export         | Kind    | Constructed as                       |
+| -------------- | -------------- | ------- | ------------------------------------ |
+| `BedrockModel` | `BedrockModel` | `model` | `(id, description, Config, $events)` |
+
+Its `Config` holds `region`, `model`, `apiKey`, `accessKeyId`, `secretAccessKey`, `sessionToken`, `effort`, `maxTokens` (16000), `timeout` (120000 milliseconds), `retryCount` (2), `baseUrl`, `structuredOutput` (true) and `promptCaching` (true), as [manifest.yaml](manifest.yaml) declares.
+
+## 2. Behavior
+
+- **MDL-030** (MUST) `BedrockModel` MUST call the Converse API through `@aws-sdk/client-bedrock-runtime`, streaming the reply (`ConverseStream`), so that a large `maxTokens` does not time out. It MUST authenticate with `apiKey` as a bearer token when it has one, else with `accessKeyId` and `secretAccessKey` when either is given, else with the SDK's default credentials. Half a key pair MUST NOT fall back to other credentials.
+- **MDL-031** (MUST) It MUST send the instructions as the system prompt and tools as tool specifications, with `strict` where the schema qualifies (MDL-004), and without a tool choice. Unless `promptCaching` is off, it MUST put a cache point after the system prompt and after the last message. It MUST ask for the shape of the final answer with `outputConfig.textFormat`, unless `structuredOutput` is off, and for `effort` with `outputConfig.effort`.
+- **MDL-032** (MUST) It MUST read the stop reasons `content_filtered` and `guardrail_intervened` as a refusal, `max_tokens` and `model_context_window_exceeded` as a reply cut off, and any other as an answer, or as tool calls when the reply has them. Its usage MUST count the tokens read from and written to the cache as input, and those read from it as `cached`.
+- **MDL-033** (MUST) It MUST keep a reply's content blocks, its reasoning and signatures included, to send them back unchanged (MDL-002), and MUST pass the text deltas of the stream on to `onText` (MDL-007), not the reasoning. The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
+
+The Converse API has no setting for parallel tool calls: with `parallelTools` off, a model may still ask for several tools in one turn, which the agent then runs one by one (AGT-004). A tool result's status is sent only for an error, since not every model takes it.
+
+## Status
+
+Implemented and tested against a local stand-in for the Converse API, over HTTP/2 as the SDK calls it. Bedrock's guardrails, prompt management and service tiers are not supported yet.

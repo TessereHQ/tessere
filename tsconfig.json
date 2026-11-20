@@ -83,6 +83,9 @@
       "path": "packages/components/model-anthropic"
     },
     {
+      "path": "packages/components/model-bedrock"
+    },
+    {
       "path": "packages/components/model-openai"
     },
     {

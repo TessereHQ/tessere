@@ -227,7 +227,7 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told                            | `tool`, `turn`, `error`, `duration`                              |
 | `message.generated` | trace | The model's reply                                                                     | `turn`, `text`, `calls`. The only event with what the model said |
 
-**`AnthropicModel`**, **`OpenAIModel`** and every model type (MDL-005).
+**`AnthropicModel`**, **`OpenAIModel`**, **`BedrockModel`** and every model type (MDL-005).
 
 | Event            | Level | When              | Data                                                                |
 | ---------------- | ----- | ----------------- | ------------------------------------------------------------------- |

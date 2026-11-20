@@ -27,7 +27,7 @@ Core defines no interface for the kind `model` (CORE-019): its contract is this 
 
 ## 3. Models
 
-These requirements apply to every model type, such as `AnthropicModel` and `OpenAIModel`.
+These requirements apply to every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`.
 
 - **MDL-001** (MUST) A model type MUST be of kind `model`, MUST implement `IModel`, and MUST be written in a project's `Models` collection, so that agents and prompt steps refer to it by its id. Supporting another provider MUST NOT need a change to the DSL, to this component or to Project: it is a package with a type of its own, in a distribution's service definition (CORE-022).
 - **MDL-002** (MUST) A model type MUST send a conversation as it was given, without changing earlier turns, and MUST send back a reply it made in the provider's own form, unchanged, such as Claude's thinking blocks and OpenAI's reasoning items. A reply another model type made MUST be sent from its neutral parts.

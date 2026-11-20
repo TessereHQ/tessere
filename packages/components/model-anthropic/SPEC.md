@@ -19,4 +19,4 @@ Its `Config` holds `apiKey`, `model`, `effort`, `maxTokens` (16000), `timeout` (
 
 ## Status
 
-Implemented and tested against a local stand-in for the Messages API. The API's server-side refusal fallbacks are a beta feature of the SDK's beta endpoint, which this type does not use yet. Amazon Bedrock, Google Vertex AI and Microsoft Foundry, which have clients of their own, are not supported yet.
+Implemented and tested against a local stand-in for the Messages API. The API's server-side refusal fallbacks are a beta feature of the SDK's beta endpoint, which this type does not use yet. Google Vertex AI and Microsoft Foundry, which have clients of their own, are not supported yet; Claude on Amazon Bedrock is, through [`BedrockModel`](../model-bedrock/SPEC.md).
