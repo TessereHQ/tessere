@@ -58,6 +58,7 @@
   "allowScripts": {
     "@parcel/watcher": false,
     "esbuild@0.28.2": true,
-    "unrs-resolver": false
+    "unrs-resolver": false,
+    "fsevents": false
   }
 }
