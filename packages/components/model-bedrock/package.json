@@ -1,0 +1,54 @@
+{
+  "name": "@tessere/model-bedrock",
+  "version": "0.1.0",
+  "description": "Models on Amazon Bedrock, through the Converse API, for Tessere agents.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "ai",
+    "aws",
+    "bedrock",
+    "llm"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/model-bedrock#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/model-bedrock"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@aws-sdk/client-bedrock-runtime": "^3.1173.0",
+    "@tessere/agent": "^0",
+    "@tessere/core": "^0"
+  }
+}
