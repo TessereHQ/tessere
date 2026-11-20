@@ -72,18 +72,25 @@ export class SecretPlaceholder {
 }
 
 /**
- * A `%file("path")%` value: the text of a file beside the script, read when
- * the service starts.
+ * How a file placeholder reads its file: `file` as text, `json` and `yaml` as
+ * the data the file holds.
+ */
+export type FileSource = 'file' | 'json' | 'yaml';
+
+/**
+ * A `%file("path")%`, `%json("path")%` or `%yaml("path")%` value: a file
+ * beside the script, read when the service starts.
  */
 export class FilePlaceholder {
   /** @param path Relative to the directory of the script that holds it. */
   constructor(
     public path: string,
     public location: SourceLocation | null = null,
+    public source: FileSource = 'file',
   ) {}
 
   toString(): string {
-    return `%file(${JSON.stringify(this.path)})%`;
+    return `%${this.source}(${JSON.stringify(this.path)})%`;
   }
 }
 

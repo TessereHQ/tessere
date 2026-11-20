@@ -12,6 +12,7 @@ import type {
   SourceLocation,
 } from '@tessere/core';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
+import { parseData } from '@tessere/dsl';
 import { propertyOf } from '@tessere/manifest';
 import type { ManifestSchema } from '@tessere/manifest';
 import type { Environment, IServiceLocator } from './IServiceLocator';
@@ -71,8 +72,8 @@ function messageOf(error: unknown): string {
  */
 export class Builder {
   /**
-   * @param read Reads the files of `%file(...)%`. Defaults to reading them
-   *   from disk, as UTF-8 text.
+   * @param read Reads the files of `%file(...)%`, `%json(...)%` and
+   *   `%yaml(...)%`. Defaults to reading them from disk, as UTF-8 text.
    */
   constructor(
     private readonly locator: IServiceLocator,
@@ -375,13 +376,24 @@ class Build {
     }
   }
 
-  // A placeholder's value: the environment variable, else its default (DSL-052).
-  // A variable that is set but empty is a value, so it does not take the
-  // default. Secrets are read from the environment for now, like env
-  // placeholders.
-  private async placeholder({ source, name, default: fallback, location }: ServiceModelPlaceholder): Promise<string> {
+  // A placeholder's value: the environment variable, else its default, or
+  // a file (DSL-052). A variable that is set but empty is a value, so it does
+  // not take the default. Secrets are read from the environment for now, like
+  // env placeholders.
+  private async placeholder({ source, name, default: fallback, location }: ServiceModelPlaceholder): Promise<unknown> {
     if (source === 'file') {
       return this.file(name, location);
+    }
+    if (source === 'json' || source === 'yaml') {
+      const text = await this.file(name, location);
+      try {
+        return parseData(source, text);
+      } catch (error) {
+        const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
+        throw new Error(`The file '${name}'${read} is not valid ${source.toUpperCase()}: ${messageOf(error)}`, {
+          cause: error,
+        });
+      }
     }
     const value = this.env[name] ?? fallback;
     if (value === undefined) {

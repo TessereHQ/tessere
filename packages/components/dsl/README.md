@@ -121,7 +121,11 @@ It reports:
   that is missing, or given where its type takes none.
 - An entry its manifest does not declare, a missing required one, one written in
   the wrong form or more than once, and a value that does not match its schema.
-- An expression, placeholder or reference where the manifest does not permit one.
+- An expression, placeholder or reference where the manifest does not permit one,
+  and a file placeholder, such as `%json("rates.json")%`, where a value must be
+  known when validating or must be a reference.
+- A file placeholder whose file cannot be read, or, for `%json(...)%` and
+  `%yaml(...)%`, does not hold valid JSON or YAML.
 - Keys of an object that do not match the schema it is tied to, such as the
   `params` of a handler's `Workflow(@id)` and that workflow's `Params`, and
   values written as literals that do not match it.
@@ -159,7 +163,7 @@ member     = block | import ;
 import     = "import" String ;
 
 value      = String | Number | Boolean | Null | list | object | Reference
-           | EnvPlaceholder | SecretPlaceholder | Expression ;
+           | EnvPlaceholder | SecretPlaceholder | FilePlaceholder | Expression ;
 list       = "[" [ value { "," value } ] "]" ;
 object     = "{" [ pair { NL pair } ] "}" ;
 pair       = ( Key | String ) "=" value ;
@@ -177,6 +181,7 @@ pair       = ( Key | String ) "=" value ;
 | `Reference`         | `@` followed by an `Id`                                                         |
 | `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
 | `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
+| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                 |
 | `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
 
 Line comments (`// ...`) and block comments (`/* ... */`) may appear between any

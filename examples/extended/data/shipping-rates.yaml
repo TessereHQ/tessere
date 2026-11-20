@@ -1,0 +1,12 @@
+# The rates of the shipping-cost workflow, in euros, by destination: a base
+# price per parcel, and a price per kilogram. Read with %yaml(...)% in the
+# project's Config.
+NL:
+  base: 4.5
+  perKg: 1
+DE:
+  base: 5.5
+  perKg: 2
+FR:
+  base: 6
+  perKg: 2.5

@@ -321,7 +321,7 @@ class Build {
     if (value instanceof FilePlaceholder) {
       return {
         $__value__: 'placeholder',
-        source: 'file',
+        source: value.source,
         name: value.path,
         secret: false,
         ...(value.location === null ? {} : { location: value.location }),

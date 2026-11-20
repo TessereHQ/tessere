@@ -1,6 +1,7 @@
 import { dirname, join } from 'node:path';
 import type { ExpressionEngines, ServiceModelNode } from '@tessere/core';
 import type { Manifest } from '@tessere/manifest';
+import { parseData } from './Files';
 import { FilePlaceholder, ListValue, ObjectValue } from './Node';
 import type { AttributeValue, Node } from './Node';
 import { ParserLoader, ParserLoaderException } from './ParserLoader';
@@ -44,7 +45,6 @@ function toDiagnostic(error: ParserLoaderException): Diagnostic {
   });
 }
 
-/** Turns a script into a service model, for one distribution. */
 // The file placeholders of a block and the blocks inside it.
 function filesOf(node: Node, found: FilePlaceholder[] = []): FilePlaceholder[] {
   const visit = (value: AttributeValue): void => {
@@ -65,6 +65,7 @@ function filesOf(node: Node, found: FilePlaceholder[] = []): FilePlaceholder[] {
   return found;
 }
 
+/** Turns a script into a service model, for one distribution. */
 export class Dsl {
   private readonly read: DslOptions['read'];
 
@@ -100,8 +101,9 @@ export class Dsl {
     return { diagnostics, model: failed ? null : this.builder.build(root) };
   }
 
-  // The files that `%file(...)%` reads belong to the project, unlike its
-  // environment: a file that cannot be read is an error of the script.
+  // The files that `%file(...)%`, `%json(...)%` and `%yaml(...)%` read belong
+  // to the project, unlike its environment: a file that cannot be read, or
+  // that does not hold the data it is read as, is an error of the script.
   private async checkFiles(root: Node, script: string): Promise<Diagnostic[]> {
     const diagnostics: Diagnostic[] = [];
     for (const placeholder of filesOf(root)) {
@@ -109,12 +111,24 @@ export class Dsl {
         continue;
       }
       const location = placeholder.location ?? { file: script, importChain: [], line: 0, column: 0 };
+      let text: string;
       try {
-        await this.read(join(dirname(location.file ?? script), placeholder.path));
+        text = await this.read(join(dirname(location.file ?? script), placeholder.path));
       } catch {
         diagnostics.push(
           new Diagnostic('error', 'DSL_FILE_NOT_FOUND', `The file '${placeholder.path}' cannot be read`, location),
         );
+        continue;
+      }
+      const { source } = placeholder;
+      if (source === 'file') {
+        continue;
+      }
+      try {
+        parseData(source, text);
+      } catch (error) {
+        const message = `The file '${placeholder.path}' is not valid ${source.toUpperCase()}: ${(error as Error).message}`;
+        diagnostics.push(new Diagnostic('error', 'DSL_INVALID_FILE', message, location));
       }
     }
     return diagnostics;

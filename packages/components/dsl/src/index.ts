@@ -11,7 +11,7 @@ export {
   SecretPlaceholder,
   Template,
 } from './Node';
-export type { AttributeValue, SourceLocation, SourceOrigin } from './Node';
+export type { AttributeValue, FileSource, SourceLocation, SourceOrigin } from './Node';
 export { Keywords, Parser } from './Parser';
 export { ParserLoader, ParserLoaderException } from './ParserLoader';
 export type { SourceReader } from './ParserLoader';
@@ -24,6 +24,7 @@ export {
   UnexpectedTokenException,
 } from './Tokenizer';
 export { Dsl } from './Dsl';
+export { parseData } from './Files';
 export type { DslOptions, DslResult } from './Dsl';
 export { ServiceModelBuilder } from './ServiceModelBuilder';
 export { Diagnostic, Validator } from './Validator';

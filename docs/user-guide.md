@@ -240,12 +240,48 @@ Config {
 - **`%env(NAME)%`** reads the environment variable `NAME` when the service starts. If it isn't set, the service doesn't start, and the error names the variable and where the script reads it. That is what you want for a value the service can't do without.
 - **`%env(NAME, "default")%`** gives the default if the variable isn't set. A variable that is set but empty is a value, not a missing one. The default is a string, as environment variables are.
 - **`%secret(NAME)%`** reads a secret. For now it reads an environment variable too. It can't have a default, which would put the secret in the script.
-- **`%file("path")%`** reads the text of a file beside the script, such as a page to serve or an agent's long instructions. The path is relative to the script, and can't leave its directory. `tessere validate` reports a file that can't be read, and the text is read when the service starts.
-- A key can also hold plain data, or an expression or template that reads the keys above it.
+- A key can also hold plain data, a [file](#files), or an expression or template that reads the keys above it.
 
 The keys are evaluated once, from top to bottom, when the service starts, so a key can only read the keys above it. Elsewhere, an expression can read any key as `config.<key>`. Reading a key that `Config` doesn't define is an error when you validate.
 
 Some blocks have a `Config` child of their own, such as `HttpListener` and `HttpConnector`. It holds that block's settings, and can't read the environment: read the project's config there instead.
+
+### Files
+
+A page to serve, an agent's long instructions or a table of rates is easier to write and review in a file of its own than in a string in the script. Three values read a file beside the script when the service starts:
+
+- **`%file("path")%`** gives the text of the file.
+- **`%json("path")%`** gives the data a JSON file holds.
+- **`%yaml("path")%`** gives the data a YAML file holds.
+
+Unlike the environment, files belong to the project, so you read one where it's used, anywhere you could write the value itself:
+
+```hcl
+Responder(page) {
+  headers = { "content-type" = "text/html; charset=utf-8" }
+  body = %file("chat.html")%
+}
+
+Agent(packaging-advisor) {
+  instructions = %file("prompts/packaging-advisor.md")%
+  ...
+}
+```
+
+An expression can't read a file itself. When one needs the data, read the file into `Config`, and the expression reads it from there:
+
+```hcl
+Config {
+  shipping_rates = %yaml("data/shipping-rates.yaml")%
+}
+
+resolver = {{
+  const rate = config.shipping_rates[params.country]
+  return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+}}
+```
+
+The path is relative to the script that reads it, and can't leave its directory. `tessere validate` reports a file that can't be read, or that isn't valid JSON or YAML. A file can't stand for a reference, or for a value that must be known when you validate, such as a log step's `level`. The [Reference](reference.md#files) lists these.
 
 ```hcl
 HttpListener(api) {

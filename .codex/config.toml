@@ -16,6 +16,7 @@ description = "Project-only writes; home reads limited to the project and nvm."
 
 [permissions.tessere.filesystem.":workspace_roots"]
 "." = "write"
+".env" = "read"
 ".git" = "read"
 ".agents" = "read"
 ".codex" = "read"

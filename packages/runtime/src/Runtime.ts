@@ -11,7 +11,7 @@ export type RuntimeOptions = {
    * to `process.env`.
    */
   env?: Environment;
-  /** Reads a script file, and the files of `%file(...)%`. Defaults to reading them from disk. */
+  /** Reads a script file, and the files of `%file(...)%`, `%json(...)%` and `%yaml(...)%`. Defaults to reading them from disk. */
   read?: SourceReader;
 };
 

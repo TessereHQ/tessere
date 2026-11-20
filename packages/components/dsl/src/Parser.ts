@@ -11,7 +11,7 @@ import {
   SecretPlaceholder,
   Template,
 } from './Node';
-import type { AttributeValue, SourceLocation, SourceOrigin } from './Node';
+import type { AttributeValue, FileSource, SourceLocation, SourceOrigin } from './Node';
 import { InvalidExpressionException, Token, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
 import { unquote } from './Values';
 
@@ -276,7 +276,8 @@ export class Parser {
     }
     if (this.is(TokenType.PLACEHOLDER_FILE)) {
       const start = this.location();
-      return new FilePlaceholder(this.parseFilePlaceholder(), start);
+      const { source, path } = this.parseFilePlaceholder();
+      return new FilePlaceholder(path, start, source);
     }
     if (this.is(TokenType.ID_REFERENCE)) {
       const reference = new IdReference(this.value().slice(1), this.location());
@@ -457,11 +458,13 @@ export class Parser {
     return { name, defaultValue: unquote(quoted) };
   }
 
-  // The path of a file placeholder: literal text, which cannot hold an
-  // expression.
-  private parseFilePlaceholder(): string {
+  // How a file placeholder reads its file, and its path: literal text, which
+  // cannot hold an expression.
+  private parseFilePlaceholder(): { source: FileSource; path: string } {
     const raw = this.value();
-    const quoted = /^%file\(\s*([\s\S]*?)\s*\)%$/.exec(raw)?.[1] ?? '""';
+    const match = /^%(file|json|yaml)\(\s*([\s\S]*?)\s*\)%$/.exec(raw);
+    const source = (match?.[1] ?? 'file') as FileSource;
+    const quoted = match?.[2] ?? '""';
     const expression = unescapedExpressionStart(quoted);
     if (expression !== -1) {
       const { line, column } = this.positionAt(raw, raw.indexOf(quoted) + expression);
@@ -472,7 +475,7 @@ export class Parser {
       );
     }
     this.advance();
-    return unquote(quoted);
+    return { source, path: unquote(quoted) };
   }
 
   private parseList(): ListValue {
