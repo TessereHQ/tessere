@@ -9,6 +9,12 @@ updates:
     # close it to skip that version, or add an ignore rule below to stay on a
     # major for longer.
     groups:
+      # Babel packages share @babel/types, so they must move together: a major
+      # update to one alone installs two copies whose AST types don't match.
+      # This group comes first because an update joins the first group it
+      # matches, and it takes every update type, majors included.
+      babel:
+        patterns: ['@babel/*']
       dev-dependencies:
         dependency-type: development
         update-types: ['minor', 'patch']

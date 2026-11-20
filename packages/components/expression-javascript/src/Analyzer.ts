@@ -198,7 +198,7 @@ function readPath(path: NodePath<t.Identifier>): string {
       break;
     }
     const key = staticKey(parent);
-    if (key === null || current.parentPath === null) {
+    if (key === null) {
       break;
     }
     parts.push(key);
@@ -325,9 +325,9 @@ export function analyze(source: string): Analysis {
     exit(path) {
       const { node } = path;
       if (isMember(node) && node.computed && !t.isStringLiteral(node.property) && !t.isNumericLiteral(node.property)) {
-        node.property = t.callExpression(t.identifier(KEY_GUARD), [node.property as t.Expression]);
+        node.property = t.callExpression(t.identifier(KEY_GUARD), [node.property]);
       } else if (path.isObjectProperty() && path.node.computed && path.parentPath.isObjectExpression()) {
-        path.node.key = t.callExpression(t.identifier(KEY_GUARD), [path.node.key as t.Expression]);
+        path.node.key = t.callExpression(t.identifier(KEY_GUARD), [path.node.key]);
       }
     },
   });
