@@ -2,7 +2,7 @@
 import { existsSync, readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { Interpreter, ParameterType } from '@tessere/cli';
-import type { Argument, ICommand, Parameters, Program } from '@tessere/cli';
+import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
 import type { Diagnostic } from '@tessere/dsl';
 import { Runtime } from './Runtime';
@@ -22,6 +22,24 @@ const script: Argument = {
   type: ParameterType.VALUE,
   directives: ['-s', '--script'],
   example: '--script ./index.tess',
+};
+
+const target: Argument = {
+  name: 'target',
+  description: 'The file to write the bundle to, or a directory to write it in, named after the script',
+  type: ParameterType.VALUE,
+  directives: ['-t', '--target'],
+  example: '--target ./dist',
+};
+
+const root: Option = {
+  name: 'root',
+  description:
+    "The project root, which the script's imports and files may not leave. Defaults to the script's directory",
+  type: ParameterType.VALUE,
+  directives: ['-r', '--root'],
+  example: '--root .',
+  default: null,
 };
 
 const program: Program = {
@@ -51,13 +69,19 @@ const program: Program = {
       name: 'validate',
       description: 'Checks a script and reports its problems',
       arguments: [script],
-      options: [],
+      options: [root],
     },
     {
       name: 'run',
       description: 'Starts the service a script describes',
       arguments: [script],
-      options: [],
+      options: [root],
+    },
+    {
+      name: 'bundle',
+      description: 'Checks a script and writes it as one file, with its imports and files included',
+      arguments: [script, target],
+      options: [root],
     },
   ],
 };
@@ -100,13 +124,18 @@ function report(output: Console, diagnostics: readonly Diagnostic[]): void {
   }
 }
 
+// The project root given with --root, if any.
+function rootOption(parameters: Parameters): { root?: string } {
+  return typeof parameters.root === 'string' ? { root: parameters.root } : {};
+}
+
 // `tessere validate` (CLI-001): exits non-zero if the script has errors.
 class ValidateCommand implements IRuntimeCommand {
   constructor(private readonly output: Console) {}
 
   async run(parameters: Parameters): Promise<number> {
     const runtime = await Runtime.create(STANDARD_SERVICES);
-    const { diagnostics } = await runtime.validate(String(parameters.script));
+    const { diagnostics } = await runtime.validate(String(parameters.script), rootOption(parameters));
     await runtime.close();
     report(this.output, diagnostics);
     const errors = diagnostics.filter(({ severity }) => severity === 'error');
@@ -118,13 +147,39 @@ class ValidateCommand implements IRuntimeCommand {
   }
 }
 
+// `tessere bundle` (CLI-011): writes the script as one file, unless it has
+// errors.
+class BundleCommand implements IRuntimeCommand {
+  constructor(private readonly output: Console) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const runtime = await Runtime.create(STANDARD_SERVICES);
+    let file: string | null;
+    try {
+      const result = await runtime.bundle(String(parameters.script), {
+        ...rootOption(parameters),
+        target: String(parameters.target),
+      });
+      report(this.output, result.diagnostics);
+      file = result.file;
+    } finally {
+      await runtime.close();
+    }
+    if (file === null) {
+      return 1;
+    }
+    this.output.write(`Bundled ${String(parameters.script)} into ${file}`);
+    return 0;
+  }
+}
+
 // `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM.
 class RunCommand implements IRuntimeCommand {
   constructor(private readonly output: Console) {}
 
   async run(parameters: Parameters): Promise<number> {
     const runtime = await Runtime.create(STANDARD_SERVICES);
-    const { diagnostics, project } = await runtime.start(String(parameters.script));
+    const { diagnostics, project } = await runtime.start(String(parameters.script), rootOption(parameters));
     report(this.output, diagnostics);
     if (project === null) {
       await runtime.close();
@@ -167,6 +222,7 @@ async function main(): Promise<number> {
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output),
     run: new RunCommand(output),
+    bundle: new BundleCommand(output),
   };
   try {
     return (await commands[command.name]?.run(parameters)) ?? 1;

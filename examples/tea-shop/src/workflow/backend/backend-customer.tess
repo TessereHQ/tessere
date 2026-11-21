@@ -1,0 +1,29 @@
+// The stand-in systems. Each DelayStep makes its system as slow as
+// data/shop.yaml says.
+Workflow(backend-customer) {
+  Params {
+    type = "string"
+  }
+  // null for a customer the system doesn't know.
+  Result {
+    nullable = true
+    Properties [
+      Property(name) {
+        type = "string"
+        required = true
+      }
+      Property(country) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+  Steps [
+    DelayStep(customer-latency) {
+      duration = {{ config.shop.latency.customers }}
+    }
+    DataStep(customer) {
+      resolver = {{ config.shop.customers[params] ?? null }}
+    }
+  ]
+}

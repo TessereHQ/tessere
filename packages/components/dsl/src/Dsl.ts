@@ -1,6 +1,9 @@
 import { dirname, join } from 'node:path';
 import type { ExpressionEngines, ServiceModelNode } from '@tessere/core';
 import type { Manifest } from '@tessere/manifest';
+import { Bundler } from './Bundler';
+import type { Bundle } from './Bundler';
+import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { parseData } from './Files';
 import { FilePlaceholder, ListValue, ObjectValue } from './Node';
 import type { AttributeValue, Node } from './Node';
@@ -24,6 +27,20 @@ export type DslResult = {
   diagnostics: Diagnostic[];
   /** The service model, or null if there are any errors (DSL-022). */
   model: ServiceModelNode | null;
+};
+
+export type ProcessOptions = {
+  /**
+   * The directory that imports and the paths of files may not leave
+   * (DSL-123). Defaults to the directory of the main file.
+   */
+  projectRoot?: string;
+};
+
+export type BundleResult = {
+  diagnostics: Diagnostic[];
+  /** The script as one file, or null if there are any errors (DSL-125). */
+  bundle: Bundle | null;
 };
 
 function toDiagnostic(error: ParserLoaderException): Diagnostic {
@@ -68,6 +85,7 @@ function filesOf(node: Node, found: FilePlaceholder[] = []): FilePlaceholder[] {
 /** Turns a script into a service model, for one distribution. */
 export class Dsl {
   private readonly read: DslOptions['read'];
+  private readonly engines: ExpressionEngines;
 
   private readonly loader: ParserLoader;
   private readonly validator: Validator;
@@ -75,16 +93,18 @@ export class Dsl {
 
   constructor({ read, manifests, engines, rootType }: DslOptions) {
     this.read = read;
+    this.engines = engines;
     this.loader = new ParserLoader(read, engines);
     this.validator = new Validator(manifests, engines, rootType);
     this.builder = new ServiceModelBuilder(manifests, engines.default);
   }
 
   /** @param path The script's main file. */
-  async process(path: string): Promise<DslResult> {
+  async process(path: string, options: ProcessOptions = {}): Promise<DslResult> {
+    const projectRoot = options.projectRoot ?? dirname(path);
     let nodes;
     try {
-      nodes = await this.loader.load(path);
+      nodes = await this.loader.load(path, { projectRoot });
     } catch (error) {
       if (error instanceof ParserLoaderException) {
         return { diagnostics: [toDiagnostic(error)], model: null };
@@ -96,24 +116,46 @@ export class Dsl {
     if (root === undefined) {
       throw new Error('A loaded script always has a root block');
     }
-    const diagnostics = [...this.validator.validate(root), ...(await this.checkFiles(root, path))];
+    const diagnostics = [
+      ...this.validator.validate(root, { projectRoot }),
+      ...(await this.checkFiles(root, path, projectRoot)),
+    ];
     const failed = diagnostics.some(({ severity }) => severity === 'error');
     return { diagnostics, model: failed ? null : this.builder.build(root) };
+  }
+
+  /**
+   * Validates a script and, if it has no errors, bundles it into one file
+   * (DSL-125): its imports spliced in, and the files it reads embedded as
+   * data URLs.
+   *
+   * @param path The script's main file.
+   */
+  async bundle(path: string, options: ProcessOptions = {}): Promise<BundleResult> {
+    const projectRoot = options.projectRoot ?? dirname(path);
+    const { diagnostics, model } = await this.process(path, { projectRoot });
+    if (model === null) {
+      return { diagnostics, bundle: null };
+    }
+    const bundle = await new Bundler(this.read, this.engines).bundle(path, projectRoot);
+    return { diagnostics, bundle };
   }
 
   // The files that `%file(...)%`, `%json(...)%` and `%yaml(...)%` read belong
   // to the project, unlike its environment: a file that cannot be read, or
   // that does not hold the data it is read as, is an error of the script.
-  private async checkFiles(root: Node, script: string): Promise<Diagnostic[]> {
+  private async checkFiles(root: Node, script: string, projectRoot: string): Promise<Diagnostic[]> {
     const diagnostics: Diagnostic[] = [];
     for (const placeholder of filesOf(root)) {
-      if (filePathProblem(placeholder.path) !== undefined) {
+      const location = placeholder.location ?? { file: script, importChain: [], line: 0, column: 0 };
+      if (filePathProblem(placeholder.path, location.file ?? script, projectRoot) !== undefined) {
         continue;
       }
-      const location = placeholder.location ?? { file: script, importChain: [], line: 0, column: 0 };
       let text: string;
       try {
-        text = await this.read(join(dirname(location.file ?? script), placeholder.path));
+        text = isDataUrl(placeholder.path)
+          ? decodeDataUrl(placeholder.path)
+          : await this.read(join(dirname(location.file ?? script), placeholder.path));
       } catch {
         diagnostics.push(
           new Diagnostic('error', 'DSL_FILE_NOT_FOUND', `The file '${placeholder.path}' cannot be read`, location),

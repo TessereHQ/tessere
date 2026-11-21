@@ -64,12 +64,15 @@ function process(page: string, files: Record<string, string> = {}, attribute = '
   return processScript(`Project {\n ${attribute} = ${page}\n}`, files);
 }
 
-function processScript(script: string, files: Record<string, string> = {}) {
+function processScript(script: string, files: Record<string, string> = {}, projectRoot?: string) {
   const read = (path: string): Promise<string> => {
     const source = path === 'scripts/main.tess' ? script : files[path];
     return source === undefined ? Promise.reject(new Error(`No such file: ${path}`)) : Promise.resolve(source);
   };
-  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Project' }).process('scripts/main.tess');
+  return new Dsl({ read, manifests: [manifest], engines, rootType: 'Project' }).process(
+    'scripts/main.tess',
+    projectRoot === undefined ? {} : { projectRoot },
+  );
 }
 
 async function problems(script: string, files: Record<string, string> = {}): Promise<string[]> {
@@ -103,6 +106,36 @@ describe('%file(path)%', () => {
     expect(filePathProblem('a/../../b')).toBe("'a/../../b', which is outside the directory of the script");
   });
 
+  it('may leave the directory of the script, but not the project root', async () => {
+    expect(filePathProblem('../data/shop.yaml', 'app/src/main.tess', 'app')).toBeUndefined();
+    expect(filePathProblem('../../keys', 'app/src/main.tess', 'app')).toBe(
+      "'../../keys', which is outside the project root",
+    );
+    expect(filePathProblem('/etc/passwd', 'app/src/main.tess', 'app')).toBe(
+      "'/etc/passwd', which is not a path relative to the script",
+    );
+
+    const files = { 'data/page.html': '<h1>Chat</h1>' };
+    const page = '%file("../data/page.html")%';
+    expect((await processScript(`Project {\n page = ${page}\n}`, files, '.')).diagnostics).toEqual([]);
+    expect((await process(page, files)).diagnostics.map(String)).toEqual([
+      "scripts/main.tess:2:9: error DSL_INVALID_VALUE: 'page' reads '../data/page.html', which is outside the project root",
+    ]);
+  });
+
+  it('may be a data URL, whose data is checked as a file is', async () => {
+    const base64 = Buffer.from('rate: 3\n').toString('base64');
+    expect(filePathProblem(`data:application/yaml;base64,${base64}`)).toBeUndefined();
+    expect((await process(`%yaml("data:application/yaml;base64,${base64}")%`)).diagnostics).toEqual([]);
+    expect((await process('%file("data:,%3Ch1%3EChat%3C%2Fh1%3E")%')).diagnostics).toEqual([]);
+    expect(await problems('Project {\n page = %json("data:application/json,%7Bnope")%\n}')).toEqual([
+      expect.stringContaining("DSL_INVALID_FILE: The file 'data:application/json,%7Bnope' is not valid JSON"),
+    ]);
+    expect(await problems('Project {\n page = %file("data:;base64,@@@")%\n}')).toEqual([
+      "DSL_INVALID_VALUE: 'page' reads a data URL that is not valid: The data of a base64 data URL is not valid base64",
+    ]);
+  });
+
   it('reads nothing, but checks that the file can be read, relative to the script', async () => {
     const result = await process('%file("chat.html")%', { 'scripts/chat.html': '<h1>Chat</h1>' });
     expect(result.diagnostics).toEqual([]);
@@ -122,7 +155,7 @@ describe('%file(path)%', () => {
       "DSL_FILE_NOT_FOUND: The file 'missing.html' cannot be read",
     ]);
     expect(await codes('%file("../secret.txt")%')).toEqual([
-      "DSL_INVALID_VALUE: 'page' reads '../secret.txt', which is outside the directory of the script",
+      "DSL_INVALID_VALUE: 'page' reads '../secret.txt', which is outside the project root",
     ]);
   });
 });

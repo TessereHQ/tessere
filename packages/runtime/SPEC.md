@@ -12,10 +12,13 @@ The Standard Distribution's service definition is [services.yaml](services.yaml)
 
 The `tessere` command is [src/bin.ts](src/bin.ts), built on the CLI component (RT-014). The CLI component takes no positional values, so a script is named with `--script`:
 
-| Command                            | Does                                                                             |
-| ---------------------------------- | -------------------------------------------------------------------------------- |
-| `tessere validate --script <file>` | Reports the script's diagnostics, and exits with 1 if any is an error (CLI-001). |
-| `tessere run --script <file>`      | Starts the service, and stops it on `SIGINT` or `SIGTERM` (CLI-002, FW-005).     |
+| Command                                                 | Does                                                                                                   |
+| ------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `tessere validate --script <file>`                      | Reports the script's diagnostics, and exits with 1 if any is an error (CLI-001).                       |
+| `tessere run --script <file>`                           | Starts the service, and stops it on `SIGINT` or `SIGTERM` (CLI-002, FW-005).                           |
+| `tessere bundle --script <file> --target <file or dir>` | Validates the script and, if it has no errors, writes it to the target as one file (CLI-011, DSL-125). |
+
+Each command takes `--root <dir>`, the project root, which the script's imports and files may not leave (DSL-123). It defaults to the script's directory. `bundle` writes into a target that is a directory, or ends with a separator, under the script's file name. It refuses a target that is one of the script's own files, and creates the target's directory.
 
 Global options are `--quiet` and `--nocolor`. Before a command runs, a `.env` file in the working folder, if there is one, sets environment variables that are not already set. Diagnostics that are errors go to stderr, and other diagnostics to the log stream (CLI-008).
 
@@ -24,7 +27,7 @@ Global options are `--quiet` and `--nocolor`. Before a command runs, a `.env` fi
 `Runtime` ([src/Runtime.ts](src/Runtime.ts)) carries out the steps of the runtime engine:
 
 1. `ServiceLocator.create` reads `services.yaml`, the manifests of the packages it lists and their exports, and creates the shared services and expression engines.
-2. `Dsl.process` turns the script into a service model. If any diagnostic is an error, nothing starts (RT-015).
+2. `Dsl.process` turns the script into a service model, with the project root, which `Builder` is given too. If any diagnostic is an error, nothing starts (RT-015).
 3. `Builder.build` evaluates the project's `Config`, then builds every component from its manifest's `construct`, and returns the `Project`.
 4. `Processor.start` starts each listener with a `WorkflowResolver` over the project's workflows and the config.
 
@@ -36,4 +39,4 @@ To be specified: the image build, its entrypoint and default command, and its sc
 
 ## Status
 
-`validate` and `run` work end to end for [examples/hello](../../examples/hello/index.tess): an HTTP route, a workflow with a data step, and a responder. `Runtime.test.ts` runs it on a free port. The app log works: by default with the system log, or as a script's `Logger` block configures it. Not yet done: the other commands (CLI-003 to CLI-009) and the Docker image (RT-001 to RT-005, RT-013).
+`validate`, `run` and `bundle` work end to end for [examples/hello](../../examples/hello/index.tess): an HTTP route, a workflow with a data step, and a responder. `Runtime.test.ts` runs it on a free port. The app log works: by default with the system log, or as a script's `Logger` block configures it. [examples/tea-shop](../../examples/tea-shop) bundles into one file that runs on its own. Not yet done: the other commands (CLI-003 to CLI-009) and the Docker image (RT-001 to RT-005, RT-013).

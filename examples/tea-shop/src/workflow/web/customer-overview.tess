@@ -1,0 +1,125 @@
+// Scenario 1: a concurrent bundle. Three systems are asked at once, so
+// the answer takes as long as the slowest of them, not all three added
+// up.
+Workflow(customer-overview) {
+  description = "What the shop knows about a customer."
+
+  Params {
+    Properties [
+      Property(customerId) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+
+  // Every way the workflow ends gives this shape: the halt for a
+  // customer the shop doesn't know, with found = false and the
+  // customerId, and the last step, overview, with the rest. Without a
+  // resolver, the result is the value of the last step that produced
+  // one.
+  Result {
+    Properties [
+      Property(found) {
+        type = "boolean"
+        required = true
+      }
+      Property(customerId) {
+        type = "string"
+        required = true
+      }
+      Property(name) {
+        type = "string"
+      }
+      Property(country) {
+        type = "string"
+      }
+      Property(orders) {
+        Items {
+          Properties [
+            Property(id) {
+              type = "string"
+              required = true
+            }
+            Property(total) {
+              type = "number"
+              required = true
+            }
+          ]
+        }
+      }
+      Property(loyalty) {
+        Properties [
+          Property(tier) {
+            type = "string"
+            required = true
+          }
+          Property(discount) {
+            type = "number"
+            required = true
+          }
+        ]
+      }
+    ]
+  }
+
+  Steps [
+    BundleStep(sources) {
+      description = "Ask the three systems at once"
+      concurrent = true
+
+      Steps [
+        ConnectorStep(profile) {
+          connector = @backend
+          options = {
+            method = "GET"
+            path = {{ `customers/${params.customerId}` }}
+          }
+        }
+        ConnectorStep(orders) {
+          connector = @backend
+          options = {
+            method = "GET"
+            path = "orders"
+            query = {
+              customer = {{ params.customerId }}
+            }
+          }
+        }
+        ConnectorStep(loyalty) {
+          connector = @backend
+          options = {
+            method = "GET"
+            path = {{ `loyalty/${params.customerId}` }}
+          }
+        }
+      ]
+
+      // After all steps have been executed we can read the three responses as 
+      // state.profile, state.orders and state.loyalty. The steps that follow this
+      // bundle step see only what this gives, as state.sources (i.e. the ID of
+      // this step).
+      resolver = {{
+        if (state.profile.status !== 200) {
+          return null
+        }
+
+        return {
+          ...state.profile.data,
+          orders: state.orders.data,
+          loyalty: state.loyalty.data
+        }
+      }}
+    }
+
+    HaltStep(missing) {
+      // Did the bundle step before this step resolve into null?
+      condition = {{ state.sources === null }}
+      resolver = {{ ({ found: false, customerId: params.customerId }) }}
+    }
+
+    DataStep(overview) {
+      resolver = {{ ({ found: true, customerId: params.customerId, ...state.sources }) }}
+    }
+  ]
+}

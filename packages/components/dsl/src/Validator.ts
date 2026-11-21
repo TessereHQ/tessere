@@ -1,4 +1,4 @@
-import { isAbsolute, normalize, sep } from 'node:path';
+import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
 import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
@@ -23,6 +23,8 @@ import {
   Template,
 } from './Node';
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
+import { decodeDataUrl, isDataUrl } from './DataUrl';
+import { isInside } from './Files';
 import { aliasCandidates, findAliasTarget, isReferenceRule } from './Definitions';
 import { manifestFormats, readSchema } from './Schemas';
 import type { NamedSchemas } from './Schemas';
@@ -176,12 +178,25 @@ function findType(tables: readonly TypeTable[], name: string): ManifestType | un
 }
 
 /**
- * What is wrong with the path of a `%file(...)%`, or undefined: it must be
- * relative, and stay inside the directory of the script that holds it.
+ * What is wrong with the path of a `%file(...)%`, or undefined. A data URL
+ * must decode (DSL-124). A path must be relative to the script that holds
+ * it, `from`, and stay inside the project root (DSL-123). Without both, it
+ * must stay inside the directory of the script.
  */
-export function filePathProblem(path: string): string | undefined {
+export function filePathProblem(path: string, from?: string | null, root?: string): string | undefined {
+  if (isDataUrl(path)) {
+    try {
+      decodeDataUrl(path);
+      return undefined;
+    } catch (error) {
+      return `a data URL that is not valid: ${(error as Error).message}`;
+    }
+  }
   if (path === '' || isAbsolute(path) || /^[a-zA-Z]:/.test(path)) {
     return `'${path}', which is not a path relative to the script`;
+  }
+  if (from !== undefined && from !== null && root !== undefined) {
+    return isInside(resolve(dirname(from), path), root) ? undefined : `'${path}', which is outside the project root`;
   }
   const normal = normalize(path);
   if (normal === '..' || normal.startsWith(`..${sep}`) || normal.startsWith('../')) {
@@ -224,6 +239,11 @@ function listOf(names: Iterable<string>): string {
   return [...names].join(', ') || 'none';
 }
 
+export type ValidateOptions = {
+  /** The directory that the paths of files may not leave (DSL-123). */
+  projectRoot?: string;
+};
+
 /**
  * Checks a whole script against the distribution's component manifests: its
  * types, ids, entries and values, `@id` references, and the names expressions
@@ -243,9 +263,14 @@ export class Validator {
     this.formats = manifestFormats(manifests);
   }
 
-  /** @param root The root block, with its imports already spliced in. */
-  validate(root: Node): Diagnostic[] {
-    return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root).run();
+  /**
+   * @param root The root block, with its imports already spliced in.
+   * @param options.projectRoot The directory that the paths of files may not
+   *   leave (DSL-123). Without it, each path must stay inside the directory of
+   *   the script that holds it.
+   */
+  validate(root: Node, options: ValidateOptions = {}): Diagnostic[] {
+    return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root, options.projectRoot).run();
   }
 }
 
@@ -281,6 +306,7 @@ class Validation {
     private readonly rootType: string,
     private readonly formats: SchemaFormats,
     private readonly root: Node,
+    private readonly projectRoot: string | undefined,
   ) {
     this.schemas = new SchemaValidation<Place>({
       report: (code, message, location, severity) => {
@@ -1146,7 +1172,7 @@ class Validation {
     path: string,
     location: SourceLocation | null,
   ): void {
-    const problem = filePathProblem(file.path);
+    const problem = filePathProblem(file.path, file.location?.file, this.projectRoot);
     if (problem !== undefined) {
       this.report('DSL_INVALID_VALUE', `'${path}' reads ${problem}`, file.location ?? location);
     }

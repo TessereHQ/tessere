@@ -1,0 +1,54 @@
+// Workflow steps in a small tea shop: BundleStep, run one after another and
+// all at once, WorkflowStep, DelayStep, HaltStep and DataStep. README.md,
+// in the directory above, walks through each scenario.
+//
+// The script is split into files, which this one imports, and reads its data
+// from data/shop.yaml.
+//
+// The script runs two HTTP listeners. The shop, on PORT, is what clients
+// call. The other, on PORT + 1, stands in for the shop's other systems: a
+// customer database, an order history, a loyalty programme and a payment
+// provider. The shop's workflows reach them through an HttpConnector, as they
+// would reach real ones, which would only change its baseUrl. Each stand-in
+// waits a while before it answers, so that running calls at once makes a
+// difference you can time.
+//
+// Run it with:   tessere run --script examples/tea-shop/src/index.tess
+// Bundle it:     tessere bundle --script examples/tea-shop/src/index.tess --target examples/tea-shop/dist
+// Then call it:  curl localhost:8080/customers/ada
+//                curl -X POST localhost:8080/checkout -H 'content-type: application/json' -d '{"customerId":"ada","items":[{"sku":"tea","quantity":2},{"sku":"pot","quantity":1}]}'
+Project {
+  title = "Steps"
+  description = "A tea shop that shows how workflow steps fit together."
+
+  Config {
+    port = %env(PORT, "8080")%
+    // The stand-in systems listen on the next port.
+    backend_port = {{ Number(config.port) + 1 }}
+    // The shop's data, and how long its stand-in systems take to answer.
+    shop = %yaml("data/shop.yaml")%
+  }
+
+  Connectors [
+    import "connector/backend-connector.tess"
+  ]
+
+  Listeners [
+    import "listener/web-listener.tess"
+    import "listener/backend-listener.tess"
+  ]
+
+  Workflows [
+    // web workflows
+    import "workflow/web/customer-overview.tess"
+    import "workflow/web/quote-shipping.tess"
+    import "workflow/web/checkout.tess"
+
+    // backend workflows
+    import "workflow/backend/backend-customer.tess"
+    import "workflow/backend/backend-orders.tess"
+    import "workflow/backend/backend-loyalty.tess"
+    import "workflow/backend/backend-pay.tess"
+    import "workflow/backend/backend-payment.tess"
+  ]
+}

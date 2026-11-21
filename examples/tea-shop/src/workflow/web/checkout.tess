@@ -1,0 +1,272 @@
+// Scenario 3: everything together.
+Workflow(checkout) {
+  description = "Prices a basket, charges the customer, and waits for the payment to settle."
+
+  Params {
+    Properties [
+      Property(customerId) {
+        type = "string"
+        required = true
+      }
+      Property(items) {
+        type = "array"
+        minItems = 1
+        required = true
+        Items {
+          Properties [
+            Property(sku) {
+              type = "string"
+              required = true
+            }
+            Property(quantity) {
+              type = "integer"
+              minimum = 1
+              required = true
+            }
+          ]
+        }
+      }
+    ]
+  }
+
+  Result {
+    // The order, or, when a HaltStep ends the workflow, an error. A
+    // halt's result is checked against this schema too, so both fit in
+    // one shape, whose properties are all optional.
+    Properties [
+      Property(customer) {
+        type = "string"
+      }
+      Property(lines) {
+        Items {
+          Properties [
+            Property(name) {
+              type = "string"
+              required = true
+            }
+            Property(quantity) {
+              type = "integer"
+              required = true
+            }
+            Property(amount) {
+              type = "number"
+              required = true
+            }
+          ]
+        }
+      }
+      Property(subtotal) {
+        type = "number"
+      }
+      Property(discount) {
+        type = "number"
+      }
+      Property(shipping) {
+        type = "number"
+      }
+      Property(total) {
+        type = "number"
+      }
+      Property(payment) {
+        Properties [
+          Property(id) {
+            type = "string"
+            required = true
+          }
+          Property(status) {
+            type = "string"
+            required = true
+          }
+          Property(waited) {
+            type = "integer"
+            description = "Milliseconds"
+            required = true
+          }
+        ]
+      }
+      // Set only when a HaltStep ends the workflow.
+      Property(error) {
+        enum = ["unknown-customer", "unknown-item"]
+      }
+      Property(customerId) {
+        type = "string"
+      }
+      Property(skus) {
+        Items {
+          type = "string"
+        }
+      }
+    ]
+
+    // Only what the steps at the top level stored is in state here: the
+    // bundle's value is state.lookup, and state.lines or state.customer
+    // are its own.
+    resolver = {{
+      return {
+        customer: state.lookup.customer.name,
+        lines: state.lookup.basket.lines.map(({ name, quantity, amount }) => ({ name, quantity, amount })),
+        ...state.total,
+        // Without a confirmation, the payment settled at once.
+        payment: {
+          id: state.payment.data.id,
+          status: (state.confirmation ?? state.payment).data.status,
+          waited: state.backoff ?? 0
+        }
+      }
+    }}
+  }
+  
+  Steps [
+    // Looking up the customer and pricing the basket don't depend on
+    // each other, so they run at once. Looking up the customer is itself
+    // a workflow, which asks three systems at once: bundles nest, and so
+    // do workflows.
+    BundleStep(lookup) {
+      concurrent = true
+
+      Steps [
+        WorkflowStep(customer) {
+          workflow = @customer-overview
+          params = {
+            customerId = {{ params.customerId }}
+          }
+        }
+
+        // One after another, the default: each step reads the ones
+        // before it.
+        BundleStep(basket) {
+          Steps [
+            DataStep(lines) {
+              resolver = {{
+                return params.items.map((item) => {
+                  const product = config.shop.catalog[item.sku]
+                  return product === undefined
+                    ? { sku: item.sku, known: false }
+                    : {
+                        sku: item.sku,
+                        known: true,
+                        name: product.name,
+                        quantity: item.quantity,
+                        amount: product.price * item.quantity,
+                        weight: product.weight * item.quantity
+                      }
+                })
+              }}
+            }
+
+            // A halt inside a bundle ends the whole workflow, with this
+            // as its result. The bundle's resolver doesn't run.
+            HaltStep(unknown-item) {
+              condition = {{ state.lines.some((line) => !line.known) }}
+              resolver = {{
+                return {
+                  error: "unknown-item",
+                  skus: state.lines.filter((line) => !line.known).map((line) => line.sku)
+                }
+              }}
+            }
+
+            DataStep(subtotal) {
+              resolver = {{ state.lines.reduce((sum, line) => sum + line.amount, 0) }}
+            }
+
+            DataStep(weight) {
+              resolver = {{ state.lines.reduce((sum, line) => sum + line.weight, 0) }}
+            }
+          ]
+
+          resolver = {{ ({ lines: state.lines, subtotal: state.subtotal, weight: state.weight }) }}
+        }
+      ]
+
+      resolver = {{ ({ customer: state.customer, basket: state.basket }) }}
+    }
+
+    HaltStep(unknown-customer) {
+      condition = {{ !state.lookup.customer.found }}
+      resolver = {{ ({ error: "unknown-customer", customerId: params.customerId }) }}
+    }
+
+    // Runs quote-shipping, and stores its result as state.shipping.
+    WorkflowStep(shipping) {
+      workflow = @quote-shipping
+      params = {
+        country = {{ state.lookup.customer.country }}
+        weight = {{ state.lookup.basket.weight }}
+      }
+    }
+
+    DataStep(total) {
+      resolver = {{
+        const { subtotal } = state.lookup.basket
+        const discount = subtotal * state.lookup.customer.loyalty.discount
+        const total = subtotal - discount + state.shipping.cost
+        return {
+          subtotal,
+          discount: Math.round(discount * 100) / 100,
+          shipping: state.shipping.cost,
+          total: Math.round(total * 100) / 100
+        }
+      }}
+    }
+
+    ConnectorStep(payment) {
+      connector = @backend
+      options = {
+        method = "POST"
+        path = "payments"
+        body = {
+          customerId = {{ params.customerId }}
+          amount = {{ state.total.total }}
+        }
+      }
+
+      // What this workflow reads of the payment system's answer. The
+      // response has other keys too, such as its headers, which it
+      // doesn't list. The answer is checked as it arrives, so a status
+      // the shop doesn't expect fails this step, not a later one.
+      Result {
+        additionalProperties = true
+        Properties [
+          Property(data) {
+            required = true
+            Properties [
+              Property(id) {
+                type = "string"
+                required = true
+              }
+              Property(status) {
+                enum = ["pending", "settled"]
+                required = true
+              }
+              Property(retryAfterMs) {
+                type = "integer"
+                default = 0
+              }
+            ]
+          }
+        ]
+      }
+    }
+
+    // A small payment settles at once. Otherwise the payment system says
+    // how long to wait before asking whether it has settled. The step
+    // stores that number, so the result can report it. Its condition
+    // skips it for a payment that has settled, and then its value is
+    // null.
+    DelayStep(backoff) {
+      description = "Wait as long as the payment system asks"
+      condition = {{ state.payment.data.status === "pending" }}
+      duration = {{ state.payment.data.retryAfterMs }}
+    }
+
+    ConnectorStep(confirmation) {
+      condition = {{ state.payment.data.status === "pending" }}
+      connector = @backend
+      options = {
+        method = "GET"
+        path = {{ `payments/${state.payment.data.id}` }}
+      }
+    }
+  ]
+}

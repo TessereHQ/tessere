@@ -1,2 +1,2 @@
 export { Runtime } from './Runtime';
-export type { RuntimeOptions, StartResult } from './Runtime';
+export type { BundleOptions, BundleResult, RuntimeOptions, ScriptOptions, StartResult } from './Runtime';

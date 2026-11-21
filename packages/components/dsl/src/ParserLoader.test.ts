@@ -84,6 +84,19 @@ describe('ParserLoader', () => {
     expect(items(nodes)[0]?.children[0]?.children).toMatchObject([{ name: 'C', id: 'c' }]);
   });
 
+  it("rejects an import outside the project root, which defaults to the main file's directory", async () => {
+    const files = {
+      'app/src/main.tess': main('import "../shared/b.tess"'),
+      'app/shared/b.tess': 'B(b) {}',
+    };
+    const error = await failure(files, 'app/src/main.tess');
+    expect(error.reason).toBe('Import path is outside the project root: ../shared/b.tess');
+    expect(error.file).toBe('app/src/main.tess');
+
+    const nodes = await new ParserLoader(reader(files).read).load('app/src/main.tess', { projectRoot: 'app' });
+    expect(items(nodes)).toMatchObject([{ name: 'B', id: 'b' }]);
+  });
+
   it('gives each import of a file its own copy', async () => {
     const { read } = reader({
       'main.tess': main('import "./b.tess"', 'import "./b.tess"'),

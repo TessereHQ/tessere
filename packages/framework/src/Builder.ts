@@ -12,7 +12,7 @@ import type {
   SourceLocation,
 } from '@tessere/core';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
-import { parseData } from '@tessere/dsl';
+import { decodeDataUrl, isDataUrl, parseData } from '@tessere/dsl';
 import { propertyOf } from '@tessere/manifest';
 import type { ManifestSchema } from '@tessere/manifest';
 import type { Environment, IServiceLocator } from './IServiceLocator';
@@ -74,16 +74,20 @@ export class Builder {
   /**
    * @param read Reads the files of `%file(...)%`, `%json(...)%` and
    *   `%yaml(...)%`. Defaults to reading them from disk, as UTF-8 text.
+   * @param root The project root, which the paths of files may not leave
+   *   (DSL-123). Without it, each must stay inside the directory of the
+   *   script that reads it.
    */
   constructor(
     private readonly locator: IServiceLocator,
     private readonly env: Environment = process.env,
     private readonly read: (path: string) => Promise<string> = (path) => readFile(path, 'utf8'),
+    private readonly root?: string,
   ) {}
 
   /** @throws BuildError naming the node that cannot be built. */
   build(model: ServiceModelNode): Promise<unknown> {
-    return new Build(this.locator, this.env, this.read).run(model);
+    return new Build(this.locator, this.env, this.read, this.root).run(model);
   }
 }
 
@@ -105,6 +109,7 @@ class Build {
     private readonly locator: IServiceLocator,
     private readonly env: Environment,
     private readonly read: (path: string) => Promise<string>,
+    private readonly root: string | undefined,
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
@@ -407,15 +412,26 @@ class Build {
     return value;
   }
 
-  // The text of a file beside the script that reads it (DSL-052). The DSL
-  // has checked that the path stays inside the script's directory; the
-  // builder checks again, since a service model can be written by hand.
+  // The text of a file that the script reads (DSL-052), or of a data URL
+  // (DSL-124). The path is relative to the script that holds it, and must
+  // stay inside the project root, or the script's directory without one
+  // (DSL-123). The DSL has checked this; the builder checks again, since a
+  // service model can be written by hand.
   private async file(path: string, location: SourceLocation | undefined): Promise<string> {
+    const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
+    if (isDataUrl(path)) {
+      try {
+        return decodeDataUrl(path);
+      } catch (error) {
+        throw new Error(`The data URL${read} is not valid: ${messageOf(error)}`, { cause: error });
+      }
+    }
     const base = resolve(dirname(location?.file ?? join(process.cwd(), 'script')));
     const file = resolve(base, path);
-    const read = location === undefined ? '' : `, read at ${placeOf(location)},`;
-    if (isAbsolute(path) || (file !== base && !file.startsWith(base + sep))) {
-      throw new Error(`The file '${path}'${read} is outside the directory of the script`);
+    const boundary = this.root === undefined ? base : resolve(this.root);
+    if (isAbsolute(path) || (file !== boundary && !file.startsWith(boundary + sep))) {
+      const outside = this.root === undefined ? 'the directory of the script' : 'the project root';
+      throw new Error(`The file '${path}'${read} is outside ${outside}`);
     }
     try {
       return await this.read(file);
