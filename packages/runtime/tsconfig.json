@@ -19,6 +19,9 @@
       "path": "../components/connector-http"
     },
     {
+      "path": "../components/connector-mcp"
+    },
+    {
       "path": "../components/console"
     },
     {

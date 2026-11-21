@@ -23,6 +23,7 @@ import { checkStop, readAnswer, repairText } from './Answer';
 import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
 import { parsePartial } from './Partial';
+import { ConnectorTools } from './ConnectorTools';
 import type { ToolCall } from './ToolCall';
 
 /** The events an agent emits (AGT-008). */
@@ -114,14 +115,21 @@ function historyOf(value: unknown, id: string): ModelMessage[] {
   });
 }
 
-// One tool, as a run uses it: the call, the parameters it binds, and what
-// the model sees.
-type Tool = { call: ToolCall; bound: Readonly<Record<string, unknown>>; definition: ToolDefinition };
+// One tool, as a run uses it, with what the model sees: the call of a
+// workflow or an agent, with the parameters it binds, or a tool of a
+// connector, with its name there.
+type Tool =
+  | { kind: 'workflow'; call: ToolCall; bound: Readonly<Record<string, unknown>>; definition: ToolDefinition }
+  | { kind: 'connector'; tools: ConnectorTools; remote: string; definition: ToolDefinition };
+
+/** One entry of an agent's `Tools`: `Workflow(@id)`, `Agent(@id)` or `Connector(@id)`. */
+export type AgentTool = ToolCall | ConnectorTools;
 
 /**
  * An agent (AGT-001): a workflow whose steps a model chooses at run time. It
  * gives the model its instructions, the prompt and its tools, which are
- * workflows and other agents, runs the tools the model asks for, and returns
+ * workflows, other agents and the tools of connectors, runs the tools the
+ * model asks for, and returns
  * the model's answer, checked against its `Result`. To the framework it is a
  * workflow, which listeners start by id (CORE-009).
  *
@@ -135,7 +143,7 @@ export class Agent implements IWorkflow {
   private readonly format: JsonSchema | undefined;
   private readonly signature: WorkflowSignature;
   private readonly logLevel: LogLevel | undefined;
-  private readonly tools: readonly ToolCall[];
+  private readonly tools: readonly AgentTool[];
 
   /**
    * @param instructions The system prompt, the same on every run.
@@ -165,7 +173,7 @@ export class Agent implements IWorkflow {
     private readonly messages: IResolver | undefined,
     params: AgentParams | undefined,
     result: AgentResult | undefined,
-    tools: readonly ToolCall[] | undefined,
+    tools: readonly AgentTool[] | undefined,
     private readonly maxTurns: number | undefined,
     private readonly timeout: number | undefined,
     private readonly tokenBudget: number | undefined,
@@ -198,7 +206,7 @@ export class Agent implements IWorkflow {
     return this.signature;
   }
 
-  getTools(): readonly ToolCall[] {
+  getTools(): readonly AgentTool[] {
     return this.tools;
   }
 
@@ -258,7 +266,7 @@ export class Agent implements IWorkflow {
         ? this.context.get(TOKEN_BUDGET)
         : new TokenBudget(this.tokenBudget, this.context.get(TOKEN_BUDGET));
 
-    const tools = await this.toolsFor(context);
+    const tools = await this.toolsFor(context, signal, stopped);
     const byName = new Map(tools.map((tool) => [tool.definition.name, tool]));
     const prompt = this.prompt === undefined ? JSON.stringify(params) : String(await this.prompt.resolve(context));
     const messages: ModelMessage[] = [
@@ -296,7 +304,7 @@ export class Agent implements IWorkflow {
       const { calls } = reply.message;
       if (calls.length > 0) {
         const results = await this.inTime(
-          this.withBudget(budget, () => this.callTools(calls, byName, turn, config)),
+          this.withBudget(budget, () => this.callTools(calls, byName, turn, config, signal)),
           signal,
           stopped,
         );
@@ -367,12 +375,50 @@ export class Agent implements IWorkflow {
     };
   }
 
-  // The tools of one run, with the parameters each binds from the agent's.
-  private async toolsFor(context: Record<string, unknown>): Promise<Tool[]> {
+  // The tools of one run: each workflow's and agent's, with the parameters
+  // it binds from the agent's, and the tools each connector lists. A
+  // connector whose tools can't be had ends the run, as do two tools of the
+  // same name, since a model without the tools it was meant to have answers
+  // wrongly.
+  private async toolsFor(
+    context: Record<string, unknown>,
+    signal: AbortSignal,
+    stopped: () => AgentError,
+  ): Promise<Tool[]> {
+    const who = `agent '${this.id}'`;
     const tools: Tool[] = [];
-    for (const call of this.tools) {
-      const bound = await call.getBound(context);
-      tools.push({ call, bound, definition: call.definition(bound) });
+    for (const entry of this.tools) {
+      if (entry instanceof ConnectorTools) {
+        let listed;
+        try {
+          listed = await entry.tools(signal);
+        } catch (error) {
+          if (signal.aborted) {
+            throw stopped();
+          }
+          throw new AgentError(
+            'AGENT_TOOLS_UNAVAILABLE',
+            `The tools of the connector '${entry.getId()}' are not available to the ${who}: ${messageOf(error)}`,
+            { cause: error },
+          );
+        }
+        tools.push(
+          ...listed.map(({ remote, definition }) => ({ kind: 'connector' as const, tools: entry, remote, definition })),
+        );
+      } else {
+        const bound = await entry.getBound(context);
+        tools.push({ kind: 'workflow', call: entry, bound, definition: entry.definition(bound) });
+      }
+    }
+    const seen = new Set<string>();
+    for (const { definition } of tools) {
+      if (seen.has(definition.name)) {
+        throw new AgentError(
+          'AGENT_TOOL_CONFLICT',
+          `The ${who} has two tools named '${definition.name}'; give a connector's tools a prefix`,
+        );
+      }
+      seen.add(definition.name);
     }
     return tools;
   }
@@ -399,26 +445,31 @@ export class Agent implements IWorkflow {
     byName: ReadonlyMap<string, Tool>,
     turn: number,
     config: Config,
+    signal: AbortSignal,
   ): Promise<ToolResultPart[]> {
     if (this.parallelTools === false) {
       const results: ToolResultPart[] = [];
       for (const call of calls) {
-        results.push(await this.callTool(call, byName, turn, config));
+        results.push(await this.callTool(call, byName, turn, config, signal));
       }
       return results;
     }
-    return Promise.all(calls.map((call) => this.callTool(call, byName, turn, config)));
+    return Promise.all(calls.map((call) => this.callTool(call, byName, turn, config, signal)));
   }
 
-  // Runs one tool's workflow with the model's arguments and the parameters
-  // the script binds, which win. A failure goes back to the model, which can
-  // recover: the problems of arguments the workflow rejects, so that it can
-  // correct them, and for any other failure, no details (RSP-002).
+  // Runs one tool: a workflow with the model's arguments and the parameters
+  // the script binds, which win, or a connector's tool with the model's
+  // arguments, which stops when the run does. A failure goes back to the
+  // model, which can recover: the problems of arguments the workflow
+  // rejects, so that it can correct them; what a connector's tool says of
+  // the failure it reports, which is meant for the model; and for any other
+  // failure, no details (RSP-002).
   private async callTool(
     call: ToolCallPart,
     byName: ReadonlyMap<string, Tool>,
     turn: number,
     config: Config,
+    signal: AbortSignal,
   ): Promise<ToolResultPart> {
     const start = performance.now();
     const tool = byName.get(call.name);
@@ -431,6 +482,9 @@ export class Agent implements IWorkflow {
     }
     const args = isRecord(call.input) ? call.input : {};
     this.events.emit('tool.started', { tool: call.name, turn });
+    if (tool.kind === 'connector') {
+      return this.callConnectorTool(tool, call, args, turn, signal, start, failed);
+    }
     try {
       const params = tool.call.paramsFor(args, tool.bound) as WorkflowRequest;
       const value = await tool.call.getTarget().run(params, config);
@@ -441,6 +495,33 @@ export class Agent implements IWorkflow {
       if (error instanceof WorkflowParamsError) {
         return failed({ error: 'The arguments are not valid', problems: error.problems }, messageOf(error));
       }
+      return failed({ error: 'The tool failed' }, messageOf(error));
+    }
+  }
+
+  private async callConnectorTool(
+    tool: Extract<Tool, { kind: 'connector' }>,
+    call: ToolCallPart,
+    args: Readonly<Record<string, unknown>>,
+    turn: number,
+    signal: AbortSignal,
+    start: number,
+    failed: (output: Record<string, unknown>, error: string) => ToolResultPart,
+  ): Promise<ToolResultPart> {
+    try {
+      const result = await tool.tools.call(tool.remote, args, signal);
+      if (result.isError) {
+        this.events.emit('tool.failed', {
+          tool: call.name,
+          turn,
+          error: 'The tool reported a failure',
+          duration: since(start),
+        });
+        return { id: call.id, output: result.output, isError: true };
+      }
+      this.events.emit('tool.completed', { tool: call.name, turn, duration: since(start) });
+      return { id: call.id, output: result.output, isError: false };
+    } catch (error) {
       return failed({ error: 'The tool failed' }, messageOf(error));
     }
   }

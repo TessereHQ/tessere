@@ -468,6 +468,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Handler](#handler)               | `@tessere/listener-http`   | `HttpListener.Handlers`, `Route.Handlers`       |
 | [Responder](#responder)           | `@tessere/listener-http`   | `HttpListener.Responders`, `Handler.Responders` |
 | [HttpConnector](#httpconnector)   | `@tessere/connector-http`  | `Project.Connectors`                            |
+| [McpConnector](#mcpconnector)     | `@tessere/connector-mcp`   | `Project.Connectors`                            |
 | [Workflow](#workflow)             | `@tessere/workflow`        | `Project.Workflows`                             |
 | [DataStep](#datastep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
 | [HaltStep](#haltstep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
@@ -496,14 +497,14 @@ The root block of every script. It holds the service's configuration, its app lo
 | `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
 | `license`     | String                                                                     |          | —          |
 
-| Entry        | Holds                                               | Required          |
-| ------------ | --------------------------------------------------- | ----------------- |
-| `Config`     | The project's [Config](#config)                     |                   |
-| `Logger`     | The app log's settings, a [Logger](#logger)         |                   |
-| `Connectors` | Connectors, such as [HttpConnector](#httpconnector) |                   |
-| `Listeners`  | Listeners, such as [HttpListener](#httplistener)    | Yes, at least one |
-| `Workflows`  | Workflows, [Workflow](#workflow)                    |                   |
-| `Schemas`    | Named schemas, `Schema(name)` ([Schemas](#schemas)) |                   |
+| Entry        | Holds                                                                                 | Required          |
+| ------------ | ------------------------------------------------------------------------------------- | ----------------- |
+| `Config`     | The project's [Config](#config)                                                       |                   |
+| `Logger`     | The app log's settings, a [Logger](#logger)                                           |                   |
+| `Connectors` | Connectors, such as [HttpConnector](#httpconnector) and [McpConnector](#mcpconnector) |                   |
+| `Listeners`  | Listeners, such as [HttpListener](#httplistener)                                      | Yes, at least one |
+| `Workflows`  | Workflows, [Workflow](#workflow)                                                      |                   |
+| `Schemas`    | Named schemas, `Schema(name)` ([Schemas](#schemas))                                   |                   |
 
 Connectors, workflows and named schemas are referred to by their id, from anywhere in the script.
 
@@ -801,6 +802,53 @@ A response with an error status, such as 404 or 500, is a response like any othe
 
 A request that can't be sent at all, such as a body that doesn't fit its content type, fails at once, without being tried again.
 
+### McpConnector
+
+Calls the tools of an MCP server elsewhere, over the Model Context Protocol's Streamable HTTP transport: for the [ConnectorSteps](#connectorstep) that refer to it, and for the agents that list it in their `Tools`, as `Connector(@id)`. It takes an id. [Manifest](../packages/components/connector-mcp/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute    | Value                                                                | Required | Default  | Expression          |
+| ------------ | -------------------------------------------------------------------- | -------- | -------- | ------------------- |
+| `url`        | The server's endpoint, an http or https URL                          | Yes      |          | At start            |
+| `headers`    | An object of header names and string values, sent with every request |          |          | At start, per value |
+| `timeout`    | Milliseconds one attempt may take before it fails, 1 or more         |          | `30000`  | At start            |
+| `retryCount` | How many times a call that gets no answer is tried again, 0 or more  |          | `0`      | At start            |
+| `retryDelay` | Milliseconds to wait before each retry, 0 or more                    |          | `0`      | At start            |
+| `toolsTtl`   | Milliseconds a listing of the server's tools is kept, 0 or more      |          | `300000` | At start            |
+
+A [ConnectorStep](#connectorstep)'s `options` give the call:
+
+| Field       | Value                        | Required |
+| ----------- | ---------------------------- | -------- |
+| `tool`      | The name of the tool to call | Yes      |
+| `arguments` | An object: the tool's input  |          |
+
+The step stores what the tool gave:
+
+| Field               | What it holds                                                                                                          |
+| ------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| `content`           | The tool's content, as MCP gives it: a list of items of `type` `text`, `image`, `audio`, `resource` or `resource_link` |
+| `structuredContent` | Its structured content, if it has any                                                                                  |
+| `text`              | The `text` items of `content`, joined by newlines, `""` if there are none                                              |
+| `isError`           | `true` when the tool reports that it failed                                                                            |
+
+A tool that reports a failure is an answer, like an HTTP response with an error status: the step doesn't fail, and what the tool said is in `text`. A call fails, and the step with it:
+
+- if the server answers with an error, such as for a tool it doesn't have, at once;
+- if it gets no answer, such as from a server that doesn't answer or takes longer than the timeout, after it was tried again up to `retryCount` times, waiting `retryDelay` milliseconds each time, if it is safe to repeat: a listing of the tools, or a tool the server says is read-only or idempotent. Each retry emits `call.retried`, and the failure `call.failed`;
+- if `options` name no tool, or `arguments` aren't an object, at once, without calling the server.
+
+The connector connects when it is first used, so a server that is down doesn't stop the service from starting, and keeps the connection until the service stops, when it ends its session with the server. Authorization is with `headers` only, such as a bearer token; the stdio transport isn't supported. The design is a [draft proposal](proposals/mcp-connector.md).
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers refer to. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -1013,7 +1061,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 | `connector`   | A reference to a connector                                                                                                            | Yes      | —          |
 | `options`     | An object: the request, whose fields depend on the connector                                                                          |          | Per step   |
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response.
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave.
 
 ### LogStep
 
@@ -1092,23 +1140,32 @@ Models on Amazon Bedrock, such as Claude, Amazon Nova or Llama, through the Conv
 
 A workflow whose steps a model chooses at run time. It takes an id, which handlers, steps and other agents refer to. [Manifest](../packages/components/agent/manifest.yaml)
 
-| Entry           | Value                                                                  | Required | Default        | Expression |
-| --------------- | ---------------------------------------------------------------------- | -------- | -------------- | ---------- |
-| `description`   | String, also the tool's description when another agent calls it        |          |                | —          |
-| `logLevel`      | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                   |          |                | At start   |
-| `model`         | A reference to a model                                                 | Yes      |                | —          |
-| `instructions`  | String: the system prompt                                              | Yes      |                | At start   |
-| `prompt`        | The message the model answers                                          |          | params as JSON | Per run    |
-| `messages`      | A list of `{ role, text }`: earlier turns                              |          |                | Per run    |
-| `Params`        | A [schema](#schemas) of its parameters, with `Rules`, as a workflow's  |          | None           | —          |
-| `Result`        | A [schema](#schemas) of its answer                                     |          | Text           | —          |
-| `Tools`         | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params` |          | None           | Per run    |
-| `maxTurns`      | Integer                                                                |          | `10`           | At start   |
-| `timeout`       | Integer, milliseconds                                                  |          | `120000`       | At start   |
-| `tokenBudget`   | Integer, tokens, with the agents it calls                              |          | None           | At start   |
-| `parallelTools` | Boolean                                                                |          | `true`         | —          |
+| Entry           | Value                                                                                           | Required | Default        | Expression |
+| --------------- | ----------------------------------------------------------------------------------------------- | -------- | -------------- | ---------- |
+| `description`   | String, also the tool's description when another agent calls it                                 |          |                | —          |
+| `logLevel`      | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                            |          |                | At start   |
+| `model`         | A reference to a model                                                                          | Yes      |                | —          |
+| `instructions`  | String: the system prompt                                                                       | Yes      |                | At start   |
+| `prompt`        | The message the model answers                                                                   |          | params as JSON | Per run    |
+| `messages`      | A list of `{ role, text }`: earlier turns                                                       |          |                | Per run    |
+| `Params`        | A [schema](#schemas) of its parameters, with `Rules`, as a workflow's                           |          | None           | —          |
+| `Result`        | A [schema](#schemas) of its answer                                                              |          | Text           | —          |
+| `Tools`         | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params`; `Connector(@id)`, below |          | None           | Per run    |
+| `maxTurns`      | Integer                                                                                         |          | `10`           | At start   |
+| `timeout`       | Integer, milliseconds                                                                           |          | `120000`       | At start   |
+| `tokenBudget`   | Integer, tokens, with the agents it calls                                                       |          | None           | At start   |
+| `parallelTools` | Boolean                                                                                         |          | `true`         | —          |
 
 Expressions in `prompt`, `messages` and the tools' `params` read `config` and `params`. A tool's `params` are values the model neither chooses nor sees; their keys must be parameters of what the tool calls.
+
+`Connector(@id)` offers the tools of a connector that provides them, such as an [McpConnector](#mcpconnector). The agent lists them when a run starts, and the model sees each one with the name, description and input the connector's system gives it. A connector that provides no tools, such as an `HttpConnector`, is refused when the service starts.
+
+| Attribute | Value                                                                            | Default   |
+| --------- | -------------------------------------------------------------------------------- | --------- |
+| `include` | A list of the names of the tools to offer, as the connector's system names them  | All tools |
+| `prefix`  | Letters, digits, `_` and `-`, put before each name the model sees, such as `gh_` | None      |
+
+A run ends with `AGENT_TOOLS_UNAVAILABLE` when the tools can't be listed, a tool in `include` isn't listed, or a name, with the prefix, isn't 1 to 64 letters, digits, `_` and `-`; and with `AGENT_TOOL_CONFLICT` when two of its tools have the same name. A tool that reports a failure gives the model what the tool said; a call that fails otherwise, an error without details. A call still running when the run times out or is cancelled is stopped.
 
 ### AgentStep
 
@@ -1285,6 +1342,17 @@ The `url` is without its query string, which can hold secrets.
 | `call.completed` | `debug` | The other system answered            | `method`, `url`, `statusCode`, `duration` |
 | `call.retried`   | `info`  | A call failed and is tried again     | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | `warn`  | A call failed for good, or timed out | `method`, `url`, `error`, `duration`      |
+
+### McpConnector events
+
+None holds a call's arguments or result, and the `url` is without its query string, which can hold secrets. `operation` is `tools/list` or `tools/call`, and `tool` is left out for a listing.
+
+| Event            | Level   | When                                              | Data                                     |
+| ---------------- | ------- | ------------------------------------------------- | ---------------------------------------- |
+| `tools.listed`   | `debug` | The server's tools were listed                    | `url`, `count`, `duration`               |
+| `call.completed` | `debug` | A tool was called                                 | `tool`, `isError`, `duration`            |
+| `call.retried`   | `info`  | A call got no answer and is tried again           | `operation`, `tool`, `attempt`, `error`  |
+| `call.failed`    | `warn`  | A listing or a call failed for good, or timed out | `operation`, `tool`, `error`, `duration` |
 
 The other blocks of the Standard Distribution emit no events of their own.
 

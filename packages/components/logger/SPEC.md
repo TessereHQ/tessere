@@ -213,6 +213,15 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.retried`   | info  | A call failed and is tried again (CONN-003) | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | warn  | A call failed for good, or timed out        | `method`, `url`, `error`, `duration`      |
 
+**`McpConnector`** (`@tessere/connector-mcp`). No event holds a call's arguments or result, and the `url` is given without its query string. `operation` is `tools/list` or `tools/call`; `tool` is left out of a listing's.
+
+| Event            | Level | When                                                 | Data                                     |
+| ---------------- | ----- | ---------------------------------------------------- | ---------------------------------------- |
+| `tools.listed`   | debug | The server's tools were listed                       | `url`, `count`, `duration`               |
+| `call.completed` | debug | A tool was called; `isError` if it reports a failure | `tool`, `isError`, `duration`            |
+| `call.retried`   | info  | A call got no answer and is tried again (CONN-003)   | `operation`, `tool`, `attempt`, `error`  |
+| `call.failed`    | warn  | A listing or a call failed for good, or timed out    | `operation`, `tool`, `error`, `duration` |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                  | Data                                                             |

@@ -122,6 +122,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
 | `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
 | `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
+| `@tessere/connector-mcp`           | `packages/components/connector-mcp`           | Components        |
 | `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
 | `@tessere/connector-grpc`          | `packages/components/connector-grpc`          | Components        |
 | `@tessere/connector-kafka`         | `packages/components/connector-kafka`         | Components        |
@@ -426,14 +427,15 @@ An **agent** is a workflow whose steps a model chooses at run time, rather than 
 
 To the framework an agent is a workflow, so listeners, the `Processor` and the listener–workflow boundary (CORE-009, CORE-010) are unchanged. To the author it is its own thing:
 
-| Concept          | In a script                                                                            | Specified in                                                                                                             |
-| ---------------- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ |
-| Model            | A type of kind `model`, such as `AnthropicModel` or `OpenAIModel`, in `Models [ ]`     | [agent SPEC, section 3](packages/components/agent/SPEC.md#3-models), and each model package                              |
-| Agent            | `Agent`, of kind `agent`, in `Agents [ ]`                                              | [agent SPEC, section 4](packages/components/agent/SPEC.md#4-agents)                                                      |
-| Tool             | `Workflow(@id)` or `Agent(@id)` in an agent's `Tools`                                  | [agent SPEC, section 5](packages/components/agent/SPEC.md#5-tools)                                                       |
-| Calling an agent | `Agent(@id)` in a listener's handler, `AgentStep` in a workflow; its result is `agent` | [listener-http SPEC](packages/components/listener-http/SPEC.md), [agent SPEC](packages/components/agent/SPEC.md#6-steps) |
-| One model call   | `PromptStep` in a workflow                                                             | [agent SPEC, section 6](packages/components/agent/SPEC.md#6-steps)                                                       |
-| Agents elsewhere | `McpListener`, which offers workflows and agents as MCP tools                          | [listener-mcp SPEC](packages/components/listener-mcp/SPEC.md)                                                            |
+| Concept          | In a script                                                                                | Specified in                                                                                                             |
+| ---------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------ |
+| Model            | A type of kind `model`, such as `AnthropicModel` or `OpenAIModel`, in `Models [ ]`         | [agent SPEC, section 3](packages/components/agent/SPEC.md#3-models), and each model package                              |
+| Agent            | `Agent`, of kind `agent`, in `Agents [ ]`                                                  | [agent SPEC, section 4](packages/components/agent/SPEC.md#4-agents)                                                      |
+| Tool             | `Workflow(@id)` or `Agent(@id)` in an agent's `Tools`                                      | [agent SPEC, section 5](packages/components/agent/SPEC.md#5-tools)                                                       |
+| Calling an agent | `Agent(@id)` in a listener's handler, `AgentStep` in a workflow; its result is `agent`     | [listener-http SPEC](packages/components/listener-http/SPEC.md), [agent SPEC](packages/components/agent/SPEC.md#6-steps) |
+| One model call   | `PromptStep` in a workflow                                                                 | [agent SPEC, section 6](packages/components/agent/SPEC.md#6-steps)                                                       |
+| Agents elsewhere | `McpListener`, which offers workflows and agents as MCP tools                              | [listener-mcp SPEC](packages/components/listener-mcp/SPEC.md)                                                            |
+| Tools elsewhere  | `McpConnector`, whose tools workflows call and agents offer with `Connector(@id)`; a draft | [connector-mcp SPEC](packages/components/connector-mcp/SPEC.md), [the proposal](docs/proposals/mcp-connector.md)         |
 
 - **AGT-040** (MUST) An agent MUST be started like a workflow: by its id, with parameters, returning a result (CORE-009). A listener MUST NOT need to know whether it starts a workflow or an agent, beyond the call it writes and the value it keeps the result as.
 - **AGT-041** (MUST) Tessere MUST run an agent's loop itself, calling a provider's official SDK for each turn, so that an agent's limits, checks, events and errors are the same whichever model it uses, and its tools run in the request's execution.
@@ -609,7 +611,7 @@ A distribution is a pre-packaged framework: the framework wired with a set of co
 
 ### 5.6 Status
 
-`@tessere/runtime` provides the `tessere` command with `validate`, `run` and `bundle` (CLI-001, CLI-002, CLI-011), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools; the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
+`@tessere/runtime` provides the `tessere` command with `validate`, `run` and `bundle` (CLI-001, CLI-002, CLI-011), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
 
 ## 6. VS Code extension
 

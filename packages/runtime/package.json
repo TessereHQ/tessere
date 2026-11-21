@@ -47,6 +47,7 @@
     "@tessere/cli": "^0",
     "@tessere/config": "^0",
     "@tessere/connector-http": "^0",
+    "@tessere/connector-mcp": "^0",
     "@tessere/console": "^0",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",

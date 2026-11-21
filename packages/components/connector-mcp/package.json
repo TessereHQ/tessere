@@ -1,0 +1,56 @@
+{
+  "name": "@tessere/connector-mcp",
+  "version": "0.1.0",
+  "description": "MCP connector for Tessere: tools of remote MCP servers, for workflows and agents.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "mcp",
+    "connector",
+    "ai"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/connector-mcp#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/connector-mcp"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@modelcontextprotocol/client": "^2.4.0",
+    "@tessere/core": "^0"
+  },
+  "devDependencies": {
+    "@modelcontextprotocol/node": "^2.1.2",
+    "@modelcontextprotocol/server": "^2.4.0"
+  }
+}

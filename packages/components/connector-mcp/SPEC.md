@@ -1,0 +1,31 @@
+# @tessere/connector-mcp specification
+
+This document specifies the MCP connector, which calls the tools of a remote server over the [Model Context Protocol](https://modelcontextprotocol.io), for workflows and agents. It is part of the Tessere specification: read [section 3.3 of the top-level SPEC.md](../../../SPEC.md#33-connectors) first, which holds the requirements every connector must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+
+The design is in [the proposal](../../../docs/proposals/mcp-connector.md), a draft. Its requirements get ids, under the prefix `CMCP-`, when it is accepted; until then, this document describes what is implemented.
+
+## 1. Manifest
+
+| Script type    | Export         | Kind        | Constructed as                       |
+| -------------- | -------------- | ----------- | ------------------------------------ |
+| `McpConnector` | `McpConnector` | `connector` | `(id, description, Config, $events)` |
+
+Its `Config` holds `url`, which is required, `headers`, `timeout` (30000 milliseconds), `retryCount` (0), `retryDelay` (0 milliseconds) and `toolsTtl` (300000 milliseconds), each an expression evaluated at instantiation. Agents use its tools with `Connector(@id)`, a type of [`@tessere/agent`](../agent/manifest.yaml).
+
+## 2. Behavior
+
+- **Transport.** The connector speaks MCP's Streamable HTTP transport, through `@modelcontextprotocol/client`, which negotiates the protocol revision. It connects on first use, keeps the connection, and connects again after one fails. A server that keeps sessions and answers 404 for the connector's session is connected to again, once, without it counting as a retry.
+- **`do(request)`**, for a `ConnectorStep`, takes `{ tool, arguments }` and calls the tool. It gives `{ content, structuredContent, isError, text }`, `text` being the text items of `content` joined by newlines. A result with `isError` is given, not thrown. A request without a tool, or whose arguments are not an object, fails without calling the server.
+- **The tool provider** (Core's `IToolProvider`): `listTools(signal)` gives the server's tools, with their schemas and what the server says of them (`readOnlyHint` and `idempotentHint`), and keeps the listing for `toolsTtl` milliseconds; `callTool(name, args, signal)` gives the result as text for a model, its structured content as JSON if it has any, and `isError`.
+- **Failures.** A call that fails for good throws `McpConnectorRequestError`, with the operation, the tool, the reason and the number of attempts: an error the server answers with, such as an unknown tool, or no answer within `timeout` milliseconds per attempt. A caller's signal stops a call, without retries.
+- **Retries** (CONN-003), off by default: a call that gets no answer is tried again up to `retryCount` times, after `retryDelay` milliseconds, if it is a listing, or the call of a tool that the last listing says is read-only or idempotent.
+- **Closing** (CONN-005): `close()` ends a session the server keeps, with a `DELETE`, and closes the connection. A connector that is used again connects again.
+- **Events**: `tools.listed` (debug), `call.completed` (debug), `call.retried` (info) and `call.failed` (warn), as the manifest declares them. None holds a call's arguments or result, and the url is without its query string.
+
+## 3. Debugging
+
+To be specified (CORE-011, DBG-011).
+
+## Status
+
+Implemented as above, and tested against an MCP server over real HTTP, statelessly and with sessions, and end to end in the runtime with [examples/hello-mcp-client](../../../examples/hello-mcp-client/index.tess), which calls the tools of [examples/hello-mcp](../../../examples/hello-mcp/index.tess) from a workflow and from an agent. Not yet done: the stdio transport, authorization with OAuth 2.1, resources and prompts, and debug points; see the [proposal's open questions](../../../docs/proposals/mcp-connector.md#9-open-questions).

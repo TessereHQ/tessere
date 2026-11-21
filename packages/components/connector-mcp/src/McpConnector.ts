@@ -1,0 +1,449 @@
+import type { Config, IConnector, IEventEmitter, IToolProvider, ProvidedTool, ProvidedToolResult } from '@tessere/core';
+import { DomainError } from '@tessere/core';
+import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
+import type { CallToolResult, ContentBlock, Tool } from '@modelcontextprotocol/client';
+
+export const TYPE = 'MCP';
+
+// Milliseconds a call may take, and a tool listing is kept, when the config
+// gives none, as the manifest's defaults.
+const DEFAULT_TIMEOUT = 30_000;
+const DEFAULT_TOOLS_TTL = 300_000;
+
+// How the connector introduces itself to servers.
+const CLIENT_INFO = { name: 'tessere', version: '0.1.0' };
+
+/** The events an MCP connector emits: one for each listing, each call and each retry. */
+export type McpConnectorEvent = 'tools.listed' | 'call.completed' | 'call.retried' | 'call.failed';
+
+/** The two operations of the protocol that the connector uses. */
+export type McpConnectorOperation = 'tools/list' | 'tools/call';
+
+export type McpConnectorConfig = Config & {
+  /** The server's Streamable HTTP endpoint, such as `https://example.com/mcp`. */
+  url: string;
+  /** Headers sent with every request, such as `Authorization`. */
+  headers?: Record<string, string>;
+  /** Milliseconds one attempt may take before it fails. 30000 if not given. */
+  timeout?: number;
+  /**
+   * How many times a call that got no answer is tried again: a listing
+   * always, a tool only when the server says it is read-only or idempotent.
+   * 0 if not given.
+   */
+  retryCount?: number;
+  /** Milliseconds to wait before each retry. 0 if not given. */
+  retryDelay?: number;
+  /** Milliseconds a listing of the server's tools is kept. 300000 if not given. */
+  toolsTtl?: number;
+};
+
+/** What a ConnectorStep asks of the connector: one call of one tool. */
+export type McpConnectorRequest = {
+  tool: string;
+  arguments?: Record<string, unknown>;
+};
+
+/**
+ * One item of a tool's result, as MCP gives it: its `type`, such as `text`,
+ * `image`, `audio`, `resource` or `resource_link`, and the fields of that
+ * type, such as a text item's `text`. Declared here rather than taken from
+ * the SDK, so that the package's types don't depend on the SDK's.
+ */
+export type McpContent = Readonly<Record<string, unknown>> & { readonly type: string };
+
+/**
+ * What a tool gave. A tool that reports a failure gives `isError`, which is
+ * an answer, not an error of the call, as an HTTP response with status 500 is.
+ */
+export type McpConnectorResponse = {
+  content: readonly McpContent[];
+  structuredContent?: unknown;
+  isError: boolean;
+  /** The text items of `content`, joined by newlines. */
+  text: string;
+};
+
+type NumericSetting = 'timeout' | 'retryCount' | 'retryDelay' | 'toolsTtl';
+
+export class McpConnectorError extends DomainError {
+  constructor(
+    message: string,
+    public readonly id: string,
+  ) {
+    super(message);
+  }
+}
+
+export class McpConnectorConfigError extends McpConnectorError {
+  constructor(
+    message: string,
+    id: string,
+    public readonly field: 'url' | NumericSetting,
+    public readonly value: unknown,
+  ) {
+    super(message, id);
+  }
+}
+
+/** A call that failed for good: no answer, an error of the protocol, or a request that is not valid. */
+export class McpConnectorRequestError extends McpConnectorError {
+  constructor(
+    message: string,
+    id: string,
+    public readonly operation: McpConnectorOperation,
+    public readonly tool: string | undefined,
+    public readonly reason: unknown,
+    public readonly attempts: number,
+  ) {
+    super(message, id);
+  }
+}
+
+// Milliseconds since `start`, to a tenth.
+function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The url as events report it: without its query string, which can hold
+// secrets.
+function withoutQuery(url: URL): string {
+  return `${url.origin}${url.pathname}`;
+}
+
+// The text items of a tool's result.
+function textOf(content: readonly ContentBlock[]): string {
+  return content.flatMap((block) => (block.type === 'text' ? [block.text] : [])).join('\n');
+}
+
+// A tool as a tool provider describes it, without the protocol's own fields.
+function provided(tool: Tool): ProvidedTool {
+  return {
+    name: tool.name,
+    description: tool.description,
+    inputSchema: tool.inputSchema,
+    outputSchema: tool.outputSchema,
+    readOnly: tool.annotations?.readOnlyHint,
+    idempotent: tool.annotations?.idempotentHint,
+  };
+}
+
+// A call to try: its operation, the tool it calls, and whether it may be
+// tried again when it gets no answer.
+type Call = { operation: McpConnectorOperation; tool?: string | undefined; repeatable: boolean };
+
+/**
+ * Calls the tools of a remote MCP server, over Streamable HTTP. The script
+ * type `McpConnector`. A workflow calls one tool with a ConnectorStep, and an
+ * agent offers the server's tools to its model with `Connector(@id)`, since
+ * the connector is a tool provider. Each listing and call is reported as an
+ * event, without its arguments or result.
+ */
+export class McpConnector implements IConnector, IToolProvider {
+  private readonly url: URL;
+  private readonly timeout: number;
+  private readonly retryCount: number;
+  private readonly retryDelay: number;
+  private readonly toolsTtl: number;
+  // The connection to the server, opened on first use and kept, or
+  // undefined until then, and again after it failed or was closed.
+  private connection: { client: Client; transport: StreamableHTTPClientTransport; ready: Promise<void> } | undefined;
+  // The last listing of the server's tools, and when it was made.
+  private listing: { tools: readonly Tool[]; at: number } | undefined;
+
+  /**
+   * @throws McpConnectorConfigError if the url is not a valid http(s) URL,
+   *   or a number of milliseconds or retries is not a whole number of zero
+   *   or more.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string,
+    private readonly config: McpConnectorConfig,
+    private readonly events: IEventEmitter<McpConnectorEvent>,
+  ) {
+    this.url = this.parseUrl(config.url);
+    // A timeout of 0 would abort every call at once, so it means the default.
+    this.timeout = this.setting('timeout', DEFAULT_TIMEOUT) || DEFAULT_TIMEOUT;
+    this.retryCount = this.setting('retryCount', 0);
+    this.retryDelay = this.setting('retryDelay', 0);
+    this.toolsTtl = this.setting('toolsTtl', DEFAULT_TOOLS_TTL);
+  }
+
+  getType(): string {
+    return TYPE;
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string {
+    return this.description;
+  }
+
+  getConfig(): McpConnectorConfig {
+    return this.config;
+  }
+
+  /**
+   * Calls one tool, for a ConnectorStep.
+   *
+   * @throws McpConnectorRequestError if the request is not valid, or the
+   *   call fails for good.
+   */
+  async do(request: McpConnectorRequest): Promise<McpConnectorResponse> {
+    if (!isRecord(request) || typeof request.tool !== 'string' || request.tool === '') {
+      throw new McpConnectorRequestError(
+        'An MCP request must name its tool',
+        this.id,
+        'tools/call',
+        undefined,
+        undefined,
+        0,
+      );
+    }
+    if (request.arguments !== undefined && !isRecord(request.arguments)) {
+      throw new McpConnectorRequestError(
+        `The arguments of the tool '${request.tool}' must be an object`,
+        this.id,
+        'tools/call',
+        request.tool,
+        undefined,
+        0,
+      );
+    }
+    const result = await this.call(request.tool, request.arguments ?? {}, undefined);
+    const content = result.content;
+    return {
+      content,
+      ...(result.structuredContent !== undefined ? { structuredContent: result.structuredContent } : {}),
+      isError: result.isError === true,
+      text: textOf(content),
+    };
+  }
+
+  /**
+   * The server's tools, as it last listed them, kept for `toolsTtl`
+   * milliseconds.
+   *
+   * @throws McpConnectorRequestError if the listing fails for good.
+   */
+  async listTools(signal?: AbortSignal): Promise<readonly ProvidedTool[]> {
+    return (await this.tools(signal)).map(provided);
+  }
+
+  /**
+   * Calls one tool, for an agent: its result as text for the model, its
+   * structured content as JSON if it has any.
+   *
+   * @throws McpConnectorRequestError if the call fails for good.
+   */
+  async callTool(
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+    signal?: AbortSignal,
+  ): Promise<ProvidedToolResult> {
+    const result = await this.call(name, args, signal);
+    const structured = result.structuredContent;
+    return {
+      output: structured !== undefined ? JSON.stringify(structured) : textOf(result.content),
+      isError: result.isError === true,
+      ...(structured !== undefined ? { structured } : {}),
+    };
+  }
+
+  /** Ends the session with the server, if it keeps one, and closes the connection (CONN-005). */
+  async close(): Promise<void> {
+    const connection = this.connection;
+    this.connection = undefined;
+    this.listing = undefined;
+    if (connection === undefined) {
+      return;
+    }
+    try {
+      await connection.ready;
+    } catch {
+      // A connection that never opened has nothing to end.
+      return;
+    }
+    try {
+      if (connection.transport.sessionId !== undefined) {
+        await connection.transport.terminateSession();
+      }
+    } finally {
+      await connection.client.close();
+    }
+  }
+
+  private async tools(signal: AbortSignal | undefined): Promise<readonly Tool[]> {
+    const listing = this.listing;
+    if (listing !== undefined && performance.now() - listing.at < this.toolsTtl) {
+      return listing.tools;
+    }
+    const start = performance.now();
+    const { tools } = await this.attempt(
+      { operation: 'tools/list', repeatable: true },
+      signal,
+      async (client, options) => client.listTools(undefined, { ...options, cacheMode: 'refresh' }),
+    );
+    this.listing = { tools, at: performance.now() };
+    this.events.emit('tools.listed', { url: withoutQuery(this.url), count: tools.length, duration: since(start) });
+    return tools;
+  }
+
+  private async call(
+    name: string,
+    args: Readonly<Record<string, unknown>>,
+    signal: AbortSignal | undefined,
+  ): Promise<CallToolResult> {
+    // Whether a call may be repeated is the server's word, from the last
+    // listing. Without one, it is not repeated.
+    const tool = this.listing?.tools.find((candidate) => candidate.name === name);
+    const repeatable = tool?.annotations?.readOnlyHint === true || tool?.annotations?.idempotentHint === true;
+    const start = performance.now();
+    const result = await this.attempt({ operation: 'tools/call', tool: name, repeatable }, signal, (client, options) =>
+      client.callTool({ name, arguments: { ...args } }, options),
+    );
+    this.events.emit('call.completed', { tool: name, isError: result.isError === true, duration: since(start) });
+    return result;
+  }
+
+  // Runs one call, within the timeout of each attempt, and tries it again as
+  // the config says when it got no answer and may be repeated. An error the
+  // server answers with is final. A call whose caller gives up is not tried
+  // again either.
+  private async attempt<T>(
+    call: Call,
+    signal: AbortSignal | undefined,
+    fn: (client: Client, options: { signal: AbortSignal }) => Promise<T>,
+  ): Promise<T> {
+    const start = performance.now();
+    const maxAttempts = call.repeatable ? this.retryCount + 1 : 1;
+    let lastError: unknown;
+    let attempts = 0;
+    // A session the server has forgotten is opened again once, at no cost
+    // to the retries.
+    let reopened = false;
+    while (attempts < maxAttempts) {
+      attempts += 1;
+      const attemptSignal =
+        signal === undefined
+          ? AbortSignal.timeout(this.timeout)
+          : AbortSignal.any([signal, AbortSignal.timeout(this.timeout)]);
+      let session: string | undefined;
+      try {
+        const client = await this.connect(attemptSignal);
+        session = this.connection?.transport.sessionId;
+        return await fn(client, { signal: attemptSignal });
+      } catch (error) {
+        lastError = error;
+        if (error instanceof ProtocolError) {
+          break;
+        }
+        // Anything else may have broken the connection, so the next attempt
+        // opens a new one.
+        this.drop();
+        if (signal?.aborted === true) {
+          break;
+        }
+        if (!reopened && session !== undefined && error instanceof SdkHttpError && error.status === 404) {
+          reopened = true;
+          attempts -= 1;
+          continue;
+        }
+        if (attempts >= maxAttempts) {
+          break;
+        }
+        this.events.emit('call.retried', {
+          operation: call.operation,
+          ...(call.tool !== undefined ? { tool: call.tool } : {}),
+          attempt: attempts,
+          error: messageOf(error),
+        });
+        if (this.retryDelay > 0) {
+          await sleep(this.retryDelay);
+        }
+      }
+    }
+    this.events.emit('call.failed', {
+      operation: call.operation,
+      ...(call.tool !== undefined ? { tool: call.tool } : {}),
+      error: messageOf(lastError),
+      duration: since(start),
+    });
+    const what = call.tool !== undefined ? `call the MCP tool '${call.tool}'` : 'list the MCP tools';
+    throw new McpConnectorRequestError(`Failed to ${what}`, this.id, call.operation, call.tool, lastError, attempts);
+  }
+
+  // The connection to the server, opened the first time it is needed.
+  private async connect(signal: AbortSignal): Promise<Client> {
+    if (this.connection === undefined) {
+      const client = new Client(CLIENT_INFO);
+      const headers = this.config.headers;
+      const transport = new StreamableHTTPClientTransport(
+        this.url,
+        headers !== undefined ? { requestInit: { headers } } : {},
+      );
+      this.connection = { client, transport, ready: client.connect(transport, { signal }) };
+    }
+    const connection = this.connection;
+    await connection.ready;
+    return connection.client;
+  }
+
+  // Forgets the connection, so that the next call opens another, and closes
+  // it without waiting.
+  private drop(): void {
+    const connection = this.connection;
+    this.connection = undefined;
+    if (connection !== undefined) {
+      connection.ready
+        .then(
+          () => connection.client.close(),
+          () => undefined,
+        )
+        .catch(() => undefined);
+    }
+  }
+
+  private parseUrl(value: unknown): URL {
+    try {
+      const url = new URL(String(value));
+      if (url.protocol === 'http:' || url.protocol === 'https:') {
+        return url;
+      }
+    } catch {
+      // Reported below.
+    }
+    throw new McpConnectorConfigError('McpConnector url must be an http or https URL', this.id, 'url', value);
+  }
+
+  private setting(field: NumericSetting, fallback: number): number {
+    const value = this.config[field];
+    if (value === undefined) {
+      return fallback;
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < 0) {
+      throw new McpConnectorConfigError(
+        `McpConnector ${field} must be a whole number of zero or more`,
+        this.id,
+        field,
+        value,
+      );
+    }
+    return value;
+  }
+}

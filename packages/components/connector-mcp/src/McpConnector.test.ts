@@ -1,0 +1,461 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import type { IEventEmitter } from '@tessere/core';
+import { isToolProvider } from '@tessere/core';
+import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
+import { toNodeHandler } from '@modelcontextprotocol/node';
+import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
+import type { Tool } from '@modelcontextprotocol/server';
+import type { McpConnectorConfig } from '.';
+import { McpConnector, McpConnectorConfigError, McpConnectorRequestError, TYPE } from '.';
+
+type Emitted = { name: string; data: unknown };
+
+class Events implements IEventEmitter {
+  readonly emitted: Emitted[] = [];
+
+  emit(name: string, data?: unknown): void {
+    this.emitted.push({ name, data: typeof data === 'function' ? (data as () => unknown)() : data });
+  }
+
+  named(name: string): unknown[] {
+    return this.emitted.filter((event) => event.name === name).map((event) => event.data);
+  }
+}
+
+// The tools of the test server.
+const TOOLS: Tool[] = [
+  {
+    name: 'echo',
+    description: 'Gives back what it is given',
+    inputSchema: { type: 'object', properties: { text: { type: 'string' } } },
+    annotations: { readOnlyHint: true },
+  },
+  {
+    name: 'weigh',
+    description: 'Weighs a parcel',
+    inputSchema: { type: 'object', properties: { kg: { type: 'number' } }, required: ['kg'] },
+    outputSchema: { type: 'object', properties: { grams: { type: 'number' } } },
+    annotations: { idempotentHint: true },
+  },
+  { name: 'refund', description: 'Refunds an order', inputSchema: { type: 'object' } },
+  { name: 'broken', description: 'Always reports a failure', inputSchema: { type: 'object' } },
+  { name: 'slow', description: 'Takes its time', inputSchema: { type: 'object' } },
+];
+
+// What the test server received, and what it is to do with the next
+// requests.
+type ServerState = {
+  url: string;
+  // The JSON-RPC methods of the requests it received, in order.
+  methods: string[];
+  // The headers of the last request.
+  headers: IncomingMessage['headers'];
+  // How many of the next requests of a method are answered with 503, as if
+  // nothing had answered.
+  unavailable: Map<string, number>;
+  // With sessions, the session ids it still knows, and the last one given.
+  sessions: Set<string> | undefined;
+  lastSession: string | undefined;
+  // The methods of the DELETE requests that end a session.
+  terminated: string[];
+  close: () => Promise<void>;
+};
+
+const servers: ServerState[] = [];
+
+afterEach(async () => {
+  await Promise.all(servers.splice(0).map((server) => server.close()));
+});
+
+function body(req: IncomingMessage): Promise<unknown> {
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    req.on('data', (chunk: Buffer) => chunks.push(chunk));
+    req.on('end', () => {
+      const text = Buffer.concat(chunks).toString('utf8');
+      resolve(text === '' ? undefined : JSON.parse(text));
+    });
+    req.on('error', reject);
+  });
+}
+
+// The low-level Server, as the MCP listener uses, so that the tests give
+// the client exactly the answers they mean to.
+// eslint-disable-next-line @typescript-eslint/no-deprecated -- the high-level McpServer would shape the answers itself
+function mcpServer(): Server {
+  // eslint-disable-next-line @typescript-eslint/no-deprecated -- as above
+  const server = new Server({ name: 'test', version: '1.0.0' }, { capabilities: { tools: {} } });
+  server.setRequestHandler('tools/list', () => Promise.resolve({ tools: TOOLS }));
+  server.setRequestHandler('tools/call', async (request) => {
+    const { name, arguments: args = {} } = request.params;
+    switch (name) {
+      case 'echo':
+        return { content: [{ type: 'text', text: String(args.text) }] };
+      case 'weigh':
+        return {
+          content: [{ type: 'text', text: 'Weighed' }],
+          structuredContent: { grams: Number(args.kg) * 1000 },
+        };
+      case 'refund':
+        return { content: [{ type: 'text', text: 'Refunded' }] };
+      case 'broken':
+        return {
+          content: [
+            { type: 'text', text: 'The order does not exist' },
+            { type: 'image', data: 'AA==', mimeType: 'image/png' },
+          ],
+          isError: true,
+        };
+      case 'slow':
+        await new Promise((resolve) => setTimeout(resolve, 500));
+        return { content: [{ type: 'text', text: 'Done' }] };
+      default:
+        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
+    }
+  });
+  return server;
+}
+
+// Serves the test tools over Streamable HTTP, statelessly. With sessions, it
+// also gives each connection a session id, as a stateful server does, and
+// answers 404 for one it no longer knows.
+async function serve(options: { sessions?: boolean } = {}): Promise<ServerState> {
+  const handle = toNodeHandler(createMcpHandler(mcpServer));
+  let next = 0;
+  const state: ServerState = {
+    url: '',
+    methods: [],
+    headers: {},
+    unavailable: new Map(),
+    sessions: options.sessions === true ? new Set() : undefined,
+    lastSession: undefined,
+    terminated: [],
+    close: () => Promise.resolve(),
+  };
+  const http: HttpServer = createServer((req: IncomingMessage, res: ServerResponse) => {
+    void (async () => {
+      state.headers = req.headers;
+      const session = req.headers['mcp-session-id'];
+      if (req.method === 'DELETE') {
+        state.terminated.push(String(session));
+        state.sessions?.delete(String(session));
+        res.writeHead(200).end();
+        return;
+      }
+      if (req.method !== 'POST') {
+        res.writeHead(405).end();
+        return;
+      }
+      const message = (await body(req)) as { method?: string } | undefined;
+      const method = message?.method ?? '';
+      state.methods.push(method);
+      const failures = state.unavailable.get(method) ?? 0;
+      if (failures > 0) {
+        state.unavailable.set(method, failures - 1);
+        res.writeHead(503).end();
+        return;
+      }
+      if (state.sessions !== undefined) {
+        if (typeof session === 'string' && !state.sessions.has(session)) {
+          res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ error: 'Unknown session' }));
+          return;
+        }
+        if (session === undefined) {
+          next += 1;
+          state.lastSession = `session-${next}`;
+          state.sessions.add(state.lastSession);
+          res.setHeader('mcp-session-id', state.lastSession);
+        }
+      }
+      await handle(req as NodeIncomingMessageLike, res, message);
+    })();
+  });
+  await new Promise<void>((resolve) => {
+    http.listen(0, '127.0.0.1', resolve);
+  });
+  const { port } = http.address() as AddressInfo;
+  state.url = `http://127.0.0.1:${port}/mcp?key=secret`;
+  state.close = () =>
+    new Promise((resolve) => {
+      http.closeAllConnections();
+      http.close(() => {
+        resolve();
+      });
+    });
+  servers.push(state);
+  return state;
+}
+
+function connector(config: Partial<McpConnectorConfig> & { url: string }): { connector: McpConnector; events: Events } {
+  const events = new Events();
+  return { connector: new McpConnector('remote', 'A remote server', config, events), events };
+}
+
+// The url as the events report it.
+function reported(server: ServerState): string {
+  return server.url.replace('?key=secret', '');
+}
+
+describe('McpConnector', () => {
+  describe('construction', () => {
+    it('describes itself', () => {
+      const config = { url: 'http://localhost/mcp' };
+      const { connector: mcp } = connector(config);
+      expect(mcp.getType()).toBe(TYPE);
+      expect(mcp.getId()).toBe('remote');
+      expect(mcp.getDescription()).toBe('A remote server');
+      expect(mcp.getConfig()).toBe(config);
+      expect(isToolProvider(mcp)).toBe(true);
+    });
+
+    it.each(['not a url', 'ftp://example.com/mcp', undefined])('refuses the url %p', (url) => {
+      let error: unknown;
+      try {
+        connector({ url } as McpConnectorConfig);
+      } catch (e) {
+        error = e;
+      }
+      expect(error).toBeInstanceOf(McpConnectorConfigError);
+      expect(error).toMatchObject({ field: 'url', value: url, id: 'remote' });
+    });
+
+    it.each([
+      ['timeout', -1],
+      ['retryCount', 1.5],
+      ['retryDelay', '10'],
+      ['toolsTtl', -5],
+    ])('refuses a %s of %p', (field, value) => {
+      const make = () => connector({ url: 'http://localhost/mcp', [field]: value });
+      expect(make).toThrow(McpConnectorConfigError);
+      expect(make).toThrow(`McpConnector ${field} must be a whole number of zero or more`);
+    });
+  });
+
+  describe('do', () => {
+    it('calls a tool, with the headers of its config, and gives its content and text', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, headers: { Authorization: 'Bearer token' } });
+      const response = await mcp.do({ tool: 'echo', arguments: { text: 'hello' } });
+      expect(response).toEqual({ content: [{ type: 'text', text: 'hello' }], isError: false, text: 'hello' });
+      expect(server.headers.authorization).toBe('Bearer token');
+      expect(events.named('call.completed')).toEqual([{ tool: 'echo', isError: false, duration: expect.any(Number) }]);
+      await mcp.close();
+    });
+
+    it('gives structured content', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      const response = await mcp.do({ tool: 'weigh', arguments: { kg: 2 } });
+      expect(response).toMatchObject({ structuredContent: { grams: 2000 }, isError: false, text: 'Weighed' });
+      await mcp.close();
+    });
+
+    it('gives a failure the tool reports as an answer, with the text of its content', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      const response = await mcp.do({ tool: 'broken' });
+      expect(response.isError).toBe(true);
+      expect(response.text).toBe('The order does not exist');
+      expect(response.content).toHaveLength(2);
+      expect(events.named('call.completed')).toEqual([{ tool: 'broken', isError: true, duration: expect.any(Number) }]);
+      await mcp.close();
+    });
+
+    it('fails for a tool the server does not have, without trying again', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 3 });
+      const error = await mcp.do({ tool: 'missing' }).catch((e: unknown) => e);
+      expect(error).toBeInstanceOf(McpConnectorRequestError);
+      expect(error).toMatchObject({
+        message: "Failed to call the MCP tool 'missing'",
+        operation: 'tools/call',
+        tool: 'missing',
+        attempts: 1,
+      });
+      expect(events.named('call.retried')).toEqual([]);
+      expect(events.named('call.failed')).toEqual([
+        { operation: 'tools/call', tool: 'missing', error: expect.any(String), duration: expect.any(Number) },
+      ]);
+      await mcp.close();
+    });
+
+    it.each([
+      ['no tool', {}, 'An MCP request must name its tool'],
+      ['an empty tool', { tool: '' }, 'An MCP request must name its tool'],
+      [
+        'arguments that are not an object',
+        { tool: 'echo', arguments: [1] },
+        "The arguments of the tool 'echo' must be an object",
+      ],
+    ])('refuses a request with %s, without calling the server', async (_, request, message) => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      await expect(mcp.do(request as never)).rejects.toThrow(message);
+      expect(server.methods).toEqual([]);
+    });
+  });
+
+  describe('as a tool provider', () => {
+    it('lists the tools, with what the server says of them, and keeps the listing', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url });
+      const tools = await mcp.listTools();
+      expect(tools.map((tool) => tool.name)).toEqual(['echo', 'weigh', 'refund', 'broken', 'slow']);
+      expect(tools[0]).toEqual({
+        name: 'echo',
+        description: 'Gives back what it is given',
+        inputSchema: TOOLS[0]?.inputSchema,
+        outputSchema: undefined,
+        readOnly: true,
+        idempotent: undefined,
+      });
+      expect(tools[1]).toMatchObject({ outputSchema: TOOLS[1]?.outputSchema, idempotent: true });
+      await mcp.listTools();
+      expect(server.methods.filter((method) => method === 'tools/list')).toHaveLength(1);
+      expect(events.named('tools.listed')).toEqual([{ url: reported(server), count: 5, duration: expect.any(Number) }]);
+      await mcp.close();
+    });
+
+    it('lists the tools again once the listing is older than toolsTtl', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url, toolsTtl: 0 });
+      await mcp.listTools();
+      await mcp.listTools();
+      expect(server.methods.filter((method) => method === 'tools/list')).toHaveLength(2);
+      await mcp.close();
+    });
+
+    it('gives a result as text for a model, or its structured content as JSON', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      expect(await mcp.callTool('echo', { text: 'hi' })).toEqual({ output: 'hi', isError: false });
+      expect(await mcp.callTool('weigh', { kg: 1 })).toEqual({
+        output: '{"grams":1000}',
+        isError: false,
+        structured: { grams: 1000 },
+      });
+      expect(await mcp.callTool('broken', {})).toEqual({ output: 'The order does not exist', isError: true });
+      await mcp.close();
+    });
+  });
+
+  describe('timeouts and retries', () => {
+    it('fails a call that takes longer than its timeout', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, timeout: 100 });
+      await expect(mcp.do({ tool: 'slow' })).rejects.toThrow(McpConnectorRequestError);
+      expect(events.named('call.failed')).toHaveLength(1);
+      await mcp.close();
+    });
+
+    it('tries a listing that gets no answer again, after retryDelay', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 2, retryDelay: 5 });
+      server.unavailable.set('tools/list', 2);
+      expect(await mcp.listTools()).toHaveLength(5);
+      expect(events.named('call.retried')).toEqual([
+        { operation: 'tools/list', attempt: 1, error: expect.any(String) },
+        { operation: 'tools/list', attempt: 2, error: expect.any(String) },
+      ]);
+      await mcp.close();
+    });
+
+    it('gives up once the retries are used up', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url, retryCount: 1 });
+      server.unavailable.set('tools/list', 5);
+      await expect(mcp.listTools()).rejects.toMatchObject({ operation: 'tools/list', attempts: 2 });
+      await mcp.close();
+    });
+
+    it('tries a tool the server says is read-only or idempotent again', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 1 });
+      await mcp.listTools();
+      server.unavailable.set('tools/call', 1);
+      expect(await mcp.callTool('echo', { text: 'again' })).toMatchObject({ output: 'again' });
+      server.unavailable.set('tools/call', 1);
+      expect(await mcp.callTool('weigh', { kg: 3 })).toMatchObject({ structured: { grams: 3000 } });
+      expect(events.named('call.retried')).toHaveLength(2);
+      await mcp.close();
+    });
+
+    it('does not try a tool that may change something again', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 3 });
+      await mcp.listTools();
+      server.unavailable.set('tools/call', 1);
+      await expect(mcp.do({ tool: 'refund' })).rejects.toMatchObject({ attempts: 1 });
+      expect(events.named('call.retried')).toEqual([]);
+      await mcp.close();
+    });
+
+    it('does not try a tool again before it knows what the server says of it', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url, retryCount: 3 });
+      await mcp.do({ tool: 'echo', arguments: { text: 'connect first' } });
+      server.unavailable.set('tools/call', 1);
+      await expect(mcp.do({ tool: 'echo', arguments: { text: 'x' } })).rejects.toMatchObject({ attempts: 1 });
+      await mcp.close();
+    });
+
+    it('stops when its caller gives up, without trying again', async () => {
+      const server = await serve();
+      const { connector: mcp, events } = connector({ url: server.url, retryCount: 3 });
+      await mcp.listTools();
+      const caller = new AbortController();
+      const call = mcp.callTool('echo', { text: 'x' }, caller.signal);
+      caller.abort();
+      await expect(call).rejects.toThrow(McpConnectorRequestError);
+      expect(events.named('call.retried')).toEqual([]);
+      await mcp.close();
+    });
+
+    it('opens a new connection after one failed', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      server.unavailable.set('initialize', 1);
+      await expect(mcp.listTools()).rejects.toThrow(McpConnectorRequestError);
+      expect(await mcp.listTools()).toHaveLength(5);
+      await mcp.close();
+    });
+  });
+
+  describe('sessions', () => {
+    it('opens a session the server has forgotten again, once, without counting it as a retry', async () => {
+      const server = await serve({ sessions: true });
+      const { connector: mcp, events } = connector({ url: server.url });
+      await mcp.listTools();
+      const first = server.lastSession;
+      server.sessions?.clear();
+      expect(await mcp.do({ tool: 'echo', arguments: { text: 'back' } })).toMatchObject({ text: 'back' });
+      expect(server.lastSession).not.toBe(first);
+      expect(events.named('call.retried')).toEqual([]);
+      await mcp.close();
+    });
+
+    it('ends its session when it is closed, and opens another when it is used again', async () => {
+      const server = await serve({ sessions: true });
+      const { connector: mcp } = connector({ url: server.url });
+      await mcp.listTools();
+      const first = server.lastSession;
+      await mcp.close();
+      expect(server.terminated).toEqual([first]);
+      await mcp.listTools();
+      expect(server.lastSession).not.toBe(first);
+      await mcp.close();
+    });
+
+    it('closes without a connection, and after a connection that failed', async () => {
+      const server = await serve();
+      const { connector: mcp } = connector({ url: server.url });
+      await mcp.close();
+      server.unavailable.set('initialize', 1);
+      await expect(mcp.listTools()).rejects.toThrow(McpConnectorRequestError);
+      await expect(mcp.close()).resolves.toBeUndefined();
+    });
+  });
+});

@@ -2,10 +2,10 @@ import type { ExecutionStarter, ILogger, IListener, IProject, WorkflowResolver }
 import type { ExecutionContextStore } from './ExecutionContextStore';
 
 /**
- * Runs a project (FW-005): starts its listeners, and stops them again. Each
- * listener gets the project's global config, a starter for the executions of
- * the events it receives (EXC-003), and a resolver that runs the project's
- * workflows by id. What a listener does with an event is its own: the
+ * Runs a project (FW-005): starts its listeners, and stops them again, then
+ * closes its connectors. Each listener gets the project's global config, a
+ * starter for the executions of the events it receives (EXC-003), and a
+ * resolver that runs the project's workflows by id. What a listener does with an event is its own: the
  * `Processor` knows nothing of routes, handlers or responders.
  */
 export class Processor {
@@ -56,7 +56,10 @@ export class Processor {
     });
   }
 
-  /** Stops the listeners, letting requests in flight finish (LSN-002). */
+  /**
+   * Stops the listeners, letting requests in flight finish (LSN-002), then
+   * closes the connectors (CONN-005).
+   */
   async stop(): Promise<void> {
     // Stop them all at once, and keep the ones that failed to stop.
     const listeners = this.startedListeners;
@@ -83,5 +86,25 @@ export class Processor {
         listeners: this.startedListeners.map((listener) => listener.getId()),
       });
     }
+
+    await this.closeConnectors();
+  }
+
+  // Releases what the connectors hold (CONN-005), once nothing runs that
+  // could use them, all at once. A connector that fails to close is named,
+  // and the others are closed all the same.
+  private async closeConnectors(): Promise<void> {
+    const closing = this.project
+      .getConnectors()
+      .flatMap((connector) => (connector.close === undefined ? [] : [{ connector, closed: connector.close() }]));
+    const results = await Promise.allSettled(closing.map(({ closed }) => closed));
+    results.forEach((result, index) => {
+      if (result.status === 'rejected') {
+        this.logger.error('A connector failed to close', {
+          connector: closing[index]?.connector.getId(),
+          error: String(result.reason),
+        });
+      }
+    });
   }
 }
