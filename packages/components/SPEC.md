@@ -8,15 +8,15 @@ Each folder here is a separately published package named `@tessere/<folder>`. A 
 
 Components that implement a kind of integration are named `<kind>-<type>`. The kind comes first, so related components sort together.
 
-| Kind       | Pattern             | Examples                                           |
-| ---------- | ------------------- | -------------------------------------------------- |
-| Connector  | `connector-<type>`  | `connector-http`, `connector-kafka`                |
-| Listener   | `listener-<type>`   | `listener-http`, `listener-kafka`                  |
-| Workflow   | `workflow-<type>`   | `workflow-temporal`                                |
-| Model      | `model-<type>`      | `model-anthropic`, `model-bedrock`, `model-openai` |
-| Validator  | `validator-<type>`  | `validator-jsonschema`                             |
-| Sink       | `sink-<type>`       | `sink-console`, `sink-otel`                        |
-| Expression | `expression-<type>` | `expression-javascript`, `expression-mustache`     |
+| Kind       | Pattern             | Examples                                                                  |
+| ---------- | ------------------- | ------------------------------------------------------------------------- |
+| Connector  | `connector-<type>`  | `connector-http`, `connector-kafka`                                       |
+| Listener   | `listener-<type>`   | `listener-http`, `listener-kafka`                                         |
+| Workflow   | `workflow-<type>`   | `workflow-temporal`                                                       |
+| Model      | `model-<type>`      | `model-anthropic`, `model-bedrock`, `model-openai`                        |
+| Validator  | `validator-<type>`  | `validator-jsonschema`                                                    |
+| Sink       | `sink-<type>`       | `sink-console`, `sink-otel`                                               |
+| Expression | `expression-<type>` | `expression-javascript`, `expression-mustache`, `expression-coffeescript` |
 
 Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the DSL and the CLI are `dsl` and `cli`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the package that reads component manifests is `manifest`. The interfaces and types shared by components and the framework live in [`@tessere/core`](../core), outside this folder.
 

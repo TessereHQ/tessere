@@ -89,8 +89,9 @@ To check expressions as they are parsed, pass the expression engines to `Parser`
 or `ParserLoader` as a second argument. An invalid expression, or a selector that
 names no engine, is then reported like any other syntax error. Without engines,
 the text of an expression is not checked. See
-[`@tessere/expression-javascript`](../expression-javascript) and
-[`@tessere/expression-mustache`](../expression-mustache).
+[`@tessere/expression-javascript`](../expression-javascript),
+[`@tessere/expression-mustache`](../expression-mustache) and
+[`@tessere/expression-coffeescript`](../expression-coffeescript).
 
 To load a script and its imports, use `ParserLoader`. You give it a function that
 reads a file, and it returns one AST in which each `Import` node is replaced by

@@ -2,7 +2,7 @@ import { transformFromAstSync } from '@babel/core';
 import { ExpressionError } from '@tessere/core';
 import type { ExpressionCheck, ExpressionContext, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
 import { BLOCKED_PROPERTIES, KEY_GUARD, Rejection, analyze } from './Analyzer';
-import type { Analysis } from './Analyzer';
+import type { Analysis, AnalyzeOptions } from './Analyzer';
 import { BUILTIN_NAMES, BUILTIN_VALUES, isBuiltin } from './Builtins';
 
 type CompiledExpression = (...args: unknown[]) => unknown;
@@ -78,12 +78,21 @@ function functionBody(analysis: Analysis): string {
   return analysis.isExpression ? `"use strict";return (${code.replace(/;$/, '')});` : `"use strict";${code}`;
 }
 
+/** How the engine checks the expressions it is given. */
+export type ExpressionEngineOptions = AnalyzeOptions;
+
+/**
+ * Checks and evaluates JavaScript expressions. With `compiled`, it checks
+ * the JavaScript that another expression language compiles to (EXJS-005).
+ */
 export class ExpressionEngine implements IExpressionEngine {
   readonly scan: ExpressionScan = 'code';
 
+  constructor(private readonly options: ExpressionEngineOptions = {}) {}
+
   check(source: string, scope?: readonly string[]): ExpressionCheck {
     try {
-      const analysis = analyze(source);
+      const analysis = analyze(source, this.options);
       // A name the expression is given cannot be declared again at the top of
       // its body: the builtins always, and the names in scope when known.
       const given = new Set([...BUILTIN_NAMES, ...(scope ?? [])]);
@@ -131,7 +140,7 @@ export class ExpressionEngine implements IExpressionEngine {
 
     let analysis: Analysis;
     try {
-      analysis = analyze(source);
+      analysis = analyze(source, this.options);
     } catch (error) {
       if (!(error instanceof Rejection)) {
         throw error;

@@ -124,6 +124,8 @@ services:
     class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
     class: '@tessere/expression-mustache#ExpressionEngine'
+  CoffeeScriptExpressions:
+    class: '@tessere/expression-coffeescript#ExpressionEngine'
 
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.
@@ -132,6 +134,8 @@ expressions:
   engines:
     js: '@JavaScriptExpressions'
     mus: '@MustacheExpressions'
+    # Pour some coffee.
+    pour: '@CoffeeScriptExpressions'
 
 # The shared services that receive the events components emit (CORE-041). The
 # logger writes them to the app log (LOG-026).

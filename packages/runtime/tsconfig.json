@@ -25,6 +25,9 @@
       "path": "../components/dsl"
     },
     {
+      "path": "../components/expression-coffeescript"
+    },
+    {
       "path": "../components/expression-javascript"
     },
     {

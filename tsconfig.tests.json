@@ -6,6 +6,6 @@
     "declarationMap": false,
     "noEmit": true
   },
-  "include": ["packages/**/src/**/*.test.ts"],
+  "include": ["packages/**/src/**/*.test.ts", "packages/**/src/**/*.d.ts"],
   "exclude": []
 }

@@ -11,7 +11,9 @@ The engine scans `code` (DSL-090). A source that parses as one JavaScript expres
 - **EXJS-001** (MUST) Only an allowed subset of the syntax MUST be accepted. It MUST NOT include `function`, `class`, `new`, `this`, `async`, `import`, `delete`, or loops other than `for...of` and `for...in`.
 - **EXJS-002** (MUST) An expression MUST NOT be able to use a name that is neither local, nor in scope, nor offered by the engine.
 - **EXJS-003** (MUST) The properties that lead to the `Function` constructor or to an object's prototype MUST be refused: statically where the key is known, and at run time where it is not. These checks are a guard rail, not an isolation boundary ([OQ-2](../../../SPEC.md#oq-2-expression-language)): helpers that read properties by name, such as lodash's path functions, are not covered.
-- **EXJS-004** (MUST) Only local variables MAY be assigned to. The plain objects and arrays of the context MUST be frozen when an expression is evaluated, so that methods that change their object in place cannot change the context.
+- **EXJS-004** (MUST) Only local variables MAY be assigned to, also through destructuring. The plain objects and arrays of the context MUST be frozen when an expression is evaluated, so that methods that change their object in place cannot change the context.
+
+- **EXJS-005** (MUST) The engine MAY be created to check JavaScript that another expression language compiles to, such as CoffeeScript (EXCS-001). It MUST then also accept function expressions, `for (;;)` loops, the comma operator, and loops over a local variable declared before them, which compilers emit for closures and loops over arrays and ranges, and MUST still refuse `async` functions, generators and everything else EXJS-001 to EXJS-004 refuse. The language MUST NOT let its authors write that JavaScript directly (EXCS-002).
 
 ## 2. Helpers
 
