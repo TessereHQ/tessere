@@ -104,46 +104,47 @@ There are three ways to use Tessere:
 
 The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see `README.md`). The list below is a starting point, not final. Each package is scaffolded with placeholder exports, and each component that provides types to scripts has a draft `manifest.yaml`:
 
-| Package                          | Path                                        | Layer             |
-| -------------------------------- | ------------------------------------------- | ----------------- |
-| `@tessere/core`                  | `packages/core`                             | Core              |
-| `@tessere/project`               | `packages/components/project`               | Components        |
-| `@tessere/logger`                | `packages/components/logger`                | Components        |
-| `@tessere/schema`                | `packages/components/schema`                | Components        |
-| `@tessere/sink-console`          | `packages/components/sink-console`          | Components        |
-| `@tessere/sink-splunk`           | `packages/components/sink-splunk`           | Components        |
-| `@tessere/config`                | `packages/components/config`                | Components        |
-| `@tessere/listener-http`         | `packages/components/listener-http`         | Components        |
-| `@tessere/listener-openapi`      | `packages/components/listener-openapi`      | Components        |
-| `@tessere/listener-graphql`      | `packages/components/listener-graphql`      | Components        |
-| `@tessere/listener-grpc`         | `packages/components/listener-grpc`         | Components        |
-| `@tessere/listener-kafka`        | `packages/components/listener-kafka`        | Components        |
-| `@tessere/listener-postgres`     | `packages/components/listener-postgres`     | Components        |
-| `@tessere/listener-mcp`          | `packages/components/listener-mcp`          | Components        |
-| `@tessere/listener-mongodb`      | `packages/components/listener-mongodb`      | Components        |
-| `@tessere/connector-http`        | `packages/components/connector-http`        | Components        |
-| `@tessere/connector-graphql`     | `packages/components/connector-graphql`     | Components        |
-| `@tessere/connector-grpc`        | `packages/components/connector-grpc`        | Components        |
-| `@tessere/connector-kafka`       | `packages/components/connector-kafka`       | Components        |
-| `@tessere/connector-amqp`        | `packages/components/connector-amqp`        | Components        |
-| `@tessere/connector-postgres`    | `packages/components/connector-postgres`    | Components        |
-| `@tessere/connector-mongodb`     | `packages/components/connector-mongodb`     | Components        |
-| `@tessere/connector-redis`       | `packages/components/connector-redis`       | Components        |
-| `@tessere/console`               | `packages/components/console`               | Components        |
-| `@tessere/workflow`              | `packages/components/workflow`              | Components        |
-| `@tessere/agent`                 | `packages/components/agent`                 | Components        |
-| `@tessere/model-anthropic`       | `packages/components/model-anthropic`       | Components        |
-| `@tessere/model-bedrock`         | `packages/components/model-bedrock`         | Components        |
-| `@tessere/model-openai`          | `packages/components/model-openai`          | Components        |
-| `@tessere/validator-jsonschema`  | `packages/components/validator-jsonschema`  | Components        |
-| `@tessere/dsl`                   | `packages/components/dsl`                   | Components        |
-| `@tessere/manifest`              | `packages/components/manifest`              | Components        |
-| `@tessere/expression-javascript` | `packages/components/expression-javascript` | Components        |
-| `@tessere/expression-mustache`   | `packages/components/expression-mustache`   | Components        |
-| `@tessere/cli`                   | `packages/components/cli`                   | Components        |
-| `@tessere/framework`             | `packages/framework`                        | Framework         |
-| `@tessere/runtime`               | `packages/runtime`                          | Runtime           |
-| `@tessere/vscode`                | `packages/vscode`                           | VS Code extension |
+| Package                            | Path                                          | Layer             |
+| ---------------------------------- | --------------------------------------------- | ----------------- |
+| `@tessere/core`                    | `packages/core`                               | Core              |
+| `@tessere/project`                 | `packages/components/project`                 | Components        |
+| `@tessere/logger`                  | `packages/components/logger`                  | Components        |
+| `@tessere/schema`                  | `packages/components/schema`                  | Components        |
+| `@tessere/sink-console`            | `packages/components/sink-console`            | Components        |
+| `@tessere/sink-splunk`             | `packages/components/sink-splunk`             | Components        |
+| `@tessere/config`                  | `packages/components/config`                  | Components        |
+| `@tessere/listener-http`           | `packages/components/listener-http`           | Components        |
+| `@tessere/listener-openapi`        | `packages/components/listener-openapi`        | Components        |
+| `@tessere/listener-graphql`        | `packages/components/listener-graphql`        | Components        |
+| `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
+| `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
+| `@tessere/listener-postgres`       | `packages/components/listener-postgres`       | Components        |
+| `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
+| `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
+| `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
+| `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
+| `@tessere/connector-grpc`          | `packages/components/connector-grpc`          | Components        |
+| `@tessere/connector-kafka`         | `packages/components/connector-kafka`         | Components        |
+| `@tessere/connector-amqp`          | `packages/components/connector-amqp`          | Components        |
+| `@tessere/connector-postgres`      | `packages/components/connector-postgres`      | Components        |
+| `@tessere/connector-mongodb`       | `packages/components/connector-mongodb`       | Components        |
+| `@tessere/connector-redis`         | `packages/components/connector-redis`         | Components        |
+| `@tessere/console`                 | `packages/components/console`                 | Components        |
+| `@tessere/workflow`                | `packages/components/workflow`                | Components        |
+| `@tessere/agent`                   | `packages/components/agent`                   | Components        |
+| `@tessere/model-anthropic`         | `packages/components/model-anthropic`         | Components        |
+| `@tessere/model-bedrock`           | `packages/components/model-bedrock`           | Components        |
+| `@tessere/model-openai`            | `packages/components/model-openai`            | Components        |
+| `@tessere/validator-jsonschema`    | `packages/components/validator-jsonschema`    | Components        |
+| `@tessere/dsl`                     | `packages/components/dsl`                     | Components        |
+| `@tessere/manifest`                | `packages/components/manifest`                | Components        |
+| `@tessere/expression-coffeescript` | `packages/components/expression-coffeescript` | Components        |
+| `@tessere/expression-javascript`   | `packages/components/expression-javascript`   | Components        |
+| `@tessere/expression-mustache`     | `packages/components/expression-mustache`     | Components        |
+| `@tessere/cli`                     | `packages/components/cli`                     | Components        |
+| `@tessere/framework`               | `packages/framework`                          | Framework         |
+| `@tessere/runtime`                 | `packages/runtime`                            | Runtime           |
+| `@tessere/vscode`                  | `packages/vscode`                             | VS Code extension |
 
 In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.8](#38-models-and-agents)).
 
@@ -705,10 +706,11 @@ The decision should weigh DSL-010 to DSL-016 and the cost of DBG-010.
 
 ### OQ-2. Expression language
 
-_Resolved._ An expression is written in the language of an **expression engine**. A distribution registers its engines under short indicators and names a default (CORE-035). An expression selects an engine with `(indicator){{ ... }}`, and `{{ ... }}` uses the default (DSL-098). The Standard Distribution registers two: `js`, the default, and `mus`.
+_Resolved._ An expression is written in the language of an **expression engine**. A distribution registers its engines under short indicators and names a default (CORE-035). An expression selects an engine with `(indicator){{ ... }}`, and `{{ ... }}` uses the default (DSL-098). The Standard Distribution registers three: `js`, the default, `mus` and `pour`.
 
 - **`js`** (`@tessere/expression-javascript`): JavaScript, parsed with Babel. Scripts are written during development by the people who run the service, in the same position as a developer writing code, so authors are trusted. The engine is therefore a guard rail rather than an isolation boundary, which is how it meets DSL-003 and NFR-003: only an allowed subset of the language is accepted, an expression can only use names that are in scope, and the properties that lead to the `Function` constructor or to an object's prototype are refused, statically and at run time. Validating data from outside remains the job of the route's validators and of the author.
 - **`mus`** (`@tessere/expression-mustache`): Mustache templates, for producing documents such as HTML and XML.
+- **`pour`** (`@tessere/expression-coffeescript`): CoffeeScript, compiled to JavaScript that the `js` engine checks and evaluates, so it meets DSL-003 and NFR-003 in the same way.
 - **Determinism (DUR-005):** the helpers offered to expressions leave out what differs between runs, such as `Math.random`, `new Date()` and lodash's `random`. The one exception is `util.uuid()`, which is refused where an expression must give the same value on every run, as in a workflow's steps and result, which a durable workflow replays (DSL-102). Elsewhere, such as in a listener's `Session`, it is allowed.
 - **Ids that contain `-`:** JavaScript reads `-` as subtraction, so expressions use `state["resource-data"]` for them.
 - **Names in scope:** `config` everywhere, and whatever else the manifests declare (`x-tessere.scope`, CORE-018, DSL-092).

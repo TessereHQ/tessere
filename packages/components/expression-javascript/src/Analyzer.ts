@@ -74,6 +74,17 @@ const ALLOWED_SYNTAX: ReadonlySet<string> = new Set([
   'AssignmentPattern',
 ]);
 
+// Also accepted in code a compiler emits (EXJS-005): its closures, the
+// indexed loops it writes for loops over arrays and ranges, and the comma
+// operator that sets up their counters.
+const COMPILED_SYNTAX: ReadonlySet<string> = new Set(['FunctionExpression', 'ForStatement', 'SequenceExpression']);
+
+/** How an expression is checked. */
+export type AnalyzeOptions = {
+  /** True for JavaScript that a compiler emits rather than a person writes. */
+  compiled?: boolean;
+};
+
 const PARSER_OPTIONS: ParserOptions = {
   sourceType: 'script',
   allowReturnOutsideFunction: true,
@@ -215,13 +226,34 @@ function assignmentRoot(target: t.Node): string | null {
   return t.isIdentifier(node) ? node.name : null;
 }
 
-function checkAssignment(path: NodePath, target: t.Node): void {
-  const root = assignmentRoot(target);
-  if (root === null || !hasLocalBinding(path, root)) {
-    reject(
-      `Only local variables can be assigned to, the context is read-only${root === null ? '' : `: ${root}`}`,
-      target,
+// What a destructuring pattern assigns to: variables, or properties of them.
+function assignmentTargets(target: t.Node): t.Node[] {
+  if (t.isObjectPattern(target)) {
+    return target.properties.flatMap((property) =>
+      assignmentTargets(t.isRestElement(property) ? property.argument : property.value),
     );
+  }
+  if (t.isArrayPattern(target)) {
+    return target.elements.flatMap((element) => (element === null ? [] : assignmentTargets(element)));
+  }
+  if (t.isAssignmentPattern(target)) {
+    return assignmentTargets(target.left);
+  }
+  if (t.isRestElement(target)) {
+    return assignmentTargets(target.argument);
+  }
+  return [target];
+}
+
+function checkAssignment(path: NodePath, target: t.Node): void {
+  for (const node of assignmentTargets(target)) {
+    const root = assignmentRoot(node);
+    if (root === null || !hasLocalBinding(path, root)) {
+      reject(
+        `Only local variables can be assigned to, the context is read-only${root === null ? '' : `: ${root}`}`,
+        node,
+      );
+    }
   }
 }
 
@@ -274,7 +306,8 @@ function checkIdentifier(
  *
  * @throws Rejection if the expression is invalid or not allowed.
  */
-export function analyze(source: string): Analysis {
+export function analyze(source: string, options: AnalyzeOptions = {}): Analysis {
+  const compiled = options.compiled === true;
   const { file, isExpression } = parseSource(source);
   const analysis: Analysis = {
     file,
@@ -289,21 +322,27 @@ export function analyze(source: string): Analysis {
   traverse(file, {
     enter(path) {
       const { node } = path;
-      if (!ALLOWED_SYNTAX.has(node.type)) {
+      if (!ALLOWED_SYNTAX.has(node.type) && !(compiled && COMPILED_SYNTAX.has(node.type))) {
         reject(`${node.type} is not allowed in an expression`, node);
       }
       if (path.isIdentifier()) {
         checkIdentifier(path, analysis);
       } else if (path.isUnaryExpression({ operator: 'delete' })) {
         reject('delete is not allowed in an expression', node);
-      } else if (path.isArrowFunctionExpression({ async: true })) {
+      } else if ((path.isArrowFunctionExpression() || path.isFunctionExpression()) && path.node.async) {
         reject('async functions are not allowed in an expression', node);
+      } else if (path.isFunctionExpression({ generator: true })) {
+        reject('Generators are not allowed in an expression', node);
       } else if (path.isForOfStatement() || path.isForInStatement()) {
         if (path.isForOfStatement({ await: true })) {
           reject('for await is not allowed in an expression', node);
         }
-        if (!t.isVariableDeclaration(path.node.left)) {
-          reject('A loop must declare its variable', path.node.left);
+        // A compiler declares its variables at the top of their function.
+        const { left } = path.node;
+        if (compiled && !t.isVariableDeclaration(left)) {
+          checkAssignment(path, left);
+        } else if (!t.isVariableDeclaration(left)) {
+          reject('A loop must declare its variable', left);
         }
       } else if (path.isAssignmentExpression()) {
         checkAssignment(path, path.node.left);

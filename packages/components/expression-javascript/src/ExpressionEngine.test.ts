@@ -231,6 +231,20 @@ describe('the context is read-only', () => {
     expect(Math.round(1.4)).toBe(1);
   });
 
+  it('allows destructuring into local variables', async () => {
+    await expect(evaluate('let a, rest\n;({ env: a, ...rest } = config)\nreturn [a, rest]')).resolves.toEqual([
+      'PROD',
+      { key_a: 'FOO' },
+    ]);
+  });
+
+  it.each(['let a\n;({ a, b: config.env } = { a: 1, b: 2 })', 'let a\n;[a, ...steps.x] = [1]'])(
+    'refuses destructuring into the context: %j',
+    (source) => {
+      expect(engine.check(source).errors[0]?.message).toContain('the context is read-only');
+    },
+  );
+
   it('allows changing a local copy', async () => {
     await expect(evaluate('const copy = { ...config }\ncopy.env = 1\nreturn copy.env')).resolves.toBe(1);
   });
@@ -364,6 +378,41 @@ describe('compile', () => {
   it('allows scope names that are also Object.prototype properties', async () => {
     await expect(engine.compile('toString', ['toString']).resolve({ toString: 1 })).resolves.toBe(1);
   });
+});
+
+describe('compiled code', () => {
+  // As the CoffeeScript compiler emits it (EXJS-005).
+  const compiled = new ExpressionEngine({ compiled: true });
+
+  it.each([
+    [
+      'var i, len, results = []\nfor (i = 0, len = config.env.length; i < len; i++) { results.push(i) }\nreturn results',
+      [0, 1, 2, 3],
+    ],
+    ['var k, keys = []\nfor (k in config) { keys.push(k) }\nreturn keys', ['env', 'key_a']],
+    ['var u\nfor (u of params.users) { return u.name }', 'Ann'],
+    ['return (function (x) { return x * 2 })(21)', 42],
+  ])('accepts %j', async (source, expected) => {
+    await expect(compiled.compile(source, scope).resolve(createContext())).resolves.toEqual(expected);
+  });
+
+  it.each([
+    ['for (config of [1]) {}', 'the context is read-only: config'],
+    ['for (;;) { config.env = 1 }', 'the context is read-only: config'],
+    ['(async function () {})', 'async functions are not allowed'],
+    ['(function* () {})', 'Generators are not allowed'],
+    ['(function () { return this })', 'ThisExpression is not allowed'],
+    ['while (true) {}', 'WhileStatement is not allowed'],
+  ])('still refuses %j', (source, message) => {
+    expect(compiled.check(source).errors[0]?.message).toContain(message);
+  });
+
+  it.each(['for (;;) {}', '(function () {})', '(1, 2)', 'let u\nfor (u of []) {}'])(
+    'is not accepted from people: %j',
+    (source) => {
+      expect(engine.check(source).errors).toHaveLength(1);
+    },
+  );
 });
 
 it('declares code scanning', () => {

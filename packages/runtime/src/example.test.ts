@@ -5,6 +5,7 @@ import { describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
 import { Dsl, ParserLoader, Validator } from '@tessere/dsl';
 import type { Manifest } from '@tessere/manifest';
+import { ExpressionEngine as CoffeeScriptExpressionEngine } from '@tessere/expression-coffeescript';
 import { ExpressionEngine as JavaScriptExpressionEngine } from '@tessere/expression-javascript';
 import { ExpressionEngine as MustacheExpressionEngine } from '@tessere/expression-mustache';
 import { parse } from 'yaml';
@@ -36,6 +37,7 @@ const engines = {
   engines: {
     js: new JavaScriptExpressionEngine(),
     mus: new MustacheExpressionEngine(),
+    pour: new CoffeeScriptExpressionEngine(),
   },
 };
 

@@ -970,10 +970,14 @@ Project {
           }
         ]
 
-        // The rates are in data/shipping-rates.yaml, read into Config.
-        resolver = {{
-          const rate = config.shipping_rates[params.country]
-          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+        // The rates are in data/shipping-rates.yaml, read into Config. This
+        // one is poured in CoffeeScript, with (pour){{ ... }}: the value is
+        // its last expression, here an object without braces, and it reads
+        // the same names, with the same helpers and limits, as JavaScript.
+        resolver = (pour){{
+          {base, perKg} = config.shipping_rates[params.country]
+          cost: base + perKg * params.weight
+          currency: "EUR"
         }}
       }
     }

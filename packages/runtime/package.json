@@ -50,6 +50,7 @@
     "@tessere/console": "^0",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",
+    "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/expression-mustache": "^0",
     "@tessere/framework": "^0",
