@@ -12,6 +12,7 @@ components:
   - '@tessere/listener-http'
   - '@tessere/listener-mcp'
   - '@tessere/connector-http'
+  - '@tessere/connector-mcp'
   - '@tessere/agent'
   - '@tessere/model-anthropic'
   - '@tessere/model-bedrock'

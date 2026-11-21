@@ -6,13 +6,14 @@ This document specifies the agent component: agents, the steps that use models, 
 
 The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
 
-| Script type      | Export       | Kind    | Constructed as                                                                                                                                                |
-| ---------------- | ------------ | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `Agent`          | `Agent`      | `agent` | `(id, description, model, instructions, prompt, messages, Params, Result, Tools, maxTurns, timeout, tokenBudget, parallelTools, $context, $events, logLevel)` |
-| `Agent/Workflow` | `ToolCall`   | `call`  | `(id, $target, description, params)`, with the id of the workflow it calls (DSL-107)                                                                          |
-| `Agent/Agent`    | `ToolCall`   | `call`  | `(id, $target, description, params)`, with the id of the agent it calls                                                                                       |
-| `AgentStep`      | `AgentStep`  | `step`  | `(id, description, agent, params, Result, condition, logLevel)`                                                                                               |
-| `PromptStep`     | `PromptStep` | `step`  | `(id, description, model, instructions, prompt, Result, condition, logLevel, $formats)`                                                                       |
+| Script type       | Export           | Kind    | Constructed as                                                                                                                                                              |
+| ----------------- | ---------------- | ------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `Agent`           | `Agent`          | `agent` | `(id, description, model, instructions, prompt, messages, Params, Result, Tools, maxTurns, timeout, tokenBudget, parallelTools, $context, $events, logLevel)`               |
+| `Agent/Workflow`  | `ToolCall`       | `call`  | `(id, $target, description, params)`, with the id of the workflow it calls (DSL-107)                                                                                        |
+| `Agent/Agent`     | `ToolCall`       | `call`  | `(id, $target, description, params)`, with the id of the agent it calls                                                                                                     |
+| `Agent/Connector` | `ConnectorTools` | `call`  | `(id, $target, include, prefix)`, with the id of a connector that provides tools ([the draft proposal](../../../docs/proposals/mcp-connector.md#3-remote-tools-for-agents)) |
+| `AgentStep`       | `AgentStep`      | `step`  | `(id, description, agent, params, Result, condition, logLevel)`                                                                                                             |
+| `PromptStep`      | `PromptStep`     | `step`  | `(id, description, model, instructions, prompt, Result, condition, logLevel, $formats)`                                                                                     |
 
 Inside an agent's `Tools`, `Workflow` and `Agent` mean the call of a workflow or an agent, not the definition, as `Workflow` does inside an HTTP listener's handler (DSL-070). `prompt`, `messages` and the tools' `params` are run-time values with the agent's `params` in scope; a step's `prompt` and `params` have the workflow's `params` and `state` in scope.
 
@@ -23,7 +24,7 @@ Core defines no interface for the kind `model` (CORE-019): its contract is this 
 - **`IModel`**: `getId()` and `generate(request)`, one turn of a conversation, provider-neutral. A request holds the instructions, the conversation so far, the tools, the shape of the final answer and an `AbortSignal`; a reply holds an assistant message, with its text, its tool calls and the provider's own form of it, why it stopped (`end`, `tool_calls`, `max_tokens` or `refusal`) and the tokens it used.
 - **`AbstractModel`**: the base of model types, which reports each call as an event and wraps provider errors.
 - **`parsePartial`**: the value of JSON a model is still writing, so far as it is certain (AGT-015).
-- **`AgentError`**: a `DomainError` (CORE-004) with one of the codes `AGENT_TURN_LIMIT`, `AGENT_TIMEOUT`, `AGENT_BUDGET`, `AGENT_CANCELLED`, `MODEL_REFUSED`, `MODEL_TRUNCATED` and `MODEL_CALL_FAILED`.
+- **`AgentError`**: a `DomainError` (CORE-004) with one of the codes `AGENT_TURN_LIMIT`, `AGENT_TIMEOUT`, `AGENT_BUDGET`, `AGENT_CANCELLED`, `AGENT_TOOLS_UNAVAILABLE`, `AGENT_TOOL_CONFLICT`, `MODEL_REFUSED`, `MODEL_TRUNCATED` and `MODEL_CALL_FAILED`. The two about tools come with the tools of connectors, of [the draft proposal](../../../docs/proposals/mcp-connector.md).
 
 ## 3. Models
 
@@ -68,4 +69,4 @@ To be specified: the debug points of an agent's turns and tool calls (CORE-011, 
 
 ## Status
 
-Everything above is implemented, streaming included ([the proposal](../../../docs/proposals/streaming.md)), and tested with a scripted model and real workflows, and end to end in the runtime with [examples/hello-agent](../../../examples/hello-agent/index.tess) against a stand-in for the OpenAI API. Not yet done: debug points; conversation memory, approvals of side-effecting tools, handoffs and durable agents, which are open questions ([OQ-27, OQ-28 and OQ-31 to OQ-34](../../../SPEC.md#oq-27-conversations-and-memory)).
+Everything above is implemented, streaming included ([the proposal](../../../docs/proposals/streaming.md)), and tested with a scripted model and real workflows, and end to end in the runtime with [examples/hello-agent](../../../examples/hello-agent/index.tess) against a stand-in for the OpenAI API. The tools of connectors, `Connector(@id)`, which [the draft proposal](../../../docs/proposals/mcp-connector.md) adds beside AGT-010, are implemented too, and tested with a stand-in tool provider, and end to end with [examples/hello-mcp-client](../../../examples/hello-mcp-client/index.tess): the agent lists them for each run, offers those in `include` with the `prefix` before their names, ends a run without them with `AGENT_TOOLS_UNAVAILABLE` or `AGENT_TOOL_CONFLICT`, gives the model what a tool says of a failure it reports, and stops their calls when the run stops. Not yet done: debug points; conversation memory, approvals of side-effecting tools, handoffs and durable agents, which are open questions ([OQ-27, OQ-28 and OQ-31 to OQ-34](../../../SPEC.md#oq-27-conversations-and-memory)).

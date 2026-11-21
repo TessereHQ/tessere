@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import type { ILogger, IListener, IProject, IWorkflow, ListenerContext } from '@tessere/core';
+import type { IConnector, ILogger, IListener, IProject, IWorkflow, ListenerContext } from '@tessere/core';
 import { Processor } from './Processor';
 import { ExecutionContextStore } from './ExecutionContextStore';
 
@@ -44,12 +44,12 @@ class FakeListener implements IListener {
   }
 }
 
-function project(listeners: IListener[], workflows: IWorkflow[] = []): IProject {
+function project(listeners: IListener[], workflows: IWorkflow[] = [], connectors: IConnector[] = []): IProject {
   return {
     getTitle: () => 'P',
     getConfig: () => ({ key: 'value' }),
     getListeners: () => listeners,
-    getConnectors: () => [],
+    getConnectors: () => connectors,
     getWorkflows: () => workflows,
     getWorkflow: (id) => {
       const found = workflows.find((workflow) => workflow.getId() === id);
@@ -177,4 +177,54 @@ describe('Processor', () => {
       ['warn', 'The service could not stop all listeners', { project: 'P', listeners: ['b'] }],
     ]);
   });
+
+  it('closes the connectors that hold resources once the listeners have stopped', async () => {
+    const order: string[] = [];
+    const listener = new FakeListener('l');
+    const stop = listener.stop.bind(listener);
+    listener.stop = async () => {
+      await stop();
+      order.push('listener stopped');
+    };
+    const holding = connector('holding', () => {
+      order.push('holding closed');
+      return Promise.resolve();
+    });
+    const plain = connector('plain');
+    const processor = new Processor(project([listener], [], [holding, plain]), quiet, new ExecutionContextStore());
+    await processor.start();
+    await processor.stop();
+    expect(order).toEqual(['listener stopped', 'holding closed']);
+  });
+
+  it('names a connector that fails to close, and closes the others', async () => {
+    let closed = false;
+    const broken = connector('broken', () => Promise.reject(new Error('session gone')));
+    const fine = connector('fine', () => {
+      closed = true;
+      return Promise.resolve();
+    });
+    const { logger, logged } = recordingLogger();
+    const processor = new Processor(project([], [], [broken, fine]), logger, new ExecutionContextStore());
+    await processor.start();
+    await processor.stop();
+    expect(closed).toBe(true);
+    expect(logged.at(-1)).toEqual([
+      'error',
+      'A connector failed to close',
+      { connector: 'broken', error: 'Error: session gone' },
+    ]);
+  });
 });
+
+// A connector, with a close of its own when it is given one.
+function connector(id: string, close?: () => Promise<void>): IConnector {
+  return {
+    getId: () => id,
+    getDescription: () => id,
+    getType: () => 'Fake',
+    getConfig: () => ({}),
+    do: () => Promise.resolve(undefined),
+    ...(close !== undefined ? { close } : {}),
+  };
+}

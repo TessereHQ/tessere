@@ -72,10 +72,12 @@ types:
         Result:
           x-tessere: { schema: true }
         # The workflows and agents the model may call, as Workflow(@id) and
-        # Agent(@id). The parameters a tool binds read the agent's params.
+        # Agent(@id), and the tools of connectors that provide tools, such as
+        # an McpConnector, as Connector(@id). The parameters a tool binds read
+        # the agent's params.
         Tools:
           type: array
-          items: { x-tessere: { component: [{ type: Workflow }, { type: Agent }] } }
+          items: { x-tessere: { component: [{ type: Workflow }, { type: Agent }, { type: Connector }] } }
           x-tessere: { scope: [params] }
         maxTurns:
           type: integer
@@ -228,6 +230,30 @@ types:
         schema: { $ref: '#/$defs/toolSchema' }
         construct:
           args: [$id, $target, description, params]
+      # And Connector means the tools of a connector that provides tools,
+      # such as an McpConnector: Connector(@my-server). The agent lists them
+      # for each run, and offers the model each of them, or those in include,
+      # under their own names, with the prefix before them. A connector that
+      # provides no tools is refused when the service starts.
+      Connector:
+        kind: call
+        export: ConnectorTools
+        id: { reference: connector }
+        schema:
+          type: object
+          properties:
+            # The names of the tools to offer, as the connector's system names
+            # them. Without it, every tool the connector lists.
+            include:
+              type: array
+              items: { type: string, minLength: 1 }
+              uniqueItems: true
+            # Put before the name of each tool the model sees, such as gh_, so
+            # that tools of different connectors keep apart.
+            prefix: { type: string, pattern: '^[a-zA-Z0-9_-]*$' }
+          additionalProperties: false
+        construct:
+          args: [$id, $target, include, prefix]
 
   # Runs an agent in a workflow, and stores its result under the step's id
   # (AGT-020).

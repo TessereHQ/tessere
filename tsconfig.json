@@ -26,6 +26,9 @@
       "path": "packages/components/connector-http"
     },
     {
+      "path": "packages/components/connector-mcp"
+    },
+    {
       "path": "packages/components/connector-kafka"
     },
     {

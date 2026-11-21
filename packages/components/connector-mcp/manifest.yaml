@@ -1,0 +1,102 @@
+# Manifest of @tessere/connector-mcp: the types it provides to scripts (CORE-016).
+types:
+  McpConnector:
+    kind: connector
+    export: McpConnector
+    description: Calls the tools of a remote MCP server.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # A data child: written as Config { ... } in a script. Each value may be
+        # an expression evaluated when the service starts, so that it can come
+        # from the project's config or the environment.
+        Config:
+          type: object
+          properties:
+            # The server's Streamable HTTP endpoint.
+            url: { type: string, format: uri, x-tessere: { expression: instantiation } }
+            # Sent with every request, such as an Authorization header with a
+            # token from the environment.
+            headers:
+              type: object
+              additionalProperties: { type: string, x-tessere: { expression: instantiation } }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds one attempt may take before it fails.
+              x-tessere: { expression: instantiation }
+            # A call that gets no answer, such as one that times out or can't
+            # connect, is tried again: a listing of the tools always, a tool
+            # only if the server says it is read-only or idempotent. An error
+            # the server answers with, or a tool that reports a failure, is
+            # never tried again.
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: How many times a call that gets no answer is tried again.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 0
+              description: Milliseconds to wait before each retry, such as 500.
+              x-tessere: { expression: instantiation }
+            toolsTtl:
+              type: integer
+              minimum: 0
+              default: 300000
+              description: Milliseconds a listing of the server's tools is kept.
+              x-tessere: { expression: instantiation }
+          required: [url]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # One event for each listing of the tools, each call and each retry. None
+    # holds a call's arguments or result, and the url is without its query
+    # string, which can hold secrets.
+    events:
+      tools.listed:
+        level: debug
+        message: The server's tools were listed
+        data:
+          type: object
+          properties:
+            url: { type: string }
+            count: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.completed:
+        level: debug
+        message: The tool was called
+        data:
+          type: object
+          properties:
+            tool: { type: string }
+            isError: { type: boolean, description: Whether the tool reported a failure }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The call got no answer and is tried again
+        data:
+          type: object
+          properties:
+            operation: { enum: [tools/list, tools/call] }
+            tool: { type: string }
+            attempt: { type: integer, description: The attempt that failed, from 1 }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The call failed
+        description: A listing or a call of a tool failed for good, or timed out.
+        data:
+          type: object
+          properties:
+            operation: { enum: [tools/list, tools/call] }
+            tool: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, description, Config, $events]

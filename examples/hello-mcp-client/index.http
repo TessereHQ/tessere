@@ -1,0 +1,16 @@
+### Ask for a quote, which the quote workflow gets from the MCP server
+POST http://localhost:8081/quote
+Content-Type: application/json
+
+{
+  "weight": 2,
+  "country": "DE"
+}
+
+### Ask the agent, which calls the MCP server's tools itself (needs OPENAI_API_KEY)
+POST http://localhost:8081/ask
+Content-Type: application/json
+
+{
+  "question": "What does a 2 kg parcel to Germany cost, and when does it arrive?"
+}

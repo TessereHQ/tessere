@@ -1,6 +1,9 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, expect, it } from '@jest/globals';
 import type {
+  IToolProvider,
+  ProvidedTool,
+  ProvidedToolResult,
   ExecutionScope,
   ExecutionValues,
   IEventEmitter,
@@ -16,7 +19,8 @@ import type {
 import { APP_LOG_LEVEL, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
 import { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';
-import type { AgentParams, AgentResult } from './Agent';
+import type { AgentParams, AgentResult, AgentTool } from './Agent';
+import { ConnectorTools } from './ConnectorTools';
 import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ModelRequest, ToolCallPart } from './Model';
 import { ToolCall } from './ToolCall';
@@ -177,7 +181,7 @@ const answer: AgentResult = { schema: object({ answer: { type: 'string' } }) };
 
 type Options = {
   id?: string;
-  tools?: ToolCall[];
+  tools?: AgentTool[];
   params?: AgentParams | undefined;
   result?: AgentResult | undefined;
   prompt?: IResolver;
@@ -653,5 +657,177 @@ describe('Agent, followed through a progress channel', () => {
     const model = scripted({ text: '{"answer":"€9.50"}' });
     await agent(model).run(ask('How much?'), {});
     expect(model.requests[0]?.onText).toBeUndefined();
+  });
+});
+
+// A connector's tools, as a tool provider gives them: a parcel tracker, which
+// keeps the calls it is given, and the signal of each.
+class Tracker implements IToolProvider {
+  readonly calls: { name: string; args: unknown; signal: AbortSignal | undefined }[] = [];
+  listings = 0;
+
+  constructor(
+    private readonly listed: ProvidedTool[] = [
+      {
+        name: 'track',
+        description: 'Tells where a parcel is',
+        inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+      },
+      { name: 'cancel', inputSchema: { type: 'object' } },
+    ],
+    private readonly answer: (name: string, signal: AbortSignal | undefined) => Promise<ProvidedToolResult> = () =>
+      Promise.resolve({ output: '{"at":"Utrecht"}', isError: false, structured: { at: 'Utrecht' } }),
+  ) {}
+
+  listTools(): Promise<readonly ProvidedTool[]> {
+    this.listings += 1;
+    return Promise.resolve(this.listed);
+  }
+
+  callTool(name: string, args: Readonly<Record<string, unknown>>, signal?: AbortSignal): Promise<ProvidedToolResult> {
+    this.calls.push({ name, args, signal });
+    return this.answer(name, signal);
+  }
+}
+
+describe('Agent, with the tools of a connector', () => {
+  it('offers the tools the connector lists, with its prefix, and calls them by their own names', async () => {
+    const tracker = new Tracker();
+    const events = new Events();
+    const model = scripted({ calls: [call('parcels_track', { code: 'NL123' })] }, { text: '{"answer":"In Utrecht."}' });
+    const assistant = agent(model, {
+      tools: [new ConnectorTools('parcels', tracker, undefined, 'parcels_')],
+      events,
+    });
+
+    expect(await assistant.run(ask('Where is NL123?'), {})).toEqual({ answer: 'In Utrecht.' });
+    expect(model.requests[0]?.tools).toEqual([
+      {
+        name: 'parcels_track',
+        description: 'Tells where a parcel is',
+        inputSchema: { type: 'object', properties: { code: { type: 'string' } }, required: ['code'] },
+      },
+      { name: 'parcels_cancel', description: '', inputSchema: { type: 'object' } },
+    ]);
+    expect(tracker.calls).toMatchObject([{ name: 'track', args: { code: 'NL123' } }]);
+    expect(tracker.calls[0]?.signal).toBeInstanceOf(AbortSignal);
+    expect(model.requests[1]?.messages.at(-1)).toEqual({
+      role: 'tool',
+      results: [{ id: 'call-parcels_track', output: '{"at":"Utrecht"}', isError: false }],
+    });
+    expect(events.named('tool.completed')[0]?.data).toMatchObject({ tool: 'parcels_track', turn: 1 });
+  });
+
+  it('offers only the tools in include, beside its workflows, and lists them for each run', async () => {
+    const tracker = new Tracker();
+    const model = scripted({ text: '{"answer":"a"}' }, { text: '{"answer":"b"}' });
+    const assistant = agent(model, {
+      tools: [
+        new ToolCall('shipping-cost', shippingCost(), undefined, undefined),
+        new ConnectorTools('parcels', tracker, ['track'], undefined),
+      ],
+    });
+    await assistant.run(ask('One'), {});
+    await assistant.run(ask('Two'), {});
+    expect(model.requests[0]?.tools.map(({ name }) => name)).toEqual(['shipping-cost', 'track']);
+    expect(tracker.listings).toBe(2);
+    expect(assistant.getTools()).toHaveLength(2);
+  });
+
+  it('gives the model what a tool says of the failure it reports', async () => {
+    const tracker = new Tracker(undefined, () => Promise.resolve({ output: 'No parcel NL999', isError: true }));
+    const events = new Events();
+    const model = scripted({ calls: [call('track', { code: 'NL999' })] }, { text: '{"answer":"Unknown parcel."}' });
+    await agent(model, { tools: [new ConnectorTools('parcels', tracker, undefined, undefined)], events }).run(
+      ask('Where is NL999?'),
+      {},
+    );
+    expect(model.requests[1]?.messages.at(-1)).toEqual({
+      role: 'tool',
+      results: [{ id: 'call-track', output: 'No parcel NL999', isError: true }],
+    });
+    expect(events.named('tool.failed')[0]?.data).toMatchObject({ tool: 'track', error: 'The tool reported a failure' });
+  });
+
+  it('gives the model no details of a call that fails', async () => {
+    const tracker = new Tracker(undefined, () => Promise.reject(new Error('connect ECONNREFUSED 10.0.0.1:443')));
+    const events = new Events();
+    const model = scripted({ calls: [call('track', { code: 'NL1' })] }, { text: '{"answer":"Sorry."}' });
+    await agent(model, { tools: [new ConnectorTools('parcels', tracker, undefined, undefined)], events }).run(
+      ask('Where?'),
+      {},
+    );
+    expect(model.requests[1]?.messages.at(-1)).toEqual({
+      role: 'tool',
+      results: [{ id: 'call-track', output: '{"error":"The tool failed"}', isError: true }],
+    });
+    expect(events.named('tool.failed')[0]?.data).toMatchObject({ error: 'connect ECONNREFUSED 10.0.0.1:443' });
+  });
+
+  it('stops a call of a connector when the run is out of time', async () => {
+    const tracker = new Tracker(
+      undefined,
+      (_, signal) =>
+        new Promise((_resolve, reject) => {
+          signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('aborted'));
+            },
+            { once: true },
+          );
+        }),
+    );
+    const model = scripted({ calls: [call('track', { code: 'NL1' })] });
+    const error = await agent(model, {
+      tools: [new ConnectorTools('parcels', tracker, undefined, undefined)],
+      timeout: 50,
+    })
+      .run(ask('Where?'), {})
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'AGENT_TIMEOUT' });
+    expect(tracker.calls[0]?.signal?.aborted).toBe(true);
+  });
+
+  it('ends the run when the tools of a connector are not available', async () => {
+    const tracker = new Tracker();
+    tracker.listTools = () => Promise.reject(new Error('Failed to list the MCP tools'));
+    const model = scripted({ text: '{"answer":"never"}' });
+    const error = await agent(model, { tools: [new ConnectorTools('parcels', tracker, undefined, undefined)] })
+      .run(ask('Where?'), {})
+      .catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(AgentError);
+    expect(error).toMatchObject({
+      code: 'AGENT_TOOLS_UNAVAILABLE',
+      message:
+        "The tools of the connector 'parcels' are not available to the agent 'shipping-assistant': Failed to list the MCP tools",
+    });
+    expect(model.requests).toEqual([]);
+  });
+
+  it('ends the run when a tool in include is not listed', async () => {
+    const model = scripted({ text: '{"answer":"never"}' });
+    const error = await agent(model, { tools: [new ConnectorTools('parcels', new Tracker(), ['return'], undefined)] })
+      .run(ask('Where?'), {})
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({ code: 'AGENT_TOOLS_UNAVAILABLE' });
+    expect((error as Error).message).toContain("The connector 'parcels' has no tool 'return'");
+  });
+
+  it('ends the run when two tools have the same name', async () => {
+    const shipping = new Tracker([{ name: 'shipping-cost', inputSchema: { type: 'object' } }]);
+    const model = scripted({ text: '{"answer":"never"}' });
+    const error = await agent(model, {
+      tools: [
+        new ToolCall('shipping-cost', shippingCost(), undefined, undefined),
+        new ConnectorTools('carrier', shipping, undefined, undefined),
+      ],
+    })
+      .run(ask('How much?'), {})
+      .catch((e: unknown) => e);
+    expect(error).toMatchObject({
+      code: 'AGENT_TOOL_CONFLICT',
+      message: "The agent 'shipping-assistant' has two tools named 'shipping-cost'; give a connector's tools a prefix",
+    });
   });
 });

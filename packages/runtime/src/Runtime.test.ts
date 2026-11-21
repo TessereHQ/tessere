@@ -13,6 +13,7 @@ const hello = join(root, 'examples/hello/index.tess');
 const logging = join(root, 'examples/logging/index.tess');
 const helloAgent = join(root, 'examples/hello-agent/index.tess');
 const helloMcp = join(root, 'examples/hello-mcp/index.tess');
+const helloMcpClient = join(root, 'examples/hello-mcp-client/index.tess');
 const teaShop = join(root, 'examples/tea-shop');
 const teaShopScript = join(teaShop, 'src/index.tess');
 // The Standard Distribution's service definition.
@@ -416,6 +417,95 @@ describe('examples/hello-mcp', () => {
     expect(await rpc(4, 'tools/call', { name: 'delivery-time', arguments: { country: 'BE' } })).toMatchObject({
       isError: true,
     });
+  });
+});
+
+describe('examples/hello-mcp-client', () => {
+  // The MCP server of examples/hello-mcp, and the client example pointed at
+  // it, each on a port that is free.
+  async function startBoth(extra: Record<string, string> = {}, read?: (path: string) => Promise<string>) {
+    const serverPort = await freePort();
+    const server = await Runtime.create(services, { env: { ...env, PORT: String(serverPort) } });
+    running.push(server);
+    expect((await server.start(helloMcp)).diagnostics).toEqual([]);
+    const port = await freePort();
+    const client = await Runtime.create(services, {
+      env: { ...env, PORT: String(port), SHIPPING_MCP_URL: `http://127.0.0.1:${serverPort}/mcp`, ...extra },
+      ...(read === undefined ? {} : { read }),
+    });
+    running.push(client);
+    expect((await client.start(helloMcpClient)).diagnostics).toEqual([]);
+    const post = (path: string, body: unknown) =>
+      fetch(`http://127.0.0.1:${port}${path}`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify(body),
+      });
+    return { post };
+  }
+
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(helloMcpClient);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it("quotes through its workflow, which calls the other server's tool", async () => {
+    const { post } = await startBoth();
+    const ok = await post('/quote', { weight: 2, country: 'DE' });
+    expect(ok.status).toBe(200);
+    expect(await ok.json()).toEqual({ cost: 9.5, currency: 'EUR' });
+    expect((await post('/quote', { weight: 0, country: 'DE' })).status).toBe(400);
+  });
+
+  it("answers through its agent, which uses the other server's tools", async () => {
+    const openAI = await openAIStandIn([
+      () => [
+        {
+          type: 'function_call',
+          id: 'fc_1',
+          call_id: 'call_1',
+          name: 'delivery-time',
+          arguments: JSON.stringify({ country: 'FR' }),
+        },
+      ],
+      ({ input }) => {
+        // The remote tool's result, as structured content, is in the conversation.
+        const result = input.find((item) => item.type === 'function_call_output') as { output: string };
+        const { days } = JSON.parse(result.output) as { days: number };
+        return [
+          {
+            type: 'message',
+            id: 'msg_1',
+            role: 'assistant',
+            status: 'completed',
+            content: [{ type: 'output_text', text: JSON.stringify({ answer: `${days} days.` }), annotations: [] }],
+          },
+        ];
+      },
+    ]);
+    try {
+      // The example, pointed at the stand-in rather than OpenAI's API.
+      const source = (await readFile(helloMcpClient, 'utf8')).replace(
+        /(\n( *)model = "[^"]*")/,
+        `$1\n$2baseUrl = "${openAI.url}"`,
+      );
+      const { post } = await startBoth({ OPENAI_API_KEY: 'test-key' }, (path) =>
+        path === helloMcpClient ? Promise.resolve(source) : readFile(path, 'utf8'),
+      );
+      const response = await post('/ask', { question: 'When does a parcel to France arrive?' });
+      expect(response.status).toBe(200);
+      expect(await response.json()).toEqual({ answer: '3 days.' });
+      expect(openAI.requests[0]).toMatchObject({
+        tools: [
+          { name: 'shipping-cost', description: 'Calculates the cost of shipping a parcel, in euros' },
+          { name: 'delivery-time', description: 'Tells how many working days a parcel takes to arrive' },
+        ],
+      });
+    } finally {
+      await openAI.close();
+    }
   });
 });
 

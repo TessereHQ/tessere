@@ -1009,6 +1009,35 @@ If the client goes away, the agent stops, and the request is logged as `request.
 
 An `McpListener` offers workflows and agents as tools to agents elsewhere, such as Claude or ChatGPT, over the Model Context Protocol. A tool's `Progress` block tells a client that asks for progress of the run's events, chosen as for a `Stream`. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key.
 
+### Tools elsewhere
+
+An `McpConnector` goes the other way: it calls the tools of an MCP server elsewhere. A workflow calls one of them with a `ConnectorStep`, whose `options` name the tool and give its `arguments`, and an agent offers them to its model with `Connector(@id)` in its `Tools`, beside its workflows:
+
+```hcl
+Connectors [
+  McpConnector(shipping) {
+    Config {
+      url = "https://shipping.example.com/mcp"
+      headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
+    }
+  }
+]
+
+Agents [
+  Agent(shipping-assistant) {
+    Tools [
+      Connector(@shipping) {
+        include = ["shipping-cost", "delivery-time"]
+      }
+    ]
+  }
+]
+```
+
+The agent lists the server's tools when a run starts, and the model sees each one as the server describes it. Name the tools the model may use with `include`; without it, the model gets every tool the server offers, which can change when the server does. A `prefix`, such as `prefix = "shipping_"`, keeps the tools of different servers apart.
+
+A tool that reports a failure is an answer: a `ConnectorStep` stores it with `isError`, and the model is told what the tool said. A server's descriptions and results reach the model, which may follow what they say, so use servers you trust. See the [Reference](reference.md#mcpconnector), and [examples/hello-mcp-client](../examples/hello-mcp-client/index.tess), which uses the tools of hello-mcp.
+
 ## Logging
 
 A Tessere service writes two logs:

@@ -1,0 +1,31 @@
+import { isToolProvider } from './Connector';
+
+describe('isToolProvider', () => {
+  it('accepts an object with listTools and callTool', () => {
+    const provider = { listTools: () => Promise.resolve([]), callTool: () => Promise.resolve({}) };
+    expect(isToolProvider(provider)).toBe(true);
+  });
+
+  it('accepts an instance whose methods come from its class', () => {
+    class Provider {
+      listTools(): Promise<never[]> {
+        return Promise.resolve([]);
+      }
+      callTool(): Promise<object> {
+        return Promise.resolve({});
+      }
+    }
+    expect(isToolProvider(new Provider())).toBe(true);
+  });
+
+  const nothing = (): undefined => undefined;
+
+  it.each<[string, unknown]>([
+    ['null', null],
+    ['a string', 'tools'],
+    ['an object without callTool', { listTools: nothing }],
+    ['an object whose callTool is not a function', { listTools: nothing, callTool: 'no' }],
+  ])('rejects %s', (_, value) => {
+    expect(isToolProvider(value)).toBe(false);
+  });
+});
