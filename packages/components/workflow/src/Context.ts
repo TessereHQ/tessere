@@ -1,4 +1,4 @@
-import type { Config, ExpressionContext, LogLevel, WorkflowRequest } from '@tessere/core';
+import type { Config, ExpressionContext, IResolver, LogLevel, Schema, WorkflowRequest } from '@tessere/core';
 
 /** What an expression in a step reads (DSL-092): exactly these names. */
 export type StepContext = ExpressionContext & {
@@ -10,10 +10,14 @@ export type StepContext = ExpressionContext & {
 
 /**
  * What a step did: produced a value, stored in the state under its id; ended
- * the workflow with a result; or produced nothing, which leaves the state and
- * the result as they were, as a log step does.
+ * the workflow with a result; produced nothing, which leaves the state and
+ * the result as they were, as a log step does; or did not run, because its
+ * condition did not hold. The runner gives the last one: a skipped step
+ * stores `null`, unless it never stores a value, and is not the workflow's
+ * result.
  */
-export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown } | { kind: 'none' };
+export type StepOutcome =
+  { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown } | { kind: 'none' } | { kind: 'skipped' };
 
 /**
  * What a list of steps did, run in order: one of them ended the workflow with
@@ -22,6 +26,12 @@ export type StepOutcome = { kind: 'value'; value: unknown } | { kind: 'halt'; re
  */
 export type StepsOutcome =
   { kind: 'halt'; result: unknown } | { kind: 'done'; values: Readonly<Record<string, unknown>>; last: unknown };
+
+/**
+ * A step's `Result` block: the schema of the value it stores, which the runner
+ * checks the value against when the step has run.
+ */
+export type StepResultSpec = { schema: Schema };
 
 /**
  * Runs steps as the workflow runs its own: each in its own scope, with its id
@@ -58,6 +68,29 @@ export interface IStep {
    * the workflow.
    */
   getLogLevel?(): LogLevel | undefined;
+  /**
+   * Gives `true` for the step to run, `false` to skip it, from its `condition`
+   * attribute; the runner evaluates it. Undefined, or not implemented, to run
+   * the step every time.
+   */
+  getCondition?(): IResolver | undefined;
+  /**
+   * Whether the step stores a value under its id when it runs, and so `null`
+   * when it is skipped. Not implemented for `true`; a log step gives `false`.
+   */
+  storesValue?(): boolean;
+  /**
+   * The schema of the value the step stores, from its `Result` block; the
+   * runner checks the value against it, with its defaults applied. Undefined,
+   * or not implemented, to leave the value unchecked.
+   */
+  getResult?(): Schema | undefined;
+  /**
+   * The steps this step holds, if any, so that the workflow can check their
+   * `Result` schemas when it is built. Not implemented for a step that holds
+   * none.
+   */
+  getSteps?(): readonly IStep[];
   /**
    * @param runner Runs the steps this step holds, if any. It is not part of
    *   `context`, which is what expressions read (DSL-092).

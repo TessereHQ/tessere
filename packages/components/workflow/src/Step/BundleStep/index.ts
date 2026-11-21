@@ -1,5 +1,6 @@
 import type { IResolver, LogLevelName } from '@tessere/core';
-import type { IStep, IStepRunner, StepContext, StepOutcome } from '../../Context';
+import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec } from '../../Context';
+import { storedValue } from '../../Runner';
 import { State, StateDuplicateError } from '../../State';
 import { AbstractStep } from '../AbstractStep';
 
@@ -35,9 +36,11 @@ export class BundleStep extends AbstractStep {
     private readonly steps: readonly IStep[],
     concurrent: boolean | undefined,
     private readonly resolver: IResolver,
+    result?: StepResultSpec,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description, logLevel);
+    super(id, TYPE, { description, result, condition, logLevel });
     this.concurrent = concurrent ?? false;
   }
 
@@ -74,7 +77,8 @@ export class BundleStep extends AbstractStep {
     const values = new State(this.id);
     for (const [index, step] of this.steps.entries()) {
       const outcome = outcomes[index];
-      if (outcome?.kind !== 'value') {
+      const stored = outcome === undefined ? undefined : storedValue(step, outcome);
+      if (stored === undefined) {
         continue;
       }
       const id = step.getId();
@@ -82,7 +86,7 @@ export class BundleStep extends AbstractStep {
         throw new StateDuplicateError(id);
       }
       const state = new State(id);
-      state.setValue(outcome.value);
+      state.setValue(stored.value);
       values.addState(state);
     }
     return values.getValue() as Record<string, unknown>;

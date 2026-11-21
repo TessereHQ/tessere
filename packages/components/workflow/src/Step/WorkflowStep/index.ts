@@ -1,6 +1,6 @@
 import type { IResolver, IWorkflow, LogLevelName, ParamsProblem, WorkflowRequest } from '@tessere/core';
 import { DomainError, WorkflowParamsError } from '@tessere/core';
-import type { StepContext, StepOutcome } from '../../Context';
+import type { StepContext, StepOutcome, StepResultSpec } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
 export const TYPE = 'WorkflowStep';
@@ -35,9 +35,11 @@ export class WorkflowStep extends AbstractStep {
     description: string | undefined,
     private readonly workflow: IWorkflow,
     private readonly params: IResolver | undefined,
+    result?: StepResultSpec,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description, logLevel);
+    super(id, TYPE, { description, result, condition, logLevel });
   }
 
   /** @throws WorkflowStepParamsError if the other workflow rejects its parameters. */

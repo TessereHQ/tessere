@@ -49,7 +49,7 @@ Workflow(greet) {
 }
 ```
 
-The workflow checks its parameters against `Params` before any step runs, applying their defaults, and then against its `Rules`, and its result against `Result` when it ends. Every workflow in a script has a `Result` with a schema; one whose result isn't checked says `type = "any"`. The schema language is described in the [Reference](../../../docs/reference.md#schemas). Without a `resolver`, the result is the value of the last step; a `HaltStep` that ends the workflow gives the result itself. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
+The workflow checks its parameters against `Params` before any step runs, applying their defaults, and then against its `Rules`, and its result against `Result` when it ends. Every workflow in a script has a `Result` with a schema; one whose result isn't checked says `type = "any"`. The schema language is described in the [Reference](../../../docs/reference.md#schemas). Without a `resolver`, the result is the value of the last step that produced one; a `HaltStep` that ends the workflow gives the result itself. Every step takes a `condition`, and runs only when it gives `true`; a step that is skipped stores `null`. A step that stores a value can give a `Result`, a schema of that value, which the value is checked against when the step has run. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
 
 ## Installation
 

@@ -21,12 +21,13 @@ import type { WorkflowParams } from './Params';
 import { errorData, inScope, since, StepFailure, StepRunner } from './Runner';
 import type { WorkflowEvent } from './Runner';
 
-export type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
-export { StepRunner } from './Runner';
+export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome } from './Context';
+export { StepConditionError, StepResultError, StepRunner } from './Runner';
 export type { WorkflowEvent } from './Runner';
 export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
 export { AbstractStep } from './Step/AbstractStep';
+export type { StepOptions } from './Step/AbstractStep';
 export { BundleStep } from './Step/BundleStep';
 export { ConnectorStep } from './Step/ConnectorStep';
 export { DataStep } from './Step/DataStep';
@@ -111,8 +112,16 @@ export class Workflow implements IWorkflow {
     this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.resolver = result?.resolver;
     this.steps = steps ?? [];
+    // The steps' own schemas, at any depth, as its own: a step a library
+    // user builds in code may give one that is not valid (FW-009).
+    for (const step of allSteps(this.steps)) {
+      const schema = step.getResult?.();
+      if (schema !== undefined) {
+        assertSchema(schema, `The Result schema of step '${step.getId()}'`, formats);
+      }
+    }
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
-    this.runner = new StepRunner(context, events);
+    this.runner = new StepRunner(context, events, formats);
   }
 
   getId(): string {
@@ -187,5 +196,13 @@ export class Workflow implements IWorkflow {
       throw new WorkflowResultError(this.id, checked.problems);
     }
     return checked.value;
+  }
+}
+
+// Steps, and the steps they hold, at any depth.
+function* allSteps(steps: readonly IStep[]): Generator<IStep> {
+  for (const step of steps) {
+    yield step;
+    yield* allSteps(step.getSteps?.() ?? []);
   }
 }

@@ -11,8 +11,8 @@ The types this component provides to scripts, and how each is constructed, are d
 | `Agent`          | `Agent`      | `agent` | `(id, description, model, instructions, prompt, messages, Params, Result, Tools, maxTurns, timeout, tokenBudget, parallelTools, $context, $events, logLevel)` |
 | `Agent/Workflow` | `ToolCall`   | `call`  | `(id, $target, description, params)`, with the id of the workflow it calls (DSL-107)                                                                          |
 | `Agent/Agent`    | `ToolCall`   | `call`  | `(id, $target, description, params)`, with the id of the agent it calls                                                                                       |
-| `AgentStep`      | `AgentStep`  | `step`  | `(id, description, agent, params, logLevel)`                                                                                                                  |
-| `PromptStep`     | `PromptStep` | `step`  | `(id, description, model, instructions, prompt, Output, logLevel)`                                                                                            |
+| `AgentStep`      | `AgentStep`  | `step`  | `(id, description, agent, params, Result, condition, logLevel)`                                                                                               |
+| `PromptStep`     | `PromptStep` | `step`  | `(id, description, model, instructions, prompt, Result, condition, logLevel, $formats)`                                                                       |
 
 Inside an agent's `Tools`, `Workflow` and `Agent` mean the call of a workflow or an agent, not the definition, as `Workflow` does inside an HTTP listener's handler (DSL-070). `prompt`, `messages` and the tools' `params` are run-time values with the agent's `params` in scope; a step's `prompt` and `params` have the workflow's `params` and `state` in scope.
 
@@ -60,7 +60,7 @@ These requirements apply to every model type, such as `AnthropicModel`, `OpenAIM
 ## 6. Steps
 
 - **AGT-020** (MUST) `AgentStep` MUST run its agent with the parameters its `params` give, and MUST store the agent's result under the step's id.
-- **AGT-030** (MUST) `PromptStep` MUST ask its model once, with its `instructions` and the message its `prompt` gives, and MUST store the answer under the step's id: the text, or with an `Output` schema, the value the answer holds, checked against it, with one more turn for an answer that does not match. The model MUST be asked for the answer's shape as JSON Schema exported from the `Output` (SCH-040). A refusal or a reply cut off MUST fail the step with an `AgentError`.
+- **AGT-030** (MUST) `PromptStep` MUST ask its model once, with its `instructions` and the message its `prompt` gives, and MUST store the answer under the step's id: the text, or with a `Result` schema, the value the answer holds, checked against it, with one more turn for an answer that does not match. The model MUST be asked for the answer's shape as JSON Schema exported from the `Result` (SCH-040). A refusal or a reply cut off MUST fail the step with an `AgentError`.
 
 ## 7. Debugging
 

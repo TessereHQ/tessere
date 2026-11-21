@@ -22,7 +22,7 @@ describe('AgentStep', () => {
       kind: 'value',
       value: { answer: 'yes' },
     });
-    const bare = new AgentStep('reply', undefined, agent, undefined, 'debug');
+    const bare = new AgentStep('reply', undefined, agent, undefined, undefined, undefined, 'debug');
     await bare.run({ config: {}, params: {}, state: {} });
     expect(seen).toEqual([{ question: 'Hi?' }, {}]);
   });

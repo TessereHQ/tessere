@@ -1,6 +1,6 @@
 # Steps example
 
-A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`. The [Reference](../../docs/reference.md#bundlestep) describes each step.
+A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`, a `condition` that skips a step, and a step's `Result`, which checks what it stores. The [Reference](../../docs/reference.md#bundlestep) describes each step.
 
 The service needs nothing else to run, because it brings its own other systems. The script runs two HTTP listeners:
 
@@ -64,9 +64,18 @@ The `checkout` workflow uses all of the steps:
 2. **`HaltStep(unknown-customer)`** ends the workflow if the customer wasn't found.
 3. **`WorkflowStep(shipping)`** runs `quote-shipping` for the customer's country and the basket's weight.
 4. **`DataStep(total)`** applies the customer's loyalty discount and adds the shipping.
-5. **`ConnectorStep(payment)`** charges the customer. The payment provider answers `pending`, with how long to wait before asking again.
+5. **`ConnectorStep(payment)`** charges the customer. The payment provider answers `pending` for 20 euros or more, with how long to wait before asking again. The step's `Result` says which parts of the answer the workflow reads, and checks them as they arrive: a `status` other than `pending` or `settled` fails this step, with `WORKFLOW_STEP_INVALID_RESULT`.
 6. **`DelayStep(backoff)`** waits that long. Its duration is computed, from `state.payment`, and it stores the number of milliseconds it waited, which the result reports as `waited`.
 7. **`ConnectorStep(confirmation)`** asks whether the payment has settled.
+
+The last two steps have a `condition`: they run only while the payment is `pending`. A smaller payment settles at once, so both are skipped, and their values are `null`. The result's resolver reads `state.backoff ?? 0`, and takes the status from `state.payment` when there is no `state.confirmation`:
+
+```bash
+curl -X POST localhost:8080/checkout -H 'content-type: application/json' \
+  -d '{"customerId":"ada","items":[{"sku":"tea","quantity":1}]}'
+# 201 {"customer":"Ada Lovelace","lines":[…],"subtotal":4.5,"discount":0.45,"shipping":5.2,"total":9.25,
+#      "payment":{"id":"pay-ada-925","status":"settled","waited":0}}
+```
 
 The workflow's `Result` gives the shape of what it returns, as every workflow's does. A halt's result is checked against it too, so its properties are all optional, to fit both the order and the errors. Its `resolver` reads `state.lookup`, the bundle's value. The values inside the bundles, such as `state.lines` or `state.customer`, aren't there: they belong to the bundles.
 
@@ -82,4 +91,6 @@ curl -X POST localhost:8080/checkout -H 'content-type: application/json' \
 
 - Give a step inside `basket` the id of a step outside it, such as `total`. `tessere validate` reports `DSL_DUPLICATE_ID`: the steps of a workflow share one `state`, so their ids must differ at any depth.
 - Raise the latencies in `data/shop.yaml`, and see how the time of `/customers/ada` follows the slowest system, and that of `/checkout` adds up its steps.
-- Set `APP_LOG_LEVEL=debug` to see each step start and end in the app log, with the steps inside the bundles named by their own ids.
+- Make `backend-pay` answer `status: "failed"`. The checkout fails at `payment`, whose `Result` doesn't allow that status, with `WORKFLOW_STEP_INVALID_RESULT` in the app log, and the shop answers 500.
+- Give `backoff`'s condition `{{ state.payment.data }}` in place of the comparison. The checkout then fails with `WORKFLOW_INVALID_CONDITION`: a condition must give `true` or `false`.
+- Set `LOG_LEVEL=debug` to see each step start and end, or be skipped, in the app log, with the steps inside the bundles named by their own ids.

@@ -19,6 +19,15 @@ Content-Type: application/json
   ]
 }
 
+### A small basket, whose payment settles at once: the delay and the confirmation are skipped
+POST http://localhost:8080/checkout
+Content-Type: application/json
+
+{
+  "customerId": "ada",
+  "items": [{ "sku": "tea", "quantity": 1 }]
+}
+
 ### A basket with an item the shop doesn't sell: 422
 POST http://localhost:8080/checkout
 Content-Type: application/json

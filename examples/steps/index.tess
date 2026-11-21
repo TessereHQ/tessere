@@ -539,10 +539,11 @@ Project {
             customer: state.lookup.customer.name,
             lines: state.lookup.basket.lines.map(({ name, quantity, amount }) => ({ name, quantity, amount })),
             ...state.total,
+            // Without a confirmation, the payment settled at once.
             payment: {
-              id: state.confirmation.data.id,
-              status: state.confirmation.data.status,
-              waited: state.backoff
+              id: state.payment.data.id,
+              status: (state.confirmation ?? state.payment).data.status,
+              waited: state.backoff ?? 0
             }
           }
         }}
@@ -652,17 +653,48 @@ Project {
               amount = {{ state.total.total }}
             }
           }
+
+          // What this workflow reads of the payment system's answer. The
+          // response has other keys too, such as its headers, which it
+          // doesn't list. The answer is checked as it arrives, so a status
+          // the shop doesn't expect fails this step, not a later one.
+          Result {
+            additionalProperties = true
+            Properties [
+              Property(data) {
+                required = true
+                Properties [
+                  Property(id) {
+                    type = "string"
+                    required = true
+                  }
+                  Property(status) {
+                    enum = ["pending", "settled"]
+                    required = true
+                  }
+                  Property(retryAfterMs) {
+                    type = "integer"
+                    default = 0
+                  }
+                ]
+              }
+            ]
+          }
         }
 
-        // The payment system says how long to wait before asking whether a
-        // payment has settled. The step stores that number, so the result
-        // can report it.
+        // A small payment settles at once. Otherwise the payment system says
+        // how long to wait before asking whether it has settled. The step
+        // stores that number, so the result can report it. Its condition
+        // skips it for a payment that has settled, and then its value is
+        // null.
         DelayStep(backoff) {
           description = "Wait as long as the payment system asks"
+          condition = {{ state.payment.data.status === "pending" }}
           duration = {{ state.payment.data.retryAfterMs }}
         }
 
         ConnectorStep(confirmation) {
+          condition = {{ state.payment.data.status === "pending" }}
           connector = @backend
           options = {
             method = "GET"
@@ -789,12 +821,13 @@ Project {
         DelayStep(pay-latency) {
           duration = {{ config.shop.latency.payments }}
         }
-        DataStep(pending) {
+        DataStep(answer) {
           resolver = {{
+            const settled = params.amount < config.shop.payments.settleAt
             return {
               id: `pay-${params.customerId}-${Math.round(params.amount * 100)}`,
-              status: "pending",
-              retryAfterMs: 250
+              status: settled ? "settled" : "pending",
+              retryAfterMs: settled ? 0 : 250
             }
           }}
         }

@@ -1014,7 +1014,7 @@ Project {
           model = @gpt
           prompt = "Which team should handle this support ticket? {{ params.text }}"
 
-          Output {
+          Result {
             Properties [
               Property(team) {
                 enum = ["shipping", "returns", "spam"]

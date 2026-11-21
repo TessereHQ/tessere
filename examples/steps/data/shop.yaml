@@ -31,6 +31,11 @@ shipping:
   US: { base: 14.95, perKg: 4 }
   default: { base: 19.95, perKg: 5 }
 
+# A payment of less than this, in euros, settles at once; a larger one is
+# pending for a while.
+payments:
+  settleAt: 20
+
 # How long each stand-in system takes to answer, in milliseconds.
 latency:
   customers: 300

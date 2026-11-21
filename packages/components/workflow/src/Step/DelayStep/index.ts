@@ -1,6 +1,6 @@
 import type { IResolver, LogLevelName } from '@tessere/core';
 import { DomainError } from '@tessere/core';
-import type { StepContext, StepOutcome } from '../../Context';
+import type { StepContext, StepOutcome, StepResultSpec } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
 export const TYPE = 'DelayStep';
@@ -42,9 +42,11 @@ export class DelayStep extends AbstractStep {
     id: string,
     description: string | undefined,
     private readonly duration: IResolver,
+    result?: StepResultSpec,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description, logLevel);
+    super(id, TYPE, { description, result, condition, logLevel });
   }
 
   async run(context: StepContext): Promise<StepOutcome> {

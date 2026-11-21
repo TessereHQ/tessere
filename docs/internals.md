@@ -437,10 +437,12 @@ A connector implements `IConnector`, and makes one call to another system for ea
 
 A step type implements `IStep` from `@tessere/workflow`, and is of kind `step`, so that a workflow's `Steps` accept it:
 
-- `run(context)` receives `config`, `params` and `state`, and returns what the step did: `{ kind: 'value', value }`, which the workflow stores under the step's id; `{ kind: 'halt', result }`, which ends the workflow; or `{ kind: 'none' }`, which leaves the state and the result as they were.
-- `getLogLevel()` returns the level its `logLevel` attribute sets, if any. Extending `AbstractStep` gives it.
+- `run(context, runner)` receives `config`, `params` and `state`, and returns what the step did: `{ kind: 'value', value }`, which the workflow stores under the step's id; `{ kind: 'halt', result }`, which ends the workflow; or `{ kind: 'none' }`, which leaves the state and the result as they were. A step that holds steps runs them with `runner`, so that they run as the workflow's own.
+- `getLogLevel()` returns the level its `logLevel` attribute sets, if any, `getCondition()` the resolver of its `condition`, and `getResult()` the schema of its `Result`, which the runner checks the step's value against. Extending `AbstractStep` gives all three: a step type passes them to `super` in its options, with its `description`, and declares the attributes in its manifest. `Result` is only for a step type that stores a value.
+- `getSteps()` returns the steps a step holds, such as a `BundleStep`'s, so that the workflow checks their `Result` schemas when it is built. A step that holds none doesn't implement it.
+- `storesValue()` returns `false` for a step type that never produces a value, such as `LogStep`, so that a skipped step of that type stores nothing rather than `null`. `AbstractStep` returns `true`.
 
-The workflow emits `step.started`, `step.completed` and `step.failed` for every step, so a step type emits only events of its own, such as `LogStep`'s `outcome.logged`.
+The step runner evaluates a step's condition, and skips the step when it gives `false`, with `{ kind: 'skipped' }`, so a step type writes no code for it. The workflow emits `step.started`, `step.completed`, `step.failed` and `step.skipped` for every step, so a step type emits only events of its own, such as `LogStep`'s `outcome.logged`.
 
 ### Log sinks
 

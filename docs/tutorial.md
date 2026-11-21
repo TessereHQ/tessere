@@ -360,7 +360,7 @@ Steps [
 The steps run in order:
 
 - A **`DataStep`** computes a value. The workflow stores it in the state under the step's id, so later steps read it as `state.<id>`. Here `reply` reads `state.text`.
-- A **`HaltStep`** ends the workflow when its `condition` holds, with what its `resolver` returns as the result. Otherwise it stores `false` and the workflow continues.
+- A **`HaltStep`** ends the workflow when its `condition` holds, with what its `resolver` returns as the result. Otherwise it is skipped, stores `null`, and the workflow continues. Any step can take a `condition`.
 
 The workflow's result is the value of the last step that ran: `reply`'s object, or the halt step's. `Result` could also build it from `params` and `state` with a `resolver`.
 

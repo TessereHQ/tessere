@@ -843,6 +843,263 @@ describe('Runtime.start', () => {
     });
   });
 
+  describe('step conditions', () => {
+    const script = (port: number, edit: (script: string) => string = (same) => same): string =>
+      edit(`Project {
+  title = "Conditions"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(points) {
+          method = "GET"
+          path = "/points"
+          Handlers [
+            Handler {
+              Workflow(@points) {
+                params = {
+                  customerId = {{ request.query.customer }}
+                }
+              }
+              Responders [
+                Responder(found) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(points) {
+      Params {
+        Properties [
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(member) {
+            type = "boolean"
+            required = true
+          }
+          Property(points) {
+            type = "integer"
+            required = true
+          }
+          Property(seen) {
+            type = "any"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DataStep(customer) {
+          resolver = {{ ({ loyaltyId: params.customerId === "ada" ? "L1" : null }) }}
+        }
+        HaltStep(blocked) {
+          condition = {{ params.customerId === "mallory" }}
+          resolver = {{ ({ member: false, points: 0, seen: "blocked" }) }}
+        }
+        BundleStep(loyalty) {
+          condition = {{ state.customer.loyaltyId !== null }}
+          Steps [
+            DataStep(account) {
+              resolver = {{ ({ points: 120 }) }}
+            }
+          ]
+          resolver = {{ state.account }}
+        }
+        LogStep(note) {
+          condition = {{ state.loyalty === null }}
+          level = "info"
+          message = "Not a member"
+        }
+        DataStep(summary) {
+          resolver = {{ ({ member: state.loyalty !== null, points: state.loyalty?.points ?? 0, seen: state }) }}
+        }
+      ]
+    }
+  ]
+}`);
+
+    it('skips the steps whose condition does not hold, with null as their value', async () => {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('conditions.tess');
+      expect(diagnostics).toEqual([]);
+
+      const member = await fetch(`http://127.0.0.1:${port}/points?customer=ada`);
+      expect(await member.json()).toEqual({
+        member: true,
+        points: 120,
+        seen: { customer: { loyaltyId: 'L1' }, blocked: null, loyalty: { points: 120 } },
+      });
+      // The bundle is skipped, so its value is null, and the log step, which
+      // ran, stores nothing.
+      const other = await fetch(`http://127.0.0.1:${port}/points?customer=grace`);
+      expect(await other.json()).toEqual({
+        member: false,
+        points: 0,
+        seen: { customer: { loyaltyId: null }, blocked: null, loyalty: null },
+      });
+      const blocked = await fetch(`http://127.0.0.1:${port}/points?customer=mallory`);
+      expect(await blocked.json()).toEqual({ member: false, points: 0, seen: 'blocked' });
+    });
+
+    it('takes a halt step without a condition', async () => {
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) => text.replace('condition = {{ params.customerId === "mallory" }}', '')),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('conditions.tess');
+      await runtime.close();
+      expect(diagnostics).toEqual([]);
+    });
+
+    it('rejects a condition that is not a boolean', async () => {
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) => text.replace('condition = {{ state.loyalty === null }}', 'condition = "yes"')),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('conditions.tess');
+      await runtime.close();
+      expect(diagnostics.map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
+    });
+  });
+
+  describe('step results', () => {
+    const script = (port: number, edit: (script: string) => string = (same) => same): string =>
+      edit(`Project {
+  title = "Step results"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(price) {
+          method = "GET"
+          path = "/price"
+          Handlers [
+            Handler {
+              Workflow(@price) {
+                params = {
+                  amount = {{ request.query.amount }}
+                }
+              }
+              Responders [
+                Responder(priced) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(price) {
+      Params {
+        Properties [
+          Property(amount) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(amount) {
+            type = "number"
+            required = true
+          }
+          Property(currency) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        HaltStep(free) {
+          condition = {{ params.amount === "0" }}
+          resolver = {{ ({ amount: 0, currency: "EUR" }) }}
+        }
+        DataStep(quote) {
+          resolver = {{ ({ amount: params.amount === "nonsense" ? "nonsense" : Number(params.amount) }) }}
+          Result {
+            Properties [
+              Property(amount) {
+                type = "number"
+                required = true
+              }
+              Property(currency) {
+                type = "string"
+                default = "EUR"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}`);
+
+    it("checks a step's value against its Result, with its defaults applied", async () => {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('results.tess');
+      expect(diagnostics).toEqual([]);
+
+      // The default comes from the step's Result.
+      const priced = await fetch(`http://127.0.0.1:${port}/price?amount=12`);
+      expect([priced.status, await priced.json()]).toEqual([200, { amount: 12, currency: 'EUR' }]);
+      // The step produces a value of the wrong shape: the script is at fault.
+      const failed = await fetch(`http://127.0.0.1:${port}/price?amount=nonsense`);
+      expect(failed.status).toBe(500);
+    });
+
+    it.each([
+      ['a HaltStep', 'resolver = {{ ({ amount: 0, currency: "EUR" }) }}'],
+      ['a LogStep', null],
+    ])('rejects a Result on %s, which stores no value', async (_what, from) => {
+      const result = '\n          Result {\n            type = "any"\n          }';
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) =>
+              from === null
+                ? text.replace(
+                    '        DataStep(quote) {',
+                    `        LogStep(note) {\n          level = "info"\n          message = "Pricing"${result}\n        }\n        DataStep(quote) {`,
+                  )
+                : text.replace(from, `${from}${result}`),
+            ),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('results.tess');
+      await runtime.close();
+      expect(diagnostics.map(({ code }) => code)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
+    });
+  });
+
   it('rejects workflows whose steps call each other in a cycle', async () => {
     const step = (id: string, target: string): string =>
       `Workflow(${id}) {\n      Result {\n        type = "any"\n      }\n      Steps [\n        WorkflowStep(call) {\n          workflow = @${target}\n        }\n      ]\n    }`;

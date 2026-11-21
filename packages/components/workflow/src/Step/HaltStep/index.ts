@@ -5,25 +5,26 @@ import { AbstractStep } from '../AbstractStep';
 export const TYPE = 'HaltStep';
 
 /**
- * Ends the workflow early when its condition holds. The workflow's result is
- * then what its `resolver` produces, in place of the `Result`'s. Otherwise
- * the step stores `false`.
+ * Ends the workflow early. The workflow's result is then what its `resolver`
+ * produces, in place of the `Result`'s. It halts whenever it runs, so its
+ * `condition`, which the runner evaluates, decides whether it halts; when the
+ * condition does not hold, the step is skipped and stores `null`.
  */
 export class HaltStep extends AbstractStep {
-  /** @param resolver Undefined for a result of `null`. */
+  /**
+   * @param resolver Undefined for a result of `null`.
+   * @param condition Undefined to halt every time.
+   */
   constructor(
     id: string,
-    private readonly condition: IResolver,
     private readonly resolver: IResolver | undefined,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, undefined, logLevel);
+    super(id, TYPE, { condition, logLevel });
   }
 
   async run(context: StepContext): Promise<StepOutcome> {
-    if (!(await this.condition.resolve(context))) {
-      return { kind: 'value', value: false };
-    }
     const result = this.resolver === undefined ? null : await this.resolver.resolve(context);
     return { kind: 'halt', result };
   }

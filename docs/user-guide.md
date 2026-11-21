@@ -621,21 +621,21 @@ Params {
 
 A shape several workflows share, such as an address, can be written once in the project's `Schemas`, as `Schema(address) { ... }`, and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, and is left out of the log.
 
-`Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one. That includes a `HaltStep` that doesn't halt, which produces `false`, so end with the step that builds the result, or give a resolver. A workflow can have a resolver and no steps at all.
+`Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one; a skipped step doesn't count. A workflow can have a resolver and no steps at all.
 
 ### Steps and state
 
 The steps run one after another. Each step that produces a value stores it in the state under the step's id, so the steps after it read it as `state.<id>`, and so does the `Result`'s `resolver`.
 
-| Step            | What it does                                                                                                            |
-| --------------- | ----------------------------------------------------------------------------------------------------------------------- |
-| `DataStep`      | Computes a value with its `resolver`                                                                                    |
-| `HaltStep`      | Ends the workflow when its `condition` holds, with what its `resolver` gives as the result. Otherwise it stores `false` |
-| `DelayStep`     | Waits its `duration`, in milliseconds, and stores it                                                                    |
-| `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))     |
-| `LogStep`       | Writes a record to the app log, and produces no value ([Logging](#logging))                                             |
-| `WorkflowStep`  | Runs another workflow of the project with the `params` it maps, and stores its result                                   |
-| `BundleStep`    | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                    |
+| Step            | What it does                                                                                                        |
+| --------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `DataStep`      | Computes a value with its `resolver`                                                                                |
+| `HaltStep`      | Ends the workflow, with what its `resolver` gives as the result. With a `condition`, only when it holds             |
+| `DelayStep`     | Waits its `duration`, in milliseconds, and stores it                                                                |
+| `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems)) |
+| `LogStep`       | Writes a record to the app log, and produces no value ([Logging](#logging))                                         |
+| `WorkflowStep`  | Runs another workflow of the project with the `params` it maps, and stores its result                               |
+| `BundleStep`    | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                |
 
 ```hcl
 Steps [
@@ -653,6 +653,53 @@ Steps [
 ```
 
 Steps read `config`, `params` and `state`, and nothing about the request that started the workflow: whatever a workflow needs from the request, the handler passes as a parameter.
+
+Every step takes a `condition`, and runs only when it gives `true`. A step that is skipped stores `null`, so the steps after it can tell:
+
+```hcl
+Steps [
+  ConnectorStep(loyalty) {
+    condition = {{ state.customer.body.loyaltyId !== null }}
+    connector = @loyalty
+    options = {
+      path = {{ `/accounts/${state.customer.body.loyaltyId}` }}
+    }
+  }
+  DataStep(points) {
+    resolver = {{ state.loyalty?.body.points ?? 0 }}
+  }
+]
+```
+
+A condition must give `true` or `false`: `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. Anything else fails the step. A condition on a `BundleStep` skips all of its steps. A `HaltStep` halts whenever it runs, so its condition says when.
+
+A step that stores a value can say what the value is, with a `Result`, a schema like a workflow's. It tells whoever reads the script what `state.<id>` holds, and the value is checked when the step has run, with the schema's defaults applied. That is most useful for a value from another system, which is then checked as it arrives:
+
+```hcl
+ConnectorStep(stock) {
+  connector = @warehouse
+  options = {
+    path = {{ `/stock/${params.item}` }}
+  }
+  // The response has other keys too, which this workflow doesn't read.
+  Result {
+    additionalProperties = true
+    Properties [
+      Property(data) {
+        required = true
+        Properties [
+          Property(available) {
+            type = "integer"
+            required = true
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+A value that doesn't match fails the step, and the workflow, with `WORKFLOW_STEP_INVALID_RESULT`, which says what is wrong. A step's `Result` is optional, and a `HaltStep` or a `LogStep`, which store no value, have none. A `PromptStep`'s `Result` is also the shape the model is asked for.
 
 A `WorkflowStep` runs another workflow, so that one workflow can be used by several. Its `params` are checked against the other workflow's `Params`, as a handler's are:
 
@@ -700,13 +747,13 @@ Steps [
 ]
 ```
 
-The steps of a bundle read the state of the steps before it, and, unless the bundle is concurrent, those before them in the bundle. Its `resolver` reads all of them. The steps after the bundle read only its value, `state.profile`: what is inside it is its own. Step ids must differ across the whole workflow, inside bundles too. [examples/steps](../examples/steps) shows bundles, sub-workflows and delays working together.
+The steps of a bundle read the state of the steps before it, and, unless the bundle is concurrent, those before them in the bundle. Its `resolver` reads all of them. The steps after the bundle read only its value, `state.profile`: what is inside it is its own. Step ids must differ across the whole workflow, inside bundles too. [examples/steps](../examples/steps) shows bundles, sub-workflows, delays and conditions working together.
 
 ### When a step fails
 
 If a step fails, for example because its expression throws or its connector can't reach the other system, the workflow stops and fails. The HTTP listener answers 500, and the app log records which step failed, and why.
 
-> **Not available yet.** Branches, loops, handling errors within a workflow, and durable workflows that survive a restart are planned.
+> **Not available yet.** Choosing one of several steps, loops, handling errors within a workflow, and durable workflows that survive a restart are planned.
 
 ## Calling other systems
 

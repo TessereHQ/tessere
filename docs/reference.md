@@ -181,7 +181,7 @@ A reference gives the block itself: every reference to a block, and the block, a
 | --------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
 | **At start**    | Once, when the service starts, before the block is created | `Config`, `HttpListener`'s `Config`, `HttpConnector`'s `Config`, `logLevel` |
 | **Per request** | By the listener, for each request                          | `Handler.params`, `HttpResponder`'s `condition`, `headers` and `body`       |
-| **Per step**    | By the workflow, each time the step runs                   | `DataStep.resolver`, `HaltStep.condition`, `ConnectorStep.options`          |
+| **Per step**    | By the workflow, each time the step runs                   | `DataStep.resolver`, a step's `condition`, `ConnectorStep.options`          |
 
 The project's `Config` is evaluated first, from top to bottom, so that every other expression can read `config`.
 
@@ -255,7 +255,7 @@ A Mustache template always gives a string. `{{name}}` escapes HTML, which suits 
 
 ## Schemas
 
-A schema describes the shape of a value: a workflow's or an agent's parameters, in `Params`, and result, in `Result`, and a prompt step's answer, in `Output`. Each of these blocks is a schema itself. Tessere checks values against it, and gives MCP clients and models its JSON Schema. [Specification](../packages/components/schema/SPEC.md)
+A schema describes the shape of a value: a workflow's or an agent's parameters, in `Params`, and result, in `Result`, and the value a step stores, in its own `Result`. Each of these blocks is a schema itself. Tessere checks values against it, and gives MCP clients and models its JSON Schema. [Specification](../packages/components/schema/SPEC.md)
 
 ```hcl
 Params {
@@ -785,7 +785,7 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 How a workflow runs:
 
 1. It checks the parameters against the `Params` schema, and applies its defaults, and then against its `Rules`. Parameters that don't match, or don't meet a rule, are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
-2. It runs the steps in order. A step that produces a value stores it in the state, under the step's id. A workflow without steps goes straight to its result.
+2. It runs the steps in order, skipping those whose [condition](#conditions-on-steps) gives `false`. A step that produces a value stores it in the state, under the step's id, checked against the step's [Result](#what-a-step-produces) if it gives one. A workflow without steps goes straight to its result.
 3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. The result is checked against the `Result`'s schema, and a result that doesn't match fails the workflow, a halt's result too. Every workflow gives a `Result` with a schema, so that its callers, such as handlers, steps, agents and MCP clients, know what they get; one whose result isn't checked says so with `type = "any"`.
 
 ```hcl
@@ -806,38 +806,109 @@ A step that fails ends the workflow, which fails with the step's error.
 
 `logLevel` sets the app log's level while the workflow runs, for everything emitted meanwhile, including by the connectors its steps call. A step's own `logLevel` replaces it while that step runs.
 
-> **Not available yet.** Branches, loops, error handling and durable workflows.
+#### Conditions on steps
+
+Every step takes a `condition`, evaluated when the step's turn comes, with `config`, `params` and `state` in scope. The step runs only when it gives `true`; without one, it always runs.
+
+```hcl
+// Only customers with a loyalty account have points to look up.
+ConnectorStep(loyalty) {
+  condition = {{ state.customer.body.loyaltyId !== null }}
+  connector = @loyalty
+  options = {
+    path = {{ `/accounts/${state.customer.body.loyaltyId}` }}
+  }
+}
+
+// state.loyalty is null when the step above was skipped.
+DataStep(points) {
+  resolver = {{ state.loyalty?.body.points ?? 0 }}
+}
+```
+
+- A skipped step stores `null` under its id, so later steps can test for it. A [LogStep](#logstep), which never stores a value, stores nothing.
+- A skipped step isn't the workflow's result: without a `resolver` in the `Result`, the result is the value of the last step that produced one.
+- A condition must give `true` or `false`. Any other value, such as `[]` or `1`, fails the step with the error code `WORKFLOW_INVALID_CONDITION`; write `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. A condition that can't be evaluated fails the step too.
+- A skipped [BundleStep](#bundlestep) runs neither its steps nor its `resolver`. A step inside a bundle reads in its condition what it reads in its other expressions.
+- A skipped step emits `step.skipped` in place of `step.started` and `step.completed`.
+
+#### What a step produces
+
+A step that stores a value can say what the value is, with a `Result`: a [schema](#schemas), as a workflow's `Result` is, without a `resolver`. It tells a reader what `state.<id>` holds, and the value is checked against it when the step has run:
+
+```hcl
+ConnectorStep(payment) {
+  connector = @payments
+  options = {
+    method = "POST"
+    path = "/payments"
+  }
+  // What the workflow reads of the response, which has other keys too.
+  Result {
+    additionalProperties = true
+    Properties [
+      Property(data) {
+        required = true
+        additionalProperties = true
+        Properties [
+          Property(id) {
+            type = "string"
+            required = true
+          }
+          Property(retryAfterMs) {
+            type = "integer"
+            default = 0
+          }
+        ]
+      }
+    ]
+  }
+}
+```
+
+- The step stores the checked value, with the schema's defaults applied: here `state.payment.data.retryAfterMs` is `0` when the response leaves it out.
+- A value that doesn't match fails the step with the error code `WORKFLOW_STEP_INVALID_RESULT`, which says what is wrong, and the workflow fails: an HTTP listener answers 500. A value from another system is checked where it arrives, not in whichever expression reads it first.
+- An object accepts only the properties it declares, so a `Result` that describes only part of a value says `additionalProperties = true`, as above.
+- What the schema marks `sensitive` is left out of the step's `step.completed` event.
+- A skipped step's `null` isn't checked.
+- Every step that stores a value takes one: `DataStep`, `ConnectorStep`, `WorkflowStep`, `BundleStep`, `DelayStep`, `AgentStep` and `PromptStep`, whose `Result` the model is asked for too. A `HaltStep` and a `LogStep` don't. A step's `Result` is optional, unlike a workflow's.
+
+> **Not available yet.** Choosing one of several steps, loops, error handling and durable workflows.
 
 ### DataStep
 
 Computes a value, and stores it in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute  | Value                                                | Required | Expression |
-| ---------- | ---------------------------------------------------- | -------- | ---------- |
-| `logLevel` | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
-| `resolver` | Any value                                            | Yes      | Per step   |
+| Attribute   | Value                                                                                                                                 | Required | Expression |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
+| `condition` | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `Result`    | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
+| `resolver`  | Any value                                                                                                                             | Yes      | Per step   |
 
 ### HaltStep
 
-Ends the workflow early when a condition holds. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+Ends the workflow early: whenever it runs, so its `condition` says when. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute   | Value                                                | Required | Default | Expression |
-| ----------- | ---------------------------------------------------- | -------- | ------- | ---------- |
-| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |         | At start   |
-| `condition` | Any value, taken as true or false                    | Yes      |         | Per step   |
-| `resolver`  | Any value: the workflow's result                     |          | `null`  | Per step   |
+| Attribute   | Value                                                  | Required | Default      | Expression |
+| ----------- | ------------------------------------------------------ | -------- | ------------ | ---------- |
+| `logLevel`  | `trace`, `debug`, `info`, `warn`, `error` or `fatal`   |          |              | At start   |
+| `condition` | `true` or `false`: whether the step runs, and so halts |          | Always halts | Per step   |
+| `resolver`  | Any value: the workflow's result                       |          | `null`       | Per step   |
 
-When the condition holds, the workflow ends, and its result is the value of `resolver`, in place of what the `Result`'s resolver would give; it is still checked against the `Result`'s schema. Otherwise the step stores `false` and the workflow goes on.
+When the step runs, the workflow ends, and its result is the value of `resolver`, in place of what the `Result`'s resolver would give; it is still checked against the `Result`'s schema. When its condition gives `false`, the step is skipped, as any step is: it stores `null`, and the workflow goes on.
 
 ### DelayStep
 
 Waits a number of milliseconds, and stores that number in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                | Required | Expression |
-| ------------- | ---------------------------------------------------- | -------- | ---------- |
-| `description` | String                                               |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
-| `duration`    | Integer from 0 to 2147483647: milliseconds           | Yes      | Per step   |
+| Attribute     | Value                                                                                                                                 | Required | Expression |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                                |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
+| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
+| `duration`    | Integer from 0 to 2147483647: milliseconds                                                                                            | Yes      | Per step   |
 
 ```hcl
 DelayStep(backoff) {
@@ -851,13 +922,15 @@ The step stores the duration it was given, not the time it measured, so a later 
 
 Groups steps. It runs them one after another, or all at once if `concurrent` is `true`, and once all of them have finished, stores what its `resolver` builds from their values in the state under the bundle's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Entry         | Value                                                | Required | Default | Expression |
-| ------------- | ---------------------------------------------------- | -------- | ------- | ---------- |
-| `description` | String                                               |          |         | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |         | At start   |
-| `concurrent`  | `true` to run the steps all at once                  |          | `false` | —          |
-| `Steps`       | One or more steps, of any type, bundles too          | Yes      |         | —          |
-| `resolver`    | Any value: the bundle's value                        | Yes      |         | Per step   |
+| Entry         | Value                                                                                                                                 | Required | Default     | Expression |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------- | ---------- |
+| `description` | String                                                                                                                                |          |             | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          |             | At start   |
+| `condition`   | `true` or `false`: whether the step runs                                                                                              |          | Always runs | Per step   |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          |             | —          |
+| `concurrent`  | `true` to run the steps all at once                                                                                                   |          | `false`     | —          |
+| `Steps`       | One or more steps, of any type, bundles too                                                                                           | Yes      |             | —          |
+| `resolver`    | Any value: the bundle's value                                                                                                         | Yes      |             | Per step   |
 
 ```hcl
 BundleStep(profile) {
@@ -897,12 +970,14 @@ If a step fails, the bundle and the workflow fail, and the app log names the ste
 
 Calls a connector, and stores its response in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                        | Required | Expression |
-| ------------- | ------------------------------------------------------------ | -------- | ---------- |
-| `description` | String                                                       |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`         |          | At start   |
-| `connector`   | A reference to a connector                                   | Yes      | —          |
-| `options`     | An object: the request, whose fields depend on the connector |          | Per step   |
+| Attribute     | Value                                                                                                                                 | Required | Expression |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                                |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
+| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
+| `connector`   | A reference to a connector                                                                                                            | Yes      | —          |
+| `options`     | An object: the request, whose fields depend on the connector                                                                          |          | Per step   |
 
 For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response.
 
@@ -910,27 +985,29 @@ For an [HttpConnector](#httpconnector), `options` are its request, and the step 
 
 Writes one record to the app log, with a level, a message and data of the author's choosing. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                | Required | Default              | Expression |
-| ------------- | ---------------------------------------------------- | -------- | -------------------- | ---------- |
-| `description` | String                                               |          |                      | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |                      | At start   |
-| `level`       | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | Yes      |                      | —          |
-| `message`     | A string that isn't empty                            | Yes      |                      | —          |
-| `data`        | Any value: the record's data                         |          |                      | Per step   |
-| `condition`   | Any value, taken as true or false                    |          | The step always logs | Per step   |
+| Attribute     | Value                                                | Required | Default     | Expression |
+| ------------- | ---------------------------------------------------- | -------- | ----------- | ---------- |
+| `description` | String                                               |          |             | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          |             | At start   |
+| `condition`   | `true` or `false`: whether the step runs             |          | Always runs | Per step   |
+| `level`       | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | Yes      |             | —          |
+| `message`     | A string that isn't empty                            | Yes      |             | —          |
+| `data`        | Any value: the record's data                         |          |             | Per step   |
 
-If its condition holds, or it has none, the step emits the event `outcome.logged` with its level, message and data. The record is written if its level is at or above the level that applies where the step runs. `level` and `message` are plain values, so that they are known before the service runs. The step produces no value: it leaves the state and the workflow's result as they were.
+Each time the step runs, it emits the event `outcome.logged` with its level, message and data; with a `condition`, it runs only when the condition gives `true`. The record is written if its level is at or above the level that applies where the step runs. `level` and `message` are plain values, so that they are known before the service runs. The step produces no value: it leaves the state and the workflow's result as they were, and stores nothing when it is skipped either.
 
 ### WorkflowStep
 
 Runs another workflow, and stores its result in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                                              | Required | Expression |
-| ------------- | ---------------------------------------------------------------------------------- | -------- | ---------- |
-| `description` | String                                                                             |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                               |          | At start   |
-| `workflow`    | A reference to a workflow                                                          | Yes      | —          |
-| `params`      | The workflow's parameters; as an object, its keys are checked against its `Params` |          | Per step   |
+| Attribute     | Value                                                                                                                                 | Required | Expression |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                                |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
+| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
+| `workflow`    | A reference to a workflow                                                                                                             | Yes      | —          |
+| `params`      | The workflow's parameters; as an object, its keys are checked against its `Params`                                                    |          | Per step   |
 
 ```hcl
 WorkflowStep(address) {
@@ -1003,25 +1080,28 @@ Expressions in `prompt`, `messages` and the tools' `params` read `config` and `p
 
 Runs an agent, and stores its result in the state under the step's id. It takes an id. [Manifest](../packages/components/agent/manifest.yaml)
 
-| Attribute     | Value                                                | Required | Expression |
-| ------------- | ---------------------------------------------------- | -------- | ---------- |
-| `description` | String                                               |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
-| `agent`       | A reference to an agent                              | Yes      | —          |
-| `params`      | The agent's parameters, checked against its `Params` |          | Per step   |
+| Attribute     | Value                                                                                                                                 | Required | Expression |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                                |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
+| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
+| `agent`       | A reference to an agent                                                                                                               | Yes      | —          |
+| `params`      | The agent's parameters, checked against its `Params`                                                                                  |          | Per step   |
 
 ### PromptStep
 
-Asks a model once, and stores its answer in the state under the step's id: the text, or the value its `Output` describes. It takes an id. [Manifest](../packages/components/agent/manifest.yaml)
+Asks a model once, and stores its answer in the state under the step's id: the text, or the value its `Result` describes. It takes an id. [Manifest](../packages/components/agent/manifest.yaml)
 
-| Entry          | Value                                                | Required | Expression |
-| -------------- | ---------------------------------------------------- | -------- | ---------- |
-| `description`  | String                                               |          | —          |
-| `logLevel`     | `trace`, `debug`, `info`, `warn`, `error` or `fatal` |          | At start   |
-| `model`        | A reference to a model                               | Yes      | —          |
-| `instructions` | String: the system prompt                            |          | At start   |
-| `prompt`       | The message                                          | Yes      | Per step   |
-| `Output`       | A [schema](#schemas) of the answer                   |          | —          |
+| Entry          | Value                                                                                                     | Required | Expression |
+| -------------- | --------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description`  | String                                                                                                    |          | —          |
+| `logLevel`     | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                      |          | At start   |
+| `condition`    | `true` or `false`: whether the step runs. Without it, the step always runs                                |          | Per step   |
+| `model`        | A reference to a model                                                                                    | Yes      | —          |
+| `instructions` | String: the system prompt                                                                                 |          | At start   |
+| `prompt`       | The message                                                                                               | Yes      | Per step   |
+| `Result`       | A [schema](#schemas) of the answer, which the model is asked for, and which the answer is checked against |          | —          |
 
 ### McpListener
 
@@ -1118,14 +1198,15 @@ For `request.failed`: with reason `workflow`, `workflow` names the workflow, whi
 
 The workflow also emits the events of its steps.
 
-| Event                | Level   | When                 | Data                                                                                     |
-| -------------------- | ------- | -------------------- | ---------------------------------------------------------------------------------------- |
-| `workflow.started`   | `debug` | The workflow started | `params`, with defaults applied                                                          |
-| `workflow.completed` | `debug` | The workflow ended   | `result`, **`duration`**                                                                 |
-| `workflow.failed`    | `error` | The workflow failed  | **`step`**, if a step failed; `error`, with its **`code`** and `message`; **`duration`** |
-| `step.started`       | `debug` | A step started       | **`type`**, the step's type                                                              |
-| `step.completed`     | `debug` | A step ended         | `output`, what it produced; **`duration`**; **`halted`**, if it ended the workflow       |
-| `step.failed`        | `warn`  | A step failed        | `error`, with its **`code`** and `message`; **`duration`**                               |
+| Event                | Level   | When                                                                                            | Data                                                                                                                            |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `workflow.started`   | `debug` | The workflow started                                                                            | `params`, with defaults applied                                                                                                 |
+| `workflow.completed` | `debug` | The workflow ended                                                                              | `result`, **`duration`**                                                                                                        |
+| `workflow.failed`    | `error` | The workflow failed                                                                             | **`step`**, if a step failed; `error`, with its **`code`** and `message`; **`duration`**                                        |
+| `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type                                                                                                     |
+| `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it produced, without what its `Result` marks `sensitive`; **`duration`**; **`halted`**, if it ended the workflow |
+| `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its **`code`** and `message`; **`duration`**                                                                      |
+| `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                     |
 
 ### Agent events
 
@@ -1157,9 +1238,9 @@ Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, em
 
 ### LogStep events
 
-| Event            | Level              | When                                 | Data              |
-| ---------------- | ------------------ | ------------------------------------ | ----------------- |
-| `outcome.logged` | The step's `level` | The step ran, and its condition held | The step's `data` |
+| Event            | Level              | When         | Data              |
+| ---------------- | ------------------ | ------------ | ----------------- |
+| `outcome.logged` | The step's `level` | The step ran | The step's `data` |
 
 ### HttpConnector events
 
