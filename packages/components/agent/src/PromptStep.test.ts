@@ -34,7 +34,7 @@ const output: { schema: Schema } = {
 };
 
 describe('PromptStep', () => {
-  it('asks once, and stores the text without an Output schema', async () => {
+  it('asks once, and stores the text without a Result schema', async () => {
     const model = scripted('Orders');
     const step = new PromptStep('triage', undefined, model, 'Be brief', prompt, undefined);
     expect(await step.run(context)).toEqual({ kind: 'value', value: 'Orders' });
@@ -44,9 +44,9 @@ describe('PromptStep', () => {
     expect(step.getType()).toBe('PromptStep');
   });
 
-  it('asks for its Output, and stores the value', async () => {
+  it('asks for its Result, and stores the value', async () => {
     const model = scripted('{"team":"orders"}');
-    const step = new PromptStep('triage', undefined, model, undefined, prompt, output, 'debug');
+    const step = new PromptStep('triage', undefined, model, undefined, prompt, output, undefined, 'debug');
     expect(await step.run(context)).toEqual({ kind: 'value', value: { team: 'orders' } });
     // The model is asked for the answer's shape in JSON Schema.
     expect(model.requests[0]?.output).toEqual({
@@ -66,7 +66,7 @@ describe('PromptStep', () => {
 
     const wrong = new PromptStep('triage', undefined, scripted('nope', 'still nope'), undefined, prompt, output);
     await expect(wrong.run(context)).rejects.toThrow(
-      "The answer to step 'triage' does not have the shape of its Output: The answer is not JSON",
+      "The answer to step 'triage' does not have the shape of its Result: The answer is not JSON",
     );
   });
 
@@ -77,12 +77,12 @@ describe('PromptStep', () => {
     await expect(truncated.run(context)).rejects.toMatchObject({ code: 'MODEL_TRUNCATED' });
   });
 
-  it('refuses an Output schema that is not valid', () => {
+  it('refuses a Result schema that is not valid', () => {
     expect(
       () =>
         new PromptStep('triage', undefined, scripted(), undefined, prompt, {
           schema: { type: 'nonsense' } as unknown as Schema,
         }),
-    ).toThrow("The Output schema of step 'triage' is not valid");
+    ).toThrow("The Result schema of step 'triage' is not valid");
   });
 });

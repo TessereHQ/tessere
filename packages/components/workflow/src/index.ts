@@ -1,6 +1,5 @@
 import type {
   Config,
-  ExecutionScope,
   IEventEmitter,
   IExecutionContext,
   IResolver,
@@ -14,23 +13,29 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, parseLogLevel, PROGRESS } from '@tessere/core';
+import { DomainError, parseLogLevel, PROGRESS } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
-import type { IStep, StepContext, StepOutcome } from './Context';
+import type { IStep } from './Context';
 import { assertSchema, ParamsChecker } from './Params';
 import type { WorkflowParams } from './Params';
-import { State } from './State';
+import { errorData, inScope, since, StepFailure, StepRunner } from './Runner';
+import type { WorkflowEvent } from './Runner';
 
-export type { IStep, StepContext, StepOutcome } from './Context';
+export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome } from './Context';
+export { StepConditionError, StepResultError, StepRunner } from './Runner';
+export type { WorkflowEvent } from './Runner';
 export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
 export { AbstractStep } from './Step/AbstractStep';
+export type { StepOptions } from './Step/AbstractStep';
+export { BundleStep } from './Step/BundleStep';
 export { ConnectorStep } from './Step/ConnectorStep';
 export { DataStep } from './Step/DataStep';
+export { DelayStep, DelayStepError, MAX_DELAY } from './Step/DelayStep';
 export { HaltStep } from './Step/HaltStep';
 export { LogStep } from './Step/LogStep';
 export type { LogStepEvent } from './Step/LogStep';
-export { WorkflowStep } from './Step/WorkflowStep';
+export { WorkflowStep, WorkflowStepParamsError } from './Step/WorkflowStep';
 export { assertSchema, ParamsChecker } from './Params';
 export type { ParamsRule, WorkflowParams } from './Params';
 
@@ -47,39 +52,11 @@ export class WorkflowResultError extends DomainError {
   }
 }
 
-/** The events a workflow emits, for itself and for each of its steps (WF-041). */
-export type WorkflowEvent =
-  'workflow.started' | 'workflow.completed' | 'workflow.failed' | 'step.started' | 'step.completed' | 'step.failed';
-
 /**
  * A workflow's `Result` block (WF-008, WF-042): what its result must match,
  * and the resolver that produces it from `config`, `params` and `state`.
  */
 export type WorkflowResultSpec = { schema?: Schema | undefined; resolver?: IResolver | undefined };
-
-// Milliseconds since `start`, to a tenth.
-function since(start: number): number {
-  return Math.round((performance.now() - start) * 10) / 10;
-}
-
-// An error as event data: its code, for one that has one (CORE-004), and its
-// message.
-function errorData(error: unknown): { code?: string; message: string } {
-  const message = error instanceof Error ? error.message : String(error);
-  const code = (error as { code?: unknown } | null)?.code;
-  return typeof code === 'string' ? { code, message } : { message };
-}
-
-// A step that failed, so that the workflow can report which one. The workflow
-// rethrows the step's own error.
-class StepFailure extends Error {
-  constructor(
-    readonly step: string,
-    readonly error: unknown,
-  ) {
-    super(`The step '${step}' failed`, { cause: error });
-  }
-}
 
 /**
  * The standard workflow (WF-001): runs its steps in order, each with
@@ -99,6 +76,7 @@ export class Workflow implements IWorkflow {
   private readonly resolver: IResolver | undefined;
   private readonly steps: readonly IStep[];
   private readonly logLevel: LogLevel | undefined;
+  private readonly runner: StepRunner;
 
   /**
    * @param params Undefined for a workflow without parameters, which accepts
@@ -134,7 +112,16 @@ export class Workflow implements IWorkflow {
     this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.resolver = result?.resolver;
     this.steps = steps ?? [];
+    // The steps' own schemas, at any depth, as its own: a step a library
+    // user builds in code may give one that is not valid (FW-009).
+    for (const step of allSteps(this.steps)) {
+      const schema = step.getResult?.();
+      if (schema !== undefined) {
+        assertSchema(schema, `The Result schema of step '${step.getId()}'`, formats);
+      }
+    }
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
+    this.runner = new StepRunner(context, events, formats);
   }
 
   getId(): string {
@@ -161,7 +148,7 @@ export class Workflow implements IWorkflow {
 
     // A workflow that a step runs has steps of its own: the caller's step is
     // not one of them, so its records name none until one of its own runs.
-    return this.inScope({ workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
+    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
       const start = performance.now();
       // A client following the run sees it start once its parameters are
       // accepted, so that a rejected request is still answered as one.
@@ -186,37 +173,20 @@ export class Workflow implements IWorkflow {
     });
   }
 
-  // Runs the steps in order. Each step's value is stored in the state under
-  // the step's id, so that later steps can read it as `state.<id>`. A halt
-  // step ends the workflow with its own result, which skips the resolver.
-  // Otherwise the result is what the resolver produces, else the last value.
-  // Either is checked against `Result`'s schema, if it has one.
+  // Runs the steps in order, through the runner, which stores each step's
+  // value in the state under the step's id. A halt step ends the workflow
+  // with its own result, which skips the resolver. Otherwise the result is
+  // what the resolver produces, else the last value. Either is checked
+  // against `Result`'s schema, if it has one.
   private async runSteps(params: WorkflowRequest, config: Config): Promise<WorkflowResult> {
-    const state = new State(this.id);
-    let result: unknown = null;
-    let halted = false;
-    for (const step of this.steps) {
-      const context: StepContext = {
-        config,
-        params,
-        state: state.getValue() as Record<string, unknown>,
-      };
-      const outcome = await this.runStep(step, context);
-      if (outcome.kind === 'halt') {
-        result = outcome.result;
-        halted = true;
-        break;
-      }
-      if (outcome.kind === 'value') {
-        const stepState = new State(step.getId());
-        stepState.setValue(outcome.value);
-        state.addState(stepState);
-        result = outcome.value;
-      }
-    }
-
-    if (!halted && this.resolver !== undefined) {
-      result = await this.resolver.resolve({ config, params, state: state.getValue() });
+    const outcome = await this.runner.runSteps(this.steps, { config, params, state: {} });
+    let result: unknown;
+    if (outcome.kind === 'halt') {
+      result = outcome.result;
+    } else if (this.resolver !== undefined) {
+      result = await this.resolver.resolve({ config, params, state: outcome.values });
+    } else {
+      result = outcome.last;
     }
     if (this.result === undefined) {
       return result;
@@ -227,40 +197,12 @@ export class Workflow implements IWorkflow {
     }
     return checked.value;
   }
+}
 
-  // Runs one step in its own scope, between its events.
-  private runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
-    const id = step.getId();
-    return this.inScope({ stepId: id }, step.getLogLevel?.(), async () => {
-      const start = performance.now();
-      this.events.emit('step.started', { type: step.getType() });
-      let outcome: StepOutcome;
-      try {
-        outcome = await step.run(context);
-      } catch (error) {
-        const duration = since(start);
-        this.events.emit('step.failed', () => ({ error: errorData(error), duration }));
-        throw new StepFailure(id, error);
-      }
-      const duration = since(start);
-      this.events.emit('step.completed', () => {
-        if (outcome.kind === 'halt') {
-          return { output: outcome.result, duration, halted: true };
-        }
-        if (outcome.kind === 'value') {
-          return { output: outcome.value, duration };
-        }
-        return { duration };
-      });
-      return outcome;
-    });
-  }
-
-  // Runs `fn` in the scope of the workflow or of a step: with its ids
-  // (EXC-005), and with the app log's level it sets, if any. A level that is
-  // not set leaves the enclosing one in place (LOG-014).
-  private inScope<T>(scope: ExecutionScope, logLevel: LogLevel | undefined, fn: () => T): T {
-    const run = logLevel === undefined ? fn : () => this.context.withValue(APP_LOG_LEVEL, logLevel, fn);
-    return this.context.within(scope, run);
+// Steps, and the steps they hold, at any depth.
+function* allSteps(steps: readonly IStep[]): Generator<IStep> {
+  for (const step of steps) {
+    yield step;
+    yield* allSteps(step.getSteps?.() ?? []);
   }
 }

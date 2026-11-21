@@ -5,6 +5,19 @@ $defs:
   logLevel:
     enum: [trace, debug, info, warn, error, fatal]
     x-tessere: { expression: instantiation }
+  # Runs the step only when it gives true. A step whose condition gives
+  # false is skipped: it stores null, unless it never stores a value, and is
+  # not the workflow's result. Any other value fails the step. Every step
+  # type takes it; the workflow's step runner evaluates it.
+  condition:
+    type: boolean
+    x-tessere: { expression: runtime }
+  # The shape of the value the step stores: a schema, which the step
+  # runner checks the value against when the step has run, with its
+  # defaults applied. A value that doesn't match fails the step. A skipped
+  # step's null is not checked.
+  result:
+    x-tessere: { schema: true }
   # The call of a workflow or an agent as a tool (AGT-010). Its params are
   # values the script binds: the model neither chooses nor sees them. Their
   # keys must be parameters of what the tool calls, but need not include the
@@ -228,6 +241,8 @@ types:
       properties:
         description: { type: string }
         logLevel: { $ref: '#/$defs/logLevel' }
+        condition: { $ref: '#/$defs/condition' }
+        Result: { $ref: '#/$defs/result' }
         agent: { x-tessere: { reference: agent } }
         params:
           x-tessere:
@@ -236,7 +251,7 @@ types:
       required: [agent]
       additionalProperties: false
     construct:
-      args: [$id, description, agent, params, logLevel]
+      args: [$id, description, agent, params, Result, condition, logLevel]
 
   # Asks a model once, in a workflow (AGT-030).
   PromptStep:
@@ -249,15 +264,17 @@ types:
       properties:
         description: { type: string }
         logLevel: { $ref: '#/$defs/logLevel' }
+        condition: { $ref: '#/$defs/condition' }
         model: { x-tessere: { reference: model } }
         instructions: { type: string, x-tessere: { expression: instantiation } }
         # The message, for each run. Its scope is the workflow's: params and
         # state.
         prompt: { x-tessere: { expression: runtime } }
-        # The shape of the answer. Without it, the answer is text.
-        Output:
-          x-tessere: { schema: true }
+        # The shape of the answer: asked of the model as structured output,
+        # and checked, with one more turn for an answer that doesn't match,
+        # as an agent's Result is. Without it, the answer is text.
+        Result: { $ref: '#/$defs/result' }
       required: [model, prompt]
       additionalProperties: false
     construct:
-      args: [$id, description, model, instructions, prompt, Output, logLevel, $formats]
+      args: [$id, description, model, instructions, prompt, Result, condition, logLevel, $formats]

@@ -19,7 +19,6 @@ export { outputInstruction, parseJson, toStrict, toStructuredOutput } from './Sc
 export { checkStop, readAnswer, repairText } from './Answer';
 export { parsePartial } from './Partial';
 export { PromptStep } from './PromptStep';
-export type { PromptOutput } from './PromptStep';
 export { ToolCall } from './ToolCall';
 export { AgentStep } from './AgentStep';
 export { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';

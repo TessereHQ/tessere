@@ -68,6 +68,13 @@ export type SchemaOptions = {
    */
   id?: 'required';
   /**
+   * On a collection: the ids of the blocks anywhere inside it, in nested
+   * blocks and collections too, must differ, such as the steps of a workflow,
+   * which share its state (WF-022). Blocks whose id is a reference, as in
+   * `Type(@id)`, are left out.
+   */
+  uniqueIds?: boolean;
+  /**
    * Expressions anywhere inside the value must give the same value on every
    * run (DSL-102), as those a durable workflow replays.
    */

@@ -519,9 +519,12 @@ describe('Runtime.start', () => {
   ]
   Workflows [
     Workflow(ping) {
+      Result {
+        type = "boolean"
+      }
       Steps [
         DataStep(pong) {
-          source = {{ true }}
+          resolver = {{ true }}
         }
       ]
     }
@@ -538,6 +541,646 @@ describe('Runtime.start', () => {
 
     const response = await fetch(`http://127.0.0.1:${port}/ping`);
     expect(await response.text()).toBe('pong');
+  });
+
+  it('waits in a delay step, whose duration is in the state', async () => {
+    const port = await freePort();
+    const script = (duration: string): string => `Project {
+  title = "Delay"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(wait) {
+          method = "GET"
+          path = "/wait"
+          Handlers [
+            Handler {
+              Workflow(@wait)
+              Responders [
+                Responder(waited) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(wait) {
+      Steps [
+        DelayStep(pause) {
+          description = "A short pause"
+          duration = ${duration}
+        }
+      ]
+      Result {
+        Properties [
+          Property(waited) {
+            type = "integer"
+            required = true
+          }
+        ]
+        resolver = {{ ({ waited: state.pause }) }}
+      }
+    }
+  ]
+}`;
+    const invalid = await Runtime.create(services, { env, read: () => Promise.resolve(script('-1')) });
+    const { diagnostics: rejected } = await invalid.validate('delay.tess');
+    expect(rejected.map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
+    await invalid.close();
+
+    const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script('{{ 2 + 3 }}')) });
+    running.push(runtime);
+    const { diagnostics } = await runtime.start('delay.tess');
+    expect(diagnostics).toEqual([]);
+
+    const response = await fetch(`http://127.0.0.1:${port}/wait`);
+    expect(await response.json()).toEqual({ waited: 5 });
+  });
+
+  it('runs another workflow from a step, and fails, rather than rejects, when it refuses its parameters', async () => {
+    const port = await freePort();
+    const script = `Project {
+  title = "Sub-workflow"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(quote) {
+          method = "GET"
+          path = "/quote"
+          Handlers [
+            Handler {
+              Workflow(@quote) {
+                params = {
+                  country = {{ request.query.country }}
+                  code = {{ request.query.code }}
+                }
+              }
+              Responders [
+                Responder(quoted) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(lookup) {
+      Params {
+        Properties [
+          Property(code) {
+            type = "string"
+            required = true
+            pattern = "^[A-Z]{2}$"
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(code) {
+            type = "string"
+            required = true
+          }
+          Property(eu) {
+            type = "boolean"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DataStep(country) {
+          resolver = {{ ({ code: params.code, eu: params.code === "NL" }) }}
+        }
+      ]
+    }
+    Workflow(quote) {
+      Params {
+        Properties [
+          Property(country) {
+            type = "string"
+            required = true
+          }
+          Property(code) {
+            type = "string"
+          }
+        ]
+      }
+      Steps [
+        WorkflowStep(address) {
+          workflow = @lookup
+          params = {
+            code = {{ params.code ?? params.country.toUpperCase() }}
+          }
+        }
+      ]
+      Result {
+        Properties [
+          Property(country) {
+            type = "string"
+            required = true
+          }
+          Property(price) {
+            type = "number"
+            required = true
+          }
+        ]
+        resolver = {{ ({ country: state.address.code, price: state.address.eu ? 10 : 25 }) }}
+      }
+    }
+  ]
+}`;
+    const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
+    running.push(runtime);
+    const { diagnostics } = await runtime.start('quote.tess');
+    expect(diagnostics).toEqual([]);
+
+    const quoted = await fetch(`http://127.0.0.1:${port}/quote?country=nl`);
+    expect([quoted.status, await quoted.json()]).toEqual([200, { country: 'NL', price: 10 }]);
+
+    // The client's parameters are wrong: the quote workflow rejects them.
+    const rejected = await fetch(`http://127.0.0.1:${port}/quote`);
+    expect(rejected.status).toBe(400);
+
+    // The client's parameters are right, but quote passes lookup a code it
+    // rejects: the script is at fault, so the request fails.
+    const failed = await fetch(`http://127.0.0.1:${port}/quote?country=nl&code=nld`);
+    expect(failed.status).toBe(500);
+  });
+
+  describe('bundle steps', () => {
+    const script = (port: number, edit: (script: string) => string = (same) => same): string =>
+      edit(`Project {
+  title = "Bundles"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(summary) {
+          method = "GET"
+          path = "/summary"
+          Handlers [
+            Handler {
+              Workflow(@summary) {
+                params = {
+                  userId = {{ request.query.user }}
+                }
+              }
+              Responders [
+                Responder(summarized) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(summary) {
+      Params {
+        Properties [
+          Property(userId) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(text) {
+            type = "string"
+            required = true
+          }
+          Property(seen) {
+            Items {
+              type = "string"
+            }
+            required = true
+          }
+        ]
+      }
+      Steps [
+        BundleStep(profile) {
+          concurrent = true
+          Steps [
+            DataStep(user) {
+              resolver = {{ ({ name: params.userId === "ada" ? "Ada" : "Someone" }) }}
+            }
+            DataStep(orders) {
+              resolver = {{ [{ sku: "tea", amount: 4 }, { sku: "pot", amount: 20 }] }}
+            }
+          ]
+          resolver = {{ ({ name: state.user.name, orders: state.orders }) }}
+        }
+        BundleStep(invoice) {
+          Steps [
+            DataStep(lines) {
+              resolver = {{ state.profile.orders.map((o) => ({ sku: o.sku, amount: o.amount })) }}
+            }
+            DataStep(total) {
+              resolver = {{ state.lines.reduce((sum, l) => sum + l.amount, 0) }}
+            }
+          ]
+          resolver = {{ ({ lines: state.lines, total: state.total }) }}
+        }
+        DataStep(summary) {
+          resolver = {{ ({ text: \`\${state.profile.name}: \${state.invoice.total}\`, seen: Object.keys(state) }) }}
+        }
+      ]
+    }
+  ]
+}`);
+
+    it('runs steps in bundles, and gives the steps after a bundle only its value', async () => {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('bundles.tess');
+      expect(diagnostics).toEqual([]);
+
+      const response = await fetch(`http://127.0.0.1:${port}/summary?user=ada`);
+      expect(await response.json()).toEqual({ text: 'Ada: 24', seen: ['profile', 'invoice'] });
+    });
+
+    it.each([
+      [
+        'a bundle without a resolver',
+        '          resolver = {{ ({ lines: state.lines, total: state.total }) }}\n',
+        '',
+        'DSL_MISSING_REQUIRED',
+      ],
+      ['a concurrent that is not a boolean', 'concurrent = true', 'concurrent = "yes"', 'DSL_INVALID_VALUE'],
+      ['a step id used again inside a bundle', 'DataStep(total) {', 'DataStep(summary) {', 'DSL_DUPLICATE_ID'],
+    ])('rejects %s', async (_what, from, to, code) => {
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) => {
+              expect(text).toContain(from);
+              return text.replace(from, to);
+            }),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('bundles.tess');
+      await runtime.close();
+      expect(diagnostics.map(({ code }) => code)).toEqual([code]);
+    });
+  });
+
+  describe('step conditions', () => {
+    const script = (port: number, edit: (script: string) => string = (same) => same): string =>
+      edit(`Project {
+  title = "Conditions"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(points) {
+          method = "GET"
+          path = "/points"
+          Handlers [
+            Handler {
+              Workflow(@points) {
+                params = {
+                  customerId = {{ request.query.customer }}
+                }
+              }
+              Responders [
+                Responder(found) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(points) {
+      Params {
+        Properties [
+          Property(customerId) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(member) {
+            type = "boolean"
+            required = true
+          }
+          Property(points) {
+            type = "integer"
+            required = true
+          }
+          Property(seen) {
+            type = "any"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        DataStep(customer) {
+          resolver = {{ ({ loyaltyId: params.customerId === "ada" ? "L1" : null }) }}
+        }
+        HaltStep(blocked) {
+          condition = {{ params.customerId === "mallory" }}
+          resolver = {{ ({ member: false, points: 0, seen: "blocked" }) }}
+        }
+        BundleStep(loyalty) {
+          condition = {{ state.customer.loyaltyId !== null }}
+          Steps [
+            DataStep(account) {
+              resolver = {{ ({ points: 120 }) }}
+            }
+          ]
+          resolver = {{ state.account }}
+        }
+        LogStep(note) {
+          condition = {{ state.loyalty === null }}
+          level = "info"
+          message = "Not a member"
+        }
+        DataStep(summary) {
+          resolver = {{ ({ member: state.loyalty !== null, points: state.loyalty?.points ?? 0, seen: state }) }}
+        }
+      ]
+    }
+  ]
+}`);
+
+    it('skips the steps whose condition does not hold, with null as their value', async () => {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('conditions.tess');
+      expect(diagnostics).toEqual([]);
+
+      const member = await fetch(`http://127.0.0.1:${port}/points?customer=ada`);
+      expect(await member.json()).toEqual({
+        member: true,
+        points: 120,
+        seen: { customer: { loyaltyId: 'L1' }, blocked: null, loyalty: { points: 120 } },
+      });
+      // The bundle is skipped, so its value is null, and the log step, which
+      // ran, stores nothing.
+      const other = await fetch(`http://127.0.0.1:${port}/points?customer=grace`);
+      expect(await other.json()).toEqual({
+        member: false,
+        points: 0,
+        seen: { customer: { loyaltyId: null }, blocked: null, loyalty: null },
+      });
+      const blocked = await fetch(`http://127.0.0.1:${port}/points?customer=mallory`);
+      expect(await blocked.json()).toEqual({ member: false, points: 0, seen: 'blocked' });
+    });
+
+    it('takes a halt step without a condition', async () => {
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) => text.replace('condition = {{ params.customerId === "mallory" }}', '')),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('conditions.tess');
+      await runtime.close();
+      expect(diagnostics).toEqual([]);
+    });
+
+    it('rejects a condition that is not a boolean', async () => {
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) => text.replace('condition = {{ state.loyalty === null }}', 'condition = "yes"')),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('conditions.tess');
+      await runtime.close();
+      expect(diagnostics.map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
+    });
+  });
+
+  describe('step results', () => {
+    const script = (port: number, edit: (script: string) => string = (same) => same): string =>
+      edit(`Project {
+  title = "Step results"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = ${port}
+      }
+      Routes [
+        Route(price) {
+          method = "GET"
+          path = "/price"
+          Handlers [
+            Handler {
+              Workflow(@price) {
+                params = {
+                  amount = {{ request.query.amount }}
+                }
+              }
+              Responders [
+                Responder(priced) {
+                  body = {{ workflow }}
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(price) {
+      Params {
+        Properties [
+          Property(amount) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Result {
+        Properties [
+          Property(amount) {
+            type = "number"
+            required = true
+          }
+          Property(currency) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+      Steps [
+        HaltStep(free) {
+          condition = {{ params.amount === "0" }}
+          resolver = {{ ({ amount: 0, currency: "EUR" }) }}
+        }
+        DataStep(quote) {
+          resolver = {{ ({ amount: params.amount === "nonsense" ? "nonsense" : Number(params.amount) }) }}
+          Result {
+            Properties [
+              Property(amount) {
+                type = "number"
+                required = true
+              }
+              Property(currency) {
+                type = "string"
+                default = "EUR"
+              }
+            ]
+          }
+        }
+      ]
+    }
+  ]
+}`);
+
+    it("checks a step's value against its Result, with its defaults applied", async () => {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start('results.tess');
+      expect(diagnostics).toEqual([]);
+
+      // The default comes from the step's Result.
+      const priced = await fetch(`http://127.0.0.1:${port}/price?amount=12`);
+      expect([priced.status, await priced.json()]).toEqual([200, { amount: 12, currency: 'EUR' }]);
+      // The step produces a value of the wrong shape: the script is at fault.
+      const failed = await fetch(`http://127.0.0.1:${port}/price?amount=nonsense`);
+      expect(failed.status).toBe(500);
+    });
+
+    it.each([
+      ['a HaltStep', 'resolver = {{ ({ amount: 0, currency: "EUR" }) }}'],
+      ['a LogStep', null],
+    ])('rejects a Result on %s, which stores no value', async (_what, from) => {
+      const result = '\n          Result {\n            type = "any"\n          }';
+      const runtime = await Runtime.create(services, {
+        env,
+        read: () =>
+          Promise.resolve(
+            script(8080, (text) =>
+              from === null
+                ? text.replace(
+                    '        DataStep(quote) {',
+                    `        LogStep(note) {\n          level = "info"\n          message = "Pricing"${result}\n        }\n        DataStep(quote) {`,
+                  )
+                : text.replace(from, `${from}${result}`),
+            ),
+          ),
+      });
+      const { diagnostics } = await runtime.validate('results.tess');
+      await runtime.close();
+      expect(diagnostics.map(({ code }) => code)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
+    });
+  });
+
+  it('rejects workflows whose steps call each other in a cycle', async () => {
+    const step = (id: string, target: string): string =>
+      `Workflow(${id}) {\n      Result {\n        type = "any"\n      }\n      Steps [\n        WorkflowStep(call) {\n          workflow = @${target}\n        }\n      ]\n    }`;
+    const script = `Project {
+  title = "Cycle"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = 8080
+      }
+      Routes [
+        Route(a) {
+          method = "GET"
+          path = "/a"
+          Handlers [
+            Handler {
+              Workflow(@a)
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    ${step('a', 'b')}
+    ${step('b', 'a')}
+    ${step('c', 'c')}
+  ]
+}`;
+    const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
+    const { diagnostics } = await runtime.validate('cycle.tess');
+    await runtime.close();
+    expect(diagnostics.map(({ code, message }) => `${code}: ${message}`)).toEqual([
+      'DSL_REFERENCE_CYCLE: These definitions refer to each other in a cycle: @a → @b → @a',
+      'DSL_REFERENCE_CYCLE: These definitions refer to each other in a cycle: @c → @c',
+    ]);
+  });
+
+  it.each([
+    ['without a Result', '', "DSL_MISSING_REQUIRED: Workflow is missing 'Result'"],
+    [
+      'whose Result only resolves',
+      'Result {\n        resolver = {{ state.pong }}\n      }',
+      'DSL_MISSING_REQUIRED: Result needs a type, as in type = "object", or the Properties of an object',
+    ],
+  ])('rejects a workflow %s, since every workflow says what it returns', async (_what, result, expected) => {
+    const script = `Project {
+  title = "Result"
+  Listeners [
+    HttpListener(api) {
+      Config {
+        port = 8080
+      }
+      Routes [
+        Route(ping) {
+          method = "GET"
+          path = "/ping"
+          Handlers [
+            Handler {
+              Workflow(@ping)
+            }
+          ]
+        }
+      ]
+    }
+  ]
+  Workflows [
+    Workflow(ping) {
+      ${result}
+      Steps [
+        DataStep(pong) {
+          resolver = {{ true }}
+        }
+      ]
+    }
+  ]
+}`;
+    const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
+    const { diagnostics } = await runtime.validate('result.tess');
+    await runtime.close();
+    expect(diagnostics.map(({ code, message }) => `${code}: ${message}`)).toEqual([expected]);
   });
 
   it('calls another system through a connector', async () => {
@@ -583,6 +1226,9 @@ describe('Runtime.start', () => {
   ]
   Workflows [
     Workflow(call) {
+      Result {
+        type = "any"
+      }
       Steps [
         ConnectorStep(other) {
           connector = @other
@@ -662,6 +1308,9 @@ describe('Runtime.start', () => {
   ]
   Workflows [
     Workflow(call) {
+      Result {
+        type = "any"
+      }
       Steps [
         ConnectorStep(flaky) {
           connector = @flaky

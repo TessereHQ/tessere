@@ -79,7 +79,7 @@ Steps [
     model = @gpt
     prompt = "Which team should handle this ticket? {{ params.text }}"
 
-    Output {
+    Result {
       Properties [
         Property(team) {
           enum = ["shipping", "returns"]
@@ -98,7 +98,7 @@ Steps [
 ]
 ```
 
-`PromptStep` stores the model's answer under its id: the text, or the value its `Output` describes. `AgentStep` stores the agent's result.
+`PromptStep` stores the model's answer under its id: the text, or the value its `Result` describes, which the model is asked for as structured output. `AgentStep` stores the agent's result. Like any step that stores a value, `AgentStep` can give a `Result` too, which its value is checked against.
 
 ## Events
 

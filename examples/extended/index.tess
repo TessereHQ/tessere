@@ -897,7 +897,7 @@ Project {
 
         HaltStep(check) {
           condition = {{ state.resource_data.status !== 200 }}
-          handler = {{
+          resolver = {{
             return {
               status: 'error',
               message: 'Failed to fetch resource data'
@@ -906,7 +906,7 @@ Project {
         }
 
         DataStep(new_data) {
-          source = {{ state.resource_data.data.key }}
+          resolver = {{ state.resource_data.data.key }}
         }
 
         ConnectorStep(update_data) {
@@ -992,6 +992,20 @@ Project {
         ]
       }
 
+      // The agent's answer, or null for spam, which the HaltStep gives. A
+      // halt's result is checked against the Result too. Without a
+      // resolver, the result is the value of the last step that produced
+      // one: the agent's answer.
+      Result {
+        nullable = true
+        Properties [
+          Property(answer) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+
       Steps [
         // Asks a model once, and stores its answer in the state. The
         // prompt is a template like any other in a workflow's steps, so it
@@ -1000,7 +1014,7 @@ Project {
           model = @gpt
           prompt = "Which team should handle this support ticket? {{ params.text }}"
 
-          Output {
+          Result {
             Properties [
               Property(team) {
                 enum = ["shipping", "returns", "spam"]
@@ -1012,7 +1026,7 @@ Project {
 
         HaltStep(spam) {
           condition = {{ state.triage.team === "spam" }}
-          handler = {{ null }}
+          resolver = {{ null }}
         }
 
         // Runs an agent, and stores its result in the state.

@@ -1,0 +1,220 @@
+import type { ExecutionScope, IEventEmitter, IExecutionContext, LogLevel, Problem, SchemaFormats } from '@tessere/core';
+import { APP_LOG_LEVEL, DomainError } from '@tessere/core';
+import { checkValue, redact } from '@tessere/schema';
+import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
+import { State, StateDuplicateError } from './State';
+
+/** The events a workflow emits, for itself and for each of its steps (WF-041). */
+export type WorkflowEvent =
+  | 'workflow.started'
+  | 'workflow.completed'
+  | 'workflow.failed'
+  | 'step.started'
+  | 'step.completed'
+  | 'step.failed'
+  | 'step.skipped';
+
+/** Milliseconds since `start`, to a tenth. */
+export function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+/** An error as event data: its code, for one that has one (CORE-004), and its message. */
+export function errorData(error: unknown): { code?: string; message: string } {
+  const message = error instanceof Error ? error.message : String(error);
+  const code = (error as { code?: unknown } | null)?.code;
+  return typeof code === 'string' ? { code, message } : { message };
+}
+
+/**
+ * Runs `fn` in the scope of a workflow or of a step: with its ids (EXC-005),
+ * and with the app log's level it sets, if any. A level that is not set leaves
+ * the enclosing one in place (LOG-014).
+ */
+export function inScope<T>(
+  context: IExecutionContext,
+  scope: ExecutionScope,
+  logLevel: LogLevel | undefined,
+  fn: () => T,
+): T {
+  const run = logLevel === undefined ? fn : () => context.withValue(APP_LOG_LEVEL, logLevel, fn);
+  return context.within(scope, run);
+}
+
+/** A step's condition gave something other than `true` or `false`. */
+export class StepConditionError extends DomainError {
+  readonly code = 'WORKFLOW_INVALID_CONDITION';
+
+  constructor(
+    readonly stepId: string,
+    readonly value: unknown,
+  ) {
+    super(`The condition of step '${stepId}' must give true or false, not ${describe(value)}`);
+    this.name = 'StepConditionError';
+  }
+}
+
+/** A step produced a value that does not match its `Result`. */
+export class StepResultError extends DomainError {
+  readonly code = 'WORKFLOW_STEP_INVALID_RESULT';
+
+  constructor(
+    readonly stepId: string,
+    readonly problems: readonly Problem[],
+  ) {
+    super(`The value of step '${stepId}' is not valid: ${problems.map(({ message }) => message).join('; ')}`);
+    this.name = 'StepResultError';
+  }
+}
+
+function describe(value: unknown): string {
+  if (typeof value === 'string') {
+    return `'${value}'`;
+  }
+  if (Array.isArray(value)) {
+    return 'an array';
+  }
+  return value !== null && typeof value === 'object' ? 'an object' : String(value);
+}
+
+/**
+ * What a step stores under its id, given its outcome: its value; `null` for a
+ * skipped step, unless the step never stores one; else nothing.
+ */
+export function storedValue(step: IStep, outcome: StepOutcome): { value: unknown } | undefined {
+  if (outcome.kind === 'value') {
+    return { value: outcome.value };
+  }
+  if (outcome.kind === 'skipped' && step.storesValue?.() !== false) {
+    return { value: null };
+  }
+  return undefined;
+}
+
+/**
+ * A step that failed, so that the workflow can report which one. The workflow
+ * rethrows the step's own error.
+ */
+export class StepFailure extends Error {
+  constructor(
+    readonly step: string,
+    readonly error: unknown,
+  ) {
+    super(`The step '${step}' failed`, { cause: error });
+  }
+}
+
+/**
+ * Runs the steps of a workflow, and the steps they hold, each in its own scope
+ * and between its events, so that step types need not.
+ */
+export class StepRunner implements IStepRunner {
+  /**
+   * @param formats The formats of the distribution, `$formats` (SCH-021), that
+   *   steps' `Result` schemas may name.
+   */
+  constructor(
+    private readonly context: IExecutionContext,
+    private readonly events: IEventEmitter<WorkflowEvent>,
+    private readonly formats?: SchemaFormats,
+  ) {}
+
+  runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
+    const id = step.getId();
+    return inScope(this.context, { stepId: id }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
+      const start = performance.now();
+      let outcome: StepOutcome;
+      try {
+        // A skipped step did not start: it has only its step.skipped.
+        if (!(await holds(step, context))) {
+          this.events.emit('step.skipped', { type: step.getType() });
+          return { kind: 'skipped' };
+        }
+        this.events.emit('step.started', { type: step.getType() });
+        outcome = this.checked(step, await step.run(context, this));
+      } catch (thrown) {
+        // A step inside this one failed: this one fails too, but the failure
+        // names the inner step, which is where the error is.
+        const error = thrown instanceof StepFailure ? thrown.error : thrown;
+        const duration = since(start);
+        this.events.emit('step.failed', () => ({ error: errorData(error), duration }));
+        throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
+      }
+      const duration = since(start);
+      this.events.emit('step.completed', () => {
+        if (outcome.kind === 'halt') {
+          return { output: outcome.result, duration, halted: true };
+        }
+        if (outcome.kind === 'value') {
+          // Without what the step's Result marks sensitive (WF-024).
+          return { output: redact(step.getResult?.(), outcome.value), duration };
+        }
+        return { duration };
+      });
+      return outcome;
+    });
+  }
+
+  // A step's value, checked against its Result, if it has one, with the
+  // schema's defaults applied. A halt's result is the workflow's, which the
+  // workflow checks; a skipped step's null is not checked.
+  private checked(step: IStep, outcome: StepOutcome): StepOutcome {
+    const schema = step.getResult?.();
+    if (schema === undefined || outcome.kind !== 'value') {
+      return outcome;
+    }
+    const checked = checkValue(schema, outcome.value, { formats: this.formats, what: 'The value' });
+    if (!checked.ok) {
+      throw new StepResultError(step.getId(), checked.problems);
+    }
+    return { kind: 'value', value: checked.value };
+  }
+
+  // Each step's value is stored under the step's id, so that the steps after
+  // it read it as `state.<id>`, besides the state they were given. A skipped
+  // step stores null, but is not the last value.
+  async runSteps(steps: readonly IStep[], context: StepContext): Promise<StepsOutcome> {
+    const values = new State('steps');
+    const given = Object.keys(context.state).length > 0;
+    let last: unknown = null;
+    for (const step of steps) {
+      const own = values.getValue() as Record<string, unknown>;
+      const state = given ? { ...context.state, ...own } : own;
+      const outcome = await this.runStep(step, { ...context, state });
+      if (outcome.kind === 'halt') {
+        return { kind: 'halt', result: outcome.result };
+      }
+      const stored = storedValue(step, outcome);
+      if (stored !== undefined) {
+        const id = step.getId();
+        if (Object.hasOwn(context.state, id)) {
+          throw new StateDuplicateError(id);
+        }
+        const stepState = new State(id);
+        stepState.setValue(stored.value);
+        values.addState(stepState);
+      }
+      if (outcome.kind === 'value') {
+        last = outcome.value;
+      }
+    }
+    return { kind: 'done', values: values.getValue() as Record<string, unknown>, last };
+  }
+}
+
+/**
+ * Whether a step is to run: it has no condition, or its condition gives `true`.
+ *
+ * @throws StepConditionError if the condition gives anything but a boolean.
+ */
+async function holds(step: IStep, context: StepContext): Promise<boolean> {
+  const condition = step.getCondition?.();
+  if (condition === undefined) {
+    return true;
+  }
+  const value = await condition.resolve(context);
+  if (typeof value !== 'boolean') {
+    throw new StepConditionError(step.getId(), value);
+  }
+  return value;
+}

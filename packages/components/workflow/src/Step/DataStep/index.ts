@@ -1,5 +1,5 @@
 import type { IResolver, LogLevelName } from '@tessere/core';
-import type { StepContext, StepOutcome } from '../../Context';
+import type { StepContext, StepOutcome, StepResultSpec } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
 
 export const TYPE = 'DataStep';
@@ -8,13 +8,15 @@ export const TYPE = 'DataStep';
 export class DataStep extends AbstractStep {
   constructor(
     id: string,
-    private readonly source: IResolver,
+    private readonly resolver: IResolver,
+    result?: StepResultSpec,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, undefined, logLevel);
+    super(id, TYPE, { result, condition, logLevel });
   }
 
   async run(context: StepContext): Promise<StepOutcome> {
-    return { kind: 'value', value: await this.source.resolve(context) };
+    return { kind: 'value', value: await this.resolver.resolve(context) };
   }
 }

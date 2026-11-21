@@ -99,19 +99,19 @@ Project {
       // stored in the state under its id, so later steps read it as
       // state.<id>.
       Steps [
-        // Ends the workflow early, with the handler's value as its result.
+        // Ends the workflow early, with its resolver's value as its result.
         HaltStep(stranger) {
           condition = {{ params.name === "stranger" }}
-          handler = {{
+          resolver = {{
             return { message: "I don't talk to strangers", refused: true }
           }}
         }
         DataStep(text) {
-          source = {{ `${config.greeting}, ${params.name}!` }}
+          resolver = {{ `${config.greeting}, ${params.name}!` }}
         }
         // The workflow's result is the value of its last step.
         DataStep(reply) {
-          source = {{
+          resolver = {{
             return {
               message: params.shout ? state.text.toUpperCase() : state.text,
               refused: false

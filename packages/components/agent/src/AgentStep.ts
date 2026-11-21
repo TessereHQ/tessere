@@ -1,6 +1,6 @@
 import type { IResolver, IWorkflow, LogLevelName, WorkflowRequest } from '@tessere/core';
 import { AbstractStep } from '@tessere/workflow';
-import type { StepContext, StepOutcome } from '@tessere/workflow';
+import type { StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
 
 export const TYPE = 'AgentStep';
 
@@ -12,9 +12,11 @@ export class AgentStep extends AbstractStep {
     description: string | undefined,
     private readonly agent: IWorkflow,
     private readonly params: IResolver | undefined,
+    result?: StepResultSpec,
+    condition?: IResolver,
     logLevel?: LogLevelName,
   ) {
-    super(id, TYPE, description, logLevel);
+    super(id, TYPE, { description, result, condition, logLevel });
   }
 
   async run(context: StepContext): Promise<StepOutcome> {

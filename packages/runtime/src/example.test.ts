@@ -85,7 +85,7 @@ describe('examples/extended', () => {
     ['{{ state.new_data }}', '{{ request.body }}', 'DSL_UNKNOWN_NAME'],
     ['{{ state.resource_data.status }}', '{{ session.id }}', 'DSL_UNKNOWN_NAME'],
     ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
-    ['source = {{ state.resource_data.data.key }}', 'source = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
+    ['resolver = {{ state.resource_data.data.key }}', 'resolver = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
   ])('rejects %s changed to %s', async (from, to, code) => {
     await expect(validate(replacing(from, to))).resolves.toContain(code);
@@ -206,7 +206,12 @@ describe('examples/extended', () => {
 
 // The other scripts follow the extended example, and run on the Standard
 // Distribution, so each must keep matching its manifests.
-describe.each(['examples/hello/index.tess', 'examples/logging/index.tess', 'docs/index.tess'])('%s', (path) => {
+describe.each([
+  'examples/hello/index.tess',
+  'examples/logging/index.tess',
+  'examples/steps/index.tess',
+  'docs/index.tess',
+])('%s', (path) => {
   it('matches the manifests of the Standard Distribution', async () => {
     const definition = await readYaml<ServiceDefinition>('packages/runtime/services.yaml');
     const validator = new Validator(await loadManifests(definition), engines, definition.root);

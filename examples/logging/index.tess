@@ -111,7 +111,7 @@ Project {
         // connector's call would show too.
         DataStep(stock) {
           logLevel = "debug"
-          source = {{ ({ tea: 10, coffee: 0 })[params.item] ?? 0 }}
+          resolver = {{ ({ tea: 10, coffee: 0 })[params.item] ?? 0 }}
         }
 
         // A record on purpose, for an outcome someone should look at. It must
@@ -129,7 +129,7 @@ Project {
 
         HaltStep(refuse) {
           condition = {{ params.quantity > state.stock }}
-          handler = {{ ({ accepted: false, message: `Only ${state.stock} left` }) }}
+          resolver = {{ ({ accepted: false, message: `Only ${state.stock} left` }) }}
         }
 
         // A record of every order placed. A LogStep produces no value, so the
@@ -144,7 +144,7 @@ Project {
         }
 
         DataStep(order) {
-          source = {{ ({ accepted: true, message: `${params.quantity} ${params.item} ordered` }) }}
+          resolver = {{ ({ accepted: true, message: `${params.quantity} ${params.item} ordered` }) }}
         }
       ]
     }
