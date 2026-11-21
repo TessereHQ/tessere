@@ -573,7 +573,7 @@ The `tessere` command is provided by the runtime, through its npm package or its
 
 - **RT-014** (MUST) The runtime MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI component with that definition.
 
-- **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI.
+- **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI. It, `tessere run` and `tessere bundle` MUST take the script's project root (DSL-123), which defaults to the script's directory.
 - **CLI-002** (MUST) `tessere run <script>` MUST start the service locally.
 - **CLI-003** (MUST) `tessere components` MUST list the components a script can use in the distribution, with their descriptions and configuration schemas.
 - **CLI-004** (SHOULD) `tessere test <script>` SHOULD run tests written for the script, with connectors replaceable by mocks or recorded responses ([OQ-11](#oq-11-testing-scripts)).
@@ -583,6 +583,7 @@ The `tessere` command is provided by the runtime, through its npm package or its
 - **CLI-007** (SHOULD) `tessere format <script>` SHOULD apply the canonical formatting (DSL-016).
 - **CLI-008** (MUST) CLI output MUST keep stdout for command results and write logs and progress to stderr.
 - **CLI-009** (SHOULD) `tessere run` SHOULD be able to reload the script on change during local development ([OQ-8](#oq-8-hot-reload)).
+- **CLI-011** (SHOULD) `tessere bundle <script> <target>` SHOULD validate a script and, if it has no errors, write it to the target as one file that stands alone, with its imports and the files it reads included (DSL-125), so that a service can be deployed as one file. A target that is a directory MUST get a file named after the script. It MUST NOT write over one of the script's own files. A script MUST NOT need to be bundled to run (CLI-002).
 
 ### 5.4 Distributions
 
@@ -607,7 +608,7 @@ A distribution is a pre-packaged framework: the framework wired with a set of co
 
 ### 5.6 Status
 
-`@tessere/runtime` provides the `tessere` command with `validate` and `run` (CLI-001, CLI-002), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools; the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
+`@tessere/runtime` provides the `tessere` command with `validate`, `run` and `bundle` (CLI-001, CLI-002, CLI-011), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools; the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
 
 ## 6. VS Code extension
 

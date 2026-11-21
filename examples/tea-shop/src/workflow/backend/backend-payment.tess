@@ -1,0 +1,25 @@
+Workflow(backend-payment) {
+  Params {
+    type = "string"
+  }
+  Result {
+    Properties [
+      Property(id) {
+        type = "string"
+        required = true
+      }
+      Property(status) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+  Steps [
+    DelayStep(payment-latency) {
+      duration = {{ config.shop.latency.payments }}
+    }
+    DataStep(settled) {
+      resolver = {{ ({ id: params, status: "settled" }) }}
+    }
+  ]
+}

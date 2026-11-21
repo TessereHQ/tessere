@@ -35,6 +35,29 @@ You get a list of `diagnostics` every time, and a `model` only if none of them i
 
 In the model, each component is a node with its `type`, `kind`, `id`, `attributes` and `children`, with defaults from the manifests already applied. Environment variables, secrets, expressions and templates stay as they are, marked with a `$__value__` property, because they are only known when the service runs. A reference such as `@my-workflow` holds the node it points to.
 
+### The project root
+
+Imports and the paths of `%file(...)%`, `%json(...)%` and `%yaml(...)%` are relative to the file that holds them, and can't leave the project root, which is the directory of the main file unless you give another:
+
+```ts
+await dsl.process('src/index.tess', { projectRoot: '.' });
+```
+
+A file's path can also be a `data:` URL, which holds the file's text. `decodeDataUrl`, `encodeDataUrl`, `isDataUrl` and `mediaTypeOf` read and write them.
+
+## Bundling a script
+
+`bundle` validates a script and, if it has no errors, gives it as one file: each import replaced by the text of the file it names, indented to its place and with its comments, and each file it reads embedded as a base64 data URL.
+
+```ts
+const { diagnostics, bundle } = await dsl.bundle('src/index.tess', { projectRoot: '.' });
+if (bundle !== null) {
+  await writeFile('dist/index.tess', bundle.source);
+}
+```
+
+`bundle.sources` lists the absolute paths of the `.tess` files it was made from. `Bundler` does the bundling, for a script you have already validated.
+
 ## Parser API
 
 ```ts

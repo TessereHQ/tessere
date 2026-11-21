@@ -1,0 +1,93 @@
+// The shop, which clients call.
+HttpListener(shop) {
+  Config {
+    port = {{ Number(config.port) }}
+  }
+
+  Routes [
+    // What the shop knows about a customer, from three systems at once.
+    Route(customer) {
+      method = "GET"
+      path = "/customers/{customerId}"
+
+      Handlers [
+        Handler {
+          Workflow(@customer-overview) {
+            params = {
+              customerId = {{ request.params.customerId }}
+            }
+          }
+
+          Responders [
+            Responder(unknown) {
+              condition = {{ !workflow.found }}
+              statusCode = 404
+              body = {{ workflow }}
+            }
+            Responder(found) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    // What shipping a parcel costs. The checkout runs the same workflow.
+    Route(shipping) {
+      method = "GET"
+      path = "/shipping/{country}"
+
+      Handlers [
+        Handler {
+          Workflow(@quote-shipping) {
+            params = {
+              country = {{ request.params.country }}
+              weight = {{ Number(request.query.weight ?? 1) }}
+            }
+          }
+
+          Responders [
+            Responder(quote) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    // Prices a basket, charges the customer, and waits for the payment
+    // to settle.
+    Route(checkout) {
+      method = "POST"
+      path = "/checkout"
+
+      Handlers [
+        Handler {
+          Workflow(@checkout) {
+            params = {
+              customerId = {{ request.body?.customerId }}
+              items = {{ request.body?.items }}
+            }
+          }
+
+          Responders [
+            Responder(unknown-customer) {
+              condition = {{ workflow.error === "unknown-customer" }}
+              statusCode = 404
+              body = {{ workflow }}
+            }
+            Responder(unknown-item) {
+              condition = {{ workflow.error === "unknown-item" }}
+              statusCode = 422
+              body = {{ workflow }}
+            }
+            Responder(placed) {
+              statusCode = 201
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

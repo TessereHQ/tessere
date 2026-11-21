@@ -415,6 +415,45 @@ describe('Builder', () => {
     await expect(page('missing.html', null)).rejects.toThrow("The file 'missing.html' cannot be read: ENOENT");
   });
 
+  it('reads a file outside the directory of the script inside the project root, and the data of a data URL', async () => {
+    const files: Record<string, string> = { '/app/data/rates.yaml': 'NL: 4.5\n' };
+    const read = (path: string) => {
+      const text = files[path];
+      return text === undefined ? Promise.reject(new Error('ENOENT')) : Promise.resolve(text);
+    };
+    const data = (source: 'file' | 'yaml', name: string, root?: string) =>
+      new Builder(locator, {}, read, root)
+        .build(
+          node('Root', {
+            children: {
+              Config: node('Config', {
+                attributes: {
+                  rates: {
+                    $__value__: 'placeholder',
+                    source,
+                    name,
+                    secret: false,
+                    location: { file: '/app/src/main.tess', importChain: [], line: 2, column: 9 },
+                  },
+                },
+              }),
+            },
+          }),
+        )
+        .then((root) => (((root as Thing).args[2] as Settings).values as { rates: unknown }).rates);
+    expect(await data('yaml', '../data/rates.yaml', '/app')).toEqual({ NL: 4.5 });
+    await expect(data('yaml', '../data/rates.yaml')).rejects.toThrow('is outside the directory of the script');
+    await expect(data('yaml', '../../etc/passwd', '/app')).rejects.toThrow(
+      "The file '../../etc/passwd', read at /app/src/main.tess:3:10, is outside the project root",
+    );
+    const base64 = Buffer.from('NL: 4.5\n').toString('base64');
+    expect(await data('yaml', `data:application/yaml;base64,${base64}`)).toEqual({ NL: 4.5 });
+    expect(await data('file', 'data:,%7B%7B%20name%20%7D%7D')).toBe('{{ name }}');
+    await expect(data('file', 'data:nope')).rejects.toThrow(
+      'The data URL, read at /app/src/main.tess:3:10, is not valid: A data URL must have a comma before its data',
+    );
+  });
+
   it('reads the data of a JSON or YAML file, and names a file that does not hold it', async () => {
     const files: Record<string, string> = {
       '/app/scripts/rates.json': '\uFEFF{ "NL": { "base": 4.5 }, "DE": [1, 2] }',

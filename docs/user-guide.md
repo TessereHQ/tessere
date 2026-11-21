@@ -86,17 +86,19 @@ Running `tessere` without arguments lists its commands. To work from a checkout 
 
 ## Running a service
 
-Two commands do the work:
+Three commands do the work:
 
 ```bash
-tessere validate --script index.tess    # check a script
-tessere run --script index.tess         # check it, then start the service
+tessere validate --script index.tess                 # check a script
+tessere run --script index.tess                      # check it, then start the service
+tessere bundle --script index.tess --target dist     # check it, then write it as one file
 ```
 
-`--script`, or `-s`, names the script's main file.
+`--script`, or `-s`, names the script's main file. `--root`, or `-r`, names the [project root](#project-layout-and-bundling) when it isn't the directory of the main file.
 
 - **`tessere validate`** reads the script and every file it imports, and checks them against the distribution's components. It prints each problem with its file, line and column, and exits with 1 if any is an error, so you can run it in CI. Warnings are printed, but don't fail the check.
 - **`tessere run`** validates first, and doesn't start a script with errors. Then it reads the configuration, creates the blocks and starts the listeners. The service runs until it receives Ctrl+C (`SIGINT`) or `SIGTERM`. Then its listeners stop accepting requests, requests in progress get time to finish, 10 seconds (`drainTimeout = 10000`) by default, and the logs are flushed.
+- **`tessere bundle`** validates first, and writes a script without errors to `--target`, or `-t`, as one file, with its imports and files included. You don't need it to run a script: it is for deploying one file. See [Project layout and bundling](#project-layout-and-bundling).
 
 Two options work with every command: `--quiet` (`-q`) shows only errors, and `--nocolor` (`-c`) turns colors off.
 
@@ -214,6 +216,39 @@ Responders [
 
 The imported file's blocks are inserted at that position and checked as if they were written there. Each import inserts its own copy, so several handlers can share a responder. An import path is relative to the file that imports it. An imported file holds one or more blocks, and may import other files, but not in a cycle.
 
+### Project layout and bundling
+
+A script of many files is a project, and you can lay it out as you like. Its **project root** is the directory that holds every file it uses: by default the directory of the main file, or the one you give with `--root`. Every path, of an import or of a [file](#files), is relative to the file that holds it, and can use `..`, but can't leave the project root.
+
+A project that keeps everything below its main file, as [examples/tea-shop](../examples/tea-shop) keeps its scripts and data in `src/`, needs no `--root`. This one keeps its data beside its scripts:
+
+```
+shop/
+├── data/
+│   └── shop.yaml
+└── src/
+    ├── index.tess             reads %yaml("../data/shop.yaml")%
+    ├── listener/web-listener.tess
+    └── workflow/checkout.tess
+```
+
+Its data is outside the directory of `src/index.tess`, so its commands name the project root:
+
+```bash
+cd shop
+tessere validate --script src/index.tess --root .
+tessere run --script src/index.tess --root .
+```
+
+`tessere run` runs these files as they are. To deploy the service as one file, bundle it:
+
+```bash
+tessere bundle --script src/index.tess --root . --target dist
+tessere run --script dist/index.tess
+```
+
+`--target` is the file to write, or a directory, such as `dist`, to write it in under the name of the main file. The bundle has each import replaced by the text of the file, indented to its place, with its comments and a comment naming the file. Each file it reads is embedded, as a base64 data URL in place of its path, and is still read when the service starts. So the bundle reads no other files, needs no `--root`, and runs anywhere you copy it. It describes the same service, but a problem found in it points into it, so edit the sources and bundle again. `tessere bundle` writes nothing but the bundle, and won't write over one of the script's own files. The [Reference](reference.md#bundling-a-script) lists the rules.
+
 ### What validation checks
 
 Before anything runs, `tessere validate` checks:
@@ -285,7 +320,7 @@ resolver = {{
 }}
 ```
 
-The path is relative to the script that reads it, and can't leave its directory. `tessere validate` reports a file that can't be read, or that isn't valid JSON or YAML. A file can't stand for a reference, or for a value that must be known when you validate, such as a log step's `level`. The [Reference](reference.md#files) lists these.
+The path is relative to the script that reads it, and can't leave the [project root](#project-layout-and-bundling). `tessere validate` reports a file that can't be read, or that isn't valid JSON or YAML. A file can't stand for a reference, or for a value that must be known when you validate, such as a log step's `level`. The [Reference](reference.md#files) lists these.
 
 ```hcl
 HttpListener(api) {
@@ -747,7 +782,7 @@ Steps [
 ]
 ```
 
-The steps of a bundle read the state of the steps before it, and, unless the bundle is concurrent, those before them in the bundle. Its `resolver` reads all of them. The steps after the bundle read only its value, `state.profile`: what is inside it is its own. Step ids must differ across the whole workflow, inside bundles too. [examples/steps](../examples/steps) shows bundles, sub-workflows, delays and conditions working together.
+The steps of a bundle read the state of the steps before it, and, unless the bundle is concurrent, those before them in the bundle. Its `resolver` reads all of them. The steps after the bundle read only its value, `state.profile`: what is inside it is its own. Step ids must differ across the whole workflow, inside bundles too. [examples/tea-shop](../examples/tea-shop) shows bundles, sub-workflows, delays and conditions working together.
 
 ### When a step fails
 
@@ -1135,6 +1170,6 @@ The Reference lists [every diagnostic code](reference.md#diagnostics).
 ## Where to go next
 
 - The [Reference](reference.md): every block, attribute, command and event.
-- The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); [steps](../examples/steps), for bundles, sub-workflows and delays; and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
+- The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); [tea-shop](../examples/tea-shop), for bundles, sub-workflows and delays, and a project of many files; and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
 - [Internals](internals.md), to build components and distributions.
 - The [specification](../SPEC.md), for the whole design and what is planned.

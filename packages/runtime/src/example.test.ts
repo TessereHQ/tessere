@@ -209,7 +209,7 @@ describe('examples/extended', () => {
 describe.each([
   'examples/hello/index.tess',
   'examples/logging/index.tess',
-  'examples/steps/index.tess',
+  'examples/tea-shop/src/index.tess',
   'docs/index.tess',
 ])('%s', (path) => {
   it('matches the manifests of the Standard Distribution', async () => {

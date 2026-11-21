@@ -13,7 +13,7 @@ The [examples](../examples):
 - [hello-agent](../examples/hello-agent/index.tess), the smallest agent, which answers questions with a workflow as its tool, with a chat page that shows the answer as it is written;
 - [hello-mcp](../examples/hello-mcp/index.tess), the smallest MCP server, which offers workflows as tools to agents elsewhere;
 - [logging](../examples/logging), which shows what a service logs, and how a script shapes its app log;
-- [steps](../examples/steps), a small shop whose workflows run steps at once and one after another in bundles, call other workflows, and wait;
+- [tea-shop](../examples/tea-shop), a small shop whose workflows run steps at once and one after another in bundles, call other workflows, and wait, laid out in several files and bundled into one;
 - [extended](../examples/extended/index.tess), which shows every feature of the language with a distribution of its own, [services.yaml](../examples/extended/services.yaml). It validates, but uses parts that don't run yet.
 
 The [specification](../SPEC.md) describes the whole design, including what is planned, as requirements.

@@ -1,9 +1,11 @@
-import { readFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { decodeDataUrl } from '@tessere/dsl';
 import { Runtime } from './Runtime';
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
@@ -11,6 +13,8 @@ const hello = join(root, 'examples/hello/index.tess');
 const logging = join(root, 'examples/logging/index.tess');
 const helloAgent = join(root, 'examples/hello-agent/index.tess');
 const helloMcp = join(root, 'examples/hello-mcp/index.tess');
+const teaShop = join(root, 'examples/tea-shop');
+const teaShopScript = join(teaShop, 'src/index.tess');
 // The Standard Distribution's service definition.
 const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
@@ -456,6 +460,120 @@ describe('examples/logging', () => {
     ]);
     expect(lines[0]).toContain('workflow.id=place-order workflow.stepId=stock');
     expect(lines[6]).toContain('"data":{"item":"tea","wanted":12,"available":10}');
+  });
+});
+
+// A service model without what a bundle changes (DSL-125): the source
+// locations, the paths of the files it reads, and the indentation of the
+// lines of expressions.
+function withoutPaths(value: unknown): unknown {
+  if (Array.isArray(value)) {
+    return value.map(withoutPaths);
+  }
+  if (typeof value !== 'object' || value === null) {
+    return value;
+  }
+  const record = value as Record<string, unknown>;
+  const file = record.$__value__ === 'placeholder' && ['file', 'json', 'yaml'].includes(String(record.source));
+  const expression = record.$__value__ === 'expression';
+  return Object.fromEntries(
+    Object.entries(record)
+      .filter(([key, entry]) => {
+        const location = key === 'location' || (key === 'source' && typeof entry === 'object');
+        return !location && !(file && key === 'name');
+      })
+      .map(([key, entry]) => [
+        key,
+        expression && key === 'source' && typeof entry === 'string'
+          ? entry.replace(/^[ \t]+/gm, '')
+          : withoutPaths(entry),
+      ]),
+  );
+}
+
+describe('examples/tea-shop', () => {
+  // Directories that bundles were written to, removed after each test.
+  const targets: string[] = [];
+
+  afterEach(async () => {
+    await Promise.all(targets.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+  });
+
+  async function targetDir(): Promise<string> {
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-bundle-'));
+    targets.push(dir);
+    return dir;
+  }
+
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(teaShopScript);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('names the project root that its files may not leave, by default the directory of the script', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const narrow = await runtime.validate(teaShopScript, { root: join(teaShop, 'src/workflow') });
+    await runtime.close();
+    expect(narrow.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
+  });
+
+  it('bundles into one file, which stands alone and describes the same service', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const dir = await targetDir();
+    const target = join(dir, 'dist/index.tess');
+    const bundled = await runtime.bundle(teaShopScript, { target });
+    expect(bundled).toEqual({ diagnostics: [], file: target });
+    expect(await readdir(dir, { recursive: true })).toEqual(['dist', join('dist', 'index.tess')]);
+
+    const bundle = await readFile(target, 'utf8');
+    expect(bundle).not.toMatch(/^\s*import "/m);
+    const [, url = ''] = /%yaml\("([^"]+)"\)%/.exec(bundle) ?? [];
+    expect(decodeDataUrl(url)).toBe(await readFile(join(teaShop, 'src/data/shop.yaml'), 'utf8'));
+
+    const source = await runtime.validate(teaShopScript);
+    const result = await runtime.validate(target);
+    await runtime.close();
+    expect(result.diagnostics).toEqual([]);
+    expect(withoutPaths(result.model)).toEqual(withoutPaths(source.model));
+  });
+
+  it('refuses to write over one of its own files', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const target = join(teaShop, 'src/workflow/web/checkout.tess');
+    await expect(runtime.bundle(teaShopScript, { target })).rejects.toThrow(
+      `The target ${target} is one of the script's own files`,
+    );
+    await expect(runtime.bundle(teaShopScript, { target: join(teaShop, 'src') })).rejects.toThrow(
+      `The target ${teaShopScript} is one of the script's own files`,
+    );
+    await runtime.close();
+  });
+
+  it("writes into a target that is a directory, under the script's name", async () => {
+    const runtime = await Runtime.create(services, { env });
+    const dir = await targetDir();
+    const existing = await runtime.bundle(teaShopScript, { target: dir });
+    const created = await runtime.bundle(teaShopScript, { target: `${join(dir, 'dist')}/` });
+    await runtime.close();
+    expect(existing.file).toBe(join(dir, 'index.tess'));
+    expect(created.file).toBe(join(dir, 'dist', 'index.tess'));
+    expect((await readdir(dir, { recursive: true })).sort()).toEqual([
+      'dist',
+      join('dist', 'index.tess'),
+      'index.tess',
+    ]);
+  });
+
+  it('writes nothing for a script with errors', async () => {
+    const runtime = await Runtime.create(services, { env, read: () => Promise.resolve('Project {\n}') });
+    const target = join(await targetDir(), 'index.tess');
+    const { diagnostics, file } = await runtime.bundle('broken.tess', { target });
+    await runtime.close();
+    expect(file).toBeNull();
+    expect(diagnostics.map(({ code }) => code)).toContain('DSL_MISSING_REQUIRED');
+    await expect(readFile(target, 'utf8')).rejects.toThrow('ENOENT');
   });
 });
 

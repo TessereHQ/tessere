@@ -1,0 +1,115 @@
+// The stand-in systems, on a port of their own. Each waits as long as
+// data/shop.yaml says, then answers from it.
+HttpListener(systems) {
+  Config {
+    port = {{ config.backend_port }}
+  }
+
+  Routes [
+    Route(backend-customer) {
+      method = "GET"
+      path = "/customers/{customerId}"
+
+      Handlers [
+        Handler {
+          Workflow(@backend-customer) {
+            params = {{ request.params.customerId }}
+          }
+
+          Responders [
+            Responder(missing) {
+              condition = {{ workflow === null }}
+              statusCode = 404
+              body = {
+                message = "No such customer"
+              }
+            }
+            Responder(customer) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    Route(backend-orders) {
+      method = "GET"
+      path = "/orders"
+
+      Handlers [
+        Handler {
+          Workflow(@backend-orders) {
+            params = {{ request.query.customer ?? "" }}
+          }
+
+          Responders [
+            Responder(orders) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    Route(backend-loyalty) {
+      method = "GET"
+      path = "/loyalty/{customerId}"
+
+      Handlers [
+        Handler {
+          Workflow(@backend-loyalty) {
+            params = {{ request.params.customerId }}
+          }
+
+          Responders [
+            Responder(loyalty) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    Route(backend-pay) {
+      method = "POST"
+      path = "/payments"
+
+      Handlers [
+        Handler {
+          Workflow(@backend-pay) {
+            params = {
+              customerId = {{ request.body?.customerId }}
+              amount = {{ request.body?.amount }}
+            }
+          }
+
+          Responders [
+            Responder(accepted) {
+              statusCode = 202
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+
+    Route(backend-payment) {
+      method = "GET"
+      path = "/payments/{paymentId}"
+
+      Handlers [
+        Handler {
+          Workflow(@backend-payment) {
+            params = {{ request.params.paymentId }}
+          }
+
+          Responders [
+            Responder(payment) {
+              body = {{ workflow }}
+            }
+          ]
+        }
+      ]
+    }
+  ]
+}

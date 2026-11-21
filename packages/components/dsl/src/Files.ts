@@ -1,3 +1,4 @@
+import { isAbsolute, relative, resolve, sep } from 'node:path';
 import { parseDocument } from 'yaml';
 
 /**
@@ -27,4 +28,10 @@ export function parseData(source: 'json' | 'yaml', text: string): unknown {
   // The library's message is followed by a picture of the line, after a
   // colon, which does not fit on one line.
   throw new Error((problem.message.split('\n')[0] ?? '').replace(/:$/, ''));
+}
+
+// True if `file` is `directory` or inside it, after resolving both.
+export function isInside(file: string, directory: string): boolean {
+  const path = relative(resolve(directory), resolve(file));
+  return path === '' || (!isAbsolute(path) && path !== '..' && !path.startsWith(`..${sep}`));
 }

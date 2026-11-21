@@ -22,10 +22,15 @@ The details of everything a script author uses: the `tessere` command, the scrip
 tessere <command> [arguments] [options]
 ```
 
-| Command    | Arguments                 | What it does                                                                               | Exit code                                                     |
-| ---------- | ------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `validate` | `--script`, `-s` `<file>` | Checks the script and the files it imports, and prints each problem                        | 0 if there are no errors, 1 otherwise                         |
-| `run`      | `--script`, `-s` `<file>` | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM` | 0 after it stops, 1 if the script has errors or doesn't start |
+| Command    | Arguments                                                         | What it does                                                                                              | Exit code                                                     |
+| ---------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `validate` | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                       | 0 if there are no errors, 1 otherwise                         |
+| `run`      | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                | 0 after it stops, 1 if the script has errors or doesn't start |
+| `bundle`   | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script) | 0 if it was written, 1 if the script has errors               |
+
+| Command option         | Commands                    | What it does                                                                                          |
+| ---------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `--root`, `-r` `<dir>` | `validate`, `run`, `bundle` | The project root, which the script's imports and files can't leave. By default the script's directory |
 
 | Option            | What it does     |
 | ----------------- | ---------------- |
@@ -35,6 +40,33 @@ tessere <command> [arguments] [options]
 Without arguments, `tessere` shows its commands. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 
 When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
+
+### Bundling a script
+
+`tessere bundle` turns a script of many files into one file, to deploy or to hand on. You never need to bundle a script to run it: `tessere run` runs the files as they are. It follows these rules:
+
+1. **A project has a root.** The project root is a directory that holds every file the script uses. Set it with `--root`; by default it is the script's directory, so a script that keeps everything beside or below it needs no `--root`.
+2. **Every path is relative to the file that holds it**: an `import`, and the path of a [file](#files), in any `.tess` file. A path can use `..`, but can't be absolute or leave the project root. `tessere validate` reports one that does, so a script that validates can also be bundled.
+3. **The layout is yours.** Within the root, put scripts and data in any directories, at any depth. Nothing depends on a directory's name.
+4. **A file's path can be a data URL**, which holds the file's text itself: see [Files](#files).
+5. **Bundling writes one file**, and nothing else. The target is that file, or, if it is a directory, or ends with `/`, the directory the file goes in, under the name of the script: `--target dist` writes `dist/index.tess` for `index.tess`. In the bundle:
+   - Each `import` is replaced, in its place and indented to it, by the text of the file it names, and so on for the imports in that file, with their comments. A comment before each names the file it came from. A file imported twice is there twice.
+   - Each `%file(...)%`, `%json(...)%` and `%yaml(...)%` gets a base64 data URL of its file in place of its path. The data is still read when the service starts, from the bundle.
+6. **The bundle stands alone.** It imports and reads no files, so you can validate and run it without `--root`, from anywhere, such as in a container image.
+7. **It is the same service.** Only the source locations differ, which name the bundle, so problems found in it point into it; and the paths of files; and the indentation of expressions, which changes only where it can't change their value.
+8. **It writes over nothing of yours.** The target's directory is created if needed, and an existing bundle is replaced, but a target that is one of the script's own files is refused.
+
+For a project whose scripts are in `src/` and whose data is in `data/` beside it:
+
+```
+tessere bundle --script src/index.tess --root . --target dist
+
+src/index.tess          ┐
+src/workflow/*.tess     │  →  dist/index.tess
+data/shop.yaml          ┘
+```
+
+`src/index.tess` reads `%yaml("../data/shop.yaml")%`, and `dist/index.tess` holds `%yaml("data:application/yaml;base64,…")%`.
 
 ### Environment
 
@@ -128,7 +160,7 @@ Placeholders are read when the service starts. A placeholder is a whole value, n
 
 ### Files
 
-A file beside the script gives a value, read when the service starts:
+A file of the project gives a value, read when the service starts:
 
 | Value            | Gives                                                                   |
 | ---------------- | ----------------------------------------------------------------------- |
@@ -152,7 +184,9 @@ The files belong to the project, unlike its environment, so a file can be read a
 
 An expression can't read a file. To use one in an expression, read it into `Config`, and the expression reads `config.<key>`.
 
-The path is a string, relative to the directory of the script that reads it, and can't be absolute or leave that directory: such a path is `DSL_INVALID_VALUE`. `tessere validate` reports a file that can't be read as `DSL_FILE_NOT_FOUND`, and a file that isn't valid JSON or YAML as `DSL_INVALID_FILE`. YAML is read with its core schema: `no` is a string, and a duplicate key, a second document or a YAML 1.1 tag such as `!!binary` is an error. The data is checked against what the attribute takes when the service starts, as any value is then.
+The path is a string, relative to the directory of the script that reads it, and can't be absolute or leave the [project root](#bundling-a-script), by default the directory of the main script: such a path is `DSL_INVALID_VALUE`.
+
+The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which holds the file's text, base64 if it says `;base64` and percent-encoded otherwise: `%yaml("data:application/yaml;base64,cmF0ZTogMwo=")%` reads as a file that holds `rate: 3` would. Its media type is only a label: the placeholder says how the text is read. `tessere bundle` writes files this way. A data URL that can't be decoded is `DSL_INVALID_VALUE`. `tessere validate` reports a file that can't be read as `DSL_FILE_NOT_FOUND`, and a file that isn't valid JSON or YAML as `DSL_INVALID_FILE`. YAML is read with its core schema: `no` is a string, and a duplicate key, a second document or a YAML 1.1 tag such as `!!binary` is an error. The data is checked against what the attribute takes when the service starts, as any value is then.
 
 ### References
 
@@ -1267,7 +1301,7 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | Code                       | Raised when                                                                                                                                              |
 | -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `DSL_SYNTAX`               | The text doesn't match the grammar                                                                                                                       |
-| `DSL_IMPORT`               | An imported file is missing, holds no blocks, or is imported in a cycle                                                                                  |
+| `DSL_IMPORT`               | An imported file is missing, holds no blocks, is outside the project root, or is imported in a cycle                                                     |
 | `DSL_UNKNOWN_TYPE`         | A block's type doesn't exist in the distribution                                                                                                         |
 | `DSL_TYPE_NOT_ACCEPTED`    | A block's type isn't accepted where it is written                                                                                                        |
 | `DSL_ID_REQUIRED`          | A block's type requires an id and none is given, or takes none and one is                                                                                |
