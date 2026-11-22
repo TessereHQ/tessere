@@ -14,6 +14,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Expressions](#expressions)
 - [Receiving requests](#receiving-requests)
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
+- [Working with files](#working-with-files)
 - [Workflows](#workflows)
 - [Calling other systems](#calling-other-systems)
 - [Agents](#agents)
@@ -417,7 +418,7 @@ body = (mus){{
 
 ## Receiving requests
 
-A listener receives requests and starts workflows. The Standard Distribution has listeners for HTTP, `HttpListener`, which this section is about; for MCP, `McpListener` ([Agents elsewhere](#agents-elsewhere)); and for timetables, `ScheduleListener` ([Running workflows on a schedule](#running-workflows-on-a-schedule)):
+A listener receives requests and starts workflows. The Standard Distribution has listeners for HTTP, `HttpListener`, which this section is about; for MCP, `McpListener` ([Agents elsewhere](#agents-elsewhere)); for timetables, `ScheduleListener` ([Running workflows on a schedule](#running-workflows-on-a-schedule)); and for files, `FilesystemListener` ([Working with files](#working-with-files)):
 
 ```hcl
 Listeners [
@@ -687,6 +688,148 @@ ScheduleListener(jobs) {
 
 A single schedule can be turned off the same way, such as `enabled = {{ config.env == "PROD" }}`.
 
+## Working with files
+
+Two components work with files: a `FilesystemListener` runs a workflow when a file is created, changed or deleted, and a `FilesystemConnector` reads and writes files for workflows. Each works in a root, a directory you choose anywhere on the host, such as a mounted volume or `/tmp`. It needn't have anything to do with your project's directory. Nothing they do can leave it.
+
+```hcl
+Config {
+  orders_dir = %env(ORDERS_DIR, "/var/spool/orders")%
+}
+
+Connectors [
+  FilesystemConnector(files) {
+    Config {
+      root = {{ config.orders_dir }}
+    }
+  }
+]
+
+Listeners [
+  FilesystemListener(orders) {
+    Config {
+      root = {{ config.orders_dir }}
+    }
+
+    Watchers [
+      Watcher(new-orders) {
+        paths = ["inbox/*.json"]
+        on = ["created"]
+        existing = true
+
+        Workflow(@import-order) {
+          params = {
+            path = {{ file.path }}
+            name = {{ file.name }}
+          }
+        }
+      }
+    ]
+  }
+]
+```
+
+To try them, run [examples/hello-files](../examples/hello-files/index.tess), drop its sample order into `/tmp/tessere-hello-files/inbox/`, and read the receipt it writes.
+
+> The filesystem listener and connector are drafts, described in [the proposal](proposals/filesystem.md).
+
+### Reacting to files
+
+Each `Watcher` is one kind of file the listener reacts to. Its `paths` are patterns relative to the root:
+
+| Pattern              | Matches                                                |
+| -------------------- | ------------------------------------------------------ |
+| `config/prices.yaml` | That one file                                          |
+| `inbox/*.json`       | The JSON files directly in `inbox/`                    |
+| `inbox/**/*.csv`     | The CSV files in `inbox/` and every directory below it |
+| `inbox/*.{json,csv}` | Either                                                 |
+| `**`                 | Any file under the root                                |
+
+`ignore` lists patterns to leave out, and `on` the kinds of change the watcher takes: `created`, `changed` and `deleted`, the first two by default. The first watcher, in order, that matches a change handles it, and runs its one workflow or agent, with `params` checked against its `Params`. A name that starts with a dot, as temporary files' do, is matched only by a pattern that names the dot.
+
+A run reads the change as `file`: its `path` relative to the root, `name`, `dir`, `ext`, `event`, the `watcher` that handles it, and, unless it was deleted, its `size` and when it was `modified`; and `time`, when the listener saw it. The listener's `Session` reads it too, such as `Session { file = {{ file.path }} }`. The listener doesn't read the file: your workflow reads it, if it needs to, with a connector whose root is the same, which takes `file.path` as it is.
+
+- **A file still being written**, such as a large upload, isn't handled until its size has stayed the same for `Config.settle` milliseconds, 2000 by default. A file that a program writes under another name and then renames into place, as the connector does, is complete as soon as it appears: when every program that writes to the directory does that, `settle = 0` handles files at once.
+- **The changes to one file** are handled one after another, and a waiting `changed` absorbs the next. At most `Config.concurrency` runs, 4 by default, happen at once.
+- **A move** is `deleted` at the old path and `created` at the new one.
+- **Links** aren't followed: nothing outside the root is seen.
+- **Changes made while the service is stopped** aren't seen. With `existing = true`, the files there when the service starts are `created`. A workflow that moves each file out of the inbox once it has handled it, such as to `done/`, then makes an inbox that survives restarts.
+- **Don't write where you watch.** A workflow that writes into the paths of its own watcher starts itself again. Watch `inbox/`, and write to `outbox/`.
+- **Shares** mounted over NFS or SMB, and directories that Docker Desktop shares from your machine, often send no notifications of changes. Set `Config.poll = 1000` to look at the files every second instead.
+
+As for a schedule, nobody waits for the run, so each change ends with an event in the app log: `run.completed`, `run.rejected` or `run.failed` ([FilesystemListener events](reference.md#filesystemlistener-events)).
+
+### Reading and writing files
+
+A `ConnectorStep`'s `options` name the `operation`, and give its arguments, with paths relative to the root:
+
+```hcl
+ConnectorStep(order) {
+  connector = @files
+  options = {
+    operation = "read"
+    path = {{ params.path }}
+    format = "json"
+  }
+}
+
+ConnectorStep(receipt) {
+  connector = @files
+  options = {
+    operation = "write"
+    path = {{ `outbox/${params.name}` }}
+    content = {{ ({ order: state.order.content.id }) }}
+  }
+}
+
+ConnectorStep(archive) {
+  connector = @files
+  options = {
+    operation = "move"
+    from = {{ params.path }}
+    to = {{ `done/${params.name}` }}
+  }
+}
+```
+
+The operations are `read`, `write`, `list`, `stat`, `move`, `copy`, `delete` and `mkdir`. A read gives the file's `content` as text, as the data its JSON holds with `format = "json"`, or as Base64 with `format = "base64"`. A write writes a string as text, and anything else as JSON. It replaces the file, unless `mode = "create"`, which fails if the file exists, or `mode = "append"`. It also creates the directories the file needs. Writes, copies and moves are atomic: a reader, such as a listener, sees the whole file or none of it.
+
+A step that fails ends the workflow, and a workflow can't catch it. So asking about a file answers rather than fails: `stat` gives `exists: false` for a file that isn't there, and `delete` `deleted: false`. Ask first, and put a condition on the steps that need the file:
+
+```hcl
+ConnectorStep(existing) {
+  connector = @files
+  options = {
+    operation = "stat"
+    path = {{ `outbox/${params.name}` }}
+  }
+}
+
+ConnectorStep(receipt) {
+  condition = {{ state.existing.exists }}
+  connector = @files
+  options = {
+    operation = "read"
+    path = {{ `outbox/${params.name}` }}
+    format = "json"
+  }
+}
+```
+
+The [Reference](reference.md#filesystemconnector) lists every operation, argument and error code.
+
+### The root and its sandbox
+
+A path is relative to the root, and can never leave it. An absolute path, such as `/etc/passwd`, a path with `..`, and a path that leads out of the root through a link all fail the step with `FS_OUTSIDE_ROOT`. The app log records them as `call.refused`, at `warn`. So a name that comes from a request, a file or a model is safe to put in a path. Check it in the workflow's `Params` too, such as with a `pattern`, so that a mistake is answered with 400 rather than 500.
+
+The root must exist when the service starts, so that a mistake in a mounted path stops the service, rather than files written inside the container. `createRoot = true` creates it instead, for a directory the service owns, such as one under `/tmp`. `readOnly = true` makes a connector that can only read, list and inspect.
+
+The sandbox protects against paths, not against your script, which chooses the root, nor against another program that can change the directories inside the root while the service works in it. Give such programs no write access to the root.
+
+### Running more than one instance
+
+Every instance of a service that watches a shared directory sees every change, so each file is handled once by each instance. Watch on one instance, and turn the listener off on the others with `enabled = {{ config.watch_files }}`, as for schedules.
+
 ## Workflows
 
 A workflow takes parameters, runs its steps in order and returns a result:
@@ -890,7 +1033,7 @@ If a step fails, for example because its expression throws or its connector can'
 
 ## Calling other systems
 
-A connector calls another system on a workflow's behalf. Connectors are declared once, in the project's `Connectors`, and used by any number of `ConnectorStep`s. The Standard Distribution has one, `HttpConnector`:
+A connector calls another system on a workflow's behalf. Connectors are declared once, in the project's `Connectors`, and used by any number of `ConnectorStep`s. The Standard Distribution has `HttpConnector`, which this section is about; `McpConnector`, for the tools of MCP servers ([Tools elsewhere](#tools-elsewhere)); and `FilesystemConnector`, for files ([Working with files](#working-with-files)):
 
 ```hcl
 Connectors [

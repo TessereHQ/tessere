@@ -1,4 +1,4 @@
-import { mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
@@ -15,6 +15,7 @@ const helloAgent = join(root, 'examples/hello-agent/index.tess');
 const helloMcp = join(root, 'examples/hello-mcp/index.tess');
 const helloMcpClient = join(root, 'examples/hello-mcp-client/index.tess');
 const helloSchedule = join(root, 'examples/hello-schedule/index.tess');
+const helloFiles = join(root, 'examples/hello-files/index.tess');
 const teaShop = join(root, 'examples/tea-shop');
 const teaShopScript = join(teaShop, 'src/index.tess');
 // The Standard Distribution's service definition.
@@ -623,6 +624,115 @@ describe('examples/hello-schedule', () => {
     expect(beat?.event?.data).toEqual({ time: completed?.event?.data?.time });
     expect(beat?.session).toMatch(/^[0-9a-f-]{36}$/);
     expect(beat?.session).toBe(completed?.session);
+  });
+});
+
+describe('examples/hello-files', () => {
+  const order = join(root, 'examples/hello-files/orders/order-1.json');
+
+  // Waits until `predicate` holds, for up to five seconds.
+  async function until(predicate: () => Promise<boolean>): Promise<void> {
+    const deadline = Date.now() + 5000;
+    while (!(await predicate())) {
+      if (Date.now() > deadline) {
+        throw new Error('Timed out waiting');
+      }
+      await new Promise((resolve) => setTimeout(resolve, 50));
+    }
+  }
+
+  async function exists(path: string): Promise<boolean> {
+    try {
+      await readFile(path);
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(helloFiles);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('turns an order dropped into its inbox into a receipt, and refuses a path that leaves its root', async () => {
+    const port = await freePort();
+    const files = await mkdtemp(join(tmpdir(), 'tessere-hello-files-'));
+    const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port), FILES_ROOT: files } });
+    const url = `http://127.0.0.1:${port}`;
+    try {
+      const app = await linesOn(process.stderr, async () => {
+        try {
+          const { diagnostics } = await runtime.start(helloFiles);
+          expect(diagnostics).toEqual([]);
+          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: [] });
+
+          await mkdir(join(files, 'inbox'));
+          await copyFile(order, join(files, 'inbox', 'order-1.json'));
+          await until(() => exists(join(files, 'done', 'order-1.json')));
+
+          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: ['order-1.json'] });
+          const receipt = await fetch(`${url}/receipt?name=order-1.json`);
+          expect([receipt.status, await receipt.json()]).toEqual([
+            200,
+            { order: 'order-1', customer: 'Ada', total: 34 },
+          ]);
+          expect((await fetch(`${url}/receipt?name=order-404.json`)).status).toBe(404);
+
+          // The name leaves the root, so the connector refuses it, and the
+          // request fails without saying why.
+          const escape = await fetch(`${url}/receipt?name=../../../etc/passwd`);
+          expect([escape.status, await escape.json()]).toEqual([500, { message: 'Internal Server Error' }]);
+        } finally {
+          await runtime.close();
+        }
+      });
+
+      expect(JSON.parse(await readFile(join(files, 'outbox', 'order-1.json'), 'utf8'))).toEqual({
+        order: 'order-1',
+        customer: 'Ada',
+        total: 34,
+      });
+      expect(await readdir(join(files, 'inbox'))).toEqual([]);
+      const lines = app.map(prettyLine);
+      expect(lines.find(({ message }) => message === 'A run for a file completed')?.event?.data).toMatchObject({
+        watcher: 'orders',
+        event: 'created',
+        path: 'inbox/order-1.json',
+        workflow: 'process-order',
+      });
+      const refused = lines.find(({ message }) => message === 'The file operation was refused');
+      expect([refused?.level, refused?.event?.data]).toEqual([
+        'WARN',
+        { operation: 'stat', path: 'outbox/../../../etc/passwd', reason: 'outside-root' },
+      ]);
+    } finally {
+      await rm(files, { recursive: true, force: true });
+    }
+  });
+
+  it('handles the orders already in its inbox when it starts', async () => {
+    const files = await mkdtemp(join(tmpdir(), 'tessere-hello-files-'));
+    await mkdir(join(files, 'inbox'));
+    await copyFile(order, join(files, 'inbox', 'order-1.json'));
+    const runtime = await Runtime.create(services, {
+      env: { ...env, PORT: String(await freePort()), FILES_ROOT: files },
+    });
+    try {
+      await linesOn(process.stderr, async () => {
+        try {
+          await runtime.start(helloFiles);
+          await until(() => exists(join(files, 'done', 'order-1.json')));
+        } finally {
+          await runtime.close();
+        }
+      });
+      expect(await exists(join(files, 'outbox', 'order-1.json'))).toBe(true);
+    } finally {
+      await rm(files, { recursive: true, force: true });
+    }
   });
 });
 

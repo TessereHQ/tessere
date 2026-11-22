@@ -24,6 +24,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/cli`                     | [packages/components/cli](packages/components/cli)                                         | General-purpose command-line component                               |
 | `@tessere/config`                  | [packages/components/config](packages/components/config)                                   | The project's global configuration                                   |
 | `@tessere/connector-amqp`          | [packages/components/connector-amqp](packages/components/connector-amqp)                   | AMQP connector                                                       |
+| `@tessere/connector-filesystem`    | [packages/components/connector-filesystem](packages/components/connector-filesystem)       | Filesystem connector: reads and writes files inside a sandboxed root |
 | `@tessere/connector-graphql`       | [packages/components/connector-graphql](packages/components/connector-graphql)             | GraphQL connector                                                    |
 | `@tessere/connector-grpc`          | [packages/components/connector-grpc](packages/components/connector-grpc)                   | gRPC connector                                                       |
 | `@tessere/connector-http`          | [packages/components/connector-http](packages/components/connector-http)                   | HTTP connector                                                       |
@@ -37,6 +38,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/expression-coffeescript` | [packages/components/expression-coffeescript](packages/components/expression-coffeescript) | CoffeeScript expression engine                                       |
 | `@tessere/expression-javascript`   | [packages/components/expression-javascript](packages/components/expression-javascript)     | JavaScript expression engine                                         |
 | `@tessere/expression-mustache`     | [packages/components/expression-mustache](packages/components/expression-mustache)         | Mustache expression engine                                           |
+| `@tessere/listener-filesystem`     | [packages/components/listener-filesystem](packages/components/listener-filesystem)         | Filesystem listener: workflows and agents when files change          |
 | `@tessere/listener-graphql`        | [packages/components/listener-graphql](packages/components/listener-graphql)               | GraphQL listener                                                     |
 | `@tessere/listener-grpc`           | [packages/components/listener-grpc](packages/components/listener-grpc)                     | gRPC listener                                                        |
 | `@tessere/listener-http`           | [packages/components/listener-http](packages/components/listener-http)                     | HTTP listener                                                        |
@@ -110,7 +112,7 @@ npm run build
 
 The workspace links point to the package folders, so packages use each other's local code without publishing. Opening one of those links shows the whole package, `src/` included, but imports resolve only to the compiled `dist/` through each package's `exports` field.
 
-That means a package sees changes in another package only after it is rebuilt. While developing, keep a watch build running:
+That means a package sees changes in another package only after it is rebuilt. While developing, keep a watcher build running:
 
 ```bash
 npx tsc -b --watch

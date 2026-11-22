@@ -1,0 +1,91 @@
+# Manifest of @tessere/connector-filesystem: the types it provides to scripts (CORE-016).
+types:
+  FilesystemConnector:
+    kind: connector
+    export: FilesystemConnector
+    description: Reads and writes files inside a root directory that no path can leave.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # A data child: written as Config { ... } in a script. Each value may be
+        # an expression evaluated when the service starts, so that it can come
+        # from the project's config or the environment.
+        Config:
+          type: object
+          properties:
+            # The directory the connector works in, anywhere the author chooses,
+            # such as a mounted volume or /tmp: absolute, or relative to the
+            # directory the service runs in. No path a step gives can leave it,
+            # whether by .., by being absolute, or through a link.
+            root:
+              type: string
+              minLength: 1
+              x-tessere: { expression: instantiation }
+            createRoot:
+              type: boolean
+              default: false
+              description: Whether to create the root when it doesn't exist.
+              x-tessere: { expression: instantiation }
+            readOnly:
+              type: boolean
+              default: false
+              description: Whether to refuse everything but read, list and stat.
+              x-tessere: { expression: instantiation }
+            maxReadSize:
+              type: integer
+              minimum: 1
+              default: 10485760
+              description: Bytes a read may give, 10 MiB by default. What a step reads is held in memory.
+              x-tessere: { expression: instantiation }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds an operation may take before it fails.
+              x-tessere: { expression: instantiation }
+          required: [root]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # One event for each operation. None holds what a file contains, and paths
+    # are relative to the root, which is never named.
+    events:
+      call.completed:
+        level: debug
+        message: The file operation completed
+        data:
+          type: object
+          properties:
+            operation: { enum: [read, write, list, stat, move, copy, delete, mkdir] }
+            path: { type: string, description: 'The path, or the source of a move or copy, relative to the root' }
+            to: { type: string, description: The target of a move or copy }
+            bytes: { type: integer, description: Bytes read or written }
+            duration: { type: number, description: Milliseconds }
+      call.refused:
+        level: warn
+        message: The file operation was refused
+        description: >-
+          A path was refused because it is not one the connector takes, leaves the root, or leads out of it through a
+          link; or a change was asked of a read-only connector. Paths that leave the root may be attempts to get out.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            path: { type: string, description: 'The path as it was given, cut short if it is long' }
+            reason: { enum: [invalid-path, outside-root, link-outside-root, read-only] }
+      call.failed:
+        level: warn
+        message: The file operation failed
+        description: The request was not valid, or the operation failed, such as for a missing file or permissions.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            path: { type: string }
+            code: { type: string, description: 'The code of the error, such as FS_NOT_FOUND' }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, description, Config, $events]

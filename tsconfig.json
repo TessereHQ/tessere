@@ -17,6 +17,9 @@
       "path": "packages/components/connector-amqp"
     },
     {
+      "path": "packages/components/connector-filesystem"
+    },
+    {
       "path": "packages/components/connector-graphql"
     },
     {
@@ -54,6 +57,9 @@
     },
     {
       "path": "packages/components/expression-mustache"
+    },
+    {
+      "path": "packages/components/listener-filesystem"
     },
     {
       "path": "packages/components/listener-graphql"

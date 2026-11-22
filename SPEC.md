@@ -122,8 +122,10 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
 | `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
 | `@tessere/listener-schedule`       | `packages/components/listener-schedule`       | Components        |
+| `@tessere/listener-filesystem`     | `packages/components/listener-filesystem`     | Components        |
 | `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
 | `@tessere/connector-mcp`           | `packages/components/connector-mcp`           | Components        |
+| `@tessere/connector-filesystem`    | `packages/components/connector-filesystem`    | Components        |
 | `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
 | `@tessere/connector-grpc`          | `packages/components/connector-grpc`          | Components        |
 | `@tessere/connector-kafka`         | `packages/components/connector-kafka`         | Components        |
@@ -364,6 +366,8 @@ A connector performs operations against another system on a workflow's behalf. A
 - **CONN-006** (SHOULD) A connector SHOULD report whether it is healthy, for use in readiness checks (RT-006).
 - **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
 
+A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.
@@ -403,6 +407,8 @@ For example, a route for `GET /orders/{orderId}` maps the path parameter `orderI
 
 A draft of the schedule listener, `ScheduleListener`, which starts workflows and agents on a timetable of cron expressions, is in [the proposal](docs/proposals/schedule-listener.md) and the [listener-schedule SPEC](packages/components/listener-schedule/SPEC.md).
 
+A draft of the filesystem listener, `FilesystemListener`, which starts workflows and agents when files are created, changed or deleted in a directory, is in [the proposal](docs/proposals/filesystem.md) and the [listener-filesystem SPEC](packages/components/listener-filesystem/SPEC.md).
+
 ### 3.5 DSL and CLI
 
 The DSL, the CLI and the manifest reader are components too, but they are tools rather than parts of a service:
@@ -418,7 +424,7 @@ Both are wired in by the runtime ([section 5](#5-runtime)), or by a custom distr
 
 ### 3.6 Standard components
 
-The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), and the log sinks `sink-file` and `sink-otel` (LOG-018). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
+The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), `listener-filesystem` and `connector-filesystem`, drafts in [the filesystem proposal](docs/proposals/filesystem.md), and the log sinks `sink-file` and `sink-otel` (LOG-018). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
 
 ### 3.7 Status
 

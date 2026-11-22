@@ -14,6 +14,7 @@ The [examples](../examples):
 - [hello-mcp](../examples/hello-mcp/index.tess), the smallest MCP server, which offers workflows as tools to agents elsewhere;
 - [hello-mcp-client](../examples/hello-mcp-client/index.tess), the smallest MCP client, whose workflow and agent use the tools of hello-mcp;
 - [hello-schedule](../examples/hello-schedule/index.tess), the smallest scheduled service, whose workflows run on a timetable of cron expressions;
+- [hello-files](../examples/hello-files/index.tess), the smallest service that handles files, whose workflow turns each order dropped into an inbox into a receipt, and whose routes show that no path can leave its root;
 - [logging](../examples/logging), which shows what a service logs, and how a script shapes its app log;
 - [tea-shop](../examples/tea-shop), a small shop whose workflows run steps at once and one after another in bundles, call other workflows, and wait, laid out in several files and bundled into one;
 - [extended](../examples/extended/index.tess), which shows every feature of the language with a distribution of its own, [services.yaml](../examples/extended/services.yaml). It validates, but uses parts that don't run yet.

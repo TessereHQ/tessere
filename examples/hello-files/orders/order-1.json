@@ -1,0 +1,8 @@
+{
+  "id": "order-1",
+  "customer": "Ada",
+  "items": [
+    { "product": "Earl Grey", "quantity": 2, "price": 4.5 },
+    { "product": "Teapot", "quantity": 1, "price": 25 }
+  ]
+}

@@ -16,6 +16,9 @@
       "path": "../components/config"
     },
     {
+      "path": "../components/connector-filesystem"
+    },
+    {
       "path": "../components/connector-http"
     },
     {
@@ -35,6 +38,9 @@
     },
     {
       "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/listener-filesystem"
     },
     {
       "path": "../components/listener-http"

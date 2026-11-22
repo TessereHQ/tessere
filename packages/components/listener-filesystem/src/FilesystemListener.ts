@@ -1,0 +1,446 @@
+import { posix } from 'node:path';
+import type {
+  Config,
+  Execution,
+  IEventEmitter,
+  ILogger,
+  IListener,
+  IResolver,
+  ListenerContext,
+  WorkflowRequest,
+  WorkflowResult,
+} from '@tessere/core';
+import { WorkflowParamsError } from '@tessere/core';
+import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
+import { Queue } from './Queue';
+import type { ChangeKind, Watcher } from './Watcher';
+import { watchFiles } from './FileWatcher';
+import type { Change, IFileWatcher, FileWatcherFactory } from './FileWatcher';
+import type { WorkflowCall } from './WorkflowCall';
+
+/** A `FilesystemListener`'s `Config`. */
+export type FilesystemListenerConfig = Config & {
+  /**
+   * The directory it watches, which nothing it sees can be outside of:
+   * absolute, or relative to the working directory.
+   */
+  root: string;
+  /** Whether to create the root when it doesn't exist. False if not given. */
+  createRoot?: boolean;
+  /**
+   * Milliseconds a file's size must stay the same before a change to it is
+   * handled, so that a file still being written isn't. 2000 if not given; 0
+   * for at once.
+   */
+  settle?: number;
+  /**
+   * Milliseconds between looks at the files, for a filesystem that sends no
+   * notifications, such as a share. 0, which uses them, if not given.
+   */
+  poll?: number;
+  /** How many runs happen at the same time. 4 if not given. */
+  concurrency?: number;
+  /** Milliseconds to let runs in flight finish when the service stops. 10000 if not given. */
+  drainTimeout?: number;
+};
+
+/** A change to a file as expressions read it, as `file`, in the execution that handles it. */
+export type FileValue = {
+  /** The id of the watcher that handles it. */
+  readonly watcher: string;
+  readonly event: ChangeKind;
+  /** Relative to the root, with `/` between its parts, such as `inbox/order-7.json`. */
+  readonly path: string;
+  /** Its name, such as `order-7.json`. */
+  readonly name: string;
+  /** Its directory, relative to the root: `inbox`, or `.` for the root. */
+  readonly dir: string;
+  /** Its extension, with the dot, such as `.json`, or empty. */
+  readonly ext: string;
+  /** Bytes, when the change was seen. Not given for `deleted`. */
+  readonly size?: number;
+  /** When it was last modified, ISO 8601 in UTC. Not given for `deleted`. */
+  readonly modified?: string;
+  /** When the listener saw the change, ISO 8601 in UTC. */
+  readonly time: string;
+};
+
+/** The events a filesystem listener emits. */
+export type FilesystemListenerEvent =
+  'session.unmapped' | 'run.started' | 'run.completed' | 'run.rejected' | 'run.failed';
+
+const DEFAULT_SETTLE = 2000;
+const DEFAULT_CONCURRENCY = 4;
+const DEFAULT_DRAIN_TIMEOUT = 10_000;
+
+// A change waiting to be handled, with the watcher that handles it.
+type Task = { readonly watcher: Watcher; readonly file: FileValue };
+
+function messageOf(error: unknown): string {
+  const message = typeof error === 'object' && error !== null ? (error as { message?: unknown }).message : undefined;
+  return typeof message === 'string' ? message : String(error);
+}
+
+// Milliseconds since `start`, to a tenth.
+function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+// A waiting `changed` absorbs the next `changed` of the same watcher: the
+// workflow reads the file as it is when it runs.
+function absorb(waiting: Task, next: Task): Task | undefined {
+  return waiting.file.event === 'changed' && next.file.event === 'changed' && waiting.watcher === next.watcher
+    ? next
+    : undefined;
+}
+
+// Of a set of paths relative to the root, those not inside another.
+function outermost(paths: readonly string[]): string[] {
+  const kept: string[] = [];
+  for (const path of [...new Set(paths)].sort((a, b) => a.length - b.length)) {
+    if (!kept.some((outer) => outer === '.' || path.startsWith(`${outer}/`))) {
+      kept.push(path);
+    }
+  }
+  return kept.sort();
+}
+
+/**
+ * Starts workflows and agents when files are created, changed or deleted in
+ * a directory: the script type `FilesystemListener`. Each change that one of
+ * its watchers matches is handled in an execution of its own (LSN-007), with
+ * the change as `file`, which runs the watcher's workflow or agent. Nothing
+ * waits for an answer, so how each run ended is an event.
+ */
+export class FilesystemListener implements IListener {
+  private readonly enabled: boolean;
+  private readonly sandbox: Sandbox;
+  private readonly settle: number;
+  private readonly poll: number;
+  private readonly concurrency: number;
+  private readonly drainTimeout: number;
+  private watchers: Watcher[] = [];
+  // What the listener was started with. Undefined while it is stopped.
+  private started: ListenerContext | undefined;
+  private fileWatcher: IFileWatcher | undefined;
+  private queue: Queue<Task> | undefined;
+
+  /**
+   * @param enabled Whether it watches anything. Undefined for true.
+   * @param session The session mapping (EXC-004). Undefined for none.
+   * @param logger The system log, for starting and stopping, and for faults
+   *   the script did not cause.
+   * @param fileWatcherFactory Starts watching files. Chokidar's, if not given.
+   * @throws Error if the root doesn't exist, unless it is to be created, or
+   *   isn't a directory, or a number of the config is not a whole number in
+   *   range.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string | undefined,
+    enabled: boolean | undefined,
+    private readonly config: FilesystemListenerConfig,
+    private readonly session: IResolver | undefined,
+    private readonly logger: ILogger,
+    private readonly events: IEventEmitter<FilesystemListenerEvent>,
+    private readonly fileWatcherFactory: FileWatcherFactory = watchFiles,
+  ) {
+    this.enabled = enabled ?? true;
+    this.settle = this.setting('settle', DEFAULT_SETTLE, 0);
+    this.poll = this.setting('poll', 0, 0);
+    this.concurrency = this.setting('concurrency', DEFAULT_CONCURRENCY, 1);
+    this.drainTimeout = this.setting('drainTimeout', DEFAULT_DRAIN_TIMEOUT, 0);
+    this.sandbox = Sandbox.open(config.root, { create: config.createRoot === true });
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.description;
+  }
+
+  getType(): string {
+    return 'FilesystemListener';
+  }
+
+  getConfig(): FilesystemListenerConfig {
+    return this.config;
+  }
+
+  /** Sets the watchers, in the order they match. */
+  setWatchers(watchers: readonly Watcher[] | undefined): void {
+    this.watchers = [...(watchers ?? [])];
+  }
+
+  /**
+   * Starts watching (LSN-001), and resolves once the files there have been
+   * looked at, and those its watchers take as existing are on their way.
+   *
+   * @throws Error if the listener is already started, two of its watchers
+   *   have the same id, a directory it watches leads through a link, or
+   *   watching cannot start.
+   */
+  async start(context: ListenerContext): Promise<void> {
+    if (this.started !== undefined) {
+      throw new Error(`The filesystem listener '${this.id}' is already started`);
+    }
+    const ids = new Set<string>();
+    for (const watcher of this.watchers) {
+      if (ids.has(watcher.getId())) {
+        throw new Error(`The filesystem listener '${this.id}' has two watchers with the id '${watcher.getId()}'`);
+      }
+      ids.add(watcher.getId());
+    }
+    if (!this.enabled) {
+      this.started = context;
+      this.logger.info('The filesystem listener is disabled, so it watches nothing', { listener: this.id });
+      return;
+    }
+
+    const paths = await this.watchedPaths();
+    const queue = new Queue<Task>(this.concurrency, (_, task) => this.handle(context, task));
+    this.started = context;
+    this.queue = queue;
+    try {
+      this.fileWatcher = await this.fileWatcherFactory(
+        { sandbox: this.sandbox, paths, settle: this.settle, poll: this.poll },
+        {
+          change: (change) => {
+            this.received(change);
+          },
+          error: (error) => {
+            this.watchFailed(error);
+          },
+        },
+      );
+    } catch (error) {
+      this.started = undefined;
+      this.queue = undefined;
+      throw error;
+    }
+    this.logger.info('The filesystem listener started', {
+      listener: this.id,
+      root: this.sandbox.root,
+      watching: paths,
+      watchers: this.watchers.map((watcher) => ({
+        id: watcher.getId(),
+        paths: watcher.getPaths(),
+        on: watcher.getKinds(),
+        ...(watcher.takesExisting() ? { existing: true } : {}),
+        ...(watcher.isEnabled() ? {} : { enabled: false }),
+      })),
+    });
+  }
+
+  /**
+   * Stops watching, drops the changes that haven't started, and lets the runs
+   * in flight finish (LSN-002), for up to the drain timeout.
+   */
+  async stop(): Promise<void> {
+    if (this.started === undefined) {
+      return;
+    }
+    this.started = undefined;
+    const fileWatcher = this.fileWatcher;
+    this.fileWatcher = undefined;
+    try {
+      await fileWatcher?.close();
+    } catch (error) {
+      this.watchFailed(error);
+    }
+    const dropped = this.queue?.clear() ?? 0;
+    if (dropped > 0) {
+      this.logger.warn('Changes that had not started were dropped', { listener: this.id, count: dropped });
+    }
+    await this.drain();
+    this.queue = undefined;
+    this.logger.info('The filesystem listener stopped', { listener: this.id });
+  }
+
+  // Where to watch: the directory part of each pattern of the enabled
+  // watchers, or a file's own path, with none inside another. One that exists
+  // must not be a link, which the listener doesn't follow.
+  private async watchedPaths(): Promise<string[]> {
+    const paths = outermost(
+      this.watchers.filter((watcher) => watcher.isEnabled()).flatMap((watcher) => watcher.bases()),
+    );
+    for (const path of paths) {
+      let location;
+      try {
+        location = await this.sandbox.locate(path);
+      } catch (error) {
+        throw new Error(
+          `The filesystem listener '${this.id}' cannot watch '${path}': ${error instanceof SandboxError ? error.message : messageOf(error)}`,
+          { cause: error },
+        );
+      }
+      if (location.exists && location.real !== this.sandbox.absolute(path)) {
+        throw new Error(
+          `The filesystem listener '${this.id}' cannot watch '${path}', which leads through a link: watch where the link points`,
+        );
+      }
+    }
+    return paths;
+  }
+
+  // A change the file watcher saw: the first watcher that handles it decides what
+  // runs. Changes to one file wait for each other.
+  private received(change: Change): void {
+    const queue = this.queue;
+    if (this.started === undefined || queue === undefined) {
+      return;
+    }
+    const watcher = this.watchers.find((candidate) => candidate.handles(change.kind, change.path, change.existing));
+    if (watcher === undefined) {
+      return;
+    }
+    const name = posix.basename(change.path);
+    const file: FileValue = {
+      watcher: watcher.getId(),
+      event: change.kind,
+      path: change.path,
+      name,
+      dir: posix.dirname(change.path),
+      ext: posix.extname(name),
+      ...(change.size !== undefined ? { size: change.size } : {}),
+      ...(change.modified !== undefined ? { modified: change.modified } : {}),
+      time: new Date().toISOString(),
+    };
+    queue.add(change.path, { watcher, file }, absorb);
+  }
+
+  // Handles one change in an execution of its own (LSN-007), with the change
+  // as `file`, and whose session the framework gives from the session
+  // mapping (EXC-004). A mapping that fails doesn't fail the run: the
+  // listener reports it first. Each change ends in exactly one of
+  // run.completed, run.rejected and run.failed.
+  private async handle(context: ListenerContext, { watcher, file }: Task): Promise<void> {
+    try {
+      await context.execute({ values: { file }, session: this.session }, async (execution) => {
+        if (execution.sessionError !== undefined) {
+          this.events.emit('session.unmapped', {
+            watcher: file.watcher,
+            path: file.path,
+            error: execution.sessionError,
+          });
+        }
+        const call = watcher.getCall();
+        const fields = { watcher: file.watcher, event: file.event, path: file.path, [call.kind]: call.getWorkflowId() };
+        try {
+          await this.run(context, call, execution, fields);
+        } catch (error) {
+          this.failedUnexpectedly(file, error);
+          this.events.emit('run.failed', { ...fields, reason: 'internal' });
+        }
+      });
+    } catch (error) {
+      // No execution could be started for it, so only the operator is told.
+      this.failedUnexpectedly(file, error);
+    }
+  }
+
+  // Runs the watcher's call: maps its parameters, starts its workflow or agent,
+  // and keeps the result as `workflow` or `agent`. Parameters come from the
+  // script and the change, never from a client, so parameters that can't be
+  // mapped, or that the workflow rejects, are the script's mistake.
+  private async run(
+    context: ListenerContext,
+    call: WorkflowCall,
+    execution: Execution,
+    fields: Readonly<Record<string, string>>,
+  ): Promise<void> {
+    this.events.emit('run.started', fields);
+    const start = performance.now();
+    let params: WorkflowRequest | undefined;
+    try {
+      params = await call.getParams(execution.values());
+    } catch (error) {
+      this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
+      return;
+    }
+
+    let result: WorkflowResult;
+    try {
+      result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
+    } catch (error) {
+      if (error instanceof WorkflowParamsError) {
+        this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
+      } else {
+        // The workflow or agent reports its own failure, with the error
+        // (WF-041).
+        this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+      }
+      return;
+    }
+    execution.set(call.kind, result);
+    this.events.emit('run.completed', { ...fields, duration: since(start) });
+  }
+
+  // Lets the runs in flight finish, for up to the drain timeout. A run can't
+  // be cancelled yet (WF-007), so the files of those still going are only
+  // named.
+  private async drain(): Promise<void> {
+    const queue = this.queue;
+    if (queue === undefined || queue.runningKeys().length === 0) {
+      return;
+    }
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const drained = await Promise.race([
+      queue.settled().then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, this.drainTimeout);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!drained) {
+      this.logger.warn('Runs were still going after the drain timeout', {
+        listener: this.id,
+        drainTimeout: this.drainTimeout,
+        paths: queue.runningKeys(),
+      });
+    }
+  }
+
+  // Watching failed, such as when the system's limit of watched directories
+  // is reached: the operator needs the error.
+  private watchFailed(error: unknown): void {
+    const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+    this.logger.error('The filesystem listener could not watch', {
+      listener: this.id,
+      error: messageOf(error),
+      ...(typeof code === 'string' ? { code } : {}),
+    });
+  }
+
+  // A run failed for a reason the script did not cause: the operator needs
+  // the error itself (LOG-021).
+  private failedUnexpectedly(file: FileValue, error: unknown): void {
+    const stack = typeof error === 'object' && error !== null ? (error as { stack?: unknown }).stack : undefined;
+    this.logger.error('A run for a file failed unexpectedly', {
+      listener: this.id,
+      watcher: file.watcher,
+      path: file.path,
+      error: messageOf(error),
+      ...(typeof stack === 'string' ? { stack } : {}),
+    });
+  }
+
+  private setting(
+    field: 'settle' | 'poll' | 'concurrency' | 'drainTimeout',
+    fallback: number,
+    minimum: number,
+  ): number {
+    const value = this.config[field];
+    if (value === undefined) {
+      return fallback;
+    }
+    if (typeof value !== 'number' || !Number.isInteger(value) || value < minimum) {
+      throw new Error(`The filesystem listener's ${field} must be a whole number of ${minimum} or more`);
+    }
+    return value;
+  }
+}

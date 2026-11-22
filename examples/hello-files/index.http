@@ -1,0 +1,11 @@
+### The receipts in the outbox
+GET http://localhost:8080/receipts
+
+### One receipt, after dropping orders/order-1.json into /tmp/tessere-hello-files/inbox/
+GET http://localhost:8080/receipt?name=order-1.json
+
+### A receipt that doesn't exist: 404
+GET http://localhost:8080/receipt?name=order-404.json
+
+### A name that leaves the root: refused, so 500, and call.refused in the app log
+GET http://localhost:8080/receipt?name=../../../etc/passwd
