@@ -1,6 +1,10 @@
 // The root block. Its type, Project, is the root type named in the distribution's
 // service definition (services.yaml). What it may contain is declared in the
-// Project manifest (packages/components/project/manifest.yaml).
+// Project manifest (packages/components/project/manifest.yaml): its attributes,
+// its Config and Logger, and its definitions: models, connectors, listeners,
+// agents, schemas and workflows. Definitions are written directly in Project,
+// in any order, and the type of each tells what it is: HttpListener is of kind
+// "listener", so an HttpListener block is one of the project's listeners.
 Project {
   // Project attributes. String literals are always quoted, with single or double
   // quotes, as in JavaScript.
@@ -115,749 +119,745 @@ Project {
   }
 
   // The models that agents and prompt steps think with: a connection to an LLM
-  // provider, with its key, the model, and limits for each call. Models
-  // accepts any type of kind "model" in the distribution, one type for each
+  // provider, with its key, the model, and limits for each call. A model is
+  // a block of any type of kind "model" in the distribution, one type for each
   // provider, such as AnthropicModel and OpenAIModel, each with the settings
   // its provider needs in its Config. Supporting another provider doesn't
   // change the DSL: it is a component package with a type of kind "model".
   // Agents refer to a model by its id, so swapping @claude for @gpt changes
   // the provider and nothing else.
-  Models [
-    AnthropicModel(claude) {
-      description = "Claude, for agents that need judgement"
+  AnthropicModel(claude) {
+    description = "Claude, for agents that need judgement"
 
-      Config {
-        apiKey = {{ config.anthropic_api_key }}
-        model = "claude-opus-5-5"
-        // How much the model thinks before it answers.
-        effort = "medium"
-        maxTokens = 16_000
-        timeout = 120_000
+    Config {
+      apiKey = {{ config.anthropic_api_key }}
+      model = "claude-opus-5-5"
+      // How much the model thinks before it answers.
+      effort = "medium"
+      maxTokens = 16_000
+      timeout = 120_000
+    }
+  }
+
+  // A faster, cheaper model, for specialists and routine work.
+  AnthropicModel(claude-fast) {
+    Config {
+      apiKey = {{ config.anthropic_api_key }}
+      model = "claude-haiku-5-5"
+    }
+  }
+
+  OpenAIModel(gpt) {
+    Config {
+      apiKey = {{ config.openai_api_key }}
+      model = {{ config.openai_model }}
+    }
+  }
+
+  // The connectors: blocks of any type of kind "connector" in the
+  // distribution. Their ids, as those of every definition in Project, are
+  // unique across the project, whatever their kind.
+  /*
+  HttpConnector resolves to the type declared in the manifest of the
+  connector-http component (packages/components/connector-http/manifest.yaml).
+  The value between the parentheses is always the instance's id. The manifest
+  declares everything else: that the id is required, that description is
+  optional, and that Config is a required data child whose schema requires
+  baseUrl. Whether an
+  attribute is required is never marked in the script.
+
+  The manifest also declares how the instance is constructed: its id,
+  description and Config are passed to the HttpConnector constructor in that
+  order (construct.args).
+  */
+  HttpConnector(my-http-api-connector) {
+    description = "A connector for HTTP APIs"
+
+    Config {
+      baseUrl = "https://api.example.com"
+      timeout = 30_000
+      headers = {
+        // Evaluated once, when the connector is instantiated: the manifest
+        // marks these values as "instantiation" expressions.
+        x-custom = {{ config.key_b }}
+        Authorization = "Bearer {{ config.key_a }}"
       }
     }
+  }
 
-    // A faster, cheaper model, for specialists and routine work.
-    AnthropicModel(claude-fast) {
-      Config {
-        apiKey = {{ config.anthropic_api_key }}
-        model = "claude-haiku-5-5"
-      }
+  PostgresConnector(my-postgres-connector) {
+    description = "A connector to connect to a Postgres database"
+
+    Config {
+      host = {{ config.pg.host }}
+      port = {{ config.pg.port }}
+      database = "my_database"
+      user = {{ config.pg.user }}
+      password = {{ config.pg.pass }}
     }
+  }
 
-    OpenAIModel(gpt) {
-      Config {
-        apiKey = {{ config.openai_api_key }}
-        model = {{ config.openai_model }}
-      }
+  /*
+  FilesystemConnector reads and writes files under its root: a directory
+  the author chooses, anywhere on the host. A ConnectorStep's options name
+  the operation, read, write, list, stat, move, copy, delete or mkdir, and
+  its arguments. Paths are relative to the root, and none can leave it: an
+  absolute path, a path with .., and one that leads out through a link are
+  refused, as FS_OUTSIDE_ROOT, so a path that comes from a request or a
+  model is safe to give it. What a file holds is never in its events.
+  */
+  FilesystemConnector(my-files) {
+    description = "The files the service exchanges with its partners"
+
+    Config {
+      root = {{ config.files_root }}
+      // Without it, a root that doesn't exist stops the service from
+      // starting, so that a mistake in a mounted path is found at once,
+      // rather than files written inside the container.
+      createRoot = false
+      // Bytes a read may give, 10 MiB if not given: what a step reads is
+      // held in memory.
+      maxReadSize = 5_242_880
+      // Milliseconds an operation may take, such as on a slow share.
+      timeout = 10_000
     }
-  ]
+  }
 
-  // Globally defined list of connectors. Connectors accepts any type of kind
-  // "connector" in the distribution.
-  Connectors [
-    /*
-    HttpConnector resolves to the type declared in the manifest of the
-    connector-http component (packages/components/connector-http/manifest.yaml).
-    The value between the parentheses is always the instance's id. The manifest
-    declares everything else: that the id is required, that description is
-    optional, and that Config is a required data child whose schema requires
-    baseUrl. Whether an
-    attribute is required is never marked in the script.
+  // A connector that can only read, list and inspect: a write, move,
+  // copy, delete or mkdir is refused, as FS_READ_ONLY.
+  FilesystemConnector(my-reference-files) {
+    description = "Reference data the service reads but never changes"
 
-    The manifest also declares how the instance is constructed: its id,
-    description and Config are passed to the HttpConnector constructor in that
-    order (construct.args).
-    */
-    HttpConnector(my-http-api-connector) {
-      description = "A connector for HTTP APIs"
-
-      Config {
-        baseUrl = "https://api.example.com"
-        timeout = 30_000
-        headers = {
-          // Evaluated once, when the connector is instantiated: the manifest
-          // marks these values as "instantiation" expressions.
-          x-custom = {{ config.key_b }}
-          Authorization = "Bearer {{ config.key_a }}"
-        }
-      }
+    Config {
+      root = {{ `${config.files_root}/reference` }}
+      readOnly = true
     }
-
-    PostgresConnector(my-postgres-connector) {
-      description = "A connector to connect to a Postgres database"
-
-      Config {
-        host = {{ config.pg.host }}
-        port = {{ config.pg.port }}
-        database = "my_database"
-        user = {{ config.pg.user }}
-        password = {{ config.pg.pass }}
-      }
-    }
-
-    /*
-    FilesystemConnector reads and writes files under its root: a directory
-    the author chooses, anywhere on the host. A ConnectorStep's options name
-    the operation, read, write, list, stat, move, copy, delete or mkdir, and
-    its arguments. Paths are relative to the root, and none can leave it: an
-    absolute path, a path with .., and one that leads out through a link are
-    refused, as FS_OUTSIDE_ROOT, so a path that comes from a request or a
-    model is safe to give it. What a file holds is never in its events.
-    */
-    FilesystemConnector(my-files) {
-      description = "The files the service exchanges with its partners"
-
-      Config {
-        root = {{ config.files_root }}
-        // Without it, a root that doesn't exist stops the service from
-        // starting, so that a mistake in a mounted path is found at once,
-        // rather than files written inside the container.
-        createRoot = false
-        // Bytes a read may give, 10 MiB if not given: what a step reads is
-        // held in memory.
-        maxReadSize = 5_242_880
-        // Milliseconds an operation may take, such as on a slow share.
-        timeout = 10_000
-      }
-    }
-
-    // A connector that can only read, list and inspect: a write, move,
-    // copy, delete or mkdir is refused, as FS_READ_ONLY.
-    FilesystemConnector(my-reference-files) {
-      description = "Reference data the service reads but never changes"
-
-      Config {
-        root = {{ `${config.files_root}/reference` }}
-        readOnly = true
-      }
-    }
-  ]
+  }
 
   // Everything that applies to connectors also applies to listeners.
-  Listeners [
-    /*
-      The HttpListener listens for incoming http requests. Once an http request
-      is received by the HttpListener, the following execution flow will commense:
+  /*
+    The HttpListener listens for incoming http requests. Once an http request
+    is received by the HttpListener, the following execution flow will commense:
 
-      - HttpListener receives incoming http request.
-      - A new execution context is created by the framework and initialised with config and
-        the request. The util helpers are available to every expression as well.
-      - The HttpListener Session object is created by evaluating the Session directive.
-      - The session object is added the execution context.
-      - The top-level handlers and responders are reusable: each has an id that is unique
-        among them, and a route refers to a handler by it, as Handler(@validate-auth-header).
-      - The HttpListener will find the route that matches the incoming request.
-        If the incoming request didn't match a route, it responds with 404, or with 405 when
-        the path matches a route of another method: e.g. PUT /customers when only
-        GET /customers exists. The top-level responders not-found and method-not-allowed
-        replace these responses.
-      - When a matching route is found:
-        - The HttpListener will execute all route based defined handlers in order as defined.
-        - For a given handler:
-          - Execute the workflow which will add the workflow object (the result of the
-            workflow) to the execution context. This will override any existing workflow object
-            from a previous workflow execution. If the workflow rejects its params, the
-            request is answered with 400 (the bad-request responder, below), and if it fails,
-            with 500, without trying the handler's responders.
-          - Evaluate the handler's store, if any, and add what it gives to vars.
-          - Execute each responder in the list of responders by evaluating the condition of
-            each responder. If the condition evaluates to true then that repsonder is the
-            responder to provide the final response for the incoming request. A responder
-            without a condition evaluates automatically to true and therefore becomes the
-            provider of the response. If no responder matches, the next handler runs, and if
-            no handler is left, the request is answered with 500.
-      - The HttpListener provides the response to the consumer.
-      - The execution context is deleted.
+    - HttpListener receives incoming http request.
+    - A new execution context is created by the framework and initialised with config and
+      the request. The util helpers are available to every expression as well.
+    - The HttpListener Session object is created by evaluating the Session directive.
+    - The session object is added the execution context.
+    - The top-level handlers and responders are reusable: each has an id that is unique
+      among them, and a route refers to a handler by it, as Handler(@validate-auth-header).
+    - The HttpListener will find the route that matches the incoming request.
+      If the incoming request didn't match a route, it responds with 404, or with 405 when
+      the path matches a route of another method: e.g. PUT /customers when only
+      GET /customers exists. The top-level responders not-found and method-not-allowed
+      replace these responses.
+    - When a matching route is found:
+      - The HttpListener will execute all route based defined handlers in order as defined.
+      - For a given handler:
+        - Execute the workflow which will add the workflow object (the result of the
+          workflow) to the execution context. This will override any existing workflow object
+          from a previous workflow execution. If the workflow rejects its params, the
+          request is answered with 400 (the bad-request responder, below), and if it fails,
+          with 500, without trying the handler's responders.
+        - Evaluate the handler's store, if any, and add what it gives to vars.
+        - Execute each responder in the list of responders by evaluating the condition of
+          each responder. If the condition evaluates to true then that repsonder is the
+          responder to provide the final response for the incoming request. A responder
+          without a condition evaluates automatically to true and therefore becomes the
+          provider of the response. If no responder matches, the next handler runs, and if
+          no handler is left, the request is answered with 500.
+    - The HttpListener provides the response to the consumer.
+    - The execution context is deleted.
 
-    */
-    HttpListener(my-http-listener) {
-      description = "A listener for HTTP requests"
+  */
+  HttpListener(my-http-listener) {
+    description = "A listener for HTTP requests"
 
-      Config {
-        port = 8080
-      }
-
-      // The session directive allows us to provide data onto the session
-      // object of the execution context. Adding this is optional and it
-      // is up to the script author to set the attributes. I.e. in the logger
-      // layout we might expect specific session attibutes (such as correlationId)
-      // this is the place to set those attribute. The session object is recreated
-      // for each incoming request and runs before the handlers. Because of this
-      // it might be possible that certain sessions attributes remain empty. E.g.
-      // if the request did not contain the x-request-id (as per example below)
-      // then the correlationId on the session object remains undefined (or what-
-      // ever the expression evaluation retuned).
-      Session {
-        correlationId = {{ request.headers['x-request-id'] }}
-        traceId = {{ util.uuid() }}
-      }
-
-      // A list of handlers that are inert unless they are referrenced specifically
-      // inside the route handlers. For this reason, handlers defined at a listener 
-      // level must have IDs defined whereas the handlers defined within the context
-      // of a route do no have IDs (as nothing will be referring to them).
-      // I.e. these are reusable handlers.
-      // Handlers are executed in the order they are defined.
-      Handlers [
-        Handler(validate-auth-header) {
-          // A handler always executes a workflow and it uses the workflow result to
-          // match a responder. The way we reference the workflow is by writing
-          // Workflow(@workflow-id), don't confuse this with top-level workflow
-          // defintions. This Workflow is very specific to the HttpListener. It
-          // is essentially a shorthand way of triggering a workflow.
-          Workflow(@validate-auth-header) {
-            params = {
-              auth = {{ request.headers.authorization }}
-            }
-          }
-
-          // After a the workflow for a handler has run, it will loop over the 
-          // responders. If a responder has a condition defined then the condition
-          // will be evaluated. If the condition evaluates true then this responder
-          // will provide the response for this request. If none of the responders
-          // match, the listener will move execution flow to the next handler.
-          // Note that the execution context at this point will carry: config,
-          // request, session, workflow and vars. With workflow being the last
-          // workflow executed.
-          // Keep in mind that everytime a workflow executes, it will override any
-          // existing workflow that might already exist on the execution context.
-          // It is up to the script author to store workflow data needed in subsequent
-          // parts of the execution flow, with the handler's store directive:
-          // store = { authorized = {{ workflow }} }, read later as vars.authorized.
-          Responders [
-            Responder {
-              condition = {{ !workflow }}
-              statusCode = 401
-              body = {
-                message = "Unauthorized"
-              }
-            }
-          ]
-        }
-
-        Handler(validate-request-id) {
-          Workflow(@validate-request-id) {
-            params = {{ request.headers['x-request-id'] }}
-          }
-
-          Responders [
-            Responder {
-              // Keep in mind that we have just run a different workflow. The
-              // result of this workflow will override any existing workflow state
-              // on the execution context. Without an x-request-id header, the
-              // workflow rejects its params, which are then undefined rather
-              // than a string, so the request is answered by bad-request (below)
-              // instead of this responder.
-              condition = {{ !workflow }}
-              statusCode = 400
-              body = {
-                message = "Request requires a valid x-request-id header"
-              }
-            }
-          ]
-        }
-      ]
-
-      // These are listener scoped responders. They either override default HttpListener
-      // responses OR they define responses that can be reused within handlers, as
-      // Responder(@unauthorized).
-      Responders [
-        // This HttpListener has to respond in certain ways that don't necessarily have
-        // to be defined by the script author. However, a script author can choose to
-        // override these default responses by giving the overriding responder the id
-        // of the response, its reason phrase in kebab case: bad-request (400),
-        // not-found (404), method-not-allowed (405), payload-too-large (413),
-        // unsupported-media-type (415) and internal-server-error (500). They are
-        // optional, and the HttpListener sends a default without them. A responder
-        // without a statusCode keeps the status of the response it overrides. The
-        // responder can read config, request, session, workflow (undefined if no
-        // workflow has run yet) and vars, and the util helpers.
-        //
-        // The listener never sends a 401, 403 or 406 itself, so these three are
-        // reusable responders, which handlers refer to.
-        Responder(unauthorized) {
-          statusCode = 401
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-
-        Responder(forbidden) {
-          statusCode = 403
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-
-        Responder(not-found) {
-          statusCode = 404
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-
-        Responder(method-not-allowed) {
-          statusCode = 405
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-
-        Responder(not-acceptable) {
-          statusCode = 406
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-
-        // This is an example of a reusable responder. As bad-request is also the
-        // id of the listener's own 400, it overrides that too: for a body that is
-        // not valid JSON, and for params a workflow rejects.
-        Responder(bad-request) {
-          statusCode = 400
-          headers = {
-            // any headers we want to add for this response.
-          }
-          body = {
-            // the body we want to add for this response.
-          }
-        }
-      ]
-
-      Routes [
-        // Route is a nested type of HttpListener, so it resolves to
-        // HttpListener/Route, not to the Route of OpenApiListener.
-        Route(my-http-route) {
-          method = "POST"
-          path = "/api/v1/resource"
-
-          // A list of handlers, think of handlers as middleware. The order in which the
-          // handlers are listed is the order in which handlers are executed.
-          Handlers [
-            // First execute these predefined listener based handlers. A handler
-            // written with a reference as its id and no body is an alias: it
-            // stands for the listener's handler with that id, which runs here.
-            Handler(@validate-auth-header)
-            Handler(@validate-request-id)
-
-            Handler {
-              Workflow(@my-workflow) {
-                params = {
-                  firstname = {{ request.body?.firstname }}
-                  lastname = {{ request.body?.lastname }}
-                  email = {{ request.body?.email }}
-                }
-              }
-
-              Responders [
-                Responder {
-                  condition = {{ workflow.status == 'success' }}
-                  statusCode = 200
-                  body = {
-                    message = {{ workflow.message }}
-                  }
-                }
-
-                Responder {
-                  condition = {{ workflow.status != 'success' && workflow.errors }}
-                  statusCode = 400
-                  body = {
-                    message = "There was a problem with the request"
-                    errors = {{ workflow.errors }}
-                  }
-                }
-
-                Responder {
-                  // A responder without a condition will always match.
-                  statusCode = 500
-                  body = {
-                    message = "Oops, something went wrong..."
-                  }
-                }
-              ]
-            }
-          ]
-        }
-
-        Route(ask-shipping) {
-          method = "POST"
-          path = "/api/v1/shipping/questions"
-
-          Handlers [
-            Handler {
-              // A handler calls an agent as it calls a workflow, but with
-              // Agent(@...) instead of Workflow(@...): a handler has one or
-              // the other. To the listener an agent is a workflow: it is
-              // started by its id, with params checked against the agent's
-              // Params, and it returns a result. That result is kept on the
-              // execution as agent, while workflow stays the result of the
-              // last workflow a handler ran.
-              Agent(@shipping-assistant) {
-                params = {
-                  question = {{ request.body?.question }}
-                }
-
-                // A client that asks for server-sent events (Accept:
-                // text/event-stream) is answered with a stream: start, the
-                // answer as the model writes it, the events named here, and
-                // last, the response the responders give, as result. Other
-                // clients get that response as usual. A Workflow(@...) call
-                // can stream too, for its steps.
-                Stream {
-                  // Events of the run, by name, sent with only the fields
-                  // their manifest marks public. None, if not given.
-                  events = ["tool.completed", "call.completed"]
-                  // Also the events of the workflows and agents it calls,
-                  // such as packaging-advisor's tools.
-                  nested = true
-                  // The text of those agents is not sent: it can show the
-                  // client what they see. nestedText = true would send it.
-
-                  // An event in the script's own form, under the block's
-                  // id. Its expressions read event, with all of its data.
-                  Events [
-                    Event(status) {
-                      on = "tool.started"
-                      condition = {{ event.workflow === 'shipping-assistant' }}
-                      data = {
-                        text = "Looking it up…"
-                        tool = {{ event.data.tool }}
-                      }
-                    }
-                  ]
-                }
-              }
-
-              Responders [
-                Responder {
-                  statusCode = 200
-                  body = {
-                    answer = {{ agent.answer }}
-                  }
-                }
-              ]
-            }
-          ]
-        }
-
-        // A handler can call nothing, and only respond, as for a health
-        // check, a page or a redirect.
-        Route(health) {
-          method = "GET"
-          path = "/health"
-
-          Handlers [
-            Handler {
-              Responders [
-                Responder {
-                  body = { status = "ok" }
-                }
-              ]
-            }
-          ]
-        }
-      ]
+    Config {
+      port = 8080
     }
 
-    // An example of a different type of listener.
-    GrpcListener(my-grpc-listener) {
-      description = "A listener for gRPC requests"
-
-      Config {
-        port = 50051
-        service_name = "my_service"
-      }
+    // The session directive allows us to provide data onto the session
+    // object of the execution context. Adding this is optional and it
+    // is up to the script author to set the attributes. I.e. in the logger
+    // layout we might expect specific session attibutes (such as correlationId)
+    // this is the place to set those attribute. The session object is recreated
+    // for each incoming request and runs before the handlers. Because of this
+    // it might be possible that certain sessions attributes remain empty. E.g.
+    // if the request did not contain the x-request-id (as per example below)
+    // then the correlationId on the session object remains undefined (or what-
+    // ever the expression evaluation retuned).
+    Session {
+      correlationId = {{ request.headers['x-request-id'] }}
+      traceId = {{ util.uuid() }}
     }
 
-    // An example of a different type of listener. Its Route is the nested
-    // type OpenApiListener/Route, which selects an operation by its id instead
-    // of a method and path.
-    OpenApiListener(my-openapi-listener) {
-      description = "A listener for OpenAPI requests"
+    // A list of handlers that are inert unless they are referrenced specifically
+    // inside the route handlers. For this reason, handlers defined at a listener 
+    // level must have IDs defined whereas the handlers defined within the context
+    // of a route do no have IDs (as nothing will be referring to them).
+    // I.e. these are reusable handlers.
+    // Handlers are executed in the order they are defined.
+    Handlers [
+      Handler(validate-auth-header) {
+        // A handler always executes a workflow and it uses the workflow result to
+        // match a responder. The way we reference the workflow is by writing
+        // Workflow(@workflow-id), don't confuse this with top-level workflow
+        // defintions. This Workflow is very specific to the HttpListener. It
+        // is essentially a shorthand way of triggering a workflow.
+        Workflow(@validate-auth-header) {
+          params = {
+            auth = {{ request.headers.authorization }}
+          }
+        }
 
-      Config {
-        port = 8082
-        openapi_spec = "/path/to/openapi.yaml"
+        // After a the workflow for a handler has run, it will loop over the 
+        // responders. If a responder has a condition defined then the condition
+        // will be evaluated. If the condition evaluates true then this responder
+        // will provide the response for this request. If none of the responders
+        // match, the listener will move execution flow to the next handler.
+        // Note that the execution context at this point will carry: config,
+        // request, session, workflow and vars. With workflow being the last
+        // workflow executed.
+        // Keep in mind that everytime a workflow executes, it will override any
+        // existing workflow that might already exist on the execution context.
+        // It is up to the script author to store workflow data needed in subsequent
+        // parts of the execution flow, with the handler's store directive:
+        // store = { authorized = {{ workflow }} }, read later as vars.authorized.
+        Responders [
+          Responder {
+            condition = {{ !workflow }}
+            statusCode = 401
+            body = {
+              message = "Unauthorized"
+            }
+          }
+        ]
       }
 
-      Routes [
-        Route(createResource) {
+      Handler(validate-request-id) {
+        Workflow(@validate-request-id) {
+          params = {{ request.headers['x-request-id'] }}
+        }
+
+        Responders [
+          Responder {
+            // Keep in mind that we have just run a different workflow. The
+            // result of this workflow will override any existing workflow state
+            // on the execution context. Without an x-request-id header, the
+            // workflow rejects its params, which are then undefined rather
+            // than a string, so the request is answered by bad-request (below)
+            // instead of this responder.
+            condition = {{ !workflow }}
+            statusCode = 400
+            body = {
+              message = "Request requires a valid x-request-id header"
+            }
+          }
+        ]
+      }
+    ]
+
+    // These are listener scoped responders. They either override default HttpListener
+    // responses OR they define responses that can be reused within handlers, as
+    // Responder(@unauthorized).
+    Responders [
+      // This HttpListener has to respond in certain ways that don't necessarily have
+      // to be defined by the script author. However, a script author can choose to
+      // override these default responses by giving the overriding responder the id
+      // of the response, its reason phrase in kebab case: bad-request (400),
+      // not-found (404), method-not-allowed (405), payload-too-large (413),
+      // unsupported-media-type (415) and internal-server-error (500). They are
+      // optional, and the HttpListener sends a default without them. A responder
+      // without a statusCode keeps the status of the response it overrides. The
+      // responder can read config, request, session, workflow (undefined if no
+      // workflow has run yet) and vars, and the util helpers.
+      //
+      // The listener never sends a 401, 403 or 406 itself, so these three are
+      // reusable responders, which handlers refer to.
+      Responder(unauthorized) {
+        statusCode = 401
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+
+      Responder(forbidden) {
+        statusCode = 403
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+
+      Responder(not-found) {
+        statusCode = 404
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+
+      Responder(method-not-allowed) {
+        statusCode = 405
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+
+      Responder(not-acceptable) {
+        statusCode = 406
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+
+      // This is an example of a reusable responder. As bad-request is also the
+      // id of the listener's own 400, it overrides that too: for a body that is
+      // not valid JSON, and for params a workflow rejects.
+      Responder(bad-request) {
+        statusCode = 400
+        headers = {
+          // any headers we want to add for this response.
+        }
+        body = {
+          // the body we want to add for this response.
+        }
+      }
+    ]
+
+    Routes [
+      // Route is a nested type of HttpListener, so it resolves to
+      // HttpListener/Route, not to the Route of OpenApiListener.
+      Route(my-http-route) {
+        method = "POST"
+        path = "/api/v1/resource"
+
+        // A list of handlers, think of handlers as middleware. The order in which the
+        // handlers are listed is the order in which handlers are executed.
+        Handlers [
+          // First execute these predefined listener based handlers. A handler
+          // written with a reference as its id and no body is an alias: it
+          // stands for the listener's handler with that id, which runs here.
+          Handler(@validate-auth-header)
+          Handler(@validate-request-id)
+
           Handler {
-            workflow = @my-workflow
-            params = {
-              firstname = {{ request.body.firstname }}
-              lastname = {{ request.body.lastname }}
-              email = {{ request.body.email }}
-            }
-          }
-
-          Responders [
-            HttpResponder(my-http-responder) {
-              condition = {{ result.status == 'success' }}
-              statusCode = 200
-              body = {
-                message = {{ result.message }}
+            Workflow(@my-workflow) {
+              params = {
+                firstname = {{ request.body?.firstname }}
+                lastname = {{ request.body?.lastname }}
+                email = {{ request.body?.email }}
               }
             }
 
-            import "./server-error.responder.tess"
-          ]
-        }
-      ]
+            Responders [
+              Responder {
+                condition = {{ workflow.status == 'success' }}
+                statusCode = 200
+                body = {
+                  message = {{ workflow.message }}
+                }
+              }
+
+              Responder {
+                condition = {{ workflow.status != 'success' && workflow.errors }}
+                statusCode = 400
+                body = {
+                  message = "There was a problem with the request"
+                  errors = {{ workflow.errors }}
+                }
+              }
+
+              Responder {
+                // A responder without a condition will always match.
+                statusCode = 500
+                body = {
+                  message = "Oops, something went wrong..."
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(ask-shipping) {
+        method = "POST"
+        path = "/api/v1/shipping/questions"
+
+        Handlers [
+          Handler {
+            // A handler calls an agent as it calls a workflow, but with
+            // Agent(@...) instead of Workflow(@...): a handler has one or
+            // the other. To the listener an agent is a workflow: it is
+            // started by its id, with params checked against the agent's
+            // Params, and it returns a result. That result is kept on the
+            // execution as agent, while workflow stays the result of the
+            // last workflow a handler ran.
+            Agent(@shipping-assistant) {
+              params = {
+                question = {{ request.body?.question }}
+              }
+
+              // A client that asks for server-sent events (Accept:
+              // text/event-stream) is answered with a stream: start, the
+              // answer as the model writes it, the events named here, and
+              // last, the response the responders give, as result. Other
+              // clients get that response as usual. A Workflow(@...) call
+              // can stream too, for its steps.
+              Stream {
+                // Events of the run, by name, sent with only the fields
+                // their manifest marks public. None, if not given.
+                events = ["tool.completed", "call.completed"]
+                // Also the events of the workflows and agents it calls,
+                // such as packaging-advisor's tools.
+                nested = true
+                // The text of those agents is not sent: it can show the
+                // client what they see. nestedText = true would send it.
+
+                // An event in the script's own form, under the block's
+                // id. Its expressions read event, with all of its data.
+                Events [
+                  Event(status) {
+                    on = "tool.started"
+                    condition = {{ event.workflow === 'shipping-assistant' }}
+                    data = {
+                      text = "Looking it up…"
+                      tool = {{ event.data.tool }}
+                    }
+                  }
+                ]
+              }
+            }
+
+            Responders [
+              Responder {
+                statusCode = 200
+                body = {
+                  answer = {{ agent.answer }}
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      // A handler can call nothing, and only respond, as for a health
+      // check, a page or a redirect.
+      Route(health) {
+        method = "GET"
+        path = "/health"
+
+        Handlers [
+          Handler {
+            Responders [
+              Responder {
+                body = { status = "ok" }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+
+  // An example of a different type of listener.
+  GrpcListener(my-grpc-listener) {
+    description = "A listener for gRPC requests"
+
+    Config {
+      port = 50051
+      service_name = "my_service"
+    }
+  }
+
+  // An example of a different type of listener. Its Route is the nested
+  // type OpenApiListener/Route, which selects an operation by its id instead
+  // of a method and path.
+  OpenApiListener(my-openapi-listener) {
+    description = "A listener for OpenAPI requests"
+
+    Config {
+      port = 8082
+      openapi_spec = "/path/to/openapi.yaml"
     }
 
-    // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
-    // workflows and agents of this project as tools, over the Model Context
-    // Protocol. Each MCP request is handled in an execution of its own, as an
-    // HTTP request is. A tool's name, description and input schema are those
-    // of the workflow or agent it calls: its id, its description and its
-    // Params schema.
-    McpListener(shipping-tools) {
-      description = "Shipping tools for AI agents"
+    Routes [
+      Route(createResource) {
+        Handler {
+          workflow = @my-workflow
+          params = {
+            firstname = {{ request.body.firstname }}
+            lastname = {{ request.body.lastname }}
+            email = {{ request.body.email }}
+          }
+        }
 
-      Config {
-        port = 8090
-        path = "/mcp"
+        Responders [
+          HttpResponder(my-http-responder) {
+            condition = {{ result.status == 'success' }}
+            statusCode = 200
+            body = {
+              message = {{ result.message }}
+            }
+          }
+
+          import "./server-error.responder.tess"
+        ]
+      }
+    ]
+  }
+
+  // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
+  // workflows and agents of this project as tools, over the Model Context
+  // Protocol. Each MCP request is handled in an execution of its own, as an
+  // HTTP request is. A tool's name, description and input schema are those
+  // of the workflow or agent it calls: its id, its description and its
+  // Params schema.
+  McpListener(shipping-tools) {
+    description = "Shipping tools for AI agents"
+
+    Config {
+      port = 8090
+      path = "/mcp"
+    }
+
+    // The session mapping reads the MCP request's method, path and headers.
+    Session {
+      clientId = {{ request.headers['x-client-id'] }}
+    }
+
+    Tools [
+      Workflow(@shipping-cost)
+
+      // An agent can be a tool too. A tool's params fix values the calling
+      // agent neither chooses nor sees, from the request and the session.
+      Agent(@packaging-advisor) {
+        description = "Advises how to pack an item so that it arrives undamaged."
+
+        // A client that asks for progress on a call, with a progress
+        // token, is told of the run's events as progress notifications.
+        // Events blocks work here as in a Stream; the agent's text is not
+        // sent, since MCP has no way to stream a tool's result.
+        Progress {
+          events = ["turn.completed"]
+        }
+      }
+    ]
+  }
+
+  // The ScheduleListener starts workflows and agents on a timetable,
+  // without a request: it is the service's crontab. Each Schedule is one
+  // line of it: a cron expression, and the one workflow or agent to run
+  // when it is due. Each time a schedule is due is handled in an execution
+  // of its own, as a request is, with the schedule as `schedule`: its `id`,
+  // `cron` and `timezone`; `time`, when the run was due, in UTC; and
+  // `date`, the day it was due in the schedule's time zone. Nobody waits
+  // for an answer, so there are no responders: how each run ended is in
+  // the app log, as run.completed, run.rejected, run.failed or
+  // run.skipped.
+  ScheduleListener(jobs) {
+    description = "Jobs that run on a timetable"
+
+    // Every instance of a service runs every schedule. A service that runs
+    // on several instances turns its schedules off on all but one, here
+    // with RUN_SCHEDULES=false. Evaluated when the service starts.
+    enabled = {{ config.run_schedules }}
+
+    Config {
+      // The time zone of the schedules that name none, of the IANA
+      // database. Without it, UTC.
+      timezone = "Europe/Amsterdam"
+      // Milliseconds that runs in flight get to finish when the service
+      // stops. 10000 if not given.
+      drainTimeout = 60_000
+    }
+
+    // The session of each run, as for a request. It reads the schedule and
+    // the config.
+    Session {
+      job = {{ schedule.id }}
+      correlationId = {{ util.uuid() }}
+    }
+
+    Schedules [
+      Schedule(daily-shipping-report) {
+        description = "Yesterday's shipments, every weekday at 7"
+        // Minute, hour, day of month, month and day of week: 07:00, Monday
+        // to Friday, in Amsterdam. Six fields put seconds first, and
+        // nicknames such as @daily and @hourly stand for the common ones.
+        // An expression is checked when the service starts.
+        cron = "0 7 * * MON-FRI"
+
+        // A call's params read schedule and session, besides config. A
+        // workflow can't read the current time, so that it gives the same
+        // result on every run: the day it was due is the day it is about.
+        Workflow(@shipping-report) {
+          params = {
+            day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+          }
+        }
       }
 
-      // The session mapping reads the MCP request's method, path and headers.
-      Session {
-        clientId = {{ request.headers['x-client-id'] }}
-      }
+      Schedule(weekly-packing-tips) {
+        description = "Packing advice for the week, every Monday at 9 in London"
+        cron = "0 9 * * MON"
+        // A time zone of its own, rather than the listener's.
+        timezone = "Europe/London"
+        // When it is due while its last run is still going, the default,
+        // "skip", leaves that time out, while "allow" runs it alongside.
+        overlap = "allow"
 
-      Tools [
-        Workflow(@shipping-cost)
-
-        // An agent can be a tool too. A tool's params fix values the calling
-        // agent neither chooses nor sees, from the request and the session.
+        // An agent runs as a workflow does, and its result is kept as
+        // agent.
         Agent(@packaging-advisor) {
-          description = "Advises how to pack an item so that it arrives undamaged."
-
-          // A client that asks for progress on a call, with a progress
-          // token, is told of the run's events as progress notifications.
-          // Events blocks work here as in a Stream; the agent's text is not
-          // sent, since MCP has no way to stream a tool's result.
-          Progress {
-            events = ["turn.completed"]
+          params = {
+            item = "a box of glass vases"
           }
         }
-      ]
+      }
+
+      Schedule(price-check) {
+        description = "The price of a parcel, every 15 minutes, in production"
+        // A schedule that runs at an interval is best in UTC, which has no
+        // daylight saving time. In a time zone that has it, a time the
+        // clocks skip doesn't run, and one they repeat runs twice; a fixed
+        // time, such as 02:30, runs once either way.
+        cron = "*/15 * * * *"
+        timezone = "UTC"
+        // A schedule can be turned off, such as in some environments.
+        enabled = {{ config.env == 'PROD' }}
+
+        // Params written as values are checked against the workflow's
+        // Params when the script is validated.
+        Workflow(@shipping-cost) {
+          params = {
+            weight = 1
+            country = "NL"
+          }
+        }
+      }
+    ]
+  }
+
+  // The FilesystemListener starts workflows and agents when files are
+  // created, changed or deleted under its root. Each Watcher is one kind of
+  // file it reacts to: patterns relative to the root, the kinds of change
+  // it takes, and the one workflow or agent to run. The first watcher, in
+  // order, that matches a change handles it. Each change is handled in an
+  // execution of its own, with the change as `file`: its `watcher`, `event`,
+  // `path` (relative to the root, which the connector takes as it is),
+  // `name`, `dir`, `ext`, and, unless it was deleted, `size` and
+  // `modified`; and `time`, when the change was seen. As for schedules,
+  // nobody waits for an answer: how each run ended is in the app log, as
+  // run.completed, run.rejected or run.failed.
+  FilesystemListener(drop-box) {
+    description = "Files that partners drop, and collect"
+
+    // Every instance that watches a shared directory sees every change, so
+    // a service on several instances watches on one, here with
+    // WATCH_FILES=false on the others.
+    enabled = {{ config.watch_files }}
+
+    Config {
+      // The listener sees nothing outside its root, and follows no link.
+      root = {{ config.files_root }}
+      // Milliseconds a file's size must stay the same before a change to
+      // it is handled, so that a file still being uploaded isn't. 2000 if
+      // not given. Writers that rename a whole file into place, as the
+      // connector does, need none: then 0 handles files at once.
+      settle = 5_000
+      // Shares and directories Docker Desktop shares from the host often
+      // send no notifications, so the listener looks at the files every
+      // poll milliseconds instead. 0, the default, uses the notifications.
+      poll = {{ config.env == 'PROD' ? 2_000 : 0 }}
+      // Runs at the same time; the changes beyond wait, in order. The
+      // changes to one file are always handled one after another.
+      concurrency = 8
+      // Milliseconds that runs in flight get to finish when the service
+      // stops. Changes that haven't started are dropped.
+      drainTimeout = 30_000
     }
 
-    // The ScheduleListener starts workflows and agents on a timetable,
-    // without a request: it is the service's crontab. Each Schedule is one
-    // line of it: a cron expression, and the one workflow or agent to run
-    // when it is due. Each time a schedule is due is handled in an execution
-    // of its own, as a request is, with the schedule as `schedule`: its `id`,
-    // `cron` and `timezone`; `time`, when the run was due, in UTC; and
-    // `date`, the day it was due in the schedule's time zone. Nobody waits
-    // for an answer, so there are no responders: how each run ended is in
-    // the app log, as run.completed, run.rejected, run.failed or
-    // run.skipped.
-    ScheduleListener(jobs) {
-      description = "Jobs that run on a timetable"
-
-      // Every instance of a service runs every schedule. A service that runs
-      // on several instances turns its schedules off on all but one, here
-      // with RUN_SCHEDULES=false. Evaluated when the service starts.
-      enabled = {{ config.run_schedules }}
-
-      Config {
-        // The time zone of the schedules that name none, of the IANA
-        // database. Without it, UTC.
-        timezone = "Europe/Amsterdam"
-        // Milliseconds that runs in flight get to finish when the service
-        // stops. 10000 if not given.
-        drainTimeout = 60_000
-      }
-
-      // The session of each run, as for a request. It reads the schedule and
-      // the config.
-      Session {
-        job = {{ schedule.id }}
-        correlationId = {{ util.uuid() }}
-      }
-
-      Schedules [
-        Schedule(daily-shipping-report) {
-          description = "Yesterday's shipments, every weekday at 7"
-          // Minute, hour, day of month, month and day of week: 07:00, Monday
-          // to Friday, in Amsterdam. Six fields put seconds first, and
-          // nicknames such as @daily and @hourly stand for the common ones.
-          // An expression is checked when the service starts.
-          cron = "0 7 * * MON-FRI"
-
-          // A call's params read schedule and session, besides config. A
-          // workflow can't read the current time, so that it gives the same
-          // result on every run: the day it was due is the day it is about.
-          Workflow(@shipping-report) {
-            params = {
-              day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
-            }
-          }
-        }
-
-        Schedule(weekly-packing-tips) {
-          description = "Packing advice for the week, every Monday at 9 in London"
-          cron = "0 9 * * MON"
-          // A time zone of its own, rather than the listener's.
-          timezone = "Europe/London"
-          // When it is due while its last run is still going, the default,
-          // "skip", leaves that time out, while "allow" runs it alongside.
-          overlap = "allow"
-
-          // An agent runs as a workflow does, and its result is kept as
-          // agent.
-          Agent(@packaging-advisor) {
-            params = {
-              item = "a box of glass vases"
-            }
-          }
-        }
-
-        Schedule(price-check) {
-          description = "The price of a parcel, every 15 minutes, in production"
-          // A schedule that runs at an interval is best in UTC, which has no
-          // daylight saving time. In a time zone that has it, a time the
-          // clocks skip doesn't run, and one they repeat runs twice; a fixed
-          // time, such as 02:30, runs once either way.
-          cron = "*/15 * * * *"
-          timezone = "UTC"
-          // A schedule can be turned off, such as in some environments.
-          enabled = {{ config.env == 'PROD' }}
-
-          // Params written as values are checked against the workflow's
-          // Params when the script is validated.
-          Workflow(@shipping-cost) {
-            params = {
-              weight = 1
-              country = "NL"
-            }
-          }
-        }
-      ]
+    // The session of each change, from the file and the config.
+    Session {
+      file = {{ file.path }}
+      correlationId = {{ util.uuid() }}
     }
 
-    // The FilesystemListener starts workflows and agents when files are
-    // created, changed or deleted under its root. Each Watcher is one kind of
-    // file it reacts to: patterns relative to the root, the kinds of change
-    // it takes, and the one workflow or agent to run. The first watcher, in
-    // order, that matches a change handles it. Each change is handled in an
-    // execution of its own, with the change as `file`: its `watcher`, `event`,
-    // `path` (relative to the root, which the connector takes as it is),
-    // `name`, `dir`, `ext`, and, unless it was deleted, `size` and
-    // `modified`; and `time`, when the change was seen. As for schedules,
-    // nobody waits for an answer: how each run ended is in the app log, as
-    // run.completed, run.rejected or run.failed.
-    FilesystemListener(drop-box) {
-      description = "Files that partners drop, and collect"
+    Watchers [
+      Watcher(shipments) {
+        description = "Shipments partners deliver, as JSON or CSV"
+        // Patterns relative to the root: * is any name in one directory, **
+        // any number of directories, and {json,csv} either. A single file
+        // is its own path, such as "config/rates.yaml", and any file "**".
+        // A name that starts with a dot, as temporary files' do, is matched
+        // only by a pattern that names the dot.
+        paths = ["inbox/*.json", "inbox/**/*.csv"]
+        ignore = ["inbox/drafts/**"]
+        // created, changed and deleted; without it, created and changed.
+        on = ["created"]
+        // The files already in the inbox when the service starts are
+        // created too. With each one moved out once it is handled, what is
+        // left after a restart is what still needs doing.
+        existing = true
 
-      // Every instance that watches a shared directory sees every change, so
-      // a service on several instances watches on one, here with
-      // WATCH_FILES=false on the others.
-      enabled = {{ config.watch_files }}
-
-      Config {
-        // The listener sees nothing outside its root, and follows no link.
-        root = {{ config.files_root }}
-        // Milliseconds a file's size must stay the same before a change to
-        // it is handled, so that a file still being uploaded isn't. 2000 if
-        // not given. Writers that rename a whole file into place, as the
-        // connector does, need none: then 0 handles files at once.
-        settle = 5_000
-        // Shares and directories Docker Desktop shares from the host often
-        // send no notifications, so the listener looks at the files every
-        // poll milliseconds instead. 0, the default, uses the notifications.
-        poll = {{ config.env == 'PROD' ? 2_000 : 0 }}
-        // Runs at the same time; the changes beyond wait, in order. The
-        // changes to one file are always handled one after another.
-        concurrency = 8
-        // Milliseconds that runs in flight get to finish when the service
-        // stops. Changes that haven't started are dropped.
-        drainTimeout = 30_000
+        Workflow(@import-shipment) {
+          params = {
+            path = {{ file.path }}
+            name = {{ file.name }}
+            size = {{ file.size }}
+          }
+        }
       }
 
-      // The session of each change, from the file and the config.
-      Session {
-        file = {{ file.path }}
-        correlationId = {{ util.uuid() }}
+      // A watcher can run an agent, whose result is kept as agent.
+      Watcher(returns) {
+        description = "Items customers send back, one file named after each"
+        paths = ["returns/*.txt"]
+        // A watcher can be turned off, such as in some environments.
+        enabled = {{ config.env != 'TEST' }}
+
+        Agent(@packaging-advisor) {
+          params = {
+            item = {{ file.name.replace(file.ext, '') }}
+          }
+        }
       }
 
-      Watchers [
-        Watcher(shipments) {
-          description = "Shipments partners deliver, as JSON or CSV"
-          // Patterns relative to the root: * is any name in one directory, **
-          // any number of directories, and {json,csv} either. A single file
-          // is its own path, such as "config/rates.yaml", and any file "**".
-          // A name that starts with a dot, as temporary files' do, is matched
-          // only by a pattern that names the dot.
-          paths = ["inbox/*.json", "inbox/**/*.csv"]
-          ignore = ["inbox/drafts/**"]
-          // created, changed and deleted; without it, created and changed.
-          on = ["created"]
-          // The files already in the inbox when the service starts are
-          // created too. With each one moved out once it is handled, what is
-          // left after a restart is what still needs doing.
-          existing = true
+      // A partner deletes a receipt from the outbox once it has collected
+      // it. The workflows above write into outbox/, not inbox/, so that
+      // what they write doesn't start them again.
+      Watcher(collected) {
+        paths = ["outbox/*.json"]
+        on = ["deleted"]
 
-          Workflow(@import-shipment) {
-            params = {
-              path = {{ file.path }}
-              name = {{ file.name }}
-              size = {{ file.size }}
-            }
+        Workflow(@receipt-collected) {
+          params = {
+            name = {{ file.name }}
           }
         }
-
-        // A watcher can run an agent, whose result is kept as agent.
-        Watcher(returns) {
-          description = "Items customers send back, one file named after each"
-          paths = ["returns/*.txt"]
-          // A watcher can be turned off, such as in some environments.
-          enabled = {{ config.env != 'TEST' }}
-
-          Agent(@packaging-advisor) {
-            params = {
-              item = {{ file.name.replace(file.ext, '') }}
-            }
-          }
-        }
-
-        // A partner deletes a receipt from the outbox once it has collected
-        // it. The workflows above write into outbox/, not inbox/, so that
-        // what they write doesn't start them again.
-        Watcher(collected) {
-          paths = ["outbox/*.json"]
-          on = ["deleted"]
-
-          Workflow(@receipt-collected) {
-            params = {
-              name = {{ file.name }}
-            }
-          }
-        }
-      ]
-    }
-  ]
+      }
+    ]
+  }
 
   // Agents: workflows whose steps a model chooses at run time, rather than
   // the author. The same rules that apply to connectors and listeners apply
-  // to agents. Agents accepts any type of kind "agent" in the distribution.
+  // to agents, which are blocks of any type of kind "agent" in the
+  // distribution.
   //
   // When an agent runs, it checks its params against its Params, then calls
   // its model with its instructions, its prompt and its tools. When the model
@@ -867,633 +867,627 @@ Project {
   // its arguments tells the model what is wrong, so that it can correct them.
   // A run ends after maxTurns turns, after its timeout, or when it has spent
   // its tokenBudget, which covers the agents it calls too.
-  Agents [
-    Agent(shipping-assistant) {
-      description = "Answers questions about shipping parcels"
-      model = @claude
+  Agent(shipping-assistant) {
+    description = "Answers questions about shipping parcels"
+    model = @claude
 
-      // The system prompt. It is evaluated once, when the service starts, so
-      // that it is the same on every run and the provider can cache it.
-      // Mustache text can span lines.
-      instructions = (mus){{
-        You answer questions about shipping parcels. Use shipping-cost for
-        every price, and never guess one. Ask packaging-advisor how to pack
-        an item.
-      }}
+    // The system prompt. It is evaluated once, when the service starts, so
+    // that it is the same on every run and the provider can cache it.
+    // Mustache text can span lines.
+    instructions = (mus){{
+      You answer questions about shipping parcels. Use shipping-cost for
+      every price, and never guess one. Ask packaging-advisor how to pack
+      an item.
+    }}
 
-      // The message the model answers, for each run.
-      prompt = {{ params.question }}
+    // The message the model answers, for each run.
+    prompt = {{ params.question }}
 
-      Params {
-        Properties [
-          Property(question) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // The shape of the answer: asked of the model as structured output,
-      // and checked like any workflow's result.
-      Result {
-        Properties [
-          Property(answer) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // The tools: workflows of this project, and other agents. There is no
-      // tool type of its own: inside Tools, Workflow(@...) and Agent(@...)
-      // mean the call of a workflow or of an agent, as Workflow(@...) does
-      // in a handler. The model sees each as a tool whose name, description
-      // and input are its id, its description and its Params schema.
-      Tools [
-        // A workflow: the script's own logic gives the price.
-        Workflow(@shipping-cost)
-
-        // An agent: it works out its answer with its own model and
-        // instructions, and only that answer comes back.
-        Agent(@packaging-advisor)
+    Params {
+      Properties [
+        Property(question) {
+          type = "string"
+          required = true
+        }
       ]
-
-      maxTurns = 8
-      timeout = 120_000
-      tokenBudget = 50_000
     }
 
-    Agent(packaging-advisor) {
-      description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
-      model = @claude-fast
-      // The text of prompts/packaging-advisor.md, read when the service
-      // starts: long instructions are easier to write and review in a file
-      // of their own.
-      instructions = %file("prompts/packaging-advisor.md")%
-      prompt = "How should I pack this: {{ params.item }}"
-
-      Params {
-        Properties [
-          Property(item) {
-            type = "string"
-            description = "What is being sent, such as a glass vase"
-            required = true
-          }
-        ]
-      }
-
-      Result {
-        Properties [
-          Property(advice) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // An agent without tools is a specialist with its own model and
-      // instructions.
+    // The shape of the answer: asked of the model as structured output,
+    // and checked like any workflow's result.
+    Result {
+      Properties [
+        Property(answer) {
+          type = "string"
+          required = true
+        }
+      ]
     }
-  ]
+
+    // The tools: workflows of this project, and other agents. There is no
+    // tool type of its own: inside Tools, Workflow(@...) and Agent(@...)
+    // mean the call of a workflow or of an agent, as Workflow(@...) does
+    // in a handler. The model sees each as a tool whose name, description
+    // and input are its id, its description and its Params schema.
+    Tools [
+      // A workflow: the script's own logic gives the price.
+      Workflow(@shipping-cost)
+
+      // An agent: it works out its answer with its own model and
+      // instructions, and only that answer comes back.
+      Agent(@packaging-advisor)
+    ]
+
+    maxTurns = 8
+    timeout = 120_000
+    tokenBudget = 50_000
+  }
+
+  Agent(packaging-advisor) {
+    description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
+    model = @claude-fast
+    // The text of prompts/packaging-advisor.md, read when the service
+    // starts: long instructions are easier to write and review in a file
+    // of their own.
+    instructions = %file("prompts/packaging-advisor.md")%
+    prompt = "How should I pack this: {{ params.item }}"
+
+    Params {
+      Properties [
+        Property(item) {
+          type = "string"
+          description = "What is being sent, such as a glass vase"
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(advice) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+
+    // An agent without tools is a specialist with its own model and
+    // instructions.
+  }
 
   // Named schemas: shapes several workflows or agents share, written once
   // and referred to as type = @name. A schema's id is unique in the project,
   // whatever its kind, so schemas are named after things, workflows after
   // actions.
-  Schemas [
-    Schema(error) {
-      Properties [
-        Property(type) {
-          type = "string"
-          description = "The error type"
-        }
-        Property(code) {
-          type = "string"
-          description = "The error code"
-        }
-        Property(description) {
-          type = "string"
-          description = "A description of the error"
-        }
-      ]
-    }
-  ]
+  Schema(error) {
+    Properties [
+      Property(type) {
+        type = "string"
+        description = "The error type"
+      }
+      Property(code) {
+        type = "string"
+        description = "The error code"
+      }
+      Property(description) {
+        type = "string"
+        description = "A description of the error"
+      }
+    ]
+  }
 
   // The same rules that apply to connectors and listeners also apply to
   // workflows.
-  Workflows [
-    Workflow(validate-auth-header) {
-      description = "Validate a valid bearer token"
+  Workflow(validate-auth-header) {
+    description = "Validate a valid bearer token"
 
-      Params {
-        Properties [
-          Property(auth) {
-            type = "string"
-            description = "Bearer token string"
-            // A secret: left out of the log's records of the workflow.
-            sensitive = true
-          }
-        ]
-      }
-
-      Result {
-        // This schema doesn't define an object with attributes but
-        // a boolean literal, meaning that the workflow state is a literal
-        // and when accessed from the execution context, the "workflow" is
-        // just that literal value.
-        type = "boolean"
-        description = "If auth validates or not"
-
-        // The resolver has access to config, params and state, the values of
-        // the steps that ran, by their ids, and the util helpers. It cannot read
-        // the request or the session: a workflow gets only its params.
-        resolver = {{ /^Bearer\s[a-f0-9-]{36}$/.test(params.auth) }}
-      }
-
-      // This is a workflow without steps. When a resolver doesn't have steps
-      // it goes straight to resolving the Result.
+    Params {
+      Properties [
+        Property(auth) {
+          type = "string"
+          description = "Bearer token string"
+          // A secret: left out of the log's records of the workflow.
+          sensitive = true
+        }
+      ]
     }
 
-    Workflow(validate-request-id) {
-      description = "Validate a request ID"
+    Result {
+      // This schema doesn't define an object with attributes but
+      // a boolean literal, meaning that the workflow state is a literal
+      // and when accessed from the execution context, the "workflow" is
+      // just that literal value.
+      type = "boolean"
+      description = "If auth validates or not"
 
-      // This is an example if params as a literal. As we can see in the resolver
-      // we use "params" directly as the parameter value.
-      Params {
-        type = "string"
-        description = "The request Id"
-      }
-
-      Result {
-        type = "boolean"
-        description = "If the request ID validated"
-
-        resolver = {{ /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params)  }}
-      }
+      // The resolver has access to config, params and state, the values of
+      // the steps that ran, by their ids, and the util helpers. It cannot read
+      // the request or the session: a workflow gets only its params.
+      resolver = {{ /^Bearer\s[a-f0-9-]{36}$/.test(params.auth) }}
     }
 
-    Workflow(my-workflow) {
-      description = "A simple workflow"
+    // This is a workflow without steps. When a resolver doesn't have steps
+    // it goes straight to resolving the Result.
+  }
 
-      // Workflow params are a schema: each property is a Property block, and
-      // a property may be left out unless it says required = true. An object
-      // accepts only the properties it declares.
-      Params {
-        Properties [
-          Property(firstname) {
-            type = "string"
-            description = "A parameter for the workflow"
-            required = true
+  Workflow(validate-request-id) {
+    description = "Validate a request ID"
+
+    // This is an example if params as a literal. As we can see in the resolver
+    // we use "params" directly as the parameter value.
+    Params {
+      type = "string"
+      description = "The request Id"
+    }
+
+    Result {
+      type = "boolean"
+      description = "If the request ID validated"
+
+      resolver = {{ /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params)  }}
+    }
+  }
+
+  Workflow(my-workflow) {
+    description = "A simple workflow"
+
+    // Workflow params are a schema: each property is a Property block, and
+    // a property may be left out unless it says required = true. An object
+    // accepts only the properties it declares.
+    Params {
+      Properties [
+        Property(firstname) {
+          type = "string"
+          description = "A parameter for the workflow"
+          required = true
+        }
+        Property(lastname) {
+          type = "string"
+          description = "Another parameter for the workflow"
+        }
+        Property(email) {
+          format = "email"
+          description = "An email parameter for the workflow"
+          required = true
+        }
+      ]
+    }
+
+    // A workflow's result is a schema too. Properties implies that the
+    // result is an object, and Items that errors is a list.
+    Result {
+      Properties [
+        Property(status) {
+          type = "string"
+          description = "The status of the workflow"
+          required = true
+        }
+        Property(message) {
+          type = "string"
+          description = "A message from the workflow"
+        }
+        Property(errors) {
+          // Each error has the shape of the named schema `error`.
+          Items {
+            type = @error
           }
-          Property(lastname) {
-            type = "string"
-            description = "Another parameter for the workflow"
+        }
+      ]
+
+      // The resolver is where the final workflow result is created. The
+      // resolver can be a literal but also an expression. An expression
+      // reads config, params and `state`, the full calculated workflow
+      // state: the value of each step that ran, by its id. A HaltStep that
+      // ends the workflow gives its result itself, without the resolver.
+      // After the resolver has run, its output is validated against the
+      // Result schema. If it doesn't validate, it is an error of the script,
+      // which should be caught during development. In a PROD system this
+      // should never happen, so whether the validation can be turned off
+      // there is an open question (OQ-24 in SPEC.md).
+      resolver = {{
+        if (state.update_data?.status === 200) {
+          return {
+            status: 'success',
+            message: 'Successfully updated'
           }
-          Property(email) {
-            format = "email"
-            description = "An email parameter for the workflow"
-            required = true
-          }
-        ]
+        }
+
+        // We assume that the API we called returned a status field for each
+        // error that looks like "NOT_FOUND-330". We want to turn this into
+        // a "type" and "code" field as is in line with our Result schema.
+        const errors = (state.update_data?.data?.errors ?? []).map(error => {
+          const [type, code] = error.status.split('-')
+          return { type, code, description: error.message }
+        })
+
+        return { status: 'error', errors }
+      }}
+    }
+
+    // Steps accepts any type of kind "step". Step ids use "_" rather than
+    // "-" because expressions refer to them (OQ-2).
+    Steps [
+      ConnectorStep(resource_data) {
+        // While this step runs, the app log is written from debug up,
+        // whatever the Logger's level: the step's start and end, with what
+        // it produced, and the connector's call.
+        logLevel = "debug"
+        connector = @my-http-api-connector
+        options = {
+          method = "GET"
+          path = "/test"
+        }
       }
 
-      // A workflow's result is a schema too. Properties implies that the
-      // result is an object, and Items that errors is a list.
-      Result {
-        Properties [
-          Property(status) {
-            type = "string"
-            description = "The status of the workflow"
-            required = true
-          }
-          Property(message) {
-            type = "string"
-            description = "A message from the workflow"
-          }
-          Property(errors) {
-            // Each error has the shape of the named schema `error`.
-            Items {
-              type = @error
-            }
-          }
-        ]
+      // Writes one app record on purpose, with a level, a message and data of
+      // the author's choosing, if its condition holds. It produces no value,
+      // so it leaves the state and the workflow's result as they were.
+      LogStep(fetch_failed) {
+        condition = {{ state.resource_data.status !== 200 }}
+        level = "warn"
+        message = "The resource could not be fetched"
+        data = {
+          status = {{ state.resource_data.status }}
+        }
+      }
 
-        // The resolver is where the final workflow result is created. The
-        // resolver can be a literal but also an expression. An expression
-        // reads config, params and `state`, the full calculated workflow
-        // state: the value of each step that ran, by its id. A HaltStep that
-        // ends the workflow gives its result itself, without the resolver.
-        // After the resolver has run, its output is validated against the
-        // Result schema. If it doesn't validate, it is an error of the script,
-        // which should be caught during development. In a PROD system this
-        // should never happen, so whether the validation can be turned off
-        // there is an open question (OQ-24 in SPEC.md).
+      HaltStep(check) {
+        condition = {{ state.resource_data.status !== 200 }}
         resolver = {{
-          if (state.update_data?.status === 200) {
-            return {
-              status: 'success',
-              message: 'Successfully updated'
-            }
+          return {
+            status: 'error',
+            message: 'Failed to fetch resource data'
           }
-
-          // We assume that the API we called returned a status field for each
-          // error that looks like "NOT_FOUND-330". We want to turn this into
-          // a "type" and "code" field as is in line with our Result schema.
-          const errors = (state.update_data?.data?.errors ?? []).map(error => {
-            const [type, code] = error.status.split('-')
-            return { type, code, description: error.message }
-          })
-
-          return { status: 'error', errors }
         }}
       }
 
-      // Steps accepts any type of kind "step". Step ids use "_" rather than
-      // "-" because expressions refer to them (OQ-2).
-      Steps [
-        ConnectorStep(resource_data) {
-          // While this step runs, the app log is written from debug up,
-          // whatever the Logger's level: the step's start and end, with what
-          // it produced, and the connector's call.
-          logLevel = "debug"
-          connector = @my-http-api-connector
-          options = {
-            method = "GET"
-            path = "/test"
-          }
-        }
+      DataStep(new_data) {
+        resolver = {{ state.resource_data.data.key }}
+      }
 
-        // Writes one app record on purpose, with a level, a message and data of
-        // the author's choosing, if its condition holds. It produces no value,
-        // so it leaves the state and the workflow's result as they were.
-        LogStep(fetch_failed) {
-          condition = {{ state.resource_data.status !== 200 }}
-          level = "warn"
-          message = "The resource could not be fetched"
-          data = {
-            status = {{ state.resource_data.status }}
-          }
+      ConnectorStep(update_data) {
+        connector = @my-http-api-connector
+        options = {
+          method = "POST"
+          path = "/submit"
+          body = {{ state.new_data }}
         }
+      }
+    ]
+  }
 
-        HaltStep(check) {
-          condition = {{ state.resource_data.status !== 200 }}
-          resolver = {{
-            return {
-              status: 'error',
-              message: 'Failed to fetch resource data'
-            }
-          }}
+  Workflow(shipping-cost) {
+    description = "Calculates the cost of shipping a parcel, in euros"
+
+    Params {
+      Properties [
+        Property(weight) {
+          type = "number"
+          exclusiveMinimum = 0
+          description = "The parcel's weight in kilograms"
+          required = true
         }
-
-        DataStep(new_data) {
-          resolver = {{ state.resource_data.data.key }}
+        Property(country) {
+          enum = ["NL", "DE", "FR"]
+          description = "The destination, as an ISO country code"
+          required = true
         }
+      ]
 
-        ConnectorStep(update_data) {
-          connector = @my-http-api-connector
-          options = {
-            method = "POST"
-            path = "/submit"
-            body = {{ state.new_data }}
+      // Rules check what a schema can't, once the parameters have its
+      // shape: here, that a parcel to France weighs at most 20 kg. A rule
+      // that doesn't hold rejects the parameters with its error, whose
+      // attributes are the script's own.
+      Rules [
+        Rule(france-weight) {
+          // The parameter the rule is about, reported with its error.
+          // tessere validate checks that it is one. A rule can also give
+          // `when`, the parameters that must be given for it to run, such
+          // as an optional one its condition reads.
+          path = "weight"
+          condition = {{ params.country !== "FR" || params.weight <= 20 }}
+          error = {
+            code = "TOO_HEAVY"
+            message = "A parcel to France weighs at most 20 kg"
           }
         }
       ]
     }
 
-    Workflow(shipping-cost) {
-      description = "Calculates the cost of shipping a parcel, in euros"
+    Result {
+      Properties [
+        Property(cost) {
+          type = "number"
+          required = true
+        }
+        Property(currency) {
+          enum = ["EUR"]
+          required = true
+        }
+      ]
 
-      Params {
-        Properties [
-          Property(weight) {
-            type = "number"
-            exclusiveMinimum = 0
-            description = "The parcel's weight in kilograms"
-            required = true
-          }
-          Property(country) {
-            enum = ["NL", "DE", "FR"]
-            description = "The destination, as an ISO country code"
-            required = true
-          }
-        ]
-
-        // Rules check what a schema can't, once the parameters have its
-        // shape: here, that a parcel to France weighs at most 20 kg. A rule
-        // that doesn't hold rejects the parameters with its error, whose
-        // attributes are the script's own.
-        Rules [
-          Rule(france-weight) {
-            // The parameter the rule is about, reported with its error.
-            // tessere validate checks that it is one. A rule can also give
-            // `when`, the parameters that must be given for it to run, such
-            // as an optional one its condition reads.
-            path = "weight"
-            condition = {{ params.country !== "FR" || params.weight <= 20 }}
-            error = {
-              code = "TOO_HEAVY"
-              message = "A parcel to France weighs at most 20 kg"
-            }
-          }
-        ]
-      }
-
-      Result {
-        Properties [
-          Property(cost) {
-            type = "number"
-            required = true
-          }
-          Property(currency) {
-            enum = ["EUR"]
-            required = true
-          }
-        ]
-
-        // The rates are in data/shipping-rates.yaml, read into Config. This
-        // one is poured in CoffeeScript, with (pour){{ ... }}: the value is
-        // its last expression, here an object without braces, and it reads
-        // the same names, with the same helpers and limits, as JavaScript.
-        resolver = (pour){{
+      // The rates are in data/shipping-rates.yaml, read into Config. This
+      // one is poured in CoffeeScript, with (pour){{ ... }}: the value is
+      // its last expression, here an object without braces, and it reads
+      // the same names, with the same helpers and limits, as JavaScript.
+      resolver = (pour){{
           {base, perKg} = config.shipping_rates[params.country]
           cost: base + perKg * params.weight
           currency: "EUR"
         }}
-      }
+    }
+  }
+
+  // A workflow that a schedule runs. It is given the day it is about,
+  // rather than reading the current time, so that running it again for a
+  // day, such as one that failed, gives the same report.
+  Workflow(shipping-report) {
+    description = "Sends the report of a day's shipments"
+
+    Params {
+      Properties [
+        Property(day) {
+          format = "date"
+          description = "The day the report is about"
+          required = true
+        }
+      ]
     }
 
-    // A workflow that a schedule runs. It is given the day it is about,
-    // rather than reading the current time, so that running it again for a
-    // day, such as one that failed, gives the same report.
-    Workflow(shipping-report) {
-      description = "Sends the report of a day's shipments"
+    Result {
+      Properties [
+        Property(sent) {
+          type = "boolean"
+          required = true
+        }
+      ]
 
-      Params {
-        Properties [
-          Property(day) {
-            format = "date"
-            description = "The day the report is about"
-            required = true
+      resolver = {{ ({ sent: state.send_report.status === 202 }) }}
+    }
+
+    Steps [
+      ConnectorStep(send_report) {
+        connector = @my-http-api-connector
+        options = {
+          method = "POST"
+          path = "/reports/shipments"
+          body = {
+            day = {{ params.day }}
           }
-        ]
+        }
+      }
+    ]
+  }
+
+  // A workflow that a FilesystemListener runs. It reads the file with a
+  // connector whose root is the listener's, so the path it is given is
+  // the one to read.
+  Workflow(import-shipment) {
+    description = "Imports a shipment a partner dropped, and files it away"
+
+    Params {
+      Properties [
+        Property(path) {
+          type = "string"
+          description = "The shipment's file, relative to the root"
+          required = true
+        }
+        Property(name) {
+          type = "string"
+          required = true
+        }
+        Property(size) {
+          type = "integer"
+          description = "Its size in bytes, when it arrived"
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(archived) {
+          type = "string"
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ archived: state.archive.to }) }}
+    }
+
+    Steps [
+      // format: text, the default; json, which reads the data the file
+      // holds; or base64, for a file that isn't text.
+      ConnectorStep(shipment) {
+        connector = @my-files
+        options = {
+          operation = "read"
+          path = {{ params.path }}
+          format = {{ params.name.endsWith('.json') ? 'json' : 'text' }}
+        }
       }
 
-      Result {
-        Properties [
-          Property(sent) {
-            type = "boolean"
-            required = true
-          }
-        ]
-
-        resolver = {{ ({ sent: state.send_report.status === 202 }) }}
+      // Asking whether a path exists answers, rather than fails: exists,
+      // and the type, size and modified time of what is there.
+      ConnectorStep(terms) {
+        connector = @my-reference-files
+        options = {
+          operation = "stat"
+          path = "terms.txt"
+        }
       }
 
-      Steps [
-        ConnectorStep(send_report) {
-          connector = @my-http-api-connector
-          options = {
-            method = "POST"
-            path = "/reports/shipments"
-            body = {
-              day = {{ params.day }}
+      // A string is written as text, and anything else as JSON. The file is
+      // written under a hidden name beside it and then renamed, so that a
+      // reader never sees half of it. mode: overwrite, the default; create,
+      // which fails if the file exists; or append. The directories a file
+      // needs are created, unless createDirectories = false.
+      ConnectorStep(receipt) {
+        connector = @my-files
+        options = {
+          operation = "write"
+          path = {{ `outbox/${params.name}.receipt.json` }}
+          content = {{ ({ file: params.name, size: params.size, terms: state.terms.exists }) }}
+          mode = "create"
+        }
+      }
+
+      ConnectorStep(journal) {
+        connector = @my-files
+        options = {
+          operation = "write"
+          path = "journal/imports.log"
+          content = {{ `${params.path},${params.size}\n` }}
+          format = "text"
+          mode = "append"
+          createDirectories = true
+        }
+      }
+
+      // A copy, as a move, fails if the target exists, unless overwrite.
+      ConnectorStep(sent) {
+        connector = @my-files
+        options = {
+          operation = "copy"
+          from = {{ state.receipt.path }}
+          to = {{ `sent/${params.name}.receipt.json` }}
+          overwrite = true
+        }
+      }
+
+      // Out of the inbox, so that a restart doesn't import it again.
+      ConnectorStep(archive) {
+        connector = @my-files
+        options = {
+          operation = "move"
+          from = {{ params.path }}
+          to = {{ `done/${params.name}` }}
+        }
+      }
+    ]
+  }
+
+  Workflow(receipt-collected) {
+    description = "Tidies up after a partner collected a receipt"
+
+    Params {
+      Properties [
+        Property(name) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(waiting) {
+          type = "integer"
+          description = "The receipts still to be collected"
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ waiting: state.waiting.entries.length }) }}
+    }
+
+    Steps [
+      // Deleting what doesn't exist answers deleted = false, rather than
+      // failing. A directory needs recursive = true unless it is empty, and
+      // the root itself is never deleted.
+      ConnectorStep(forget) {
+        connector = @my-files
+        options = {
+          operation = "delete"
+          path = {{ `sent/${params.name}` }}
+          recursive = false
+        }
+      }
+
+      // Creates a directory and those it is in; created = false when it
+      // was there.
+      ConnectorStep(sent_dir) {
+        connector = @my-files
+        options = {
+          operation = "mkdir"
+          path = "sent"
+        }
+      }
+
+      // The entries of a directory whose paths below it match pattern, *
+      // by default, ** to go into sub-directories; type: file, directory or
+      // any; and at most limit of them, 1000 by default. Hidden entries
+      // and links are left out.
+      ConnectorStep(waiting) {
+        connector = @my-files
+        options = {
+          operation = "list"
+          path = "outbox"
+          pattern = "*.json"
+          type = "file"
+          limit = 500
+        }
+      }
+    ]
+  }
+
+  // A deterministic workflow around an agent: the script decides the path,
+  // and the agent is used only where the path cannot be written down.
+  Workflow(handle-ticket) {
+    description = "Answers a support ticket, unless it is spam"
+
+    Params {
+      Properties [
+        Property(text) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+
+    // The agent's answer, or null for spam, which the HaltStep gives. A
+    // halt's result is checked against the Result too. Without a
+    // resolver, the result is the value of the last step that produced
+    // one: the agent's answer.
+    Result {
+      nullable = true
+      Properties [
+        Property(answer) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+
+    Steps [
+      // Asks a model once, and stores its answer in the state. The
+      // prompt is a template like any other in a workflow's steps, so it
+      // must give the same text on every run.
+      PromptStep(triage) {
+        model = @gpt
+        prompt = "Which team should handle this support ticket? {{ params.text }}"
+
+        Result {
+          Properties [
+            Property(team) {
+              enum = ["shipping", "returns", "spam"]
+              required = true
             }
-          }
+          ]
         }
-      ]
-    }
-
-    // A workflow that a FilesystemListener runs. It reads the file with a
-    // connector whose root is the listener's, so the path it is given is
-    // the one to read.
-    Workflow(import-shipment) {
-      description = "Imports a shipment a partner dropped, and files it away"
-
-      Params {
-        Properties [
-          Property(path) {
-            type = "string"
-            description = "The shipment's file, relative to the root"
-            required = true
-          }
-          Property(name) {
-            type = "string"
-            required = true
-          }
-          Property(size) {
-            type = "integer"
-            description = "Its size in bytes, when it arrived"
-            required = true
-          }
-        ]
       }
 
-      Result {
-        Properties [
-          Property(archived) {
-            type = "string"
-            required = true
-          }
-        ]
-
-        resolver = {{ ({ archived: state.archive.to }) }}
+      HaltStep(spam) {
+        condition = {{ state.triage.team === "spam" }}
+        resolver = {{ null }}
       }
 
-      Steps [
-        // format: text, the default; json, which reads the data the file
-        // holds; or base64, for a file that isn't text.
-        ConnectorStep(shipment) {
-          connector = @my-files
-          options = {
-            operation = "read"
-            path = {{ params.path }}
-            format = {{ params.name.endsWith('.json') ? 'json' : 'text' }}
-          }
+      // Runs an agent, and stores its result in the state.
+      AgentStep(reply) {
+        agent = @shipping-assistant
+        params = {
+          question = {{ params.text }}
         }
-
-        // Asking whether a path exists answers, rather than fails: exists,
-        // and the type, size and modified time of what is there.
-        ConnectorStep(terms) {
-          connector = @my-reference-files
-          options = {
-            operation = "stat"
-            path = "terms.txt"
-          }
-        }
-
-        // A string is written as text, and anything else as JSON. The file is
-        // written under a hidden name beside it and then renamed, so that a
-        // reader never sees half of it. mode: overwrite, the default; create,
-        // which fails if the file exists; or append. The directories a file
-        // needs are created, unless createDirectories = false.
-        ConnectorStep(receipt) {
-          connector = @my-files
-          options = {
-            operation = "write"
-            path = {{ `outbox/${params.name}.receipt.json` }}
-            content = {{ ({ file: params.name, size: params.size, terms: state.terms.exists }) }}
-            mode = "create"
-          }
-        }
-
-        ConnectorStep(journal) {
-          connector = @my-files
-          options = {
-            operation = "write"
-            path = "journal/imports.log"
-            content = {{ `${params.path},${params.size}\n` }}
-            format = "text"
-            mode = "append"
-            createDirectories = true
-          }
-        }
-
-        // A copy, as a move, fails if the target exists, unless overwrite.
-        ConnectorStep(sent) {
-          connector = @my-files
-          options = {
-            operation = "copy"
-            from = {{ state.receipt.path }}
-            to = {{ `sent/${params.name}.receipt.json` }}
-            overwrite = true
-          }
-        }
-
-        // Out of the inbox, so that a restart doesn't import it again.
-        ConnectorStep(archive) {
-          connector = @my-files
-          options = {
-            operation = "move"
-            from = {{ params.path }}
-            to = {{ `done/${params.name}` }}
-          }
-        }
-      ]
-    }
-
-    Workflow(receipt-collected) {
-      description = "Tidies up after a partner collected a receipt"
-
-      Params {
-        Properties [
-          Property(name) {
-            type = "string"
-            required = true
-          }
-        ]
       }
-
-      Result {
-        Properties [
-          Property(waiting) {
-            type = "integer"
-            description = "The receipts still to be collected"
-            required = true
-          }
-        ]
-
-        resolver = {{ ({ waiting: state.waiting.entries.length }) }}
-      }
-
-      Steps [
-        // Deleting what doesn't exist answers deleted = false, rather than
-        // failing. A directory needs recursive = true unless it is empty, and
-        // the root itself is never deleted.
-        ConnectorStep(forget) {
-          connector = @my-files
-          options = {
-            operation = "delete"
-            path = {{ `sent/${params.name}` }}
-            recursive = false
-          }
-        }
-
-        // Creates a directory and those it is in; created = false when it
-        // was there.
-        ConnectorStep(sent_dir) {
-          connector = @my-files
-          options = {
-            operation = "mkdir"
-            path = "sent"
-          }
-        }
-
-        // The entries of a directory whose paths below it match pattern, *
-        // by default, ** to go into sub-directories; type: file, directory or
-        // any; and at most limit of them, 1000 by default. Hidden entries
-        // and links are left out.
-        ConnectorStep(waiting) {
-          connector = @my-files
-          options = {
-            operation = "list"
-            path = "outbox"
-            pattern = "*.json"
-            type = "file"
-            limit = 500
-          }
-        }
-      ]
-    }
-
-    // A deterministic workflow around an agent: the script decides the path,
-    // and the agent is used only where the path cannot be written down.
-    Workflow(handle-ticket) {
-      description = "Answers a support ticket, unless it is spam"
-
-      Params {
-        Properties [
-          Property(text) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // The agent's answer, or null for spam, which the HaltStep gives. A
-      // halt's result is checked against the Result too. Without a
-      // resolver, the result is the value of the last step that produced
-      // one: the agent's answer.
-      Result {
-        nullable = true
-        Properties [
-          Property(answer) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      Steps [
-        // Asks a model once, and stores its answer in the state. The
-        // prompt is a template like any other in a workflow's steps, so it
-        // must give the same text on every run.
-        PromptStep(triage) {
-          model = @gpt
-          prompt = "Which team should handle this support ticket? {{ params.text }}"
-
-          Result {
-            Properties [
-              Property(team) {
-                enum = ["shipping", "returns", "spam"]
-                required = true
-              }
-            ]
-          }
-        }
-
-        HaltStep(spam) {
-          condition = {{ state.triage.team === "spam" }}
-          resolver = {{ null }}
-        }
-
-        // Runs an agent, and stores its result in the state.
-        AgentStep(reply) {
-          agent = @shipping-assistant
-          params = {
-            question = {{ params.text }}
-          }
-        }
-      ]
-    }
-  ]
+    ]
+  }
 }

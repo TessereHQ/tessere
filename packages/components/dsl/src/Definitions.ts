@@ -1,10 +1,28 @@
-import type { IdReferenceRule, IdRule } from '@tessere/manifest';
+import type { ComponentSelector, IdReferenceRule, IdRule, ManifestType, TypeTable } from '@tessere/manifest';
 import { NodeKind } from './Node';
 import type { Node } from './Node';
 
 /** Whether a type's id refers to a definition of a kind (DSL-107). */
 export function isReferenceRule(rule: IdRule): rule is IdReferenceRule {
   return typeof rule === 'object';
+}
+
+/**
+ * The type a block's name resolves to (DSL-070): the first of the tables,
+ * nearest first, that has a type of that name.
+ */
+export function findType(tables: readonly TypeTable[], name: string): ManifestType | undefined {
+  for (const table of tables) {
+    if (Object.hasOwn(table, name)) {
+      return table[name];
+    }
+  }
+  return undefined;
+}
+
+/** Whether a component child or collection accepts a type, by its kind or its name (DSL-071). */
+export function isAccepted(selectors: readonly ComponentSelector[], name: string, type: ManifestType): boolean {
+  return selectors.some((selector) => selector.kind === type.kind || selector.type === name);
 }
 
 /**

@@ -115,62 +115,60 @@ The wait happens in the process. A long wait holds the run, and does not survive
 `WorkflowStep` runs another workflow of the project, and stores its result under the step's id. The keys of `params` are checked against the other workflow's `Params`, as a handler's are (DSL-063).
 
 ```hcl
-Workflows [
-  Workflow(lookup-address) {
-    Params {
-      Properties [
-        Property(customerId) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-    Steps [
-      ConnectorStep(address) {
-        connector = @crm
-        options = {
-          path = {{ `/customers/${params.customerId}/address` }}
-        }
+Workflow(lookup-address) {
+  Params {
+    Properties [
+      Property(customerId) {
+        type = "string"
+        required = true
       }
     ]
-    Result {
-      Properties [
-        Property(country) {
-          type = "string"
-          required = true
-        }
-      ]
-      resolver = {{ ({ country: state.address.body.country }) }}
-    }
   }
+  Steps [
+    ConnectorStep(address) {
+      connector = @crm
+      options = {
+        path = {{ `/customers/${params.customerId}/address` }}
+      }
+    }
+  ]
+  Result {
+    Properties [
+      Property(country) {
+        type = "string"
+        required = true
+      }
+    ]
+    resolver = {{ ({ country: state.address.body.country }) }}
+  }
+}
 
-  Workflow(quote) {
-    Params {
-      Properties [
-        Property(customerId) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-    // The last step's value: price.
-    Result {
-      type = "number"
-    }
-    Steps [
-      // Runs lookup-address and stores its result as state.address.
-      WorkflowStep(address) {
-        workflow = @lookup-address
-        params = {
-          customerId = {{ params.customerId }}
-        }
-      }
-      DataStep(price) {
-        resolver = {{ state.address.country === "NL" ? 10 : 25 }}
+Workflow(quote) {
+  Params {
+    Properties [
+      Property(customerId) {
+        type = "string"
+        required = true
       }
     ]
   }
-]
+  // The last step's value: price.
+  Result {
+    type = "number"
+  }
+  Steps [
+    // Runs lookup-address and stores its result as state.address.
+    WorkflowStep(address) {
+      workflow = @lookup-address
+      params = {
+        customerId = {{ params.customerId }}
+      }
+    }
+    DataStep(price) {
+      resolver = {{ state.address.country === "NL" ? 10 : 25 }}
+    }
+  ]
+}
 ```
 
 The step type, its manifest and its checks already work. This proposal makes three changes:

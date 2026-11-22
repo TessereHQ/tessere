@@ -27,7 +27,7 @@ This proposal describes how Tessere could run AI agents: services in which a lar
 
 Listeners bring events in, connectors call out, and workflows decide what happens in between ([request flow](../../SPEC.md#23-request-flow)). **An agent is a workflow whose steps a model chooses at run time, and whose tools are the project's other workflows, or other agents.** Agents therefore need no third way of interacting with the outside world. They need a model to think with, and the workflows the project already has.
 
-To the framework, an agent is a workflow: it implements `IWorkflow`, is started by its id with parameters, and returns a result (CORE-009, CORE-010). The Processor, the execution context and the listener–workflow boundary stay as they are. To the script author, an agent is its own thing: it is declared in an `Agents` collection, called with `Agent(@id)`, and its result is read as `agent`.
+To the framework, an agent is a workflow: it implements `IWorkflow`, is started by its id with parameters, and returns a result (CORE-009, CORE-010). The Processor, the execution context and the listener–workflow boundary stay as they are. To the script author, an agent is its own thing: it is declared as an `Agent` block in `Project`, called with `Agent(@id)`, and its result is read as `agent`.
 
 The proposal adds four packages:
 
@@ -44,8 +44,8 @@ It changes existing packages in small ways (section 11): a workflow can describe
 
 | Concept                        | In Tessere                                                                              | Why it fits                                                                                                                                           |
 | ------------------------------ | --------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------- |
-| LLM model                      | `AnthropicModel`, `OpenAIModel`, of a new kind `model`, in `Models [ ]`                 | It holds a key, a model id, limits, retries and events, as a connector does (CONN-001 to CONN-006), but offers the turn-based contract an agent needs |
-| Agent                          | `Agent`, of a new kind `agent`, which implements `IWorkflow`, in `Agents [ ]`           | Parameters in, result out: a listener starts it through the same `workflowResolver` as a workflow                                                     |
+| LLM model                      | `AnthropicModel`, `OpenAIModel`, of a new kind `model`, directly in `Project`           | It holds a key, a model id, limits, retries and events, as a connector does (CONN-001 to CONN-006), but offers the turn-based contract an agent needs |
+| Agent                          | `Agent`, of a new kind `agent`, which implements `IWorkflow`, directly in `Project`     | Parameters in, result out: a listener starts it through the same `workflowResolver` as a workflow                                                     |
 | Calling an agent               | `Agent(@id) { params = ... }` in a listener's handler; `AgentStep` in a workflow        | Its parameters are checked against the agent's `Params`, as a `Workflow(@id)` call's are against the workflow's (DSL-063)                             |
 | An agent's result              | `agent`, beside `config`, `session`, `workflow` and `vars` (EXC-002)                    | Named after what produced it, as `workflow` is                                                                                                        |
 | Tool                           | A workflow or an agent, listed in an agent's `Tools` as `Workflow(@id)` or `Agent(@id)` | There is no tool type: a workflow's id, description, `Params` schema and result already are a tool's name, description, input schema and output       |
@@ -80,136 +80,128 @@ Project {
   }
 
   // The model the agent thinks with.
-  Models [
-    AnthropicModel(claude) {
-      Config {
-        apiKey = {{ config.anthropic_api_key }}
-        model = "claude-opus-5-5"
-      }
+  AnthropicModel(claude) {
+    Config {
+      apiKey = {{ config.anthropic_api_key }}
+      model = "claude-opus-5-5"
     }
-  ]
+  }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ config.port }}
-      }
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
+    }
 
-      Routes [
-        Route(ask) {
-          method = "POST"
-          path = "/ask"
+    Routes [
+      Route(ask) {
+        method = "POST"
+        path = "/ask"
 
-          Handlers [
-            Handler {
-              // Calls the agent. Its result is kept as agent, for the
-              // responders below.
-              Agent(@shipping-assistant) {
-                params = {
-                  question = {{ request.body?.question }}
+        Handlers [
+          Handler {
+            // Calls the agent. Its result is kept as agent, for the
+            // responders below.
+            Agent(@shipping-assistant) {
+              params = {
+                question = {{ request.body?.question }}
+              }
+            }
+
+            Responders [
+              Responder(answer) {
+                body = {
+                  answer = {{ agent.answer }}
                 }
               }
-
-              Responders [
-                Responder(answer) {
-                  body = {
-                    answer = {{ agent.answer }}
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-
-  Agents [
-    Agent(shipping-assistant) {
-      description = "Answers questions about shipping costs"
-      model = @claude
-      instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
-      prompt = {{ params.question }}
-
-      Params {
-        schema = {
-          type = "object"
-          properties = {
-            question = { type = "string" }
+            ]
           }
-          required = ["question"]
-        }
+        ]
       }
+    ]
+  }
 
-      // The shape of the answer: asked of the model as structured output,
-      // and checked like any workflow's result.
-      Result {
-        schema = {
-          type = "object"
-          properties = {
-            answer = { type = "string" }
-          }
-          required = ["answer"]
+  Agent(shipping-assistant) {
+    description = "Answers questions about shipping costs"
+    model = @claude
+    instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+    prompt = {{ params.question }}
+
+    Params {
+      schema = {
+        type = "object"
+        properties = {
+          question = { type = "string" }
         }
-      }
-
-      // The agent's tools are workflows of this project, or other agents.
-      // The model sees shipping-cost as a tool: the workflow's id is the
-      // tool's name, its description the tool's, and its Params schema the
-      // tool's input.
-      Tools [
-        Workflow(@shipping-cost)
-      ]
-
-      maxTurns = 4
-    }
-  ]
-
-  Workflows [
-    Workflow(shipping-cost) {
-      description = "Calculates the cost of shipping a parcel, in euros"
-
-      Params {
-        schema = {
-          type = "object"
-          properties = {
-            weight = {
-              type = "number"
-              exclusiveMinimum = 0
-              description = "The parcel's weight in kilograms"
-            }
-            country = {
-              enum = ["NL", "DE", "FR"]
-              description = "The destination, as an ISO country code"
-            }
-          }
-          required = ["weight", "country"]
-        }
-      }
-
-      Result {
-        schema = {
-          type = "object"
-          properties = {
-            cost = { type = "number" }
-            currency = { const = "EUR" }
-          }
-          required = ["cost", "currency"]
-        }
-
-        // A workflow without steps goes straight to its resolver.
-        resolver = {{
-          const rates = {
-            NL: { base: 4.5, perKg: 1 },
-            DE: { base: 5.5, perKg: 2 },
-            FR: { base: 6, perKg: 2.5 }
-          }
-          const rate = rates[params.country]
-          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
-        }}
+        required = ["question"]
       }
     }
-  ]
+
+    // The shape of the answer: asked of the model as structured output,
+    // and checked like any workflow's result.
+    Result {
+      schema = {
+        type = "object"
+        properties = {
+          answer = { type = "string" }
+        }
+        required = ["answer"]
+      }
+    }
+
+    // The agent's tools are workflows of this project, or other agents.
+    // The model sees shipping-cost as a tool: the workflow's id is the
+    // tool's name, its description the tool's, and its Params schema the
+    // tool's input.
+    Tools [
+      Workflow(@shipping-cost)
+    ]
+
+    maxTurns = 4
+  }
+
+  Workflow(shipping-cost) {
+    description = "Calculates the cost of shipping a parcel, in euros"
+
+    Params {
+      schema = {
+        type = "object"
+        properties = {
+          weight = {
+            type = "number"
+            exclusiveMinimum = 0
+            description = "The parcel's weight in kilograms"
+          }
+          country = {
+            enum = ["NL", "DE", "FR"]
+            description = "The destination, as an ISO country code"
+          }
+        }
+        required = ["weight", "country"]
+      }
+    }
+
+    Result {
+      schema = {
+        type = "object"
+        properties = {
+          cost = { type = "number" }
+          currency = { const = "EUR" }
+        }
+        required = ["cost", "currency"]
+      }
+
+      // A workflow without steps goes straight to its resolver.
+      resolver = {{
+        const rates = {
+          NL: { base: 4.5, perKg: 1 },
+          DE: { base: 5.5, perKg: 2 },
+          FR: { base: 6, perKg: 2.5 }
+        }
+        const rate = rates[params.country]
+        return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+      }}
+    }
+  }
 }
 ```
 
@@ -277,7 +269,7 @@ Each table lists a block's entries with the defaults this proposal suggests. Dur
 
 ### AnthropicModel and OpenAIModel
 
-A model is written in `Models [ ]` and has an id, which agents and prompt steps refer to. Its `Config` holds its settings, and each provider's type declares its own. The settings that every provider has carry the same names:
+A model is written directly in `Project` and has an id, which agents and prompt steps refer to. Its `Config` holds its settings, and each provider's type declares its own. The settings that every provider has carry the same names:
 
 | Setting            | Default   | Meaning                                                                                                                                                                                                                         |
 | ------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -295,22 +287,20 @@ Settings of one provider only:
 - `OpenAIModel`: `organization`, and its own `effort` with OpenAI's levels.
 
 ```hcl
-Models [
-  AnthropicModel(claude) {
-    Config {
-      apiKey = {{ config.anthropic_api_key }}
-      model = "claude-opus-5-5"
-      effort = "medium"
-    }
+AnthropicModel(claude) {
+  Config {
+    apiKey = {{ config.anthropic_api_key }}
+    model = "claude-opus-5-5"
+    effort = "medium"
   }
+}
 
-  OpenAIModel(gpt) {
-    Config {
-      apiKey = {{ config.openai_api_key }}
-      model = {{ config.openai_model }}
-    }
+OpenAIModel(gpt) {
+  Config {
+    apiKey = {{ config.openai_api_key }}
+    model = {{ config.openai_model }}
   }
-]
+}
 ```
 
 Swapping `model = @claude` for `model = @gpt` in an agent changes the provider and nothing else.
@@ -435,72 +425,68 @@ An agent's `Tools` can list other agents, as `Agent(@id)`, beside workflows. The
 This extends the shipping assistant of section 3 with a packing specialist on a cheaper model. Only the changed and new blocks are shown:
 
 ```hcl
-Models [
-  AnthropicModel(claude) {
-    Config {
-      apiKey = {{ config.anthropic_api_key }}
-      model = "claude-opus-5-5"
-    }
+AnthropicModel(claude) {
+  Config {
+    apiKey = {{ config.anthropic_api_key }}
+    model = "claude-opus-5-5"
   }
+}
 
-  // A faster, cheaper model, for the specialist.
-  AnthropicModel(claude-fast) {
-    Config {
-      apiKey = {{ config.anthropic_api_key }}
-      model = "claude-haiku-5-5"
-    }
+// A faster, cheaper model, for the specialist.
+AnthropicModel(claude-fast) {
+  Config {
+    apiKey = {{ config.anthropic_api_key }}
+    model = "claude-haiku-5-5"
   }
-]
+}
 
-Agents [
-  Agent(shipping-assistant) {
-    description = "Answers questions about shipping parcels"
-    model = @claude
-    instructions = "You answer questions about shipping parcels. Use shipping-cost for every price, and never guess one. Ask packaging-advisor how to pack an item."
-    prompt = {{ params.question }}
+Agent(shipping-assistant) {
+  description = "Answers questions about shipping parcels"
+  model = @claude
+  instructions = "You answer questions about shipping parcels. Use shipping-cost for every price, and never guess one. Ask packaging-advisor how to pack an item."
+  prompt = {{ params.question }}
 
-    // Params and Result as in section 3.
+  // Params and Result as in section 3.
 
-    Tools [
-      // A workflow: the script's own logic gives the price.
-      Workflow(@shipping-cost)
+  Tools [
+    // A workflow: the script's own logic gives the price.
+    Workflow(@shipping-cost)
 
-      // An agent: it works out its answer with its own model and
-      // instructions, and only that answer comes back.
-      Agent(@packaging-advisor)
-    ]
-  }
+    // An agent: it works out its answer with its own model and
+    // instructions, and only that answer comes back.
+    Agent(@packaging-advisor)
+  ]
+}
 
-  Agent(packaging-advisor) {
-    description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
-    model = @claude-fast
-    instructions = "You advise on packing items for shipping: the box, the filling and the label. Answer in three short points."
-    prompt = "How should I pack this: {{ params.item }}"
+Agent(packaging-advisor) {
+  description = "Advises how to pack an item so that it arrives undamaged. Call it when the customer asks how to pack something."
+  model = @claude-fast
+  instructions = "You advise on packing items for shipping: the box, the filling and the label. Answer in three short points."
+  prompt = "How should I pack this: {{ params.item }}"
 
-    Params {
-      schema = {
-        type = "object"
-        properties = {
-          item = {
-            type = "string"
-            description = "What is being sent, such as a glass vase"
-          }
+  Params {
+    schema = {
+      type = "object"
+      properties = {
+        item = {
+          type = "string"
+          description = "What is being sent, such as a glass vase"
         }
-        required = ["item"]
       }
-    }
-
-    Result {
-      schema = {
-        type = "object"
-        properties = {
-          advice = { type = "string" }
-        }
-        required = ["advice"]
-      }
+      required = ["item"]
     }
   }
-]
+
+  Result {
+    schema = {
+      type = "object"
+      properties = {
+        advice = { type = "string" }
+      }
+      required = ["advice"]
+    }
+  }
+}
 ```
 
 Asked "What does it cost to send a 2 kg glass vase to Germany, and how should I pack it?":
@@ -740,7 +726,7 @@ The names of the settings every provider has, and of the events, are a conventio
 | Manifest format | `keysOf` gains `partial: true`: the keys must be properties of the schema, but need not include the required ones. A new special value, `$target`, is the instance that a block written `Type(@id)` refers to. A new schema option, `x-tessere.exactlyOne`, lists entries of which a block gives exactly one: a narrow rule the DSL can explain, where CORE-029 rules out `oneOf` | CORE-018, CORE-020, CORE-029, CORE-031, DSL-063, DSL-107                                                                                                                                  |
 | DSL             | Partial `keysOf`; `exactlyOne`, with a diagnostic for a block that gives none or several; reference cycles reported when a script is validated                                                                                                                                                                                                                                    | `packages/components/dsl/src/Validator.ts`, [DSL SPEC, section 11](../../packages/components/dsl/SPEC.md#11-diagnostics)                                                                  |
 | Framework       | The service locator passes `$target`; a new execution starts with `agent` undefined                                                                                                                                                                                                                                                                                               | `packages/framework/src/ServiceLocator.ts`, `Builder.ts`, `ExecutionContextStore.ts`                                                                                                      |
-| project         | The collections `Models`, of kind `model`, and `Agents`, of kind `agent`. `getWorkflow` looks in both `Workflows` and `Agents`. Its `Handler` takes `agent = @id` as well as `workflow = @id`, exactly one of them                                                                                                                                                                | `packages/components/project/manifest.yaml`, `src/index.ts`                                                                                                                               |
+| project         | The inline collections `Models`, of kind `model`, and `Agents`, of kind `agent`, whose blocks are written directly in `Project` (DSL-126). `getWorkflow` looks in both `Workflows` and `Agents`. Its `Handler` takes `agent = @id` as well as `workflow = @id`, exactly one of them                                                                                               | `packages/components/project/manifest.yaml`, `src/index.ts`                                                                                                                               |
 | workflow        | `getSignature()`; `WorkflowStep` in the manifest, so that scripts can run sub-workflows (WF-005)                                                                                                                                                                                                                                                                                  | `packages/components/workflow/manifest.yaml`, `src/index.ts`                                                                                                                              |
 | listener-http   | A handler's nested `Agent` call, and `exactlyOne: [Workflow, Agent]`; `agent` in the handlers' scope; the listener sets `agent` after an agent's call, and `workflow` after a workflow's; `request.completed`, `request.rejected` and `request.failed` name the agent, and `request.failed` gains the reason `agent`                                                              | `manifest.yaml`, `src/Handler.ts`, `src/HttpListener.ts`, LHTTP-005, LHTTP-012, [logger SPEC, section 6.4](../../packages/components/logger/SPEC.md#64-events-of-the-standard-components) |
 | Distributions   | A logger layout that reads a handler's result adds `agent` to the logger's `scope`                                                                                                                                                                                                                                                                                                | `services.yaml`, [logger SPEC, section 8](../../packages/components/logger/SPEC.md#8-layouts)                                                                                             |
@@ -760,14 +746,14 @@ The Processor, the expression engines and the DSL's type resolution do not chang
 ## 13. Alternatives considered
 
 - **One `Model` type with a `provider` attribute,** such as `Model(claude) { provider = "Anthropic" Config { ... } }`. It reads as one concept, but each provider needs its own settings, and manifests cannot make `Config`'s schema depend on an attribute: CORE-029 rules out conditional schemas. It would need a new manifest option that takes the type of `Config` from the attribute, and support for it in the DSL, to do what a type name already does.
-- **Calling agents with `Workflow(@id)`, and reading their result as `workflow`.** No new manifest option and no new execution value, but it blurs the line that the separate `Agents` collection draws for readers.
+- **Calling agents with `Workflow(@id)`, and reading their result as `workflow`.** No new manifest option and no new execution value, but it blurs the line that the separate `Agent` type, of its own kind, draws for readers.
 - **A `Tool(@id)` type for tools.** One spelling for workflows and agents, but it suggests that tools are something defined apart from workflows, and it needs references that accept several kinds.
 - **A model as a connector, called by `ConnectorStep`.** Enough for one call, but a loop of calls and tools cannot be written in a workflow's steps, and a connector performs one operation per call (CONN-001).
 - **An agent as a step type only.** A listener could not start it, it could not be a tool, and it would have no parameters or result of its own.
 - **An agent as a listener.** Agents do not receive events from outside: they are started by them.
 - **The SDKs' agent loops.** See section 8.
 - **The model contract in Core.** See section 7.
-- **Agents in `Workflows`, and models in `Connectors`.** Fewer changes to `Project`, but readers could not tell agents from workflows, nor models from connectors, and `tessere validate` could not check that `model = @x` refers to a model.
+- **Agents of kind `workflow`, and models of kind `connector`.** Fewer changes to `Project`, but readers could not tell agents from workflows, nor models from connectors, and `tessere validate` could not check that `model = @x` refers to a model.
 
 ## 14. Phases
 

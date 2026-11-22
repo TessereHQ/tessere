@@ -1,12 +1,9 @@
 <p align="center">
   <img alt="Tessere" width="96" height="96" style="background-color: white;" src="./assets/logo-256.png" />
 </p>
-<h1 align="center">A runtime for microservices</h1>
+<h1 align="center">Tessere</h1>
+<p align="center">A runtime for microservices</p>
 <p align="center">Business-driven API development for analysts and domain experts.</p>
-
-# Tessere
-
-A runtime for microservices.
 
 Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
 

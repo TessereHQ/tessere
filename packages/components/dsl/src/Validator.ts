@@ -25,7 +25,8 @@ import {
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
 import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { isInside } from './Files';
-import { aliasCandidates, findAliasTarget, isReferenceRule } from './Definitions';
+import { aliasCandidates, findAliasTarget, findType, isAccepted, isReferenceRule } from './Definitions';
+import { groupInline, inlineCollections, isInline, SCHEMA_BLOCK } from './Inline';
 import { manifestFormats, readSchema } from './Schemas';
 import type { NamedSchemas } from './Schemas';
 import { SchemaValidation } from './SchemaValidation';
@@ -125,10 +126,6 @@ function isDeclared(schema: ManifestSchema, name: string): boolean {
   );
 }
 
-function isAccepted(selectors: readonly ComponentSelector[], name: string, type: ManifestType): boolean {
-  return selectors.some((selector) => selector.kind === type.kind || selector.type === name);
-}
-
 function formOf(name: string, property: ManifestSchema | undefined): Form {
   if (!/^[A-Z]/.test(name)) {
     return 'attribute';
@@ -167,15 +164,6 @@ type Member = { idRequired: boolean };
 
 // A block being visited, with the types its own entries resolve against.
 type Ancestor = { node: Node; types: readonly TypeTable[] };
-
-function findType(tables: readonly TypeTable[], name: string): ManifestType | undefined {
-  for (const table of tables) {
-    if (Object.hasOwn(table, name)) {
-      return table[name];
-    }
-  }
-  return undefined;
-}
 
 /**
  * What is wrong with the path of a `%file(...)%`, or undefined. A data URL
@@ -270,6 +258,9 @@ export class Validator {
    *   the script that holds it.
    */
   validate(root: Node, options: ValidateOptions = {}): Diagnostic[] {
+    if (root.name === this.rootType) {
+      groupInline(root, this.topLevel);
+    }
     return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root, options.projectRoot).run();
   }
 }
@@ -433,7 +424,7 @@ class Validation {
       this.checkSiblingIds(node.children);
     }
     if (!place.unresolved && schema !== undefined) {
-      this.checkRequired(node, schema);
+      this.checkRequired(node, schema, place);
       this.checkKeysOf(node, schema);
     }
     node.attributes.forEach((attribute, index) => {
@@ -463,6 +454,7 @@ class Validation {
       child.location,
       schema,
       place,
+      child,
     );
     if (!isCollection) {
       this.visitChild(child, property, inner);
@@ -475,7 +467,7 @@ class Validation {
       this.checkNestedIds(child.children);
     }
     if (!inner.unresolved) {
-      this.checkItemCount(child, property);
+      this.checkItemCount(child, property, parent, inner);
     }
     const items = property?.items;
     const memberPlace = enter(inner, items);
@@ -486,7 +478,8 @@ class Validation {
   }
 
   // Finds what the manifest says about an entry of a block, and reports an
-  // entry it does not declare or that is written in the wrong form.
+  // entry it does not declare or that is written in the wrong form. `entry` is
+  // the child block or collection, for the entries that are not attributes.
   private enterEntry(
     name: string,
     form: Form,
@@ -494,6 +487,7 @@ class Validation {
     location: SourceLocation | null,
     schema: ManifestSchema | undefined,
     place: Place,
+    entry?: Node,
   ): { property: ManifestSchema | undefined; inner: Place } {
     const owner = node.name;
     if (place.unresolved) {
@@ -515,11 +509,29 @@ class Validation {
       };
     }
     if (!isDeclared(schema, name)) {
-      const available = Object.keys(schema.properties ?? {});
+      if (form === 'block' && inlineCollections(schema).length > 0) {
+        this.reportUnknownBlock(name, schema, place, location);
+        return { property: undefined, inner: unresolved };
+      }
+      const available = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
+        isInline(property) ? [] : [each],
+      );
       this.report('DSL_UNKNOWN_ATTRIBUTE', `${owner} has no '${name}'. Available: ${listOf(available)}`, location);
       return { property: undefined, inner: unresolved };
     }
     const property = propertyOf(schema, name);
+    // An inline collection is written as the blocks it holds (DSL-126). Those
+    // written as Name [ ... ] are checked all the same.
+    if (isInline(property) && entry?.inline !== true) {
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `The blocks of ${name} are written directly in ${owner}, as ${this.exampleOf(name, property, place, entry)}, not in ${name} [ ... ]`,
+        location,
+      );
+      if (form !== 'collection') {
+        return { property: undefined, inner: unresolved };
+      }
+    }
     if (property === undefined) {
       return {
         property,
@@ -717,8 +729,50 @@ class Validation {
     }
   }
 
+  // A block written in a body that has inline collections, which neither
+  // names a child nor belongs to one of them (DSL-126). It lists what can be
+  // written here as a block.
+  private reportUnknownBlock(
+    name: string,
+    schema: ManifestSchema,
+    place: Place,
+    location: SourceLocation | null,
+  ): void {
+    const children = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
+      /^[A-Z]/.test(each) && formOf(each, property) === 'block' ? [each] : [],
+    );
+    const members = inlineCollections(schema).flatMap(([, property]) => [...this.membersOf(property, place)]);
+    const accepted = listOf(new Set([...children, ...members]));
+    if (findType(place.types, name) === undefined) {
+      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${name}'. Accepted here: ${accepted}`, location);
+    } else {
+      this.report('DSL_TYPE_NOT_ACCEPTED', `${name} is not accepted here. Accepted here: ${accepted}`, location);
+    }
+  }
+
+  // The names of the blocks a collection can hold: the types its items accept,
+  // or Schema for a collection of named schemas.
+  private membersOf(property: ManifestSchema | undefined, place: Place): Set<string> {
+    const items = property?.items;
+    if (items?.['x-tessere']?.schema !== undefined) {
+      return new Set([SCHEMA_BLOCK]);
+    }
+    const selectors = selectorsOf(items);
+    return selectors === undefined ? new Set() : this.acceptedTypes(selectors, place);
+  }
+
+  // A block of an inline collection, for a message: the first one written in
+  // the collection, or one of a type it accepts.
+  private exampleOf(name: string, property: ManifestSchema | undefined, place: Place, entry?: Node): string {
+    const block = entry?.children.find((each) => each.kind === NodeKind.Instance);
+    const type = block?.name ?? [...this.membersOf(property, place)][0] ?? name;
+    return `${type}(${block?.id ?? 'my-id'}) { ... }`;
+  }
+
+  // A collection gathered from blocks written directly in a body has no name
+  // of its own in the script, so it cannot clash with one that does.
   private checkNames(node: Node): void {
-    const entries = [...node.attributes, ...node.children];
+    const entries = [...node.attributes, ...node.children.filter((child) => !child.inline)];
     this.checkDuplicates(entries, node.name);
   }
 
@@ -732,10 +786,16 @@ class Validation {
     }
   }
 
-  private checkRequired(node: Node, schema: ManifestSchema): void {
+  private checkRequired(node: Node, schema: ManifestSchema, place: Place): void {
     const present = new Set([...node.attributes, ...node.children].map(({ name }) => name));
     for (const name of schema.required ?? []) {
       if (present.has(name)) {
+        continue;
+      }
+      const property = propertyOf(schema, name);
+      if (isInline(property)) {
+        const members = listOf(this.membersOf(property, place));
+        this.report('DSL_MISSING_REQUIRED', `${node.name} needs at least one of: ${members}`, node.location);
         continue;
       }
       this.report('DSL_MISSING_REQUIRED', `${node.name} is missing '${name}'`, node.location);
@@ -793,9 +853,25 @@ class Validation {
     }
   }
 
-  private checkItemCount(collection: Node, property: ManifestSchema | undefined): void {
+  // The blocks of an inline collection have no collection to point to, so
+  // their count is reported at the block that holds them, naming the types.
+  private checkItemCount(collection: Node, property: ManifestSchema | undefined, owner: Node, place: Place): void {
     const { name, location, children } = collection;
     const { minItems, maxItems } = property ?? {};
+    if (collection.inline) {
+      const members = listOf(this.membersOf(property, place));
+      if (minItems !== undefined && children.length < minItems) {
+        this.report('DSL_INVALID_VALUE', `${owner.name} needs at least ${minItems} of: ${members}`, owner.location);
+      }
+      if (maxItems !== undefined && children.length > maxItems) {
+        this.report(
+          'DSL_INVALID_VALUE',
+          `${owner.name} can have at most ${maxItems} of: ${members}`,
+          children[maxItems]?.location ?? owner.location,
+        );
+      }
+      return;
+    }
     if (minItems !== undefined && children.length < minItems) {
       this.report(
         'DSL_INVALID_VALUE',

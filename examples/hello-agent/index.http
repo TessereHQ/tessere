@@ -18,3 +18,12 @@ Accept: text/event-stream
     { "role": "assistant", "text": "It costs €9.50 to send a 2 kg parcel to Germany." }
   ]
 }
+
+###
+POST http://localhost:8080/ask
+Content-Type: application/json
+Accept: text/event-stream
+
+{
+  "question": "Tell me a funny story about a parcel that was sent to Germany? but accidentally ended up in Spain."
+}

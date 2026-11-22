@@ -262,14 +262,12 @@ export class SmsConnector implements IConnector {
 A script can then use it like any other connector:
 
 ```hcl
-Connectors [
-  SmsConnector(sms) {
-    Config {
-      apiUrl = {{ config.sms_url }}
-      apiKey = {{ config.sms_key }}
-    }
+SmsConnector(sms) {
+  Config {
+    apiUrl = {{ config.sms_url }}
+    apiKey = {{ config.sms_key }}
   }
-]
+}
 ...
 ConnectorStep(notify) {
   connector = @sms
@@ -472,7 +470,7 @@ The DSL and the builder use the same engines, so a script that validates also co
 
 ### Models
 
-A model type calls an LLM provider for agents and prompt steps. It is of kind `model`, so a script writes it in `Models`, and it implements `IModel` from `@tessere/agent`, usually by extending `AbstractModel`, which emits `call.completed` and `call.failed` for it:
+A model type calls an LLM provider for agents and prompt steps. It is of kind `model`, so a script writes it directly in `Project`, as one of the project's models, and it implements `IModel` from `@tessere/agent`, usually by extending `AbstractModel`, which emits `call.completed` and `call.failed` for it:
 
 ```ts
 export class MistralModel extends AbstractModel {

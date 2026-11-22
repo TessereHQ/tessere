@@ -52,41 +52,39 @@ Core and the framework don't change: `ListenerContext` and `IConnector` give the
 ## 2. Watching files
 
 ```hcl
-Listeners [
-  FilesystemListener(orders) {
-    Config {
-      root = %env(ORDERS_DIR, "/var/spool/orders")%
-      settle = 2000
-    }
+FilesystemListener(orders) {
+  Config {
+    root = %env(ORDERS_DIR, "/var/spool/orders")%
+    settle = 2000
+  }
 
-    Session {
-      file = {{ file.path }}
-    }
+  Session {
+    file = {{ file.path }}
+  }
 
-    Watchers [
-      Watcher(new-orders) {
-        description = "Orders that partners drop"
-        paths = ["inbox/*.json", "inbox/**/*.csv"]
-        ignore = ["inbox/drafts/**"]
-        on = ["created"]
-        existing = true
+  Watchers [
+    Watcher(new-orders) {
+      description = "Orders that partners drop"
+      paths = ["inbox/*.json", "inbox/**/*.csv"]
+      ignore = ["inbox/drafts/**"]
+      on = ["created"]
+      existing = true
 
-        Workflow(@import-order) {
-          params = {
-            path = {{ file.path }}
-            name = {{ file.name }}
-          }
+      Workflow(@import-order) {
+        params = {
+          path = {{ file.path }}
+          name = {{ file.name }}
         }
       }
+    }
 
-      Watcher(prices) {
-        paths = ["config/prices.yaml"]
-        on = ["created", "changed"]
-        Workflow(@reload-prices)
-      }
-    ]
-  }
-]
+    Watcher(prices) {
+      paths = ["config/prices.yaml"]
+      on = ["created", "changed"]
+      Workflow(@reload-prices)
+    }
+  ]
+}
 ```
 
 - **A root the author names.** `root` is a directory anywhere on the host: a mounted volume, a share, `/tmp`. It needn't have anything to do with the project's directory. The listener sees nothing outside it.
@@ -169,13 +167,11 @@ As for the schedule listener, the parameters come from the script, not from a cl
 ## 6. Reading and writing files
 
 ```hcl
-Connectors [
-  FilesystemConnector(files) {
-    Config {
-      root = %env(ORDERS_DIR, "/var/spool/orders")%
-    }
+FilesystemConnector(files) {
+  Config {
+    root = %env(ORDERS_DIR, "/var/spool/orders")%
   }
-]
+}
 ```
 
 A `ConnectorStep`'s `options` name the operation and its arguments. The steps of `import-order`, which the watcher of section 2 runs with the file's `path` and `name`:

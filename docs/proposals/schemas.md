@@ -495,15 +495,15 @@ Result {
 
 ### Where schemas are written
 
-| Block            | Written in                     | What it is                                                                                                         |
-| ---------------- | ------------------------------ | ------------------------------------------------------------------------------------------------------------------ |
-| `Params`         | `Workflow`, `Agent`            | The parameters, and optionally `Rules` for them. Without `Params`, the workflow or agent takes none                |
-| `Result`         | `Workflow`, `Agent`            | The result, and in a workflow its `resolver` too. A workflow's `Result` that gives only a `resolver` isn't checked |
-| `Output`         | `PromptStep`                   | The answer. Without it, the answer is text                                                                         |
-| `Property(name)` | The `Properties` of a schema   | One property of an object                                                                                          |
-| `Items`          | A schema                       | The schema of an array's items                                                                                     |
-| `Values`         | A schema                       | The schema of a map's values                                                                                       |
-| `Schema(name)`   | The `Schemas` of the `Project` | A named schema, for reuse                                                                                          |
+| Block            | Written in                   | What it is                                                                                                         |
+| ---------------- | ---------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `Params`         | `Workflow`, `Agent`          | The parameters, and optionally `Rules` for them. Without `Params`, the workflow or agent takes none                |
+| `Result`         | `Workflow`, `Agent`          | The result, and in a workflow its `resolver` too. A workflow's `Result` that gives only a `resolver` isn't checked |
+| `Output`         | `PromptStep`                 | The answer. Without it, the answer is text                                                                         |
+| `Property(name)` | The `Properties` of a schema | One property of an object                                                                                          |
+| `Items`          | A schema                     | The schema of an array's items                                                                                     |
+| `Values`         | A schema                     | The schema of a map's values                                                                                       |
+| `Schema(name)`   | Directly in `Project`        | A named schema, for reuse                                                                                          |
 
 There is no `schema` attribute inside `Params`, `Result` and `Output`: each of them is the schema.
 
@@ -580,46 +580,42 @@ An object accepts only the properties it declares, so a misspelled key is report
 
 ### Reuse: named schemas
 
-A shape used by several workflows or agents, such as an address, is written once, in the project's `Schemas`, and referred to by its id:
+A shape used by several workflows or agents, such as an address, is written once, directly in `Project`, and referred to by its id:
 
 ```hcl
 Project {
-  Schemas [
-    Schema(address) {
+  Schema(address) {
+    Properties [
+      Property(street) {
+        type = "string"
+        required = true
+      }
+      Property(city) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+
+  Workflow(ship) {
+    Params {
       Properties [
-        Property(street) {
-          type = "string"
-          required = true
-        }
-        Property(city) {
-          type = "string"
+        Property(to) {
+          type = @address
           required = true
         }
       ]
     }
-  ]
-
-  Workflows [
-    Workflow(ship) {
-      Params {
-        Properties [
-          Property(to) {
-            type = @address
-            required = true
-          }
-        ]
-      }
-    }
-  ]
+  }
 }
 ```
 
-- **`type = @address` refers to the schema** `address` in the project's `Schemas`, as references do (DSL-060, DSL-062).
+- **`type = @address` refers to the schema** `address` of the project, as references do (DSL-060, DSL-062).
 - **A schema that refers to another can add only documentation,** `nullable` and `sensitive`, and as a property `required` and `default`. Constraints belong to the named schema.
 - **Named schemas can't refer to themselves,** directly or through others. That is a cycle (DSL-111), so the first version has no recursive shapes.
-- **`Schemas` belongs to the `Project`,** beside `Workflows` and `Agents`, since both use named schemas, and a reference reaches only the definitions directly in the project's collections (DSL-062). A schema written inside one workflow couldn't be used by another.
+- **Named schemas belong to the `Project`,** beside its workflows and agents, since both use them, and a reference reaches only the project's definitions (DSL-062). A schema written inside one workflow couldn't be used by another.
 - **A named schema's id is unique across the project,** whatever the kind of definition (DSL-061), so a schema can't be called `order` when a workflow is. Naming schemas after things and workflows after actions, such as `order` and `place-order`, avoids that.
-- **`Schemas` can live in a file of its own,** as `Schemas [ import "./schemas.tess" ]`, where the file holds the `Schema` blocks (DSL-081).
+- **Named schemas can live in a file of their own,** imported into `Project` as `import "./schemas.tess"`, where the file holds the `Schema` blocks (DSL-081).
 - **A shape that only one definition uses needs no name.** It is written inline, as in section 3.
 
 ### Maps
@@ -869,7 +865,7 @@ The rewritten `Params` of `examples/hello-agent`'s agent, in section 3, show a l
 | Manifest format        | `x-tessere.schema: true` marks where a script writes a schema: a child, such as `Params`, or a collection, such as `Schemas`. `keysOf` names the `Params` block, not `Params.schema`. A manifest may declare `formats` (section 5)                            | CORE-016, CORE-018, `packages/components/manifest`                                                                 |
 | DSL                    | Reads schema blocks and checks them (section 7), and puts them in the service model as schemas. `keysOf` reads the new form, and checks literal values. Later, expressions (DSL-094)                                                                          | `packages/components/dsl/src/Validator.ts`, `Values.ts`, `ServiceModelBuilder.ts`, a new section of the DSL SPEC   |
 | Framework              | The service locator loads the code-based formats of the distribution's manifests, and gives them to the engine                                                                                                                                                | `packages/framework/src/ServiceLocator.ts`                                                                         |
-| project                | The collection `Schemas`, of named schemas                                                                                                                                                                                                                    | `packages/components/project/manifest.yaml`, `src/index.ts`                                                        |
+| project                | The inline collection `Schemas`, of named schemas, written directly in `Project` (DSL-126)                                                                                                                                                                    | `packages/components/project/manifest.yaml`, `src/index.ts`                                                        |
 | workflow               | `Params` and `Result` are schema blocks, checked by the engine instead of Ajv, and `Params` takes `Rules`. `compileSchema` and `checkValue` go. `workflow.started` and `workflow.completed` leave out `sensitive` values                                      | `packages/components/workflow/manifest.yaml`, `src/Schema.ts`, `src/index.ts`, WF-024                              |
 | agent                  | `Params`, `Result` and `Output` are schema blocks, checked by the engine, and `Params` takes `Rules`. `withoutKeys` takes a schema; `toStructuredOutput` and `toStrict` take the export                                                                       | `packages/components/agent/manifest.yaml`, `src/Agent.ts`, `src/PromptStep.ts`, `src/Schemas.ts`                   |
 | Models                 | They receive the export, through `@tessere/agent`                                                                                                                                                                                                             | `packages/components/model-anthropic/src/index.ts`, `packages/components/model-openai/src/index.ts`                |

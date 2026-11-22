@@ -18,68 +18,64 @@ Project {
     greeting = "Hello"
   }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ config.port }}
-      }
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
+    }
 
-      Routes [
-        Route(hello) {
-          method = "POST"
-          path = "/hello"
+    Routes [
+      Route(hello) {
+        method = "POST"
+        path = "/hello"
 
-          Handlers [
-            Handler {
-              Workflow(@greet) {
-                params = {
-                  name = {{ request.body?.name }}
+        Handlers [
+          Handler {
+            Workflow(@greet) {
+              params = {
+                name = {{ request.body?.name }}
+              }
+            }
+
+            Responders [
+              Responder(greeting) {
+                body = {
+                  message = {{ workflow.message }}
                 }
               }
+            ]
+          }
+        ]
+      }
+    ]
+  }
 
-              Responders [
-                Responder(greeting) {
-                  body = {
-                    message = {{ workflow.message }}
-                  }
-                }
-              ]
-            }
-          ]
+  Workflow(greet) {
+    Params {
+      Properties [
+        Property(name) {
+          type = "string"
+          required = true
         }
       ]
     }
-  ]
 
-  Workflows [
-    Workflow(greet) {
-      Params {
-        Properties [
-          Property(name) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
+    Result {
+      Properties [
+        Property(message) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
 
-      Result {
-        Properties [
-          Property(message) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      Steps [
-        DataStep(message) {
-          resolver = {{
+    Steps [
+      DataStep(message) {
+        resolver = {{
             return {
               message: `${config.greeting}, ${params.name}!`
             }
           }}
-        }
-      ]
-    }
-  ]
+      }
+    ]
+  }
 }

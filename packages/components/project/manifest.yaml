@@ -7,6 +7,10 @@ types:
     id: none
     # One JSON Schema for the whole block. Lower-case properties are
     # attributes; upper-case properties are children and collections.
+    # The collections are inline (DSL-126): a script writes their blocks
+    # directly in Project, as HttpListener(api) { ... }, and each goes to the
+    # collection that accepts its kind. The names, such as Listeners, are
+    # those of the service model and of the construct calls below.
     schema:
       type: object
       properties:
@@ -30,30 +34,37 @@ types:
         # provided by @tessere/logger (LOG-028).
         Logger:
           x-tessere: { component: { kind: logger } }
-        # Collections: arrays of components. Models are the LLMs agents and
-        # prompt steps use, such as AnthropicModel.
+        # The project's definitions, in inline collections of components.
+        # Models are the LLMs agents and prompt steps use, such as
+        # AnthropicModel.
         Models:
           type: array
           items: { x-tessere: { component: { kind: model } } }
+          x-tessere: { inline: true }
         Connectors:
           type: array
           items: { x-tessere: { component: { kind: connector } } }
+          x-tessere: { inline: true }
         Listeners:
           type: array
           minItems: 1
           items: { x-tessere: { component: { kind: listener } } }
+          x-tessere: { inline: true }
         Workflows:
           type: array
           items: { x-tessere: { component: { kind: workflow } } }
+          x-tessere: { inline: true }
         # Agents: workflows whose steps a model chooses at run time.
         Agents:
           type: array
           items: { x-tessere: { component: { kind: agent } } }
+          x-tessere: { inline: true }
         # Named schemas, written Schema(name) { ... }, which schemas anywhere
         # in the project refer to as type = @name (DSL-120).
         Schemas:
           type: array
           items: { x-tessere: { schema: true, id: required } }
+          x-tessere: { inline: true }
       required: [title, Listeners]
       additionalProperties: false
     construct:

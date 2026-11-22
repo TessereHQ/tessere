@@ -155,6 +155,11 @@ export class Node {
   public reference = false;
   /** False for a reference block written without a body (DSL-105). */
   public hasBody = true;
+  /**
+   * True for a collection gathered from the blocks written directly in a
+   * body, rather than written as `Name [ ... ]` (DSL-126).
+   */
+  public inline = false;
 
   constructor(public kind: NodeKind) {}
 

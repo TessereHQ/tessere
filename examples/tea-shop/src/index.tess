@@ -29,26 +29,23 @@ Project {
     shop = %yaml("data/shop.yaml")%
   }
 
-  Connectors [
-    import "connector/backend-connector.tess"
-  ]
+  // Each import puts the blocks of its file here, as if they were written in
+  // this file: the connector to the stand-ins, the two listeners, and the
+  // workflows.
+  import "connector/backend-connector.tess"
 
-  Listeners [
-    import "listener/web-listener.tess"
-    import "listener/backend-listener.tess"
-  ]
+  import "listener/web-listener.tess"
+  import "listener/backend-listener.tess"
 
-  Workflows [
-    // web workflows
-    import "workflow/web/customer-overview.tess"
-    import "workflow/web/quote-shipping.tess"
-    import "workflow/web/checkout.tess"
+  // web workflows
+  import "workflow/web/customer-overview.tess"
+  import "workflow/web/quote-shipping.tess"
+  import "workflow/web/checkout.tess"
 
-    // backend workflows
-    import "workflow/backend/backend-customer.tess"
-    import "workflow/backend/backend-orders.tess"
-    import "workflow/backend/backend-loyalty.tess"
-    import "workflow/backend/backend-pay.tess"
-    import "workflow/backend/backend-payment.tess"
-  ]
+  // backend workflows
+  import "workflow/backend/backend-customer.tess"
+  import "workflow/backend/backend-orders.tess"
+  import "workflow/backend/backend-loyalty.tess"
+  import "workflow/backend/backend-pay.tess"
+  import "workflow/backend/backend-payment.tess"
 }

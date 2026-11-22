@@ -207,7 +207,7 @@ This section builds a second script, [`docs/index.tess`](index.tess), a piece at
 
 A script is made of blocks. A block's type starts with a capital letter, and its id, if it has one, goes in parentheses: `Workflow(greet) { ... }`. Inside, `name = value` sets an attribute, and a capitalized name is a child block (`Config { ... }`) or a list of them (`Routes [ ... ]`). The manifest says which are allowed. `tessere validate` names what the block accepts when you get one wrong.
 
-Start with the project, its config and a listener:
+Start with the project, its config and a listener. The listener goes directly in `Project`, and so will the workflow: their types, `HttpListener` and `Workflow`, say what they are.
 
 ```hcl
 Project {
@@ -217,20 +217,16 @@ Project {
     greeting = %env(GREETING, "Hello")%
   }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = 8080
-      }
-      Routes [
-        // next section
-      ]
+  HttpListener(api) {
+    Config {
+      port = 8080
     }
-  ]
+    Routes [
+      // next section
+    ]
+  }
 
-  Workflows [
-    // section 4.4
-  ]
+  // The workflow, section 4.4
 }
 ```
 

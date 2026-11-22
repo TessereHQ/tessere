@@ -15,110 +15,106 @@ Project {
     greeting = %env(GREETING, "Hello")%
   }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ parseInt(config.port ?? 0) }}
-      }
+  HttpListener(api) {
+    Config {
+      port = {{ parseInt(config.port ?? 0) }}
+    }
 
-      Routes [
-        Route(greet) {
-          method = "GET"
-          path = "/greet/{name}"
+    Routes [
+      Route(greet) {
+        method = "GET"
+        path = "/greet/{name}"
 
-          // Handlers run in order, until one of them answers. `request` is in
-          // scope here: its params, query, headers and body.
-          Handlers [
-            Handler {
-              Workflow(@greet) {
-                params = {
-                  name = {{ request.params.name }}
-                  shout = {{ request.query.shout === "true" }}
+        // Handlers run in order, until one of them answers. `request` is in
+        // scope here: its params, query, headers and body.
+        Handlers [
+          Handler {
+            Workflow(@greet) {
+              params = {
+                name = {{ request.params.name }}
+                shout = {{ request.query.shout === "true" }}
+              }
+            }
+
+            // The first responder whose condition holds sends the response.
+            // `workflow`, the workflow's result, is in scope here too.
+            Responders [
+              Responder(refused) {
+                condition = {{ workflow.refused }}
+                statusCode = 403
+                body = {
+                  message = {{ workflow.message }}
                 }
               }
-
-              // The first responder whose condition holds sends the response.
-              // `workflow`, the workflow's result, is in scope here too.
-              Responders [
-                Responder(refused) {
-                  condition = {{ workflow.refused }}
-                  statusCode = 403
-                  body = {
-                    message = {{ workflow.message }}
-                  }
+              Responder(greeting) {
+                body = {
+                  message = {{ workflow.message }}
                 }
-                Responder(greeting) {
-                  body = {
-                    message = {{ workflow.message }}
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-
-  Workflows [
-    Workflow(greet) {
-      description = "Greets someone by name."
-
-      // The parameters and the result, as schemas: a property may be left out
-      // unless it says required = true, and a default is applied when the
-      // parameter is not given.
-      Params {
-        Properties [
-          Property(name) {
-            description = "Somebody's name."
-            type = "string"
-            required = true
-          }
-          Property(shout) {
-            description = "If somebody should shout it, or not."
-            type = "boolean"
-            default = false
+              }
+            ]
           }
         ]
       }
+    ]
+  }
 
-      Result {
-        Properties [
-          Property(message) {
-            type = "string"
-            required = true
-          }
-          Property(refused) {
-            type = "boolean"
-            required = true
-          }
-        ]
-      }
+  Workflow(greet) {
+    description = "Greets someone by name."
 
-      // `params` and `state` are in scope in every step. Each step's value is
-      // stored in the state under its id, so later steps read it as
-      // state.<id>.
-      Steps [
-        // Ends the workflow early, with its resolver's value as its result.
-        HaltStep(stranger) {
-          condition = {{ params.name === "stranger" }}
-          resolver = {{
-            return { message: "I don't talk to strangers", refused: true }
-          }}
+    // The parameters and the result, as schemas: a property may be left out
+    // unless it says required = true, and a default is applied when the
+    // parameter is not given.
+    Params {
+      Properties [
+        Property(name) {
+          description = "Somebody's name."
+          type = "string"
+          required = true
         }
-        DataStep(text) {
-          resolver = {{ `${config.greeting}, ${params.name}!` }}
-        }
-        // The workflow's result is the value of its last step.
-        DataStep(reply) {
-          resolver = {{
-            return {
-              message: params.shout ? state.text.toUpperCase() : state.text,
-              refused: false
-            }
-          }}
+        Property(shout) {
+          description = "If somebody should shout it, or not."
+          type = "boolean"
+          default = false
         }
       ]
     }
-  ]
+
+    Result {
+      Properties [
+        Property(message) {
+          type = "string"
+          required = true
+        }
+        Property(refused) {
+          type = "boolean"
+          required = true
+        }
+      ]
+    }
+
+    // `params` and `state` are in scope in every step. Each step's value is
+    // stored in the state under its id, so later steps read it as
+    // state.<id>.
+    Steps [
+      // Ends the workflow early, with its resolver's value as its result.
+      HaltStep(stranger) {
+        condition = {{ params.name === "stranger" }}
+        resolver = {{
+          return { message: "I don't talk to strangers", refused: true }
+        }}
+      }
+      DataStep(text) {
+        resolver = {{ `${config.greeting}, ${params.name}!` }}
+      }
+      // The workflow's result is the value of its last step.
+      DataStep(reply) {
+        resolver = {{
+          return {
+            message: params.shout ? state.text.toUpperCase() : state.text,
+            refused: false
+          }
+        }}
+      }
+    ]
+  }
 }
