@@ -222,6 +222,14 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.retried`   | info  | A call got no answer and is tried again (CONN-003)   | `operation`, `tool`, `attempt`, `error`  |
 | `call.failed`    | warn  | A listing or a call failed for good, or timed out    | `operation`, `tool`, `error`, `duration` |
 
+**`FilesystemConnector`** (`@tessere/connector-filesystem`), a draft of [the proposal](../../../docs/proposals/filesystem.md). One event for each operation. None holds what a file contains, and paths are relative to the connector's root, which is never named.
+
+| Event            | Level | When                                                                                             | Data                                                              |
+| ---------------- | ----- | ------------------------------------------------------------------------------------------------ | ----------------------------------------------------------------- |
+| `call.completed` | debug | An operation finished                                                                            | `operation`, `path`, `to` for a move or copy, `bytes`, `duration` |
+| `call.refused`   | warn  | A path was not one it takes, left the root, or led out through a link; or a change was read-only | `operation`, `path` as given, `reason`                            |
+| `call.failed`    | warn  | The request was not valid, or the operation failed                                               | `operation`, `path`, `code`, `error`, `duration`                  |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                  | Data                                                             |
@@ -263,6 +271,16 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `run.skipped`      | warn  | The schedule was due while its last run was still going, with `overlap = "skip"` |                                                                                                        |
 | `run.rejected`     | error | Its parameters could not be mapped, or were rejected: a mistake in the script    | `workflow` or `agent`; `reason`: `mapping` or `parameters`; `problems`                                 |
 | `run.failed`       | error | The workflow or agent failed, or something the script did not cause              | `workflow` or `agent`; `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
+
+**`FilesystemListener`** (`@tessere/listener-filesystem`), a draft of [the proposal](../../../docs/proposals/filesystem.md). Each change a watcher handles ends in exactly one of `run.completed`, `run.rejected` and `run.failed`, so at `info` it gives at most one record. All of them carry `watcher` and `path`, relative to the listener's root. None of their fields is public: no client follows the run.
+
+| Event              | Level | When                                                                          | Further data                                                                                                    |
+| ------------------ | ----- | ----------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped` | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004)    | `error`. Emitted first                                                                                          |
+| `run.started`      | debug | A change matched a watcher, and its run starts                                | `event`, `workflow` or `agent`                                                                                  |
+| `run.completed`    | info  | The workflow or agent finished                                                | `event`, `workflow` or `agent`, `duration`                                                                      |
+| `run.rejected`     | error | Its parameters could not be mapped, or were rejected: a mistake in the script | `event`, `workflow` or `agent`; `reason`: `mapping` or `parameters`; `problems`                                 |
+| `run.failed`       | error | The workflow or agent failed, or something the script did not cause           | `event`, `workflow` or `agent`; `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
 
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 

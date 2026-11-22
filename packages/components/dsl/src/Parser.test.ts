@@ -553,6 +553,8 @@ describe('Parser examples', () => {
       Expression,
       EnvPlaceholder,
       EnvPlaceholder,
+      EnvPlaceholder,
+      EnvPlaceholder,
       String,
       SecretPlaceholder,
       SecretPlaceholder,

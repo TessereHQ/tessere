@@ -230,6 +230,8 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars` |
 | A `ScheduleListener`'s `Session`                   | `config`, `schedule`                               |
 | A `ScheduleListener`'s `Schedules`                 | `config`, `schedule`, `session`                    |
+| A `FilesystemListener`'s `Session`                 | `config`, `file`                                   |
+| A `FilesystemListener`'s `Watchers`                | `config`, `file`, `session`                        |
 | A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                        |
 | The `Rules` of a workflow's or an agent's `Params` | `config`, `params`                                 |
 | The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`     |
@@ -239,6 +241,7 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | `config`   | The project's `Config`: every key, by name                                             |
 | `request`  | The incoming request ([Route](#route) describes an HTTP request)                       |
 | `schedule` | The schedule that is due, and when ([ScheduleListener](#schedulelistener))             |
+| `file`     | The file that changed, and how ([FilesystemListener](#filesystemlistener))             |
 | `session`  | The request's session: its `id`, and what the listener's `Session` gave                |
 | `workflow` | The result of the last workflow a handler ran; undefined before the first              |
 | `vars`     | What handlers stored with `store`                                                      |
@@ -461,33 +464,38 @@ Each section below describes one block: the package that provides it, where it g
 
 In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
 
-| Block                             | Package                    | Goes in                                         |
-| --------------------------------- | -------------------------- | ----------------------------------------------- |
-| [Project](#project)               | `@tessere/project`         | The root of the script                          |
-| [Config](#config)                 | `@tessere/config`          | `Project`                                       |
-| [Logger](#logger)                 | `@tessere/logger`          | `Project`                                       |
-| [ConsoleSink](#consolesink)       | `@tessere/sink-console`    | `Logger.Sinks`                                  |
-| [HttpListener](#httplistener)     | `@tessere/listener-http`   | `Project.Listeners`                             |
-| [Route](#route)                   | `@tessere/listener-http`   | `HttpListener.Routes`                           |
-| [Handler](#handler)               | `@tessere/listener-http`   | `HttpListener.Handlers`, `Route.Handlers`       |
-| [Responder](#responder)           | `@tessere/listener-http`   | `HttpListener.Responders`, `Handler.Responders` |
-| [HttpConnector](#httpconnector)   | `@tessere/connector-http`  | `Project.Connectors`                            |
-| [McpConnector](#mcpconnector)     | `@tessere/connector-mcp`   | `Project.Connectors`                            |
-| [Workflow](#workflow)             | `@tessere/workflow`        | `Project.Workflows`                             |
-| [DataStep](#datastep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [HaltStep](#haltstep)             | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [DelayStep](#delaystep)           | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [BundleStep](#bundlestep)         | `@tessere/workflow`        | `Workflow.Steps`, `BundleStep.Steps`            |
-| [ConnectorStep](#connectorstep)   | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [LogStep](#logstep)               | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [WorkflowStep](#workflowstep)     | `@tessere/workflow`        | `Workflow.Steps`                                |
-| [AnthropicModel](#anthropicmodel) | `@tessere/model-anthropic` | `Project.Models`                                |
-| [OpenAIModel](#openaimodel)       | `@tessere/model-openai`    | `Project.Models`                                |
-| [BedrockModel](#bedrockmodel)     | `@tessere/model-bedrock`   | `Project.Models`                                |
-| [Agent](#agent)                   | `@tessere/agent`           | `Project.Agents`                                |
-| [AgentStep](#agentstep)           | `@tessere/agent`           | `Workflow.Steps`                                |
-| [PromptStep](#promptstep)         | `@tessere/agent`           | `Workflow.Steps`                                |
-| [McpListener](#mcplistener)       | `@tessere/listener-mcp`    | `Project.Listeners`                             |
+| Block                                       | Package                         | Goes in                                         |
+| ------------------------------------------- | ------------------------------- | ----------------------------------------------- |
+| [Project](#project)                         | `@tessere/project`              | The root of the script                          |
+| [Config](#config)                           | `@tessere/config`               | `Project`                                       |
+| [Logger](#logger)                           | `@tessere/logger`               | `Project`                                       |
+| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`         | `Logger.Sinks`                                  |
+| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project.Listeners`                             |
+| [Route](#route)                             | `@tessere/listener-http`        | `HttpListener.Routes`                           |
+| [Handler](#handler)                         | `@tessere/listener-http`        | `HttpListener.Handlers`, `Route.Handlers`       |
+| [Responder](#responder)                     | `@tessere/listener-http`        | `HttpListener.Responders`, `Handler.Responders` |
+| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project.Connectors`                            |
+| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`        | `Project.Connectors`                            |
+| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem` | `Project.Connectors`                            |
+| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project.Workflows`                             |
+| [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [DelayStep](#delaystep)                     | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [BundleStep](#bundlestep)                   | `@tessere/workflow`             | `Workflow.Steps`, `BundleStep.Steps`            |
+| [ConnectorStep](#connectorstep)             | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [LogStep](#logstep)                         | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [WorkflowStep](#workflowstep)               | `@tessere/workflow`             | `Workflow.Steps`                                |
+| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`      | `Project.Models`                                |
+| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`         | `Project.Models`                                |
+| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`        | `Project.Models`                                |
+| [Agent](#agent)                             | `@tessere/agent`                | `Project.Agents`                                |
+| [AgentStep](#agentstep)                     | `@tessere/agent`                | `Workflow.Steps`                                |
+| [PromptStep](#promptstep)                   | `@tessere/agent`                | `Workflow.Steps`                                |
+| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`         | `Project.Listeners`                             |
+| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`    | `Project.Listeners`                             |
+| [Schedule](#schedule)                       | `@tessere/listener-schedule`    | `ScheduleListener.Schedules`                    |
+| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`  | `Project.Listeners`                             |
+| [Watcher](#watcher)                         | `@tessere/listener-filesystem`  | `FilesystemListener.Watchers`                   |
 
 ### Project
 
@@ -853,6 +861,71 @@ A tool that reports a failure is an answer, like an HTTP response with an error 
 
 The connector connects when it is first used, so a server that is down doesn't stop the service from starting, and keeps the connection until the service stops, when it ends its session with the server. Authorization is with `headers` only, such as a bearer token; the stdio transport isn't supported. The design is a [draft proposal](proposals/mcp-connector.md).
 
+### FilesystemConnector
+
+Reads and writes files inside a root directory that no path can leave, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/filesystem.md). [Manifest](../packages/components/connector-filesystem/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute     | Value                                                                                                       | Required | Default    | Expression |
+| ------------- | ----------------------------------------------------------------------------------------------------------- | -------- | ---------- | ---------- |
+| `root`        | The directory it works in, anywhere on the host: absolute, or relative to the directory the service runs in | Yes      |            | At start   |
+| `createRoot`  | Boolean: whether to create the root when it doesn't exist                                                   |          | `false`    | At start   |
+| `readOnly`    | Boolean: whether to refuse everything but `read`, `list` and `stat`                                         |          | `false`    | At start   |
+| `maxReadSize` | Bytes a read may give, 1 or more                                                                            |          | `10485760` | At start   |
+| `timeout`     | Milliseconds an operation may take before it fails, 1 or more                                               |          | `30000`    | At start   |
+
+A root that doesn't exist, unless `createRoot = true`, or that isn't a directory, stops the service from starting.
+
+A [ConnectorStep](#connectorstep)'s `options` name the `operation`, and give its arguments. Paths are relative to the root, with `/` between their parts:
+
+| `operation` | Arguments                                                                                                                                                        | The step stores                                                        |
+| ----------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------- |
+| `read`      | `path`; `format`: `text` (UTF-8, the default), `json` or `base64`                                                                                                | `{ path, content, size, modified }`                                    |
+| `write`     | `path`; `content`; `format`; `mode`: `overwrite` (the default), `create` or `append`; `createDirectories`, `true` by default                                     | `{ path, size, created }`                                              |
+| `list`      | `path`, a directory, the root by default; `pattern`, `*` by default; `type`: `file`, `directory` or `any` (the default); `limit`, 1000 by default, at most 10000 | `{ path, entries: [{ path, name, type, size, modified }], truncated }` |
+| `stat`      | `path`                                                                                                                                                           | `{ path, exists, type, size, modified }`                               |
+| `move`      | `from`, `to`; `overwrite`, `false` by default                                                                                                                    | `{ from, to }`                                                         |
+| `copy`      | `from`, `to`; `overwrite`, `false` by default                                                                                                                    | `{ from, to, size }`                                                   |
+| `delete`    | `path`; `recursive`, `false` by default                                                                                                                          | `{ path, deleted }`                                                    |
+| `mkdir`     | `path`                                                                                                                                                           | `{ path, created }`                                                    |
+
+- Paths given back are relative to the root, cleaned up. `size` is in bytes, for files only, and `modified` is ISO 8601 in UTC. `stat`'s `type` is `file`, `directory` or `other`.
+- `write` without a `format` writes a string as text and anything else as JSON. `json` writes it indented, with a newline at the end.
+- `write`, `copy` and `move` write a file under a hidden name beside its target and then rename it into place, so that no reader sees half of it; `append` adds to the file where it is. `create` fails if the file exists, and `move` and `copy` if their target does, unless `overwrite = true`.
+- The directories a target needs are created, unless `createDirectories = false` for a write. `move` and `copy` take files only. `delete` takes an empty directory, or any with `recursive = true`, and deletes a link rather than what it points to.
+- `list` matches `pattern` against each entry's path below the directory: `*.csv`, or `**/*.csv` to go into sub-directories. A name that starts with a dot is matched only by a pattern that names the dot. Links are left out. Entries come in order of name, and `truncated` is `true` when there were more than `limit`.
+- A workflow can't catch a step that fails, so asking about a file answers: `stat` of a path that doesn't exist gives `exists: false`, `delete` of one `deleted: false`, and `mkdir` of a directory that exists `created: false`. Ask with `stat`, and put a [condition](#conditions-on-steps) on the steps that need the file.
+
+No path can leave the root. An absolute path, a path with a `..` part, a `\` and a NUL are refused before anything is looked at. A path is resolved through the links on its way before it is used, and refused if it leads outside the root. Pipes, devices and sockets are refused. So a path that comes from a request or a model is safe to give the connector. The sandbox protects against paths, not against the script, whose author chooses the root, nor against another program that can rewrite the directories inside the root at the same time.
+
+A step that fails has one of these error codes:
+
+| Code                 | When                                                                                                           |
+| -------------------- | -------------------------------------------------------------------------------------------------------------- |
+| `FS_INVALID_REQUEST` | The `operation` is unknown, an argument is missing, of the wrong type or not one it takes, or a path isn't one |
+| `FS_OUTSIDE_ROOT`    | The path leaves the root, or leads out of it through a link                                                    |
+| `FS_READ_ONLY`       | A change on a read-only connector                                                                              |
+| `FS_NOT_FOUND`       | The file, or the directory a write needs without `createDirectories`, doesn't exist                            |
+| `FS_EXISTS`          | The target exists, and may not be replaced                                                                     |
+| `FS_NOT_A_FILE`      | A file was needed, and the path is a directory, a pipe, a device or a socket                                   |
+| `FS_NOT_A_DIRECTORY` | A directory was needed, and the path, or a directory on its way, is a file                                     |
+| `FS_NOT_EMPTY`       | A directory to delete has entries, and `recursive` isn't set                                                   |
+| `FS_TOO_LARGE`       | The file to read is larger than `maxReadSize`                                                                  |
+| `FS_INVALID_CONTENT` | The file isn't valid JSON for `format = "json"`, or the content doesn't fit its format                         |
+| `FS_TIMEOUT`         | The operation took longer than `timeout`                                                                       |
+| `FS_IO`              | The system refused or failed, such as for permissions or a full disk; the message gives its code               |
+
+The messages name paths relative to the root, never where the root is on the host. Nothing is tried again.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers refer to. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -1065,7 +1138,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 | `connector`   | A reference to a connector                                                                                                            | Yes      | —          |
 | `options`     | An object: the request, whose fields depend on the connector                                                                          |          | Per step   |
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave.
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave.
 
 ### LogStep
 
@@ -1277,6 +1350,75 @@ A schedule's times are wall-clock times in its time zone. On the days the clocks
 
 An expression that isn't valid, including one of seven fields and `@reboot`, one that is never due, such as `0 0 30 2 *`, and a time zone that isn't one stop `tessere run` with an error that names the schedule and its line. `tessere validate` doesn't check them yet. A schedule that is turned off is checked too.
 
+### FilesystemListener
+
+Starts workflows and agents when files are created, changed or deleted in a directory. It takes an id. A draft, described in [the proposal](proposals/filesystem.md). [Manifest](../packages/components/listener-filesystem/manifest.yaml)
+
+| Entry                 | Value                                                                                                              | Required | Default | Expression |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ---------- |
+| `description`         | String                                                                                                             |          |         | —          |
+| `enabled`             | Boolean: whether it watches anything                                                                               |          | `true`  | At start   |
+| `Session`             | Attributes of each run's session, from `file`                                                                      |          |         | Per run    |
+| `Config.root`         | String: the directory it watches, anywhere on the host: absolute, or relative to the directory the service runs in | Yes      |         | At start   |
+| `Config.createRoot`   | Boolean: whether to create the root when it doesn't exist                                                          |          | `false` | At start   |
+| `Config.settle`       | Integer, milliseconds a file's size must stay the same before a change to it is handled; `0` for at once           |          | `2000`  | At start   |
+| `Config.poll`         | Integer, milliseconds between looks at the files, for a filesystem that sends no notifications; `0` to use them    |          | `0`     | At start   |
+| `Config.concurrency`  | Integer, 1 or more: how many runs happen at the same time                                                          |          | `4`     | At start   |
+| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                                |          | `10000` | At start   |
+| `Watchers`            | [Watcher](#watcher) blocks                                                                                         | Yes      |         | Per run    |
+
+Each change that a watcher handles is handled in an execution of its own, as a request is, with `file` in scope:
+
+| `file.`    | Value                                                                    |
+| ---------- | ------------------------------------------------------------------------ |
+| `watcher`  | The id of the watcher that handles it                                    |
+| `event`    | `created`, `changed` or `deleted`                                        |
+| `path`     | The file's path relative to the root, such as `inbox/order-7.json`       |
+| `name`     | Its name, such as `order-7.json`                                         |
+| `dir`      | Its directory relative to the root, such as `inbox`, or `.` for the root |
+| `ext`      | Its extension, with the dot, such as `.json`, or `""`                    |
+| `size`     | Its size in bytes, when the change was seen. Not given for `deleted`     |
+| `modified` | When it was last modified, ISO 8601 in UTC. Not given for `deleted`      |
+| `time`     | When the listener saw the change, ISO 8601 in UTC                        |
+
+In that execution the listener runs the watcher's workflow or agent, and keeps its result as `workflow` or `agent`. Nothing waits for the answer, so each change ends with an event: `run.completed`, `run.rejected` or `run.failed` ([FilesystemListener events](#filesystemlistener-events)). The listener doesn't read the file: a workflow reads it with a [FilesystemConnector](#filesystemconnector) whose root is the same, which takes `file.path` as it is.
+
+- **Files still being written** aren't handled until their size has stayed the same for `settle` milliseconds. A file written under another name and renamed into place is complete as soon as it appears, so `settle = 0` is safe when every writer does that.
+- **The changes to one file** are handled one after another, in order, and a `changed` that is waiting absorbs any later `changed`. At most `concurrency` runs happen at once; the other changes wait.
+- **A move** within the root is `deleted` at its old path and `created` at its new one.
+- **Links** aren't reported, and linked directories aren't looked into, so nothing outside the root is seen. A directory a watcher watches that is a link stops the service from starting.
+- **While the service is stopped**, nothing is seen. A watcher with `existing = true` handles the files there when the listener starts.
+- **Every instance** that watches a shared directory sees every change: turn the listener off with `enabled` on all instances but one.
+
+A root that doesn't exist, unless `createRoot = true`, stops the service from starting. When the service stops, the listener stops watching, drops the changes that haven't started, and lets the runs in flight finish for up to `drainTimeout` milliseconds.
+
+### Watcher
+
+One kind of file a [FilesystemListener](#filesystemlistener) reacts to: patterns, the kinds of change, and the workflow or agent to run. It takes an id.
+
+| Entry                           | Value                                                                                       | Required         | Default              | Expression |
+| ------------------------------- | ------------------------------------------------------------------------------------------- | ---------------- | -------------------- | ---------- |
+| `description`                   | String                                                                                      |                  |                      | —          |
+| `paths`                         | A list of patterns, relative to the root: the files it matches                              | Yes              |                      | —          |
+| `ignore`                        | A list of patterns: the files it leaves out                                                 |                  |                      | —          |
+| `on`                            | A list of `created`, `changed` and `deleted`: the kinds of change it takes                  |                  | `[created, changed]` | —          |
+| `existing`                      | Boolean: whether the files it matches that are there when the listener starts are `created` |                  | `false`              | —          |
+| `enabled`                       | Boolean: whether it matches anything                                                        |                  | `true`               | At start   |
+| `Workflow(@id)` or `Agent(@id)` | The call it makes, with `params`, checked against the `Params` of what it calls             | Yes, exactly one |                      | Per run    |
+
+The first watcher, in order, whose `paths` match a file's path, whose `ignore` doesn't, and whose `on` takes the change, handles it; a change no watcher handles is left out.
+
+| Pattern              | Matches                                                |
+| -------------------- | ------------------------------------------------------ |
+| `config/prices.yaml` | That one file                                          |
+| `inbox/*.json`       | The JSON files directly in `inbox/`                    |
+| `inbox/**/*.csv`     | The CSV files in `inbox/` and every directory below it |
+| `inbox/*.{json,csv}` | Either                                                 |
+| `report-??.txt`      | `report-01.txt`, but not `report-1.txt`                |
+| `**`                 | Any file under the root                                |
+
+A name that starts with a dot, as temporary files' do, is matched only by a pattern that names the dot, such as `inbox/.*`. A pattern that is absolute, that holds `..` or `\`, or that starts with `!` stops `tessere run` with an error that names the watcher and its line; `tessere validate` doesn't check them yet. Only the directory part of each pattern is watched, such as `inbox` for `inbox/*.json`, and one that doesn't exist yet is watched for.
+
 ### Blocks not in the Standard Distribution yet
 
 These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
@@ -1407,6 +1549,20 @@ Each time a schedule is due ends in exactly one of `run.completed`, `run.rejecte
 
 A schedule's parameters come from the script and its config, not from a client, so a run that is rejected is a mistake in the script: an error, where the HTTP listener's `request.rejected` is `info`. With reason `workflow` or `agent`, the workflow or agent reports the error itself, in `workflow.failed` or `agent.failed`. With reason `internal`, the error is in the system log.
 
+### FilesystemListener events
+
+Each change a watcher handles ends in exactly one of `run.completed`, `run.rejected` and `run.failed`. All of them have `watcher`, the watcher's id, and `path`, the file's path relative to the root; those of a run have `event`, the kind of change, and `workflow` or `agent`, what it runs. None is public: no client follows the run.
+
+| Event              | Level   | When                                                                      | Further data                                                                    |
+| ------------------ | ------- | ------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `session.unmapped` | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`      | `error`. Comes first                                                            |
+| `run.started`      | `debug` | A change matched a watcher, and its run starts                            |                                                                                 |
+| `run.completed`    | `info`  | The workflow or agent finished                                            | `duration`, in milliseconds                                                     |
+| `run.rejected`     | `error` | Its parameters couldn't be mapped, or the workflow or agent rejected them | `reason`: `mapping` or `parameters`; `problems`                                 |
+| `run.failed`       | `error` | The workflow or agent failed, or something the script didn't cause        | `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
+
+As for a schedule, a watcher's parameters come from the script and the change, not from a client, so a run that is rejected is a mistake in the script. With reason `internal`, the error is in the system log.
+
 ### LogStep events
 
 | Event            | Level              | When         | Data              |
@@ -1433,6 +1589,18 @@ None holds a call's arguments or result, and the `url` is without its query stri
 | `call.completed` | `debug` | A tool was called                                 | `tool`, `isError`, `duration`            |
 | `call.retried`   | `info`  | A call got no answer and is tried again           | `operation`, `tool`, `attempt`, `error`  |
 | `call.failed`    | `warn`  | A listing or a call failed for good, or timed out | `operation`, `tool`, `error`, `duration` |
+
+### FilesystemConnector events
+
+One for each operation. None holds what a file contains, and paths are relative to the root, which is never named.
+
+| Event            | Level   | When                                                                                            | Data                                                                                                       |
+| ---------------- | ------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `call.completed` | `debug` | An operation finished                                                                           | `operation`, `path`, `to` for a move or copy, `bytes`, `duration`                                          |
+| `call.refused`   | `warn`  | A path wasn't one it takes, left the root, or led out through a link; or a change was read-only | `operation`, `path` as given, `reason`: `invalid-path`, `outside-root`, `link-outside-root` or `read-only` |
+| `call.failed`    | `warn`  | The request wasn't valid, or the operation failed                                               | `operation`, `path`, `code`, `error`, `duration`                                                           |
+
+A path that leaves the root, `outside-root`, or leads out of it, `link-outside-root`, may be an attempt to get out: watch for `call.refused` in the app log.
 
 The other blocks of the Standard Distribution emit no events of their own.
 

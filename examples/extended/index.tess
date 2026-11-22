@@ -33,6 +33,12 @@ Project {
     log_level = %env(APP_LOG_LEVEL)%
     // Whether this instance runs the ScheduleListener's schedules.
     run_schedules = %env(RUN_SCHEDULES, "true")%
+    // Where the files the service exchanges with its partners are: a
+    // directory of the host, such as a mounted volume, which has nothing to
+    // do with the project's directory.
+    files_root = %env(FILES_ROOT, "/var/spool/my-service")%
+    // Whether this instance watches the drop box.
+    watch_files = %env(WATCH_FILES, "true")%
     // Read by the distribution's log layouts (services.yaml).
     service_name = "my-service"
     splunk_token = %secret(SPLUNK_TOKEN)%
@@ -186,6 +192,43 @@ Project {
         database = "my_database"
         user = {{ config.pg.user }}
         password = {{ config.pg.pass }}
+      }
+    }
+
+    /*
+    FilesystemConnector reads and writes files under its root: a directory
+    the author chooses, anywhere on the host. A ConnectorStep's options name
+    the operation, read, write, list, stat, move, copy, delete or mkdir, and
+    its arguments. Paths are relative to the root, and none can leave it: an
+    absolute path, a path with .., and one that leads out through a link are
+    refused, as FS_OUTSIDE_ROOT, so a path that comes from a request or a
+    model is safe to give it. What a file holds is never in its events.
+    */
+    FilesystemConnector(my-files) {
+      description = "The files the service exchanges with its partners"
+
+      Config {
+        root = {{ config.files_root }}
+        // Without it, a root that doesn't exist stops the service from
+        // starting, so that a mistake in a mounted path is found at once,
+        // rather than files written inside the container.
+        createRoot = false
+        // Bytes a read may give, 10 MiB if not given: what a step reads is
+        // held in memory.
+        maxReadSize = 5_242_880
+        // Milliseconds an operation may take, such as on a slow share.
+        timeout = 10_000
+      }
+    }
+
+    // A connector that can only read, list and inspect: a write, move,
+    // copy, delete or mkdir is refused, as FS_READ_ONLY.
+    FilesystemConnector(my-reference-files) {
+      description = "Reference data the service reads but never changes"
+
+      Config {
+        root = {{ `${config.files_root}/reference` }}
+        readOnly = true
       }
     }
   ]
@@ -709,6 +752,107 @@ Project {
         }
       ]
     }
+
+    // The FilesystemListener starts workflows and agents when files are
+    // created, changed or deleted under its root. Each Watcher is one kind of
+    // file it reacts to: patterns relative to the root, the kinds of change
+    // it takes, and the one workflow or agent to run. The first watcher, in
+    // order, that matches a change handles it. Each change is handled in an
+    // execution of its own, with the change as `file`: its `watcher`, `event`,
+    // `path` (relative to the root, which the connector takes as it is),
+    // `name`, `dir`, `ext`, and, unless it was deleted, `size` and
+    // `modified`; and `time`, when the change was seen. As for schedules,
+    // nobody waits for an answer: how each run ended is in the app log, as
+    // run.completed, run.rejected or run.failed.
+    FilesystemListener(drop-box) {
+      description = "Files that partners drop, and collect"
+
+      // Every instance that watches a shared directory sees every change, so
+      // a service on several instances watches on one, here with
+      // WATCH_FILES=false on the others.
+      enabled = {{ config.watch_files }}
+
+      Config {
+        // The listener sees nothing outside its root, and follows no link.
+        root = {{ config.files_root }}
+        // Milliseconds a file's size must stay the same before a change to
+        // it is handled, so that a file still being uploaded isn't. 2000 if
+        // not given. Writers that rename a whole file into place, as the
+        // connector does, need none: then 0 handles files at once.
+        settle = 5_000
+        // Shares and directories Docker Desktop shares from the host often
+        // send no notifications, so the listener looks at the files every
+        // poll milliseconds instead. 0, the default, uses the notifications.
+        poll = {{ config.env == 'PROD' ? 2_000 : 0 }}
+        // Runs at the same time; the changes beyond wait, in order. The
+        // changes to one file are always handled one after another.
+        concurrency = 8
+        // Milliseconds that runs in flight get to finish when the service
+        // stops. Changes that haven't started are dropped.
+        drainTimeout = 30_000
+      }
+
+      // The session of each change, from the file and the config.
+      Session {
+        file = {{ file.path }}
+        correlationId = {{ util.uuid() }}
+      }
+
+      Watchers [
+        Watcher(shipments) {
+          description = "Shipments partners deliver, as JSON or CSV"
+          // Patterns relative to the root: * is any name in one directory, **
+          // any number of directories, and {json,csv} either. A single file
+          // is its own path, such as "config/rates.yaml", and any file "**".
+          // A name that starts with a dot, as temporary files' do, is matched
+          // only by a pattern that names the dot.
+          paths = ["inbox/*.json", "inbox/**/*.csv"]
+          ignore = ["inbox/drafts/**"]
+          // created, changed and deleted; without it, created and changed.
+          on = ["created"]
+          // The files already in the inbox when the service starts are
+          // created too. With each one moved out once it is handled, what is
+          // left after a restart is what still needs doing.
+          existing = true
+
+          Workflow(@import-shipment) {
+            params = {
+              path = {{ file.path }}
+              name = {{ file.name }}
+              size = {{ file.size }}
+            }
+          }
+        }
+
+        // A watcher can run an agent, whose result is kept as agent.
+        Watcher(returns) {
+          description = "Items customers send back, one file named after each"
+          paths = ["returns/*.txt"]
+          // A watcher can be turned off, such as in some environments.
+          enabled = {{ config.env != 'TEST' }}
+
+          Agent(@packaging-advisor) {
+            params = {
+              item = {{ file.name.replace(file.ext, '') }}
+            }
+          }
+        }
+
+        // A partner deletes a receipt from the outbox once it has collected
+        // it. The workflows above write into outbox/, not inbox/, so that
+        // what they write doesn't start them again.
+        Watcher(collected) {
+          paths = ["outbox/*.json"]
+          on = ["deleted"]
+
+          Workflow(@receipt-collected) {
+            params = {
+              name = {{ file.name }}
+            }
+          }
+        }
+      ]
+    }
   ]
 
   // Agents: workflows whose steps a model chooses at run time, rather than
@@ -1114,6 +1258,178 @@ Project {
             body = {
               day = {{ params.day }}
             }
+          }
+        }
+      ]
+    }
+
+    // A workflow that a FilesystemListener runs. It reads the file with a
+    // connector whose root is the listener's, so the path it is given is
+    // the one to read.
+    Workflow(import-shipment) {
+      description = "Imports a shipment a partner dropped, and files it away"
+
+      Params {
+        Properties [
+          Property(path) {
+            type = "string"
+            description = "The shipment's file, relative to the root"
+            required = true
+          }
+          Property(name) {
+            type = "string"
+            required = true
+          }
+          Property(size) {
+            type = "integer"
+            description = "Its size in bytes, when it arrived"
+            required = true
+          }
+        ]
+      }
+
+      Result {
+        Properties [
+          Property(archived) {
+            type = "string"
+            required = true
+          }
+        ]
+
+        resolver = {{ ({ archived: state.archive.to }) }}
+      }
+
+      Steps [
+        // format: text, the default; json, which reads the data the file
+        // holds; or base64, for a file that isn't text.
+        ConnectorStep(shipment) {
+          connector = @my-files
+          options = {
+            operation = "read"
+            path = {{ params.path }}
+            format = {{ params.name.endsWith('.json') ? 'json' : 'text' }}
+          }
+        }
+
+        // Asking whether a path exists answers, rather than fails: exists,
+        // and the type, size and modified time of what is there.
+        ConnectorStep(terms) {
+          connector = @my-reference-files
+          options = {
+            operation = "stat"
+            path = "terms.txt"
+          }
+        }
+
+        // A string is written as text, and anything else as JSON. The file is
+        // written under a hidden name beside it and then renamed, so that a
+        // reader never sees half of it. mode: overwrite, the default; create,
+        // which fails if the file exists; or append. The directories a file
+        // needs are created, unless createDirectories = false.
+        ConnectorStep(receipt) {
+          connector = @my-files
+          options = {
+            operation = "write"
+            path = {{ `outbox/${params.name}.receipt.json` }}
+            content = {{ ({ file: params.name, size: params.size, terms: state.terms.exists }) }}
+            mode = "create"
+          }
+        }
+
+        ConnectorStep(journal) {
+          connector = @my-files
+          options = {
+            operation = "write"
+            path = "journal/imports.log"
+            content = {{ `${params.path},${params.size}\n` }}
+            format = "text"
+            mode = "append"
+            createDirectories = true
+          }
+        }
+
+        // A copy, as a move, fails if the target exists, unless overwrite.
+        ConnectorStep(sent) {
+          connector = @my-files
+          options = {
+            operation = "copy"
+            from = {{ state.receipt.path }}
+            to = {{ `sent/${params.name}.receipt.json` }}
+            overwrite = true
+          }
+        }
+
+        // Out of the inbox, so that a restart doesn't import it again.
+        ConnectorStep(archive) {
+          connector = @my-files
+          options = {
+            operation = "move"
+            from = {{ params.path }}
+            to = {{ `done/${params.name}` }}
+          }
+        }
+      ]
+    }
+
+    Workflow(receipt-collected) {
+      description = "Tidies up after a partner collected a receipt"
+
+      Params {
+        Properties [
+          Property(name) {
+            type = "string"
+            required = true
+          }
+        ]
+      }
+
+      Result {
+        Properties [
+          Property(waiting) {
+            type = "integer"
+            description = "The receipts still to be collected"
+            required = true
+          }
+        ]
+
+        resolver = {{ ({ waiting: state.waiting.entries.length }) }}
+      }
+
+      Steps [
+        // Deleting what doesn't exist answers deleted = false, rather than
+        // failing. A directory needs recursive = true unless it is empty, and
+        // the root itself is never deleted.
+        ConnectorStep(forget) {
+          connector = @my-files
+          options = {
+            operation = "delete"
+            path = {{ `sent/${params.name}` }}
+            recursive = false
+          }
+        }
+
+        // Creates a directory and those it is in; created = false when it
+        // was there.
+        ConnectorStep(sent_dir) {
+          connector = @my-files
+          options = {
+            operation = "mkdir"
+            path = "sent"
+          }
+        }
+
+        // The entries of a directory whose paths below it match pattern, *
+        // by default, ** to go into sub-directories; type: file, directory or
+        // any; and at most limit of them, 1000 by default. Hidden entries
+        // and links are left out.
+        ConnectorStep(waiting) {
+          connector = @my-files
+          options = {
+            operation = "list"
+            path = "outbox"
+            pattern = "*.json"
+            type = "file"
+            limit = 500
           }
         }
       ]
