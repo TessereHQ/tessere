@@ -1,0 +1,368 @@
+import type {
+  Config,
+  Execution,
+  IEventEmitter,
+  ILogger,
+  IListener,
+  IResolver,
+  ListenerContext,
+  WorkflowRequest,
+  WorkflowResult,
+} from '@tessere/core';
+import { WorkflowParamsError } from '@tessere/core';
+import type { Schedule } from './Schedule';
+import { checkTimezone } from './Timetable';
+import type { Timetable } from './Timetable';
+import type { WorkflowCall } from './WorkflowCall';
+
+/** A `ScheduleListener`'s `Config`. */
+export type ScheduleListenerConfig = Config & {
+  /**
+   * The time zone of the schedules that name none, of the IANA database, such
+   * as `Europe/Amsterdam`. `UTC` if not given.
+   */
+  timezone?: string;
+  /** Milliseconds to let runs in flight finish when the service stops. 10000 if not given. */
+  drainTimeout?: number;
+};
+
+/**
+ * A schedule as expressions read it, as `schedule`, in the execution of a
+ * time it is due.
+ */
+export type ScheduleValue = {
+  /** The schedule's id. */
+  readonly id: string;
+  /** Its cron expression. */
+  readonly cron: string;
+  /** The time zone it is read in. */
+  readonly timezone: string;
+  /** When the run was due, ISO 8601 in UTC, such as `2026-11-23T06:00:00.000Z`. */
+  readonly time: string;
+  /** The day the run was due, in the schedule's time zone, as `YYYY-MM-DD`. */
+  readonly date: string;
+};
+
+/** The events a schedule listener emits. */
+export type ScheduleListenerEvent =
+  'session.unmapped' | 'run.started' | 'run.completed' | 'run.skipped' | 'run.rejected' | 'run.failed';
+
+const DEFAULT_TIMEZONE = 'UTC';
+const DEFAULT_DRAIN_TIMEOUT = 10_000;
+// The longest the listener waits before it reads the clock again, so that a
+// wait longer than Node's timers allow, about 24.8 days, still works, and a
+// change of the system clock delays a run by at most this long.
+const MAX_WAIT = 60_000;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+// Milliseconds since `start`, to a tenth.
+function since(start: number): number {
+  return Math.round((performance.now() - start) * 10) / 10;
+}
+
+// A schedule, as the listener waits for it.
+type Entry = {
+  readonly schedule: Schedule;
+  readonly timetable: Timetable;
+  // When it is due next. Undefined while the listener is stopped, and when it
+  // is never due again.
+  due: Date | undefined;
+  timer: ReturnType<typeof setTimeout> | undefined;
+  // How many of its runs are going.
+  running: number;
+};
+
+/**
+ * Starts workflows and agents on a timetable of cron expressions (LSN-006):
+ * the script type `ScheduleListener`. Each time one of its schedules is due is
+ * handled in an execution of its own (LSN-007), with the schedule as
+ * `schedule`, which runs the schedule's workflow or agent. Nothing waits for
+ * an answer, so how each run ended is an event.
+ */
+export class ScheduleListener implements IListener {
+  private readonly enabled: boolean;
+  private readonly timezone: string;
+  private entries: Entry[] = [];
+  // What the listener was started with. Undefined while it is stopped.
+  private started: ListenerContext | undefined;
+  // The times being handled, for `stop` to wait for.
+  private readonly inFlight = new Set<Promise<void>>();
+
+  /**
+   * @param enabled Whether any of its schedules is due. Undefined for true.
+   * @param config Undefined for the defaults.
+   * @param session The session mapping (EXC-004). Undefined for none.
+   * @param logger The system log, for starting and stopping, and for faults
+   *   the script did not cause.
+   * @throws Error if the config's time zone is not one.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string | undefined,
+    enabled: boolean | undefined,
+    private readonly config: ScheduleListenerConfig | undefined,
+    private readonly session: IResolver | undefined,
+    private readonly logger: ILogger,
+    private readonly events: IEventEmitter<ScheduleListenerEvent>,
+  ) {
+    this.enabled = enabled ?? true;
+    this.timezone = config?.timezone ?? DEFAULT_TIMEZONE;
+    checkTimezone(this.timezone);
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.description;
+  }
+
+  getType(): string {
+    return 'ScheduleListener';
+  }
+
+  getConfig(): ScheduleListenerConfig {
+    return this.config ?? {};
+  }
+
+  /** Sets the schedules, each read in its own time zone, or else the listener's. */
+  setSchedules(schedules: readonly Schedule[] | undefined): void {
+    this.entries = (schedules ?? []).map((schedule) => ({
+      schedule,
+      timetable: schedule.timetable(this.timezone),
+      due: undefined,
+      timer: undefined,
+      running: 0,
+    }));
+  }
+
+  /**
+   * Starts waiting for the times its schedules are due (LSN-001), and
+   * resolves at once.
+   *
+   * @throws Error if the listener is already started, or two of its
+   *   schedules have the same id.
+   */
+  start(context: ListenerContext): Promise<void> {
+    if (this.started !== undefined) {
+      return Promise.reject(new Error(`The schedule listener '${this.id}' is already started`));
+    }
+    const ids = new Set<string>();
+    for (const { schedule } of this.entries) {
+      const id = schedule.getId();
+      if (ids.has(id)) {
+        return Promise.reject(new Error(`The schedule listener '${this.id}' has two schedules with the id '${id}'`));
+      }
+      ids.add(id);
+    }
+    this.started = context;
+    if (!this.enabled) {
+      this.logger.info('The schedule listener is disabled, so none of its schedules is due', { listener: this.id });
+      return Promise.resolve();
+    }
+
+    const now = new Date();
+    for (const entry of this.entries) {
+      if (entry.schedule.isEnabled()) {
+        entry.due = entry.timetable.next(now);
+        this.arm(entry);
+      }
+    }
+    this.logger.info('The schedule listener started', {
+      listener: this.id,
+      schedules: this.entries.map(({ schedule, timetable, due }) => ({
+        id: schedule.getId(),
+        cron: schedule.getCron(),
+        timezone: timetable.timezone,
+        ...(schedule.isEnabled() ? { next: due?.toISOString() } : { enabled: false }),
+      })),
+    });
+    return Promise.resolve();
+  }
+
+  /**
+   * Stops waiting for its schedules, and lets the runs in flight finish
+   * (LSN-002), for up to the drain timeout.
+   */
+  async stop(): Promise<void> {
+    if (this.started === undefined) {
+      return;
+    }
+    this.started = undefined;
+    for (const entry of this.entries) {
+      clearTimeout(entry.timer);
+      entry.timer = undefined;
+      entry.due = undefined;
+    }
+    await this.drain();
+    this.logger.info('The schedule listener stopped', { listener: this.id });
+  }
+
+  // Waits for the next time the schedule is due, at most MAX_WAIT at a time.
+  private arm(entry: Entry): void {
+    if (entry.due === undefined) {
+      return;
+    }
+    const wait = Math.min(Math.max(entry.due.getTime() - Date.now(), 0), MAX_WAIT);
+    entry.timer = setTimeout(() => {
+      this.wake(entry);
+    }, wait);
+  }
+
+  // Handles the time the schedule is due, if it has come, and waits for the
+  // next. A wake-up before the time, such as after the clock was set back,
+  // only waits again, so that a run never starts early. The next time is
+  // the first after now, so that a run that starts late, such as after the
+  // host was suspended, runs once, and the times missed meanwhile are not run.
+  private wake(entry: Entry): void {
+    entry.timer = undefined;
+    const context = this.started;
+    const due = entry.due;
+    if (context === undefined || due === undefined) {
+      return;
+    }
+    const now = Date.now();
+    if (now >= due.getTime()) {
+      entry.due = entry.timetable.next(new Date(now));
+      this.occur(context, entry, due, now - due.getTime());
+    }
+    this.arm(entry);
+  }
+
+  // Handles one time the schedule is due. Whether it is skipped, because its
+  // last run is still going, is decided here and at once, so that two times
+  // due close together can't both find the schedule idle.
+  private occur(context: ListenerContext, entry: Entry, due: Date, delay: number): void {
+    const skip = entry.running > 0 && entry.schedule.getOverlap() === 'skip';
+    if (!skip) {
+      entry.running += 1;
+    }
+    const handled = this.handle(context, entry, due, delay, skip)
+      .catch((error: unknown) => {
+        // No execution could be started for it, so only the operator is told.
+        this.failedUnexpectedly(entry.schedule.getId(), error);
+      })
+      .finally(() => {
+        if (!skip) {
+          entry.running -= 1;
+        }
+      });
+    this.inFlight.add(handled);
+    void handled.then(() => this.inFlight.delete(handled));
+  }
+
+  // Handles one time a schedule is due in an execution of its own (LSN-007),
+  // with the schedule as `schedule`, and whose session the framework gives
+  // from the session mapping (EXC-004). A mapping that fails doesn't fail the
+  // run: the listener reports it first. Each time ends in exactly one of
+  // run.completed, run.rejected, run.failed and run.skipped.
+  private async handle(context: ListenerContext, entry: Entry, due: Date, delay: number, skip: boolean): Promise<void> {
+    const { schedule, timetable } = entry;
+    const value: ScheduleValue = {
+      id: schedule.getId(),
+      cron: schedule.getCron(),
+      timezone: timetable.timezone,
+      time: due.toISOString(),
+      date: timetable.dateOf(due),
+    };
+    await context.execute({ values: { schedule: value }, session: this.session }, async (execution) => {
+      if (execution.sessionError !== undefined) {
+        this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
+      }
+      if (skip) {
+        this.events.emit('run.skipped', { schedule: value.id, time: value.time });
+        return;
+      }
+      const call = schedule.getCall();
+      const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
+      try {
+        await this.run(context, call, execution, fields, delay);
+      } catch (error) {
+        this.failedUnexpectedly(value.id, error);
+        this.events.emit('run.failed', { ...fields, reason: 'internal' });
+      }
+    });
+  }
+
+  // Runs the schedule's call: maps its parameters, starts its workflow or
+  // agent, and keeps the result as `workflow` or `agent`. An agent is a
+  // workflow to the framework, so the workflow resolver starts both.
+  // Parameters come from the script and its config, never from a client, so
+  // parameters that can't be mapped, or that the workflow rejects, are the
+  // script's mistake.
+  private async run(
+    context: ListenerContext,
+    call: WorkflowCall,
+    execution: Execution,
+    fields: Readonly<Record<string, string>>,
+    delay: number,
+  ): Promise<void> {
+    this.events.emit('run.started', { ...fields, delay });
+    const start = performance.now();
+    let params: WorkflowRequest | undefined;
+    try {
+      params = await call.getParams(execution.values());
+    } catch (error) {
+      this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
+      return;
+    }
+
+    let result: WorkflowResult;
+    try {
+      result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
+    } catch (error) {
+      if (error instanceof WorkflowParamsError) {
+        this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
+      } else {
+        // The workflow or agent reports its own failure, with the error
+        // (WF-041).
+        this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+      }
+      return;
+    }
+    execution.set(call.kind, result);
+    this.events.emit('run.completed', { ...fields, duration: since(start) });
+  }
+
+  // Lets the runs in flight finish, for up to the drain timeout. A run can't
+  // be cancelled yet (WF-007), so the schedules of those still going are
+  // only named.
+  private async drain(): Promise<void> {
+    if (this.inFlight.size === 0) {
+      return;
+    }
+    const drainTimeout = this.config?.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const drained = await Promise.race([
+      Promise.all(this.inFlight).then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, drainTimeout);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!drained) {
+      this.logger.warn('Runs were still going after the drain timeout', {
+        listener: this.id,
+        drainTimeout,
+        schedules: this.entries.filter(({ running }) => running > 0).map(({ schedule }) => schedule.getId()),
+      });
+    }
+  }
+
+  // A run failed for a reason the script did not cause: the operator needs
+  // the error itself (LOG-021).
+  private failedUnexpectedly(schedule: string, error: unknown): void {
+    this.logger.error('A scheduled run failed unexpectedly', {
+      listener: this.id,
+      schedule,
+      error: messageOf(error),
+      ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
+    });
+  }
+}

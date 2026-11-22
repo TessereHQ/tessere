@@ -43,6 +43,9 @@
       "path": "../components/listener-mcp"
     },
     {
+      "path": "../components/listener-schedule"
+    },
+    {
       "path": "../components/logger"
     },
     {

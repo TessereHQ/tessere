@@ -26,6 +26,7 @@ components:
   - '@tessere/listener-grpc'
   - '@tessere/listener-openapi'
   - '@tessere/listener-mcp'
+  - '@tessere/listener-schedule'
   - '@tessere/agent'
   - '@tessere/model-anthropic'
   - '@tessere/model-bedrock'

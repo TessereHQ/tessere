@@ -121,6 +121,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-postgres`       | `packages/components/listener-postgres`       | Components        |
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
 | `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
+| `@tessere/listener-schedule`       | `packages/components/listener-schedule`       | Components        |
 | `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
 | `@tessere/connector-mcp`           | `packages/components/connector-mcp`           | Components        |
 | `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
@@ -400,6 +401,8 @@ For example, a route for `GET /orders/{orderId}` maps the path parameter `orderI
 
 - **LSN-006** (SHOULD) The Standard Distribution SHOULD later include further listeners from the list in [1.4](#14-architecture-at-a-glance), and a schedule listener that starts workflows on a timer.
 
+A draft of the schedule listener, `ScheduleListener`, which starts workflows and agents on a timetable of cron expressions, is in [the proposal](docs/proposals/schedule-listener.md) and the [listener-schedule SPEC](packages/components/listener-schedule/SPEC.md).
+
 ### 3.5 DSL and CLI
 
 The DSL, the CLI and the manifest reader are components too, but they are tools rather than parts of a service:
@@ -415,7 +418,7 @@ Both are wired in by the runtime ([section 5](#5-runtime)), or by a custom distr
 
 ### 3.6 Standard components
 
-The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), and the log sinks `sink-file` and `sink-otel` (LOG-018). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
+The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), and the log sinks `sink-file` and `sink-otel` (LOG-018). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
 
 ### 3.7 Status
 
@@ -611,7 +614,7 @@ A distribution is a pre-packaged framework: the framework wired with a set of co
 
 ### 5.6 Status
 
-`@tessere/runtime` provides the `tessere` command with `validate`, `run` and `bundle` (CLI-001, CLI-002, CLI-011), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
+`@tessere/runtime` provides the `tessere` command with `validate`, `run` and `bundle` (CLI-001, CLI-002, CLI-011), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
 
 ## 6. VS Code extension
 

@@ -215,6 +215,7 @@ A reference gives the block itself: every reference to a block, and the block, a
 | --------------- | ---------------------------------------------------------- | --------------------------------------------------------------------------- |
 | **At start**    | Once, when the service starts, before the block is created | `Config`, `HttpListener`'s `Config`, `HttpConnector`'s `Config`, `logLevel` |
 | **Per request** | By the listener, for each request                          | `Handler.params`, `HttpResponder`'s `condition`, `headers` and `body`       |
+| **Per run**     | By a `ScheduleListener`, each time a schedule is due       | Its `Session`, the `params` of a schedule's call                            |
 | **Per step**    | By the workflow, each time the step runs                   | `DataStep.resolver`, a step's `condition`, `ConnectorStep.options`          |
 
 The project's `Config` is evaluated first, from top to bottom, so that every other expression can read `config`.
@@ -227,6 +228,8 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | Other values evaluated at start                    | `config`                                           |
 | A listener's `Session`                             | `config`, `request`                                |
 | A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars` |
+| A `ScheduleListener`'s `Session`                   | `config`, `schedule`                               |
+| A `ScheduleListener`'s `Schedules`                 | `config`, `schedule`, `session`                    |
 | A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                        |
 | The `Rules` of a workflow's or an agent's `Params` | `config`, `params`                                 |
 | The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`     |
@@ -235,6 +238,7 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | ---------- | -------------------------------------------------------------------------------------- |
 | `config`   | The project's `Config`: every key, by name                                             |
 | `request`  | The incoming request ([Route](#route) describes an HTTP request)                       |
+| `schedule` | The schedule that is due, and when ([ScheduleListener](#schedulelistener))             |
 | `session`  | The request's session: its `id`, and what the listener's `Session` gave                |
 | `workflow` | The result of the last workflow a handler ran; undefined before the first              |
 | `vars`     | What handlers stored with `store`                                                      |
@@ -1212,6 +1216,67 @@ Lets agents elsewhere use workflows and agents as tools, over the Model Context 
 
 A tool's `Progress` block tells a client that asks for progress on a call, with a progress token, of the run's events, as progress notifications before the result. It takes `events`, `nested` and [Event](#event) blocks, as a [Stream](#stream) does, but no `nestedText`: an agent's text isn't sent over MCP. A notification's message is the event's message, its name and its public data as JSON, or what an `Event` block's `data` gives: a string as it is, anything else as JSON.
 
+### ScheduleListener
+
+Starts workflows and agents on a timetable, written as cron expressions. It takes an id. A draft, described in [the proposal](proposals/schedule-listener.md). [Manifest](../packages/components/listener-schedule/manifest.yaml)
+
+| Entry                 | Value                                                                                                   | Required | Default | Expression |
+| --------------------- | ------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `description`         | String                                                                                                  |          |         | —          |
+| `enabled`             | Boolean: whether any of its schedules is due                                                            |          | `true`  | At start   |
+| `Session`             | Attributes of each run's session, from `schedule`                                                       |          |         | Per run    |
+| `Config.timezone`     | String: the time zone of the schedules that name none, of the IANA database, such as `Europe/Amsterdam` |          | `UTC`   | At start   |
+| `Config.drainTimeout` | Integer, milliseconds: how long runs in flight get to finish when the service stops                     |          | `10000` | At start   |
+| `Schedules`           | [Schedule](#schedule) blocks                                                                            | Yes      |         | Per run    |
+
+Each time a schedule is due is handled in an execution of its own, as a request is, with `schedule` in scope:
+
+| `schedule.` | Value                                                                     |
+| ----------- | ------------------------------------------------------------------------- |
+| `id`        | The schedule's id                                                         |
+| `cron`      | Its cron expression                                                       |
+| `timezone`  | The time zone it is read in                                               |
+| `time`      | When the run was due, ISO 8601 in UTC, such as `2026-11-23T06:00:00.000Z` |
+| `date`      | The day it was due, in the schedule's time zone, as `YYYY-MM-DD`          |
+
+In that execution the listener runs the schedule's workflow or agent, and keeps its result as `workflow` or `agent`. Nothing waits for the answer, so each time ends with an event: `run.completed`, `run.rejected`, `run.failed` or `run.skipped` ([ScheduleListener events](#schedulelistener-events)).
+
+A run never starts before its time. A run that starts late, such as after the host was suspended, runs once, and the times missed meanwhile, or while the service wasn't running, aren't run. Every instance of a service runs every schedule: turn the schedules off with `enabled` on all instances but one.
+
+When the service stops, the listener stops waiting for new times, and lets the runs in flight finish for up to `drainTimeout` milliseconds.
+
+### Schedule
+
+One line of a [ScheduleListener](#schedulelistener)'s timetable: a cron expression, and the workflow or agent to run when it is due. It takes an id.
+
+| Entry                           | Value                                                                            | Required         | Default        | Expression |
+| ------------------------------- | -------------------------------------------------------------------------------- | ---------------- | -------------- | ---------- |
+| `description`                   | String                                                                           |                  |                | —          |
+| `cron`                          | String: when it is due                                                           | Yes              |                | At start   |
+| `timezone`                      | String: the time zone of its times                                               |                  | The listener's | At start   |
+| `overlap`                       | `skip` or `allow`: what happens when it is due while its last run is still going |                  | `skip`         | —          |
+| `enabled`                       | Boolean: whether it is ever due                                                  |                  | `true`         | At start   |
+| `Workflow(@id)` or `Agent(@id)` | The call it makes, with `params`, checked against the `Params` of what it calls  | Yes, exactly one |                | Per run    |
+
+`cron` has five fields, minute, hour, day of month, month and day of week, or six with seconds first:
+
+| Field        | Values                                          | Also                                                   |
+| ------------ | ----------------------------------------------- | ------------------------------------------------------ |
+| Second       | `0`–`59`                                        | Only in six fields, first                              |
+| Minute       | `0`–`59`                                        |                                                        |
+| Hour         | `0`–`23`                                        |                                                        |
+| Day of month | `1`–`31`                                        | `L`, the last day; `15W`, the weekday nearest the 15th |
+| Month        | `1`–`12`, or `JAN`–`DEC`                        |                                                        |
+| Day of week  | `0`–`7`, or `SUN`–`SAT`; `0` and `7` are Sunday | `5#2`, the second Friday; `FRI#L`, the last Friday     |
+
+Each field takes `*`, a list (`1,15`), a range (`MON-FRI`) and a step (`*/15`). `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight` and `@hourly` may stand for the whole expression. When both a day of month and a day of week are given, either makes the day due: `0 9 1 * MON` is due on the 1st, and on every Monday.
+
+A schedule's times are wall-clock times in its time zone. On the days the clocks change, a time written without `*` or a step in its seconds, minutes and hours, such as `30 2 * * *` or `0 9,17 * * *`, runs once: when the clocks skip it, at the first time after the gap, and when they repeat it, the first time. Other times are intervals, such as `*/15 * * * *`: those the clocks skip don't run, and those they repeat run twice.
+
+`overlap = "skip"` leaves out a time that is due while the schedule's last run is still going, with `run.skipped`, and `overlap = "allow"` runs it alongside.
+
+An expression that isn't valid, including one of seven fields and `@reboot`, one that is never due, such as `0 0 30 2 *`, and a time zone that isn't one stop `tessere run` with an error that names the schedule and its line. `tessere validate` doesn't check them yet. A schedule that is turned off is checked too.
+
 ### Blocks not in the Standard Distribution yet
 
 These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
@@ -1326,6 +1391,21 @@ Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, em
 | `tool.rejected`         | info  | `tool`, `reason`, `problems`                                                         |
 | `tool.failed`           | error | `tool`, `error`, `duration`                                                          |
 | `progress.event.failed` | warn  | `tool`, `form`, `event`, `error`: an expression of a `Progress` `Event` block failed |
+
+### ScheduleListener events
+
+Each time a schedule is due ends in exactly one of `run.completed`, `run.rejected`, `run.failed` and `run.skipped`. All of them have `schedule`, the schedule's id, and `time`, when it was due; those of a run have `workflow` or `agent`, what it runs. None is public: no client follows a scheduled run.
+
+| Event              | Level   | When                                                                             | Further data                                                                    |
+| ------------------ | ------- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------- |
+| `session.unmapped` | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`             | `error`, and no `time`. Comes first                                             |
+| `run.started`      | `debug` | A schedule was due, and its run starts                                           | `delay`: milliseconds after it was due                                          |
+| `run.completed`    | `info`  | The workflow or agent finished                                                   | `duration`, in milliseconds                                                     |
+| `run.skipped`      | `warn`  | The schedule was due while its last run was still going, with `overlap = "skip"` |                                                                                 |
+| `run.rejected`     | `error` | Its parameters couldn't be mapped, or the workflow or agent rejected them        | `reason`: `mapping` or `parameters`; `problems`                                 |
+| `run.failed`       | `error` | The workflow or agent failed, or something the script didn't cause               | `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
+
+A schedule's parameters come from the script and its config, not from a client, so a run that is rejected is a mistake in the script: an error, where the HTTP listener's `request.rejected` is `info`. With reason `workflow` or `agent`, the workflow or agent reports the error itself, in `workflow.failed` or `agent.failed`. With reason `internal`, the error is in the system log.
 
 ### LogStep events
 
