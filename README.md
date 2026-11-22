@@ -1,3 +1,9 @@
+<p align="center">
+  <img alt="Tessere" width="96" height="96" style="background-color: white;" src="./assets/logo-256.png" />
+</p>
+<h1 align="center">A runtime for microservices</h1>
+<p align="center">Business-driven API development for analysts and domain experts.</p>
+
 # Tessere
 
 A runtime for microservices.
