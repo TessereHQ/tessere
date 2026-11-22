@@ -25,6 +25,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Calling other systems](#calling-other-systems)
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Working with files](#working-with-files)
+- [Working with a database](#working-with-a-database)
 - [Agents](#agents)
 
 **Operating a service**
@@ -87,6 +88,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/connector-http`       | `HttpConnector`                                                                                           | [Calling other systems](#calling-other-systems)                                   |
 | `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                     | [Working with files](#working-with-files)                                         |
 | `@tessere/connector-mcp`        | `McpConnector`                                                                                            | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
+| `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                              | [Working with a database](#working-with-a-database)                               |
 | `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                        | [Agents](#agents)                                                                 |
 | `@tessere/model-anthropic`      | `AnthropicModel`                                                                                          | [Models](#models)                                                                 |
 | `@tessere/model-openai`         | `OpenAIModel`                                                                                             | [Models](#models)                                                                 |
@@ -615,6 +617,7 @@ Steps [
     condition = {{ state.customer.data.loyaltyId !== null }}
     connector = @loyalty
     options = {
+      method = "GET"
       path = {{ `/accounts/${state.customer.data.loyaltyId}` }}
     }
   }
@@ -634,6 +637,7 @@ A step that stores a value can say what the value is, with a `Result`: a schema,
 ConnectorStep(stock) {
   connector = @warehouse
   options = {
+    method = "GET"
     path = {{ `/stock/${params.item}` }}
   }
   // The response has other keys too, which this workflow doesn't read.
@@ -688,12 +692,14 @@ Steps [
       ConnectorStep(user) {
         connector = @users
         options = {
+          method = "GET"
           path = {{ `/users/${params.userId}` }}
         }
       }
       ConnectorStep(orders) {
         connector = @orders
         options = {
+          method = "GET"
           path = {{ `/orders?user=${params.userId}` }}
         }
       }
@@ -916,13 +922,16 @@ HttpListener(api) {
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has three:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has four:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `McpConnector` calls the tools of MCP servers ([Using tools from MCP servers](#using-tools-from-mcp-servers)).
 - `FilesystemConnector` reads and writes files ([Working with files](#working-with-files)).
+- `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
 
-> **Not available yet.** Connectors for other systems, such as databases and message queues, are planned.
+A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
+
+> **Not available yet.** Connectors for other systems, such as message queues, are planned.
 
 ### Calling an HTTP API
 
@@ -1269,6 +1278,130 @@ The sandbox protects against bad paths. It doesn't protect against your script, 
 ### Watching files on several instances
 
 Every instance of a service that watches a shared directory sees every change, so each instance handles each file. Watch on one instance, and turn the listener off on the others with `enabled = {{ config.watch_files }}`, as for [schedules](#running-schedules-on-several-instances).
+
+## Working with a database
+
+A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist. It doesn't create or change tables: it runs the statements you write, against the database as it is.
+
+```hcl
+Config {
+  pg = {
+    host = %env(PG_HOST, "localhost")%
+    user = %env(PG_USER, "shop")%
+    password = %secret(PG_PASSWORD)%
+  }
+}
+
+PostgresConnector(shop) {
+  Config {
+    host = {{ config.pg.host }}
+    database = "shop"
+    user = {{ config.pg.user }}
+    password = {{ config.pg.password }}
+  }
+
+  Queries [
+    Query(order-by-id) {
+      sql = "SELECT id, status, total, customer_id FROM orders WHERE id = :id"
+    }
+
+    Query(monthly-sales) {
+      sql = %file("sql/monthly-sales.sql")%
+    }
+  ]
+}
+```
+
+`Queries` holds the statements that steps run by name. Each `Query` has an id, and its `sql`: a string, or a file of the project read with `%file(...)%`, which suits a statement that spans lines.
+
+To try it, start the database of [examples/hello-postgres](../examples/hello-postgres/index.tess) with its [compose.yaml](../examples/hello-postgres/compose.yaml), which creates the tables, a role for the service and rows to read, and run the example: its comment says how.
+
+> The Postgres connector is a draft, described in [the proposal](proposals/postgres.md).
+
+### Running a statement
+
+A `ConnectorStep` names one of its connector's queries, or gives SQL of its own, and gives the values of the statement's parameters in `params`:
+
+```hcl
+Steps [
+  ConnectorStep(order) {
+    connector = @shop
+    options = {
+      query = @order-by-id
+      params = {
+        id = {{ params.id }}
+      }
+    }
+  }
+
+  ConnectorStep(customer) {
+    condition = {{ state.order.row !== null }}
+    connector = @shop
+    options = {
+      sql = "SELECT name, email FROM customers WHERE id = :id"
+      params = {
+        id = {{ state.order.row.customer_id }}
+      }
+    }
+  }
+]
+```
+
+`query = @order-by-id` refers to a query of the step's own connector, and `tessere validate` checks that `shop` has one with that id. Put SQL that several steps run, or that should be checked when the service starts, in a `Query`; SQL that one step runs can stay in the step.
+
+A parameter is written `:name` in the SQL, and `params` gives its value under the same name. `params` must give exactly the names the SQL uses, so a misspelt name fails the step rather than running the statement without it. `null` is SQL's `NULL`. A value that is `undefined`, such as an optional parameter that wasn't given, fails the step, so write it `{{ params.status ?? null }}`. Where Postgres can't tell a parameter's type, cast it: `WHERE :status::text IS NULL OR status = :status`.
+
+### What a step stores
+
+A step stores `rows`, the rows the statement returned as objects keyed by column name; `rowCount`, the rows it returned or changed; and `row`, the first row, or `null` when there is none. So a lookup reads `state.order.row.status`, and the steps after it check `state.order.row !== null`: finding nothing is an answer, not a failure.
+
+Values are JSON data. A `numeric` or `bigint` is a number when the number is exact, and fails the step otherwise, rather than be rounded; cast it to text in the SQL, as `total::text`, to get its digits. A `timestamptz` is ISO 8601 in UTC, a `jsonb` is the data it holds, and a `bytea` is Base64. The [Reference](reference.md#postgresconnector) lists every type.
+
+A step gets at most 1000 rows, or the connector's `maxRows`, and fails if a statement gives more, since its value is held in memory and logged. Read a large result in pages, with `LIMIT`, or let the database do the work, as with `GROUP BY`.
+
+### Writing
+
+A write is a statement like any other. `RETURNING` gives back what the database filled in:
+
+```hcl
+ConnectorStep(new_order) {
+  connector = @shop
+  options = {
+    sql = "INSERT INTO orders (customer_id, total) VALUES (:customer, :total) RETURNING id"
+    params = {
+      customer = {{ params.customer }}
+      total = {{ params.total }}
+    }
+  }
+}
+```
+
+Each step runs in a transaction of its own, which is committed only once its rows are read. So a step that fails has changed nothing. A text with several statements, separated by `;`, runs them in that one transaction: they all happen, or none does, and the step stores the last one's result.
+
+A workflow can't catch a step that fails yet, so ask the database for an answer instead, where you can. An insert that may clash with a row that exists says what to do then, and gives `row = null` when it inserted nothing:
+
+```sql
+INSERT INTO subscribers (email) VALUES (:email)
+ON CONFLICT (email) DO NOTHING
+RETURNING id
+```
+
+### Why data can't change a statement
+
+SQL injection happens when a value from outside, such as a request's parameter, becomes part of a statement's text. That can't happen here:
+
+- A query's `sql`, and a step's, is a string or a file of the project. It can't be an expression: `tessere validate` refuses `sql = {{ ... }}`, and a template such as `"... {{ params.id }}"`, with `DSL_NOT_ALLOWED`.
+- The values in `params` are sent to Postgres apart from the SQL, never written into it.
+
+What a statement may do is still up to you, and to the database role the connector uses. Give the role only the privileges the service needs, and set `readOnly = true` for a connector that only reads: the database then refuses its writes.
+
+### When the service starts
+
+When the service starts, Postgres checks every statement of every `Query` against the database, without running it. A misspelt table or column stops the service from starting, with an error that names the query and the line and column in its SQL. A statement that isn't a `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `VALUES`, such as `CREATE TABLE`, is refused the same way. SQL in a step is checked the first time the step runs.
+
+The check needs the database. To start a service before its database is up, set `verify = false`: each query is then checked the first time it runs.
+
+A step that fails has an error code, such as `PG_CONSTRAINT` for a unique or foreign key that refused a change, or `PG_CONNECTION` for a database that can't be reached. Its message never holds the value of a row or a parameter. `retryCount` tries an operation again, but only when it can't have changed anything: a connection that couldn't be had, or a conflict with another transaction that Postgres rolled back. The [Reference](reference.md#postgresconnector) lists the settings, the codes and the events.
 
 ## Agents
 

@@ -1,7 +1,7 @@
 {
   "name": "@tessere/connector-postgres",
   "version": "0.1.0",
-  "description": "PostgreSQL connector component for Tessere.",
+  "description": "PostgreSQL connector for Tessere: SQL fixed in the script, values sent apart from it.",
   "keywords": [
     "tessere",
     "microservices",
@@ -44,5 +44,17 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "pg": "^8.23.1",
+    "pg-cursor": "^2.22.1",
+    "postgres-array": "^2.0.0"
+  },
+  "devDependencies": {
+    "@electric-sql/pglite": "^0.5.17",
+    "@electric-sql/pglite-socket": "^0.2.20",
+    "@types/pg": "^8.23.1",
+    "@types/pg-cursor": "^2.7.2"
   }
 }

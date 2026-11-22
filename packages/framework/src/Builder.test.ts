@@ -45,6 +45,16 @@ class Settings {
   constructor(readonly values: unknown) {}
 }
 
+// A connector that holds something, and records that it was closed.
+class Pool {
+  static readonly closed: string[] = [];
+  constructor(readonly id: string) {}
+  close(): Promise<void> {
+    Pool.closed.push(this.id);
+    return Promise.resolve();
+  }
+}
+
 const types: Record<string, ManifestType> = {
   Root: {
     kind: 'project',
@@ -107,6 +117,31 @@ const types: Record<string, ManifestType> = {
     },
     construct: { args: ['Params', 'Result', 'Plain'] },
   },
+  // A connector, with the request its steps give it (CONN-008).
+  Pool: {
+    kind: 'connector',
+    export: 'Pool',
+    id: 'required',
+    schema: { properties: {} },
+    request: {
+      type: 'object',
+      properties: { params: { 'x-tessere': { expression: 'runtime' } } },
+    },
+    construct: { args: ['$id'] },
+  },
+  // A step, whose options are its connector's request.
+  Step: {
+    kind: 'thing',
+    export: 'Thing',
+    id: 'required',
+    schema: {
+      properties: {
+        connector: { 'x-tessere': { reference: 'connector' } },
+        options: { 'x-tessere': { requestOf: 'connector', scope: ['params'] } },
+      },
+    },
+    construct: { args: ['$id', 'connector', 'options'] },
+  },
   // A block whose id refers to a definition, such as an agent's tool.
   Call: {
     kind: 'thing',
@@ -119,7 +154,7 @@ const types: Record<string, ManifestType> = {
 
 const locator = new ServiceLocator({
   root: 'Root',
-  components: [{ name: 'test', manifest: { types }, module: { Thing, Settings } }],
+  components: [{ name: 'test', manifest: { types }, module: { Thing, Settings, Pool } }],
   services: { Service: 'the service' },
   engines,
 });
@@ -272,6 +307,42 @@ describe('Builder', () => {
     );
     const mapping = (root.args[3] as Thing).args[1] as IResolver;
     expect(await mapping.resolve({})).toEqual({ a: 1 });
+  });
+
+  it("passes a request as one resolver, with the connector's instance for references", async () => {
+    const pool = node('Pool', { id: 'db' });
+    const step = node('Step', {
+      id: 'step',
+      attributes: {
+        connector: { $__value__: 'reference', id: 'db', target: pool },
+        options: {
+          sql: 'SELECT 1',
+          on: { $__value__: 'reference', id: 'db', target: pool },
+          params: { id: expression('params.id') },
+        },
+      },
+    });
+    const root = await build(node('Root', { children: { Items: [pool, step] } }));
+    const [[[db, built]]] = root.calls as [[[Pool, Thing]]];
+    const options = built.args[2] as IResolver;
+    expect(await options.resolve({ config: {}, params: { id: 7 } })).toEqual({
+      sql: 'SELECT 1',
+      on: db,
+      params: { id: 7 },
+    });
+    expect(built.args[1]).toBe(db);
+  });
+
+  it('closes the connectors it built when a block after them cannot be built (CONN-005)', async () => {
+    Pool.closed.length = 0;
+    const unset: ServiceModelValue = { $__value__: 'placeholder', source: 'env', name: 'UNSET', secret: false };
+    const run = build(
+      node('Root', {
+        children: { Items: [node('Pool', { id: 'db' }), node('Thing', { id: 'x', attributes: { to: unset } })] },
+      }),
+    );
+    await expect(run).rejects.toThrow("Cannot build Thing 'x'");
+    expect(Pool.closed).toEqual(['db']);
   });
 
   it('gives every reference to a definition the same instance', async () => {

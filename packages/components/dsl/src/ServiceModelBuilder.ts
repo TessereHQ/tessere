@@ -36,6 +36,14 @@ type ResolvedType = {
   type: ManifestType;
 };
 
+// One of the root's definitions, with its type and the scopes its own
+// blocks resolve in.
+type DefinitionEntry = {
+  node: Node;
+  type: ManifestType;
+  scopes: readonly TypeScope[];
+};
+
 type Entry<T> = [string, T];
 
 function hasReservedKey(value: unknown): boolean {
@@ -93,6 +101,9 @@ export class ServiceModelBuilder {
 class Build {
   private readonly nodes = new Map<Node, ServiceModelNode>();
   private readonly definitions = new Map<string, ServiceModelNode>();
+  // The root's definitions as written, for requests and the references
+  // within them (CONN-008).
+  private readonly written = new Map<string, DefinitionEntry>();
   // The blocks enclosing the one being filled, the root first.
   private readonly ancestors: Node[] = [];
   // The project's named schemas, by id (DSL-120).
@@ -138,9 +149,11 @@ class Build {
         if (member.id === null || member.reference) {
           continue;
         }
-        const node = this.createNode(member, this.resolve(member.name, scopes));
+        const resolved = this.resolve(member.name, scopes);
+        const node = this.createNode(member, resolved);
         this.nodes.set(member, node);
         this.definitions.set(member.id, node);
+        this.written.set(member.id, { node: member, type: resolved.type, scopes: this.inside(resolved, scopes) });
       }
     }
   }
@@ -207,7 +220,7 @@ class Build {
   private fillEntries(model: ServiceModelNode, node: Node, schema: ManifestSchema, scopes: readonly TypeScope[]): void {
     const attributes: Entry<ServiceModelValue>[] = node.attributes.map(({ name, value }) => [
       name,
-      this.convert(value, propertyOf(schema, name)),
+      this.convert(value, this.requestOr(node, propertyOf(schema, name))),
     ]);
     const children: Entry<ServiceModelNode | ServiceModelNode[]>[] = [];
 
@@ -281,6 +294,18 @@ class Build {
     return { id: node.id ?? '', schema: structuredClone(schema) as unknown as ServiceModelValue };
   }
 
+  // A request, such as a ConnectorStep's `options`, has the schema its
+  // connector's type declares (CONN-008), so that its references and
+  // defaults are those of the request.
+  private requestOr(node: Node, property: ManifestSchema | undefined): ManifestSchema | undefined {
+    const of = property?.['x-tessere']?.requestOf;
+    if (of === undefined) {
+      return property;
+    }
+    const reference = node.attributes.find(({ name }) => name === of)?.value;
+    return reference instanceof IdReference ? this.written.get(reference.id)?.type.request : undefined;
+  }
+
   private data(node: Node, schema: ManifestSchema | undefined): ServiceModelValue {
     return this.object(node.attributes, schema);
   }
@@ -308,7 +333,10 @@ class Build {
       };
     }
     if (value instanceof IdReference) {
-      return this.reference(value);
+      const { within, reference: kind } = schema?.['x-tessere'] ?? {};
+      return within === undefined || kind === undefined
+        ? this.reference(value)
+        : this.nestedReference(value, within, kind);
     }
     if (value instanceof EnvPlaceholder) {
       return {
@@ -351,6 +379,28 @@ class Build {
       engine: expression.engine ?? this.defaultEngine,
       ...(expression.location === null ? {} : { location: expression.location }),
     };
+  }
+
+  // A reference to a block nested in the definition that an attribute of the
+  // block being filled refers to, such as a query of a step's connector. Its
+  // target is that block's own node, made here if the definition is filled
+  // later, as an alias's is.
+  private nestedReference(reference: IdReference, within: string, kind: string): ServiceModelValue {
+    const owner = this.ancestors.at(-1)?.attributes.find(({ name }) => name === within)?.value;
+    const definition = owner instanceof IdReference ? this.written.get(owner.id) : undefined;
+    const found = definition?.node.children
+      .filter((child) => child.kind === NodeKind.Collection)
+      .flatMap((collection) => collection.children)
+      .filter((child) => child.id === reference.id && !child.reference)
+      .map((child) => ({ child, resolved: this.resolve(child.name, definition.scopes) }))
+      .find(({ resolved }) => resolved.type.kind === kind);
+    if (found === undefined) {
+      const where = owner instanceof IdReference ? `@${owner.id}` : within;
+      throw new Error(`Cannot build a service model: ${where} has no ${kind} '${reference.id}'`);
+    }
+    const target = this.nodes.get(found.child) ?? this.createNode(found.child, found.resolved);
+    this.nodes.set(found.child, target);
+    return { $__value__: 'reference', id: reference.id, target };
   }
 
   private reference(reference: IdReference): ServiceModelValue {

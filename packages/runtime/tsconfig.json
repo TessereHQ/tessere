@@ -25,6 +25,9 @@
       "path": "../components/connector-mcp"
     },
     {
+      "path": "../components/connector-postgres"
+    },
+    {
       "path": "../components/console"
     },
     {

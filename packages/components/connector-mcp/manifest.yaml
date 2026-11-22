@@ -55,6 +55,23 @@ types:
           additionalProperties: false
       required: [Config]
       additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008):
+    # one call of one tool. Each value may be an expression, evaluated for
+    # each call.
+    request:
+      type: object
+      properties:
+        tool:
+          type: string
+          minLength: 1
+          description: The name of the tool, as the server lists it.
+          x-tessere: { expression: runtime }
+        arguments:
+          type: object
+          description: The tool's arguments, as its input schema describes them.
+          x-tessere: { expression: runtime }
+      required: [tool]
+      additionalProperties: false
     # One event for each listing of the tools, each call and each retry. None
     # holds a call's arguments or result, and the url is without its query
     # string, which can hold secrets.

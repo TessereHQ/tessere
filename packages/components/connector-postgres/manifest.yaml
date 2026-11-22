@@ -3,29 +3,186 @@ types:
   PostgresConnector:
     kind: connector
     export: PostgresConnector
-    description: Runs queries against PostgreSQL.
+    description: Runs SQL against a PostgreSQL database, with values sent apart from it.
     id: required
     schema:
       type: object
       properties:
         description: { type: string }
+        # A data child: written as Config { ... } in a script. Each value may be
+        # an expression evaluated when the service starts, such as
+        # host = {{ config.pg.host }}, and a password from a secret.
         Config:
           type: object
-          # Either a connection string, or the parts of one. Each value may be an
-          # expression evaluated when the service starts, such as
-          # host = {{ config.pg.host }}.
           properties:
-            connectionString: { type: string, x-tessere: { expression: instantiation } }
+            # Where the database is: a connection string, or its parts.
+            connectionString:
+              type: string
+              description: Such as postgresql://user:password@host:5432/database.
+              x-tessere: { expression: instantiation }
             host: { type: string, x-tessere: { expression: instantiation } }
             port: { type: integer, minimum: 1, maximum: 65535, default: 5432, x-tessere: { expression: instantiation } }
             database: { type: string, x-tessere: { expression: instantiation } }
             user: { type: string, x-tessere: { expression: instantiation } }
             password: { type: string, x-tessere: { expression: instantiation } }
-            poolSize: { type: integer, minimum: 1, default: 10 }
+            ssl:
+              enum: [disable, require, verify]
+              description: >-
+                disable, the default; require, encrypted without checking the server's certificate; or verify, which
+                checks it and its host name. Not given with a connectionString that has its own sslmode.
+              x-tessere: { expression: instantiation }
+            sslCa:
+              type: string
+              description: The certificate of the authority to trust for verify, in PEM.
+              x-tessere: { expression: instantiation }
+            readOnly:
+              type: boolean
+              default: false
+              description: Whether the database refuses every write of this connector.
+              x-tessere: { expression: instantiation }
+            poolSize:
+              type: integer
+              minimum: 1
+              default: 10
+              description: How many connections the connector keeps at most.
+              x-tessere: { expression: instantiation }
             timeout:
-              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds an attempt of an operation may take before it fails.
+              x-tessere: { expression: instantiation }
+            maxRows:
+              type: integer
+              minimum: 1
+              default: 1000
+              description: Rows a step may get.
+              x-tessere: { expression: instantiation }
+            # An operation is tried again only when it can't have changed
+            # anything: a connection that couldn't be had, or was lost before
+            # the commit, and a transaction Postgres rolled back because it
+            # conflicted with another.
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: How many times an operation that failed in a way that is safe to repeat is tried again.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 0
+              description: Milliseconds to wait before each retry.
+              x-tessere: { expression: instantiation }
+            verify:
+              type: boolean
+              default: true
+              description: Whether Postgres checks every query when the service starts.
+              x-tessere: { expression: instantiation }
+            applicationName:
+              type: string
+              default: tessere
+              description: The name the connections give, which pg_stat_activity shows.
+              x-tessere: { expression: instantiation }
           additionalProperties: false
+        # The statements steps run by name, as query = @order-by-id.
+        Queries:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Query } } }
       required: [Config]
       additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008): one
+    # of its queries, or SQL of the step's own, and the values of their
+    # parameters, by name. The SQL is never an expression, so data can't
+    # change a statement; only the values of params are.
+    request:
+      type: object
+      properties:
+        query:
+          description: One of the connector's queries.
+          x-tessere: { reference: query, within: connector }
+        sql:
+          type: string
+          minLength: 1
+          description: The statement, when it isn't one of the connector's queries.
+        params:
+          type: object
+          description: The values of the parameters, by name, as :id in the SQL.
+          x-tessere: { expression: runtime }
+      additionalProperties: false
+      x-tessere: { exactlyOne: [query, sql] }
+    # One event for each operation and retry. None holds the value of a
+    # parameter or a row.
+    events:
+      queries.checked:
+        level: debug
+        message: The queries were checked by Postgres
+        data:
+          type: object
+          properties:
+            count: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.completed:
+        level: debug
+        message: The statement ran
+        data:
+          type: object
+          properties:
+            query: { type: string, description: The id of the query }
+            sql: { type: string, description: 'The SQL of the step, cut short if it is long' }
+            statements: { type: integer }
+            rowCount: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The operation failed in a way that is safe to repeat, and is tried again
+        data:
+          type: object
+          properties:
+            query: { type: string }
+            sql: { type: string }
+            attempt: { type: integer, description: The attempt that failed, from 1 }
+            sqlState: { type: string }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The operation failed
+        data:
+          type: object
+          properties:
+            query: { type: string }
+            sql: { type: string }
+            code: { type: string, description: 'The code of the error, such as PG_CONSTRAINT' }
+            sqlState: { type: string, description: "Postgres's code, such as 23505" }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+      connection.lost:
+        level: warn
+        message: A connection of the pool failed while it was idle
+        data:
+          type: object
+          properties:
+            error: { type: string }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, description, Config, Queries, $events]
+      calls:
+        - method: checkQueries
+    types:
+      # Inside a PostgresConnector, "Query" means this type.
+      Query:
+        kind: query
+        export: PostgresQuery
+        description: A statement, or several, that steps run by its id.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string }
+            # A string, or a file of the project, as %file("sql/orders.sql")%.
+            # Never an expression.
+            sql: { type: string, minLength: 1 }
+          required: [sql]
+          additionalProperties: false
+        construct:
+          args: [$id, description, sql]

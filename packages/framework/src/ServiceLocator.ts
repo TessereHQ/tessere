@@ -324,13 +324,20 @@ export class ServiceLocator implements IServiceLocator {
 
     // Check that every type can be built, so that a broken distribution fails
     // before any script is built: its class is exported, every shared service
-    // it names exists (CORE-024), and its events are declared correctly
-    // (CORE-039).
+    // it names exists (CORE-024), its events are declared correctly
+    // (CORE-039), and a connector type declares its request (CONN-008).
     const check = (resolved: ResolvedType, name: string): void => {
       this.implementation(resolved, name);
       const problems = eventProblems(resolved.type);
       if (problems.length > 0) {
         throw new Error(`The type '${name}' of '${resolved.package.name}' cannot emit events: ${problems.join('; ')}`);
+      }
+      // A step's options are checked against its connector's request, so a
+      // connector type must declare one (CONN-008).
+      if (resolved.type.kind === 'connector' && resolved.type.request === undefined) {
+        throw new Error(
+          `The connector type '${name}' of '${resolved.package.name}' declares no request, the schema of what a ConnectorStep gives it in options (CONN-008)`,
+        );
       }
       const { construct } = resolved.type;
       const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];

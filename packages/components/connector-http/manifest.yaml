@@ -45,6 +45,31 @@ types:
           additionalProperties: false
       required: [Config]
       additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008).
+    # Each value may be an expression, evaluated for each call.
+    request:
+      type: object
+      properties:
+        method:
+          enum: [GET, HEAD, OPTIONS, TRACE, PUT, DELETE, POST, PATCH]
+          x-tessere: { expression: runtime }
+        path:
+          type: string
+          description: Added to baseUrl, with a / between them.
+          x-tessere: { expression: runtime }
+        query:
+          type: object
+          description: Names and values, added to the URL.
+          x-tessere: { expression: runtime }
+        headers:
+          type: object
+          description: Header names and values, which replace the connector's of the same name.
+          x-tessere: { expression: runtime }
+        body:
+          description: Any value, sent as its content type says.
+          x-tessere: { expression: runtime }
+      required: [method, path]
+      additionalProperties: false
     # One event for each call, and one for each retry. The url is without its
     # query string, which can hold secrets.
     events:

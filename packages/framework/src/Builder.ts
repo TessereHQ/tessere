@@ -115,11 +115,28 @@ class Build {
   // Building takes three passes: collect the names each expression may read,
   // evaluate the project's config, and then build the instances from the root
   // down. A block's children are built before the block itself, and a
-  // referenced block when the reference is evaluated.
+  // referenced block when the reference is evaluated. When a block can't be
+  // built, the connectors built before it are closed, since nothing else
+  // will close them (CONN-005).
   async run(root: ServiceModelNode): Promise<unknown> {
     this.collectScopes(root, []);
     await this.evaluateConfig(root);
-    return this.instance(root);
+    try {
+      return await this.instance(root);
+    } catch (error) {
+      await this.closeConnectors();
+      throw error;
+    }
+  }
+
+  // Closes every connector built so far that holds something. A connector
+  // that fails to close doesn't hide the error that stopped the build.
+  private async closeConnectors(): Promise<void> {
+    const closing = [...this.instances].flatMap(([node, instance]) => {
+      const close = node.kind === 'connector' ? (instance as { close?: unknown } | null)?.close : undefined;
+      return typeof close === 'function' ? [(close as () => Promise<void>).call(instance)] : [];
+    });
+    await Promise.allSettled(closing);
   }
 
   private schemaOf(node: ServiceModelNode): ManifestSchema {
@@ -229,8 +246,10 @@ class Build {
 
   // A value as a constructor receives it. A property that the manifest marks
   // `expression: runtime`, such as a handler's `params`, becomes one resolver
-  // that the component calls per request (CORE-037). Anything else is
-  // evaluated now, with only `config` in scope.
+  // that the component calls per request (CORE-037), and so does a request,
+  // such as a ConnectorStep's `options` (`requestOf`), whose expressions the
+  // DSL has placed where its connector allows them (CONN-008). Anything else
+  // is evaluated now, with only `config` in scope.
   private async convert(
     value: ServiceModelValue,
     schema: ManifestSchema | undefined,
@@ -240,7 +259,7 @@ class Build {
     if (schema?.['x-tessere']?.schema !== undefined) {
       return this.schemaBlock(value, schema, inner);
     }
-    if (schema?.['x-tessere']?.expression === 'runtime') {
+    if (schema?.['x-tessere']?.expression === 'runtime' || schema?.['x-tessere']?.requestOf !== undefined) {
       return this.resolver(value, inner);
     }
     if (value === null || typeof value !== 'object') {

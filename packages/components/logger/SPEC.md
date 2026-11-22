@@ -230,6 +230,16 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.refused`   | warn  | A path was not one it takes, left the root, or led out through a link; or a change was read-only | `operation`, `path` as given, `reason`                            |
 | `call.failed`    | warn  | The request was not valid, or the operation failed                                               | `operation`, `path`, `code`, `error`, `duration`                  |
 
+**`PostgresConnector`** (`@tessere/connector-postgres`), a draft of [the proposal](../../../docs/proposals/postgres.md). One event for each operation and retry. None holds the value of a parameter or a row, nor Postgres's detail or context.
+
+| Event             | Level | When                                                               | Data                                                                                |
+| ----------------- | ----- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |
+| `queries.checked` | debug | Postgres checked the connector's queries, when the service started | `count`, `duration`                                                                 |
+| `call.completed`  | debug | An operation completed                                             | `query` or `sql`, cut short at 200 characters; `statements`, `rowCount`, `duration` |
+| `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)     | `query` or `sql`, `attempt`, `sqlState`, `error`                                    |
+| `call.failed`     | warn  | An operation failed                                                | `query` or `sql`, `code`, `sqlState`, `error`, `duration`                           |
+| `connection.lost` | warn  | An idle connection of the pool failed                              | `error`                                                                             |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                  | Data                                                             |

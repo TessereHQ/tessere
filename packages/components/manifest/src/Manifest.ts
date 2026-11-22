@@ -9,7 +9,23 @@ export type ComponentSelector = {
 /** The value of the `x-tessere` keyword (CORE-018). */
 export type SchemaOptions = {
   component?: ComponentSelector | ComponentSelector[];
+  /** The value is a reference (`@id`) to a definition of this kind (DSL-060). */
   reference?: string;
+  /**
+   * With `reference`: the reference resolves to a block of that kind nested
+   * in the definition that this attribute of the same block refers to, such
+   * as a query of a step's `connector`, rather than to one of the project's
+   * definitions.
+   */
+  within?: string;
+  /**
+   * The value is the request a block gives the definition this attribute of
+   * the same block refers to, such as a ConnectorStep's `options` for its
+   * `connector`: its schema is the `request` that definition's type declares
+   * (CONN-008), with that schema's own options for where expressions may
+   * appear.
+   */
+  requestOf?: string;
   expression?: ExpressionTiming;
   scope?: string[];
   placeholders?: boolean;
@@ -39,13 +55,15 @@ export type SchemaOptions = {
    */
   schemas?: Record<string, { child: string; of?: string }>;
   /**
-   * On a type's schema: entries of which a block gives exactly one, such as a
-   * handler's `Workflow` or `Agent`.
+   * On a type's schema, or an object's: entries of which a block, or keys of
+   * which the object, gives exactly one, such as a handler's `Workflow` or
+   * `Agent`.
    */
   exactlyOne?: string[];
   /**
-   * On a type's schema: entries of which a block gives at most one, such as
-   * a handler's `Workflow` or `Agent`, of which it may also give none.
+   * On a type's schema, or an object's: entries of which a block, or keys of
+   * which the object, gives at most one, such as a handler's `Workflow` or
+   * `Agent`, of which it may also give none.
    */
   atMostOne?: string[];
   /**
@@ -166,6 +184,12 @@ export type ManifestType = {
   description?: string;
   id: IdRule;
   schema: ManifestSchema;
+  /**
+   * For a type of kind `connector`: the request a ConnectorStep gives it, in
+   * its `options` (CONN-008). An object schema, whose properties' options say
+   * where expressions may appear.
+   */
+  request?: ManifestSchema;
   construct?: ManifestConstruct;
   /** The events its instances emit, by name (CORE-039). */
   events?: Record<string, ManifestEvent>;
@@ -241,6 +265,10 @@ function linkTypes(
   for (const type of Object.values(types)) {
     type.schema = target(type.schema, defs);
     linkSchema(type.schema, defs, linked);
+    if (type.request !== undefined) {
+      type.request = target(type.request, defs);
+      linkSchema(type.request, defs, linked);
+    }
     if (type.types !== undefined) {
       linkTypes(type.types, defs, linked);
     }

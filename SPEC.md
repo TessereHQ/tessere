@@ -368,6 +368,8 @@ A connector performs operations against another system on a workflow's behalf. A
 
 A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
 
+A draft of the PostgreSQL connector, `PostgresConnector`, whose SQL is fixed when a script is written and whose values are sent apart from it, is in [the proposal](docs/proposals/postgres.md). It proposes too that every connector type declare the request a `ConnectorStep` gives it in `options`, which `tessere validate` checks.
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.

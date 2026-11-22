@@ -342,6 +342,22 @@ describe('new ServiceLocator', () => {
     ).toThrow("needs the shared service '@Service'");
   });
 
+  it('rejects a connector type that declares no request (CONN-008)', () => {
+    const connector: ManifestType = { kind: 'connector', export: 'Thing', id: 'required', schema: { type: 'object' } };
+    expect(() =>
+      locator([{ name: 'a', manifest: { types: { ...types, Api: connector } }, module: { Thing } }]),
+    ).toThrow("The connector type 'Api' of 'a' declares no request");
+    expect(() =>
+      locator([
+        {
+          name: 'a',
+          manifest: { types: { ...types, Api: { ...connector, request: { type: 'object' } } } },
+          module: { Thing },
+        },
+      ]),
+    ).not.toThrow();
+  });
+
   it('rejects a default engine that is not one of the engines', () => {
     expect(
       () =>

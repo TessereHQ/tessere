@@ -154,11 +154,12 @@ types:
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
         connector: { x-tessere: { reference: connector } }
-        # The connector's request. Its shape depends on the connector type
-        # (CORE-007).
+        # The connector's request, and the only place a step gives it: its
+        # shape is the request its connector's type declares (CONN-008), which
+        # also says where an expression may be written in it.
         options:
           type: object
-          x-tessere: { expression: runtime }
+          x-tessere: { requestOf: connector }
       required: [connector]
       additionalProperties: false
     construct:

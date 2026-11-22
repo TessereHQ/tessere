@@ -83,6 +83,21 @@ describe('linkManifest', () => {
     ).toThrow("Cannot resolve $ref '#/$defs/missing'");
   });
 
+  it("links a connector type's request too", () => {
+    const linked = linkManifest({
+      $defs: { path: { type: 'string', minLength: 1 } },
+      types: {
+        Api: {
+          kind: 'connector',
+          id: 'required',
+          schema: { type: 'object' },
+          request: { type: 'object', properties: { path: { $ref: '#/$defs/path' } } },
+        },
+      },
+    });
+    expect(linked.types.Api?.request?.properties?.path).toEqual({ type: 'string', minLength: 1 });
+  });
+
   it('gathers the top-level types of several manifests', () => {
     expect(Object.keys(linkManifests([manifest, { types: { Other: types.Item } }]))).toEqual(['Server', 'Other']);
   });
@@ -102,6 +117,7 @@ const types = {
         url: { type: 'string', format: 'uri' },
         Child: { 'x-tessere': { component: { kind: 'item' } } },
         mapping: { type: 'object', 'x-tessere': { expression: 'runtime' } },
+        options: { type: 'object', 'x-tessere': { requestOf: 'connector' } },
         Items: {
           type: 'array',
           items: { 'x-tessere': { component: { kind: 'item' } } },
@@ -132,12 +148,13 @@ describe('propertyOf and selectorsOf', () => {
 });
 
 describe('instanceSchema', () => {
-  it('accepts anything for child blocks, references and run-time values', () => {
+  it('accepts anything for child blocks, references, run-time values and requests', () => {
     const schema = instanceSchema(types.Item.schema) as {
       properties: Record<string, unknown>;
     };
     expect(schema.properties.Child).toBe(true);
     expect(schema.properties.mapping).toBe(true);
+    expect(schema.properties.options).toBe(true);
     expect(schema.properties.Items).toEqual({ type: 'array', items: true });
     expect(JSON.stringify(schema)).not.toContain('x-tessere');
   });

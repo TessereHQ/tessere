@@ -185,8 +185,18 @@ Project {
     }
   }
 
+  /*
+  PostgresConnector runs SQL against a PostgreSQL database whose tables
+  already exist. Its statements are written here, as Queries, or in a
+  ConnectorStep's options, and are never an expression: tessere validate
+  refuses sql = {{ ... }}, so data can't change a statement. The values a
+  run gives are written :name in the SQL, given in the step's params, and
+  sent apart from it. When the service starts, Postgres checks every query
+  against the database, so that a misspelt column stops the start rather
+  than a request. No value of a parameter or a row is in its events.
+  */
   PostgresConnector(my-postgres-connector) {
-    description = "A connector to connect to a Postgres database"
+    description = "The shop's orders, customers and stock"
 
     Config {
       host = {{ config.pg.host }}
@@ -194,7 +204,35 @@ Project {
       database = "my_database"
       user = {{ config.pg.user }}
       password = {{ config.pg.pass }}
+      // Milliseconds an attempt may take: waiting for a connection, and
+      // running its statements, which Postgres stops when they run longer.
+      timeout = 5000
+      // Rows a step may get. A statement that gives more fails, rather than
+      // load them all into the step's value.
+      maxRows = 500
+      // An operation is tried again only when it can't have changed
+      // anything: a connection that couldn't be had, or was lost before the
+      // commit, and a transaction Postgres rolled back as a conflict.
+      retryCount = 2
+      retryDelay = 200
     }
+
+    // The statements steps run by id, as query = @order-by-id. A step can
+    // only name a query of its own connector.
+    Queries [
+      Query(order-by-id) {
+        description = "One order, by its id"
+        sql = "SELECT id, status, total, customer_id, created_at FROM orders WHERE id = :id"
+      }
+
+      // A file of the project, for a long statement. Its statements run in
+      // one transaction, so the stock is released and the order cancelled
+      // together, or not at all; the step gets the last one's rows.
+      Query(cancel-order) {
+        description = "Releases the stock an open order holds, and cancels it"
+        sql = %file("sql/cancel-order.sql")%
+      }
+    ]
   }
 
   /*
@@ -548,6 +586,66 @@ Project {
                 statusCode = 200
                 body = {
                   answer = {{ agent.answer }}
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      // A workflow that reads the database: an answer when there is no such
+      // order, rather than a failure.
+      Route(order) {
+        method = "GET"
+        path = "/api/v1/orders/{id}"
+
+        Handlers [
+          Handler {
+            Workflow(@order-details) {
+              params = {
+                id = {{ Number(request.params.id) }}
+              }
+            }
+
+            Responders [
+              Responder(found) {
+                condition = {{ workflow.found }}
+                body = {{ workflow.order }}
+              }
+              Responder(missing) {
+                statusCode = 404
+                body = {
+                  message = "No such order"
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(cancel-order) {
+        method = "POST"
+        path = "/api/v1/orders/{id}/cancel"
+
+        Handlers [
+          Handler {
+            Workflow(@cancel-order) {
+              params = {
+                id = {{ Number(request.params.id) }}
+              }
+            }
+
+            Responders [
+              Responder(cancelled) {
+                condition = {{ workflow.cancelled }}
+                body = {
+                  cancelled = true
+                }
+              }
+              Responder(not-open) {
+                statusCode = 409
+                body = {
+                  message = "The order is not open"
                 }
               }
             ]
@@ -1215,6 +1313,112 @@ Project {
           currency: "EUR"
         }}
     }
+  }
+
+  // A workflow that reads the database. Each step's SQL is fixed in the
+  // script, and only the values in params come from the run.
+  Workflow(order-details) {
+    description = "One order, with its customer"
+
+    Params {
+      Properties [
+        Property(id) {
+          type = "integer"
+          minimum = 1
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(found) {
+          type = "boolean"
+          required = true
+        }
+        Property(order) {
+          type = "object"
+          additionalProperties = true
+        }
+      ]
+
+      resolver = {{ ({ found: true, order: { ...state.order.row, customer: state.customer.row } }) }}
+    }
+
+    Steps [
+      // query refers to a query of the step's own connector: tessere
+      // validate checks that my-postgres-connector has one with this id.
+      // The step stores rows, rowCount and row, the first row or null.
+      ConnectorStep(order) {
+        connector = @my-postgres-connector
+        options = {
+          query = @order-by-id
+          params = {
+            id = {{ params.id }}
+          }
+        }
+      }
+
+      // A lookup that finds nothing gives row = null, an answer rather than
+      // a failure, so the workflow can say so.
+      HaltStep(missing) {
+        condition = {{ state.order.row === null }}
+        resolver = {{ ({ found: false }) }}
+      }
+
+      // SQL of the step's own: a string or a file, never an expression. A
+      // numeric column is a number when it is exact, and a timestamptz is
+      // ISO 8601 in UTC.
+      ConnectorStep(customer) {
+        connector = @my-postgres-connector
+        options = {
+          sql = "SELECT name, email FROM customers WHERE id = :id"
+          params = {
+            id = {{ state.order.row.customer_id }}
+          }
+        }
+      }
+    ]
+  }
+
+  // A workflow that writes the database. Every operation runs in a
+  // transaction of its own, committed only once its rows are read, so a
+  // step that fails has changed nothing.
+  Workflow(cancel-order) {
+    description = "Cancels an order, if it is open, and releases its stock"
+
+    Params {
+      Properties [
+        Property(id) {
+          type = "integer"
+          minimum = 1
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(cancelled) {
+          type = "boolean"
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ cancelled: state.cancel.row !== null }) }}
+    }
+
+    Steps [
+      ConnectorStep(cancel) {
+        connector = @my-postgres-connector
+        options = {
+          query = @cancel-order
+          params = {
+            id = {{ params.id }}
+          }
+        }
+      }
+    ]
   }
 
   // A workflow that a schedule runs. It is given the day it is about,

@@ -192,13 +192,16 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 
 `@id` refers to one of the project's definitions, the blocks written directly in [`Project`](#project), by its id. Each attribute that takes a reference says what it must point to:
 
-| Attribute                 | Points to                                               |
-| ------------------------- | ------------------------------------------------------- |
-| `Handler.workflow`        | A [Workflow](#workflow)                                 |
-| `ConnectorStep.connector` | A connector, such as an [HttpConnector](#httpconnector) |
-| A schema's `type`         | A [named schema](#named-schemas), `Schema(name)`        |
+| Attribute                                                                              | Points to                                               |
+| -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `Handler.workflow`                                                                     | A [Workflow](#workflow)                                 |
+| `ConnectorStep.connector`                                                              | A connector, such as an [HttpConnector](#httpconnector) |
+| `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector) | A [Query](#query) of that connector                     |
+| A schema's `type`                                                                      | A [named schema](#named-schemas), `Schema(name)`        |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance.
+
+A reference to a query is looked for only among the `Queries` of the step's own connector, not among the project's definitions or another connector's queries. A query of another connector, even with the same id, is `DSL_UNRESOLVED_REFERENCE`, which lists the connector's queries.
 
 ## Expressions
 
@@ -475,6 +478,8 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project`                                       |
 | [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`        | `Project`                                       |
 | [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem` | `Project`                                       |
+| [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`   | `Project`                                       |
+| [Query](#query)                             | `@tessere/connector-postgres`   | `PostgresConnector.Queries`                     |
 | [Workflow](#workflow)                       | `@tessere/workflow`             | `Project`                                       |
 | [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
 | [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
@@ -926,6 +931,116 @@ A step that fails has one of these error codes:
 
 The messages name paths relative to the root, never where the root is on the host. Nothing is tried again.
 
+### PostgresConnector
+
+Runs SQL against a PostgreSQL database whose tables exist, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/postgres.md). [Manifest](../packages/components/connector-postgres/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry     | Holds                                                  | Required |
+| --------- | ------------------------------------------------------ | -------- |
+| `Config`  | The connector's settings, below                        | Yes      |
+| `Queries` | [Query](#query) blocks: the statements steps run by id |          |
+
+`Config`:
+
+| Attribute          | Value                                                                                                                              | Required | Default   | Expression |
+| ------------------ | ---------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `connectionString` | Where the database is, as `postgresql://user:password@host:5432/database`; or `host` and the settings after it                     |          |           | At start   |
+| `host`             | The server's host name or address                                                                                                  |          |           | At start   |
+| `port`             | 1 to 65535                                                                                                                         |          | `5432`    | At start   |
+| `database`         | The database's name                                                                                                                |          |           | At start   |
+| `user`             | The role it connects as                                                                                                            |          |           | At start   |
+| `password`         | The role's password, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                             |          |           | At start   |
+| `ssl`              | `disable`; `require`, encrypted without checking the server's certificate; or `verify`, which checks it and the server's host name |          | `disable` | At start   |
+| `sslCa`            | For `verify`: the certificate of the authority to trust, in PEM, such as `%file("ca.pem")%`                                        |          |           | At start   |
+| `readOnly`         | Boolean: whether the database refuses every write of this connector                                                                |          | `false`   | At start   |
+| `poolSize`         | How many connections it keeps at most, 1 or more                                                                                   |          | `10`      | At start   |
+| `timeout`          | Milliseconds an attempt may take, 1 or more: waiting for a connection, and running its statements                                  |          | `30000`   | At start   |
+| `maxRows`          | Rows a step may get, 1 or more                                                                                                     |          | `1000`    | At start   |
+| `retryCount`       | How many times an operation that failed in a way that is safe to repeat is tried again, 0 or more                                  |          | `0`       | At start   |
+| `retryDelay`       | Milliseconds to wait before each retry, 0 or more                                                                                  |          | `0`       | At start   |
+| `verify`           | Boolean: whether Postgres checks every query when the service starts                                                               |          | `true`    | At start   |
+| `applicationName`  | The name its connections give, which `pg_stat_activity` shows                                                                      |          | `tessere` | At start   |
+
+The service doesn't start with neither a `connectionString` nor a `host`; with a `connectionString` and `host`, `database`, `user` or `password`; or with a `connectionString` that has its own `sslmode` and `ssl` beside it.
+
+A [ConnectorStep](#connectorstep)'s `options`:
+
+| Field    | Value                                                                           | Expression |
+| -------- | ------------------------------------------------------------------------------- | ---------- |
+| `query`  | A reference to one of the connector's [queries](#query), such as `@order-by-id` | —          |
+| `sql`    | The statement, when it isn't one of the queries: a string, or `%file(...)%`     | —          |
+| `params` | An object: the value of each parameter of the SQL, by name                      | Per step   |
+
+`options` give exactly one of `query` and `sql`. Neither may be an expression or a template, so that nothing a run gives can change a statement: `tessere validate` refuses `sql = {{ ... }}` with `DSL_NOT_ALLOWED`. The values of `params` are sent to Postgres apart from the SQL.
+
+The step stores:
+
+| Field      | What it holds                                                                 |
+| ---------- | ----------------------------------------------------------------------------- |
+| `rows`     | The rows the statement returned, as objects keyed by column name              |
+| `rowCount` | The rows it returned, or for a write without `RETURNING`, the rows it changed |
+| `row`      | The first row, or `null` when there is none                                   |
+
+- **Parameters.** A parameter is written `:name` in the SQL. `params` must give exactly the names the SQL uses, each with a value: `null` is SQL's `NULL`, and a value that is `undefined`, such as an optional parameter that wasn't given, must be written `?? null`. A name used twice is one parameter. `:name` is not a parameter inside a string, a quoted name, a dollar quote or a comment, nor after a word, as in `tags[1:n]`; `::` is a cast, as in `:id::bigint`. Postgres's positional parameters, `$1`, are refused.
+- **Types.** Postgres infers each parameter's type from where it is used. Where it can't, it takes text, and the SQL casts it, as in `:status::text IS NULL`. A list is sent as an array, as for `= ANY(:ids)`, except to a `json` or `jsonb` parameter, which is sent the JSON of its value.
+- **Several statements**, separated by `;`, run in order in one transaction, and the step stores the last one's result.
+- **Only reading and writing.** A statement must be a `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `MERGE` or `VALUES`, with or without `WITH`, which is what Postgres's `PREPARE` takes. Any other, such as `CREATE TABLE` or `BEGIN`, is `PG_INVALID_QUERY`.
+- **Checked by Postgres.** When the service starts, with `verify`, Postgres checks every statement of every query against the database, without running it. A statement it refuses stops the service from starting, naming the query, Postgres's message, and the line and column of its SQL; so does a database that can't be reached. SQL in a step is checked the first time it runs. Without `verify`, queries are checked the first time they run too.
+- **One transaction per operation.** Each operation runs in a transaction of its own, committed only once its rows are read and converted, so a step that fails has changed nothing. The exception is a connection lost while the commit is under way, whose outcome isn't known: the step fails with `PG_CONNECTION`. On a `readOnly` connector, a single statement runs without a transaction of its own.
+- **At most `maxRows` rows.** Rows are read through a cursor, and a statement that gives more fails with `PG_TOO_MANY_ROWS`, without the rest being read.
+- **Retries.** With `retryCount`, an operation is tried again only when it can't have changed anything: when a connection couldn't be had, or was lost before the commit, and when Postgres rolled the transaction back as a serialization failure (`40001`) or a deadlock (`40P01`). Each retry emits `call.retried`. An operation that timed out isn't tried again.
+
+Each column is given as JSON data:
+
+| Postgres type                                            | Value                                                                       |
+| -------------------------------------------------------- | --------------------------------------------------------------------------- |
+| `smallint`, `integer`, `real`, `double precision`, `oid` | A number                                                                    |
+| `bigint`, `numeric`                                      | A number when it is exact; otherwise the step fails with `PG_UNSAFE_NUMBER` |
+| `boolean`                                                | `true` or `false`                                                           |
+| `json`, `jsonb`                                          | The data it holds                                                           |
+| `date`                                                   | `"2026-11-23"`                                                              |
+| `timestamp`                                              | `"2026-11-23T10:00:00.123"`, without a time zone                            |
+| `timestamptz`                                            | ISO 8601 in UTC, `"2026-11-23T10:00:00.123Z"`                               |
+| `bytea`                                                  | Its bytes in Base64                                                         |
+| An array of these, or of text, `uuid` or times           | A list                                                                      |
+| Anything else, such as `text`, `uuid`, enums, `interval` | The text Postgres gives                                                     |
+
+A number is never rounded: a `bigint` beyond 2^53, a `numeric` with more digits than a JavaScript number holds, and `NaN` or infinity fail with `PG_UNSAFE_NUMBER`, naming the column; cast it to text in the SQL, `total::text`, for its digits. Dates and times are read from the text Postgres sends, in UTC, never through a JavaScript `Date`. A statement that gives two columns of the same name is `PG_INVALID_QUERY`.
+
+A step that fails has one of these error codes:
+
+| Code                 | When                                                                                                                                                       |
+| -------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `PG_INVALID_REQUEST` | `params` misses a name the SQL uses, gives one it doesn't, gives a value that is `undefined`, or isn't an object                                           |
+| `PG_INVALID_QUERY`   | The SQL can't be read, or Postgres refuses it: its syntax, a table or column that doesn't exist, a kind of statement not taken, or two columns of one name |
+| `PG_INVALID_VALUE`   | A value doesn't fit its type, such as `"abc"` for an `integer` (Postgres's class `22`)                                                                     |
+| `PG_CONSTRAINT`      | A constraint refused a change: unique, foreign key, not null, check or exclusion (class `23`)                                                              |
+| `PG_CONFLICT`        | The transaction conflicted with another, and retries didn't help (`40001`, `40P01`)                                                                        |
+| `PG_READ_ONLY`       | A write on a `readOnly` connector (`25006`)                                                                                                                |
+| `PG_PERMISSION`      | The role may not do it (`42501`)                                                                                                                           |
+| `PG_CONNECTION`      | The database can't be reached, refused the credentials, or the connection was lost                                                                         |
+| `PG_TIMEOUT`         | The attempt took longer than `timeout`                                                                                                                     |
+| `PG_TOO_MANY_ROWS`   | The statement gave more than `maxRows` rows                                                                                                                |
+| `PG_UNSAFE_NUMBER`   | A `bigint`, `numeric` or floating-point value can't be a number exactly                                                                                    |
+| `PG_ERROR`           | Anything else                                                                                                                                              |
+
+The error gives Postgres's message, with the parts of a class `22` message that quote a value written `"…"`; its code, as `sqlState`; and the constraint, table and column it names. It never gives Postgres's detail or context, which can hold the values of a row or a parameter. A workflow can't catch a step that fails, so a lookup that finds nothing gives `row = null`, and an insert that may clash says what to do, as with `ON CONFLICT (email) DO NOTHING RETURNING id`, which gives `row = null` when nothing was inserted.
+
+### Query
+
+A statement, or several, that the [ConnectorSteps](#connectorstep) of its [PostgresConnector](#postgresconnector) run by its id, as `query = @order-by-id`. It goes in `PostgresConnector.Queries`, and takes an id, unique among the connector's queries. [Manifest](../packages/components/connector-postgres/manifest.yaml)
+
+| Attribute     | Value                                                                                                                        | Required | Expression |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                                                       |          | —          |
+| `sql`         | The SQL, as [PostgresConnector](#postgresconnector) describes it: a string, or a file of the project read with `%file(...)%` | Yes      | —          |
+
+An SQL that can't be read, such as one with a string that isn't closed, stops the service from starting, naming the query and the line and column of its SQL.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers refer to. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -975,6 +1090,7 @@ ConnectorStep(loyalty) {
   condition = {{ state.customer.body.loyaltyId !== null }}
   connector = @loyalty
   options = {
+    method = "GET"
     path = {{ `/accounts/${state.customer.body.loyaltyId}` }}
   }
 }
@@ -1098,12 +1214,14 @@ BundleStep(profile) {
     ConnectorStep(user) {
       connector = @users
       options = {
+        method = "GET"
         path = {{ `/users/${params.userId}` }}
       }
     }
     ConnectorStep(orders) {
       connector = @orders
       options = {
+        method = "GET"
         path = {{ `/orders?user=${params.userId}` }}
       }
     }
@@ -1129,16 +1247,18 @@ If a step fails, the bundle and the workflow fail, and the app log names the ste
 
 Calls a connector, and stores its response in the state under the step's id. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
 
-| Attribute     | Value                                                                                                                                 | Required | Expression |
-| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
-| `description` | String                                                                                                                                |          | —          |
-| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start   |
-| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step   |
-| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
-| `connector`   | A reference to a connector                                                                                                            | Yes      | —          |
-| `options`     | An object: the request, whose fields depend on the connector                                                                          |          | Per step   |
+| Attribute     | Value                                                                                                                                 | Required | Expression            |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------- |
+| `description` | String                                                                                                                                |          | —                     |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                                                                  |          | At start              |
+| `condition`   | `true` or `false`: whether the step runs. Without it, the step always runs                                                            |          | Per step              |
+| `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —                     |
+| `connector`   | A reference to a connector                                                                                                            | Yes      | —                     |
+| `options`     | An object: the request, whose fields the connector's type declares                                                                    |          | As the connector says |
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave.
+A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as `{}`, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
+
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. Every field of the first three may be an expression; a PostgresConnector's SQL may not.
 
 ### LogStep
 
@@ -1423,22 +1543,21 @@ A name that starts with a dot, as temporary files' do, is matched only by a patt
 
 These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
 
-| Package                       | Blocks                          |
-| ----------------------------- | ------------------------------- |
-| `@tessere/listener-openapi`   | `OpenApiListener`               |
-| `@tessere/listener-grpc`      | `GrpcListener`, `GrpcResponder` |
-| `@tessere/listener-graphql`   | `GraphqlListener`               |
-| `@tessere/listener-kafka`     | `KafkaListener`                 |
-| `@tessere/listener-postgres`  | `PostgresListener`              |
-| `@tessere/listener-mongodb`   | `MongodbListener`               |
-| `@tessere/connector-grpc`     | `GrpcConnector`                 |
-| `@tessere/connector-graphql`  | `GraphqlConnector`              |
-| `@tessere/connector-kafka`    | `KafkaConnector`                |
-| `@tessere/connector-amqp`     | `AmqpConnector`                 |
-| `@tessere/connector-postgres` | `PostgresConnector`             |
-| `@tessere/connector-mongodb`  | `MongodbConnector`              |
-| `@tessere/connector-redis`    | `RedisConnector`                |
-| `@tessere/sink-splunk`        | `SplunkSink`                    |
+| Package                      | Blocks                          |
+| ---------------------------- | ------------------------------- |
+| `@tessere/listener-openapi`  | `OpenApiListener`               |
+| `@tessere/listener-grpc`     | `GrpcListener`, `GrpcResponder` |
+| `@tessere/listener-graphql`  | `GraphqlListener`               |
+| `@tessere/listener-kafka`    | `KafkaListener`                 |
+| `@tessere/listener-postgres` | `PostgresListener`              |
+| `@tessere/listener-mongodb`  | `MongodbListener`               |
+| `@tessere/connector-grpc`    | `GrpcConnector`                 |
+| `@tessere/connector-graphql` | `GraphqlConnector`              |
+| `@tessere/connector-kafka`   | `KafkaConnector`                |
+| `@tessere/connector-amqp`    | `AmqpConnector`                 |
+| `@tessere/connector-mongodb` | `MongodbConnector`              |
+| `@tessere/connector-redis`   | `RedisConnector`                |
+| `@tessere/sink-splunk`       | `SplunkSink`                    |
 
 ## Log records
 
@@ -1601,6 +1720,18 @@ One for each operation. None holds what a file contains, and paths are relative 
 | `call.failed`    | `warn`  | The request wasn't valid, or the operation failed                                               | `operation`, `path`, `code`, `error`, `duration`                                                           |
 
 A path that leaves the root, `outside-root`, or leads out of it, `link-outside-root`, may be an attempt to get out: watch for `call.refused` in the app log.
+
+### PostgresConnector events
+
+One for each operation and retry. None holds the value of a parameter or a row; the SQL of a step is part of the script, not data.
+
+| Event             | Level   | When                                                                    | Data                                                                                                 |
+| ----------------- | ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `queries.checked` | `debug` | Postgres checked the queries, when the service started                  | `count`, `duration`                                                                                  |
+| `call.completed`  | `debug` | An operation completed                                                  | `query`, the query's id, or `sql`, cut short at 200 characters; `statements`, `rowCount`, `duration` |
+| `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query` or `sql`, `attempt`, `sqlState`, `error`                                                     |
+| `call.failed`     | `warn`  | An operation failed                                                     | `query` or `sql`, `code`, `sqlState`, `error`, `duration`                                            |
+| `connection.lost` | `warn`  | An idle connection of the pool failed                                   | `error`                                                                                              |
 
 The other blocks of the Standard Distribution emit no events of their own.
 
