@@ -49,6 +49,44 @@ types:
           additionalProperties: false
       required: [Config]
       additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008): one
+    # operation, and the arguments of every operation, since which go with
+    # which is checked by the connector when it runs. Each value may be an
+    # expression, evaluated for each operation.
+    request:
+      type: object
+      properties:
+        operation:
+          enum: [read, write, list, stat, move, copy, delete, mkdir]
+          x-tessere: { expression: runtime }
+        path:
+          type: string
+          description: A path relative to the root.
+          x-tessere: { expression: runtime }
+        from:
+          type: string
+          description: The source of a move or copy, relative to the root.
+          x-tessere: { expression: runtime }
+        to:
+          type: string
+          description: The target of a move or copy, relative to the root.
+          x-tessere: { expression: runtime }
+        content:
+          description: What a write writes.
+          x-tessere: { expression: runtime }
+        format: { enum: [text, json, base64], x-tessere: { expression: runtime } }
+        mode: { enum: [overwrite, create, append], x-tessere: { expression: runtime } }
+        createDirectories: { type: boolean, x-tessere: { expression: runtime } }
+        pattern:
+          type: string
+          description: What a listing matches, below the directory, such as '*.json'.
+          x-tessere: { expression: runtime }
+        type: { enum: [file, directory, any], x-tessere: { expression: runtime } }
+        limit: { type: integer, minimum: 1, maximum: 10000, x-tessere: { expression: runtime } }
+        overwrite: { type: boolean, x-tessere: { expression: runtime } }
+        recursive: { type: boolean, x-tessere: { expression: runtime } }
+      required: [operation]
+      additionalProperties: false
     # One event for each operation. None holds what a file contains, and paths
     # are relative to the root, which is never named.
     events:

@@ -112,12 +112,19 @@ type Place = {
    * manifests is checked, rather than reporting the same mistake many times.
    */
   unresolved: boolean;
+  /**
+   * Inside a request whose connector is not known, so that what its
+   * references refer to is not known either (CONN-008). Only the connector's
+   * own reference is reported.
+   */
+  opaque: boolean;
 };
 
 type Definition = {
   node: Node;
   /** Undefined when the manifests do not describe the definition. */
   kind: string | undefined;
+  type: ManifestType | undefined;
 };
 
 function isDeclared(schema: ManifestSchema, name: string): boolean {
@@ -326,6 +333,7 @@ class Validation {
       deterministic: false,
       shapes: new Map(),
       unresolved: type === undefined,
+      opaque: false,
     };
   }
 
@@ -381,11 +389,11 @@ class Validation {
           continue;
         }
         if (items?.['x-tessere']?.schema !== undefined) {
-          this.definitions.set(member.id, { node: member, kind: 'schema' });
+          this.definitions.set(member.id, { node: member, kind: 'schema', type: undefined });
           continue;
         }
         const type = selectorsOf(items) ? findType(this.rootPlace.types, member.name) : undefined;
-        this.definitions.set(member.id, { node: member, kind: type?.kind });
+        this.definitions.set(member.id, { node: member, kind: type?.kind, type });
       }
     }
   }
@@ -426,10 +434,12 @@ class Validation {
     if (!place.unresolved && schema !== undefined) {
       this.checkRequired(node, schema, place);
       this.checkKeysOf(node, schema);
+      this.checkMissingRequests(node, schema);
     }
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
-      const { property, inner } = this.enterEntry(name, 'attribute', node, location, schema, place);
+      const entered = this.enterEntry(name, 'attribute', node, location, schema, place);
+      const { property, inner } = this.withRequest(entered, node);
       const at = fixed.has(name) ? { ...inner, fixed: true } : inner;
       // Config is evaluated top to bottom: only keys above this one exist yet.
       this.visitValue(
@@ -544,6 +554,52 @@ class Validation {
       return { property: undefined, inner: unresolved };
     }
     return { property, inner: this.withShapes(enter(place, property), property, node) };
+  }
+
+  // A request, such as a ConnectorStep's `options`, is checked against the
+  // `request` of the type of the definition its block refers to (CONN-008):
+  // that schema, and its options, replace the property's. A request whose
+  // definition or type is not known, or declares none, is left unchecked;
+  // the reference's own error is reported where it is written.
+  private withRequest(
+    entered: { property: ManifestSchema | undefined; inner: Place },
+    node: Node,
+  ): { property: ManifestSchema | undefined; inner: Place } {
+    const { property, inner } = entered;
+    const of = property?.['x-tessere']?.requestOf;
+    if (of === undefined || inner.unresolved) {
+      return entered;
+    }
+    const request = this.requestOf(node, of);
+    if (request === undefined) {
+      return { property: undefined, inner: { ...inner, unresolved: true, opaque: true } };
+    }
+    return { property: request, inner: enter(inner, request) };
+  }
+
+  // The request schema of the type of the definition that a block's
+  // attribute refers to, if it is known.
+  private requestOf(node: Node, attribute: string): ManifestSchema | undefined {
+    const reference = node.attributes.find(({ name }) => name === attribute)?.value;
+    if (!(reference instanceof IdReference)) {
+      return undefined;
+    }
+    return this.definitions.get(reference.id)?.type?.request;
+  }
+
+  // A request left out is an empty one, which must still give the entries
+  // its schema requires.
+  private checkMissingRequests(node: Node, schema: ManifestSchema): void {
+    for (const [name, property] of Object.entries(schema.properties ?? {})) {
+      const of = property['x-tessere']?.requestOf;
+      if (of === undefined || node.attributes.some((attribute) => attribute.name === name)) {
+        continue;
+      }
+      const request = this.requestOf(node, of);
+      if (request !== undefined) {
+        this.checkObjectKeys(new ObjectValue([]), request, name, node.location);
+      }
+    }
   }
 
   // The names whose shape a schema block gives inside a block or a property
@@ -1186,6 +1242,22 @@ class Validation {
       }
       this.report('DSL_MISSING_REQUIRED', `'${path}' is missing '${required}'`, location);
     }
+    // Keys of which the object gives exactly one, or at most one, such as a
+    // query or its SQL.
+    const options = schema['x-tessere'];
+    const exclusive = options?.exactlyOne ?? options?.atMostOne;
+    if (exclusive !== undefined) {
+      const given = exclusive.filter((name) => keys.has(name));
+      if (given.length === 0 && options?.exactlyOne !== undefined) {
+        this.report('DSL_MISSING_REQUIRED', `'${path}' needs one of: ${listOf(exclusive)}`, location);
+      } else if (given.length > 1) {
+        this.report(
+          'DSL_EXCLUSIVE',
+          `'${path}' takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
+          location,
+        );
+      }
+    }
     for (const entry of value.entries) {
       if (entry.name === SERVICE_MODEL_VALUE_KEY) {
         continue;
@@ -1267,12 +1339,54 @@ class Validation {
   }
 
   private checkReference(reference: IdReference, schema: ManifestSchema | undefined, place: Place, path: string): void {
-    const expected = schema?.['x-tessere']?.reference;
+    if (place.opaque) {
+      return;
+    }
+    const options = schema?.['x-tessere'];
+    const expected = options?.reference;
     if (!place.unresolved && expected === undefined) {
       this.report('DSL_NOT_ALLOWED', `A reference is not allowed in '${path}'`, reference.location);
       return;
     }
+    if (!place.unresolved && expected !== undefined && options?.within !== undefined) {
+      this.checkNestedTarget(reference, expected, options.within);
+      return;
+    }
     this.checkTarget(reference.id, expected, reference.location);
+  }
+
+  // A reference `within` a definition resolves to a block of the kind
+  // expected in that definition's collections, such as a query of a step's
+  // connector, and nowhere else. The definition is the one the attribute
+  // named refers to, of the block being visited.
+  private checkNestedTarget(reference: IdReference, expected: string, within: string): void {
+    const owner = this.ancestors.at(-1)?.node.attributes.find(({ name }) => name === within)?.value;
+    if (!(owner instanceof IdReference)) {
+      return;
+    }
+    const definition = this.definitions.get(owner.id);
+    if (definition?.type === undefined) {
+      return;
+    }
+    const types = [definition.type.types ?? {}, ...this.rootPlace.types];
+    const candidates: string[] = [];
+    for (const collection of definition.node.children) {
+      if (collection.kind !== NodeKind.Collection) {
+        continue;
+      }
+      for (const member of collection.children) {
+        if (member.id !== null && !member.reference && findType(types, member.name)?.kind === expected) {
+          candidates.push(member.id);
+        }
+      }
+    }
+    if (!candidates.includes(reference.id)) {
+      this.report(
+        'DSL_UNRESOLVED_REFERENCE',
+        `@${owner.id} has no ${expected} '${reference.id}'. Available: ${listOf(candidates)}`,
+        reference.location,
+      );
+    }
   }
 
   // A reference resolves to a definition directly in the root's collections,

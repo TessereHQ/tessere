@@ -27,5 +27,8 @@ types:
           additionalProperties: false
       required: [Config]
       additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008):
+    # nothing yet, until the connector is designed.
+    request: { type: object, additionalProperties: false }
     construct:
       args: [$id, description, Config, '@Logger']

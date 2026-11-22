@@ -89,6 +89,17 @@ describe('examples/extended', () => {
     ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
     ['resolver = {{ state.resource_data.data.key }}', 'resolver = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
+    // A step's options are checked against its connector's request (CONN-008).
+    ['operation = "stat"', 'operation = "stats"', 'DSL_INVALID_VALUE'],
+    ['path = "/test"', 'paht = "/test"', 'DSL_INVALID_VALUE'],
+    ['path = "/test"', 'path = %env(TEST_PATH)%', 'DSL_NOT_ALLOWED'],
+    // A query is one of the step's own connector, and SQL is never an expression.
+    ['query = @order-by-id\n', 'query = @cancel-ordr\n', 'DSL_UNRESOLVED_REFERENCE'],
+    [
+      'sql = "SELECT name, email FROM customers WHERE id = :id"',
+      'sql = {{ `SELECT name FROM customers WHERE id = ${params.id}` }}',
+      'DSL_NOT_ALLOWED',
+    ],
   ])('rejects %s changed to %s', async (from, to, code) => {
     await expect(validate(replacing(from, to))).resolves.toContain(code);
   });
@@ -210,6 +221,7 @@ describe('examples/extended', () => {
 // Distribution, so each must keep matching its manifests.
 describe.each([
   'examples/hello/index.tess',
+  'examples/hello-postgres/index.tess',
   'examples/logging/index.tess',
   'examples/tea-shop/src/index.tess',
   'docs/index.tess',

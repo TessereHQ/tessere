@@ -30,9 +30,9 @@ function typesOf(schema: Readonly<Record<string, unknown>>): string[] {
 
 /**
  * The JSON Schema an instance's values must match (FW-003): the type's
- * schema, in which a child block, a reference or a run-time value accepts
- * anything, since by then it is an instance or a resolver, and so does a
- * schema block, which the DSL has checked (DSL-115). The `x-tessere`
+ * schema, in which a child block, a reference, a run-time value or a request
+ * (`requestOf`) accepts anything, since by then it is an instance or a
+ * resolver, and so does a schema block, which the DSL has checked (DSL-115). The `x-tessere`
  * keywords are left out. A schema that refers back to one it is inside, which
  * a `$defs` definition can (CORE-029), accepts anything from there on, so the
  * result has no cycles.
@@ -47,6 +47,7 @@ export function instanceSchema(
     options?.component !== undefined ||
     options?.reference !== undefined ||
     options?.expression === 'runtime' ||
+    options?.requestOf !== undefined ||
     options?.schema !== undefined
   ) {
     return true;

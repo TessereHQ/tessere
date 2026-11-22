@@ -7,9 +7,8 @@
 # how it is constructed, is declared in the manifest.yaml of the component's own
 # package, such as packages/components/listener-http/manifest.yaml.
 #
-# This distribution adds the Postgres connector, the gRPC and OpenAPI listeners
-# and the Splunk sink to the components of the Standard Distribution
-# (packages/runtime/services.yaml).
+# This distribution adds the gRPC and OpenAPI listeners and the Splunk sink to
+# the components of the Standard Distribution (packages/runtime/services.yaml).
 
 # The type of a script's root block.
 root: Project

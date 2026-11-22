@@ -1,0 +1,40 @@
+# The database of examples/hello-postgres: PostgreSQL 17 with the tables of
+# schema.sql, the role the service connects as (roles.sql), and rows to read
+# (seed.sql). From the repository's root:
+#
+#   docker compose -f examples/hello-postgres/compose.yaml up -d --wait
+#   PG_PASSWORD=hello tessere run --script examples/hello-postgres/index.tess
+#
+# The data is kept in memory, so each start begins again from these files.
+# Stop it with:
+#
+#   docker compose -f examples/hello-postgres/compose.yaml down
+#
+# With PG_PORT set, the database listens on that port of the host instead of
+# 5432, and the service connects to it there.
+name: tessere-hello-postgres
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: shop
+      # The owner of the tables, which runs the files below. The service
+      # connects as shop_service, which roles.sql creates.
+      POSTGRES_USER: shop
+      POSTGRES_PASSWORD: hello
+    ports:
+      - '${PG_PORT:-5432}:5432'
+    volumes:
+      # Run in the order of their names, once, when the database is created.
+      - ./schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/3-seed.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    # Ready once it answers over TCP, which it does only after the files ran.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U shop -d shop']
+      interval: 2s
+      timeout: 5s
+      retries: 15
