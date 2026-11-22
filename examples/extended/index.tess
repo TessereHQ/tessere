@@ -31,6 +31,8 @@ Project {
     key_b = "a literal string value"
     key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}
     log_level = %env(APP_LOG_LEVEL)%
+    // Whether this instance runs the ScheduleListener's schedules.
+    run_schedules = %env(RUN_SCHEDULES, "true")%
     // Read by the distribution's log layouts (services.yaml).
     service_name = "my-service"
     splunk_token = %secret(SPLUNK_TOKEN)%
@@ -613,6 +615,100 @@ Project {
         }
       ]
     }
+
+    // The ScheduleListener starts workflows and agents on a timetable,
+    // without a request: it is the service's crontab. Each Schedule is one
+    // line of it: a cron expression, and the one workflow or agent to run
+    // when it is due. Each time a schedule is due is handled in an execution
+    // of its own, as a request is, with the schedule as `schedule`: its `id`,
+    // `cron` and `timezone`; `time`, when the run was due, in UTC; and
+    // `date`, the day it was due in the schedule's time zone. Nobody waits
+    // for an answer, so there are no responders: how each run ended is in
+    // the app log, as run.completed, run.rejected, run.failed or
+    // run.skipped.
+    ScheduleListener(jobs) {
+      description = "Jobs that run on a timetable"
+
+      // Every instance of a service runs every schedule. A service that runs
+      // on several instances turns its schedules off on all but one, here
+      // with RUN_SCHEDULES=false. Evaluated when the service starts.
+      enabled = {{ config.run_schedules }}
+
+      Config {
+        // The time zone of the schedules that name none, of the IANA
+        // database. Without it, UTC.
+        timezone = "Europe/Amsterdam"
+        // Milliseconds that runs in flight get to finish when the service
+        // stops. 10000 if not given.
+        drainTimeout = 60_000
+      }
+
+      // The session of each run, as for a request. It reads the schedule and
+      // the config.
+      Session {
+        job = {{ schedule.id }}
+        correlationId = {{ util.uuid() }}
+      }
+
+      Schedules [
+        Schedule(daily-shipping-report) {
+          description = "Yesterday's shipments, every weekday at 7"
+          // Minute, hour, day of month, month and day of week: 07:00, Monday
+          // to Friday, in Amsterdam. Six fields put seconds first, and
+          // nicknames such as @daily and @hourly stand for the common ones.
+          // An expression is checked when the service starts.
+          cron = "0 7 * * MON-FRI"
+
+          // A call's params read schedule and session, besides config. A
+          // workflow can't read the current time, so that it gives the same
+          // result on every run: the day it was due is the day it is about.
+          Workflow(@shipping-report) {
+            params = {
+              day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+            }
+          }
+        }
+
+        Schedule(weekly-packing-tips) {
+          description = "Packing advice for the week, every Monday at 9 in London"
+          cron = "0 9 * * MON"
+          // A time zone of its own, rather than the listener's.
+          timezone = "Europe/London"
+          // When it is due while its last run is still going, the default,
+          // "skip", leaves that time out, while "allow" runs it alongside.
+          overlap = "allow"
+
+          // An agent runs as a workflow does, and its result is kept as
+          // agent.
+          Agent(@packaging-advisor) {
+            params = {
+              item = "a box of glass vases"
+            }
+          }
+        }
+
+        Schedule(price-check) {
+          description = "The price of a parcel, every 15 minutes, in production"
+          // A schedule that runs at an interval is best in UTC, which has no
+          // daylight saving time. In a time zone that has it, a time the
+          // clocks skip doesn't run, and one they repeat runs twice; a fixed
+          // time, such as 02:30, runs once either way.
+          cron = "*/15 * * * *"
+          timezone = "UTC"
+          // A schedule can be turned off, such as in some environments.
+          enabled = {{ config.env == 'PROD' }}
+
+          // Params written as values are checked against the workflow's
+          // Params when the script is validated.
+          Workflow(@shipping-cost) {
+            params = {
+              weight = 1
+              country = "NL"
+            }
+          }
+        }
+      ]
+    }
   ]
 
   // Agents: workflows whose steps a model chooses at run time, rather than
@@ -980,6 +1076,47 @@ Project {
           currency: "EUR"
         }}
       }
+    }
+
+    // A workflow that a schedule runs. It is given the day it is about,
+    // rather than reading the current time, so that running it again for a
+    // day, such as one that failed, gives the same report.
+    Workflow(shipping-report) {
+      description = "Sends the report of a day's shipments"
+
+      Params {
+        Properties [
+          Property(day) {
+            format = "date"
+            description = "The day the report is about"
+            required = true
+          }
+        ]
+      }
+
+      Result {
+        Properties [
+          Property(sent) {
+            type = "boolean"
+            required = true
+          }
+        ]
+
+        resolver = {{ ({ sent: state.send_report.status === 202 }) }}
+      }
+
+      Steps [
+        ConnectorStep(send_report) {
+          connector = @my-http-api-connector
+          options = {
+            method = "POST"
+            path = "/reports/shipments"
+            body = {
+              day = {{ params.day }}
+            }
+          }
+        }
+      ]
     }
 
     // A deterministic workflow around an agent: the script decides the path,

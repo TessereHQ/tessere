@@ -95,10 +95,15 @@ interface IRuntimeCommand extends ICommand {
 // service manager sends.
 type StopSignal = 'SIGINT' | 'SIGTERM';
 
-// Resolves with the first of the signals the process receives.
+// Resolves with the first of the signals the process receives, and keeps the
+// process alive until then. Listening for a signal doesn't, so without the
+// timer a service whose listeners hold nothing open, such as a schedule
+// listener whose schedules are all turned off, would end at once.
 function waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): Promise<StopSignal> {
   return new Promise((resolve) => {
+    const alive = setInterval(() => undefined, 2 ** 31 - 1);
     const handler = (signal: StopSignal) => {
+      clearInterval(alive);
       for (const each of signals) {
         process.off(each, handler);
       }

@@ -1,0 +1,554 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  ListenerContext,
+  LogInput,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { WorkflowParamsError } from '@tessere/core';
+import { Schedule } from './Schedule';
+import type { Overlap } from './Schedule';
+import { ScheduleListener } from './ScheduleListener';
+import type { ScheduleListenerConfig, ScheduleValue } from './ScheduleListener';
+import { AgentCall, WorkflowCall } from './WorkflowCall';
+
+// A system log that keeps what it is given.
+class Logs implements ILogger {
+  readonly entries: { level: string; message: string; details: unknown }[] = [];
+  private log(level: string, message: string, details?: unknown): void {
+    this.entries.push({ level, message, details });
+  }
+  trace = (message: string, details?: LogInput) => {
+    this.log('trace', message, details);
+  };
+  debug = (message: string, details?: LogInput) => {
+    this.log('debug', message, details);
+  };
+  info = (message: string, details?: LogInput) => {
+    this.log('info', message, details);
+  };
+  warn = (message: string, details?: LogInput) => {
+    this.log('warn', message, details);
+  };
+  error = (message: string, details?: LogInput) => {
+    this.log('error', message, details);
+  };
+  fatal = (message: string, details?: LogInput) => {
+    this.log('fatal', message, details);
+  };
+
+  messages(): string[] {
+    return this.entries.map(({ message }) => message);
+  }
+}
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  emit(name: string, data?: LogInput): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+// One execution the listener started: its values, and those it set.
+type Run = { values: ExecutionValues; set: Record<string, unknown> };
+
+// Executions as the framework starts them: with the schedule, and the session
+// the mapping gives. `fail` makes setting a value throw, as a fault would.
+function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & { runs: Run[] } {
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${runs.length + 1}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session }, set: {} };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => run.values,
+      set: (name, value) => {
+        if (fail) {
+          throw new Error('The store is gone');
+        }
+        run.set[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+// A workflow resolver that keeps each call, and answers with `answer`.
+function resolverOf(answer: (id: string, params: WorkflowRequest) => Promise<unknown> = () => Promise.resolve('done')) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => void } {
+  let resolve: (value: unknown) => void = () => undefined;
+  const promise = new Promise<unknown>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+// Gives the parameters from the schedule's time and day.
+const fromSchedule: IResolver = {
+  resolve: (context) => {
+    const { time, date } = context.schedule as ScheduleValue;
+    return Promise.resolve({ time, day: date });
+  },
+};
+
+function scheduleOf(
+  id: string,
+  cron: string,
+  options: { timezone?: string; overlap?: Overlap; enabled?: boolean; params?: IResolver; agent?: boolean } = {},
+): Schedule {
+  const workflow = options.agent === true ? undefined : new WorkflowCall('send-report', options.params);
+  const agent = options.agent === true ? new AgentCall('digest-writer', options.params) : undefined;
+  return new Schedule(id, undefined, cron, options.timezone, options.overlap, options.enabled, workflow, agent);
+}
+
+const listeners: ScheduleListener[] = [];
+
+function listenerOf(
+  schedules: Schedule[],
+  options: { enabled?: boolean; config?: ScheduleListenerConfig; session?: IResolver } = {},
+) {
+  const logs = new Logs();
+  const events = new Events();
+  const listener = new ScheduleListener('jobs', 'Jobs', options.enabled, options.config, options.session, logs, events);
+  listener.setSchedules(schedules);
+  listeners.push(listener);
+  return { listener, logs, events };
+}
+
+beforeEach(() => {
+  jest.useFakeTimers({ now: new Date('2026-11-22T00:59:00.000Z') });
+});
+
+afterEach(async () => {
+  // Stopping waits for runs still going for up to the drain timeout, which
+  // the fake clock has to pass.
+  for (const listener of listeners.splice(0)) {
+    const stopping = listener.stop();
+    await jest.advanceTimersByTimeAsync(60_000);
+    await stopping;
+  }
+  jest.useRealTimers();
+});
+
+describe('ScheduleListener', () => {
+  it('describes itself', () => {
+    const { listener } = listenerOf([]);
+    expect([listener.getId(), listener.getDescription(), listener.getType(), listener.getConfig()]).toEqual([
+      'jobs',
+      'Jobs',
+      'ScheduleListener',
+      {},
+    ]);
+  });
+
+  it('refuses a time zone in its config that is not one', () => {
+    expect(
+      () =>
+        new ScheduleListener(
+          'jobs',
+          undefined,
+          undefined,
+          { timezone: 'Nowhere' },
+          undefined,
+          new Logs(),
+          new Events(),
+        ),
+    ).toThrow("'Nowhere' is not a time zone");
+  });
+
+  it('runs the workflow of a schedule when it is due, in an execution with the schedule', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ sent: true }));
+    const context = contextOf(resolve);
+    const { listener, logs, events } = listenerOf([scheduleOf('nightly', '0 2 * * *', { params: fromSchedule })], {
+      config: { timezone: 'Europe/Amsterdam' },
+    });
+    await listener.start(context);
+    expect(logs.entries).toEqual([
+      {
+        level: 'info',
+        message: 'The schedule listener started',
+        details: {
+          listener: 'jobs',
+          schedules: [
+            { id: 'nightly', cron: '0 2 * * *', timezone: 'Europe/Amsterdam', next: '2026-11-22T01:00:00.000Z' },
+          ],
+        },
+      },
+    ]);
+
+    await jest.advanceTimersByTimeAsync(59_999);
+    expect(calls).toEqual([]);
+    await jest.advanceTimersByTimeAsync(1);
+
+    expect(calls).toEqual([['send-report', { time: '2026-11-22T01:00:00.000Z', day: '2026-11-22' }]]);
+    expect(context.runs[0]?.values.schedule).toEqual({
+      id: 'nightly',
+      cron: '0 2 * * *',
+      timezone: 'Europe/Amsterdam',
+      time: '2026-11-22T01:00:00.000Z',
+      date: '2026-11-22',
+    });
+    expect(context.runs[0]?.set).toEqual({ workflow: { sent: true } });
+    expect(events.emitted).toEqual([
+      {
+        name: 'run.started',
+        data: { schedule: 'nightly', workflow: 'send-report', time: '2026-11-22T01:00:00.000Z', delay: 0 },
+      },
+      {
+        name: 'run.completed',
+        data: { schedule: 'nightly', workflow: 'send-report', time: '2026-11-22T01:00:00.000Z', duration: 0 },
+      },
+    ]);
+  });
+
+  it('runs each time the schedule is due, and never before', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener } = listenerOf([scheduleOf('often', '*/30 * * * * *')]);
+    await listener.start(contextOf(resolve));
+
+    await jest.advanceTimersByTimeAsync(29_999);
+    expect(calls).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(1);
+    expect(calls).toHaveLength(1);
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(calls).toHaveLength(2);
+  });
+
+  it("reads a schedule in its own time zone, else the listener's, else UTC", async () => {
+    const { listener, logs } = listenerOf([
+      scheduleOf('tokyo', '0 9 * * *', { timezone: 'Asia/Tokyo' }),
+      scheduleOf('utc', '0 9 * * *'),
+    ]);
+    await listener.start(contextOf(resolverOf().resolve));
+    expect(logs.entries[0]?.details).toMatchObject({
+      schedules: [
+        { id: 'tokyo', timezone: 'Asia/Tokyo', next: '2026-11-23T00:00:00.000Z' },
+        { id: 'utc', timezone: 'UTC', next: '2026-11-22T09:00:00.000Z' },
+      ],
+    });
+  });
+
+  it('gives each run the session its mapping gives, from the schedule', async () => {
+    const context = contextOf(resolverOf().resolve);
+    const session: IResolver = {
+      resolve: (values) => Promise.resolve({ job: (values.schedule as ScheduleValue).id }),
+    };
+    const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')], { session });
+    await listener.start(context);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(context.runs[0]?.values.session).toEqual({ id: 's1', job: 'nightly' });
+    expect(events.names()).toEqual(['run.started', 'run.completed']);
+  });
+
+  it('reports a session mapping that fails first, and runs all the same', async () => {
+    const { calls, resolve } = resolverOf();
+    const session: IResolver = { resolve: () => Promise.reject(new Error('no job')) };
+    const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')], { session });
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.emitted[0]).toEqual({ name: 'session.unmapped', data: { schedule: 'nightly', error: 'no job' } });
+    expect(events.names().slice(1)).toEqual(['run.started', 'run.completed']);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('skips a time due while the last run is still going', async () => {
+    const running = deferred();
+    const { calls, resolve } = resolverOf(() => running.promise);
+    const { listener, events } = listenerOf([scheduleOf('sync', '* * * * * *')]);
+    await listener.start(contextOf(resolve));
+
+    await jest.advanceTimersByTimeAsync(1_000);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(1);
+    expect(events.emitted.map(({ name, data }) => [name, data.time])).toEqual([
+      ['run.started', '2026-11-22T00:59:01.000Z'],
+      ['run.skipped', '2026-11-22T00:59:02.000Z'],
+    ]);
+
+    // Once it has finished, the next time runs, with the workflow, which has
+    // finished, at once.
+    running.resolve('synced');
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(2);
+    expect(events.names()).toEqual(['run.started', 'run.skipped', 'run.completed', 'run.started', 'run.completed']);
+  });
+
+  it('lets runs overlap when the schedule allows it', async () => {
+    const running = deferred();
+    const { calls, resolve } = resolverOf(() => running.promise);
+    const { listener, events } = listenerOf([scheduleOf('sync', '* * * * * *', { overlap: 'allow' })]);
+    await listener.start(contextOf(resolve));
+
+    await jest.advanceTimersByTimeAsync(2_000);
+    expect(calls).toHaveLength(2);
+    running.resolve('synced');
+    await jest.advanceTimersByTimeAsync(0);
+    expect(events.data('run.completed')).toHaveLength(2);
+    expect(events.names()).not.toContain('run.skipped');
+  });
+
+  it("rejects a run whose parameters can't be mapped, without starting its workflow", async () => {
+    const { calls, resolve } = resolverOf();
+    const params: IResolver = { resolve: () => Promise.reject(new Error('config.region is not a region')) };
+    const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *', { params })]);
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(calls).toEqual([]);
+    expect(events.data('run.rejected')).toEqual([
+      {
+        schedule: 'nightly',
+        workflow: 'send-report',
+        time: '2026-11-22T01:00:00.000Z',
+        reason: 'mapping',
+        problems: ['config.region is not a region'],
+      },
+    ]);
+  });
+
+  it('rejects a run whose workflow rejects its parameters', async () => {
+    const problems = [{ path: 'day', code: 'required', message: 'day is required' }];
+    const { resolve } = resolverOf(() => Promise.reject(new WorkflowParamsError('send-report', problems)));
+    const context = contextOf(resolve);
+    const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')]);
+    await listener.start(context);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.names()).toEqual(['run.started', 'run.rejected']);
+    expect(events.data('run.rejected')[0]).toMatchObject({ reason: 'parameters', problems });
+    expect(context.runs[0]?.set).toEqual({});
+  });
+
+  it('reports a workflow that fails, which reports its error itself', async () => {
+    const { resolve } = resolverOf(() => Promise.reject(new Error('The report service is down')));
+    const context = contextOf(resolve);
+    const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')]);
+    await listener.start(context);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.data('run.failed')).toEqual([
+      {
+        schedule: 'nightly',
+        workflow: 'send-report',
+        time: '2026-11-22T01:00:00.000Z',
+        reason: 'workflow',
+        duration: 0,
+      },
+    ]);
+    expect(context.runs[0]?.set).toEqual({});
+  });
+
+  it('runs an agent, and keeps its result as agent', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ digest: 'A quiet week' }));
+    const context = contextOf(resolve);
+    const { listener, events } = listenerOf([scheduleOf('weekly', '0 1 * * *', { agent: true })]);
+    await listener.start(context);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(calls).toEqual([['digest-writer', undefined]]);
+    expect(context.runs[0]?.set).toEqual({ agent: { digest: 'A quiet week' } });
+    expect(events.data('run.completed')[0]).toMatchObject({ schedule: 'weekly', agent: 'digest-writer' });
+  });
+
+  it('reports an agent that fails as such', async () => {
+    const { resolve } = resolverOf(() => Promise.reject(new Error('The model is overloaded')));
+    const { listener, events } = listenerOf([scheduleOf('weekly', '0 1 * * *', { agent: true })]);
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.data('run.failed')[0]).toMatchObject({ agent: 'digest-writer', reason: 'agent' });
+  });
+
+  it('runs nothing while it is disabled', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener, logs } = listenerOf([scheduleOf('often', '* * * * * *')], { enabled: false });
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(10_000);
+    expect(calls).toEqual([]);
+    expect(logs.messages()).toEqual(['The schedule listener is disabled, so none of its schedules is due']);
+  });
+
+  it('never runs a schedule that is disabled, and runs the others', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener, logs } = listenerOf([
+      scheduleOf('off', '* * * * * *', { enabled: false }),
+      scheduleOf('on', '*/5 * * * * *'),
+    ]);
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(1);
+    expect(logs.entries[0]?.details).toMatchObject({
+      schedules: [
+        { id: 'off', enabled: false },
+        { id: 'on', next: '2026-11-22T00:59:05.000Z' },
+      ],
+    });
+  });
+
+  it('runs a time it wakes up for late once, and not the times missed meanwhile', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener, events } = listenerOf([scheduleOf('hourly', '0 * * * *', { params: fromSchedule })]);
+    await listener.start(contextOf(resolve));
+
+    // As if the host were suspended from 00:59:30 until 04:30.
+    await jest.advanceTimersByTimeAsync(30_000);
+    jest.setSystemTime(new Date('2026-11-22T04:30:00.000Z'));
+    await jest.advanceTimersByTimeAsync(30_000);
+    expect(calls).toEqual([['send-report', { time: '2026-11-22T01:00:00.000Z', day: '2026-11-22' }]]);
+    expect(events.data('run.started')[0]).toMatchObject({ delay: 12_630_000 });
+
+    // It woke up at 04:30:30, and is next due at 05:00.
+    await jest.advanceTimersByTimeAsync(29 * 60_000 + 30_000);
+    expect(calls.map(([, params]) => (params as { time: string }).time)).toEqual([
+      '2026-11-22T01:00:00.000Z',
+      '2026-11-22T05:00:00.000Z',
+    ]);
+  });
+
+  it('never runs early, when the clock is set back', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener } = listenerOf([scheduleOf('hourly', '0 * * * *')]);
+    await listener.start(contextOf(resolve));
+
+    await jest.advanceTimersByTimeAsync(30_000);
+    jest.setSystemTime(new Date('2026-11-22T00:30:00.000Z'));
+    await jest.advanceTimersByTimeAsync(29 * 60_000);
+    expect(calls).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(calls).toHaveLength(1);
+  });
+
+  it("waits longer than Node's timers can, a minute at a time", async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener } = listenerOf([scheduleOf('new-year', '0 0 1 1 *')]);
+    await listener.start(contextOf(resolve));
+
+    // 1 January 2027 is 40 days away, past the 24.8 days a timer can wait.
+    const away = new Date('2027-01-01T00:00:00.000Z').getTime() - Date.now();
+    jest.advanceTimersByTime(away - 1_000);
+    expect(jest.getTimerCount()).toBe(1);
+    expect(calls).toHaveLength(0);
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('stops waiting when it stops, and lets the runs in flight finish', async () => {
+    const running = deferred();
+    const { calls, resolve } = resolverOf(() => running.promise);
+    const { listener, logs, events } = listenerOf([scheduleOf('sync', '* * * * * *')]);
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(1_000);
+
+    let stopped = false;
+    const stopping = listener.stop().then(() => {
+      stopped = true;
+    });
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(1);
+    expect(stopped).toBe(false);
+
+    running.resolve('synced');
+    await stopping;
+    expect(events.names()).toEqual(['run.started', 'run.completed']);
+    expect(logs.messages()).toEqual(['The schedule listener started', 'The schedule listener stopped']);
+  });
+
+  it('stops after its drain timeout, naming the schedules whose runs are still going', async () => {
+    const { resolve } = resolverOf(() => deferred().promise);
+    const { listener, logs } = listenerOf([scheduleOf('sync', '* * * * * *')], { config: { drainTimeout: 2_000 } });
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(1_000);
+
+    const stopping = listener.stop();
+    await jest.advanceTimersByTimeAsync(2_000);
+    await stopping;
+    expect(logs.entries.find(({ level }) => level === 'warn')).toEqual({
+      level: 'warn',
+      message: 'Runs were still going after the drain timeout',
+      details: { listener: 'jobs', drainTimeout: 2_000, schedules: ['sync'] },
+    });
+  });
+
+  it('can be started again once it has stopped', async () => {
+    const { calls, resolve } = resolverOf();
+    const { listener } = listenerOf([scheduleOf('often', '* * * * * *')]);
+    await listener.start(contextOf(resolve));
+    await listener.stop();
+    await listener.stop();
+    await jest.advanceTimersByTimeAsync(5_000);
+    expect(calls).toHaveLength(0);
+
+    await listener.start(contextOf(resolve));
+    await jest.advanceTimersByTimeAsync(1_000);
+    expect(calls).toHaveLength(1);
+  });
+
+  it('refuses to start twice', async () => {
+    const { listener } = listenerOf([scheduleOf('often', '* * * * * *')]);
+    const context = contextOf(resolverOf().resolve);
+    await listener.start(context);
+    await expect(listener.start(context)).rejects.toThrow("The schedule listener 'jobs' is already started");
+  });
+
+  it('refuses to start with two schedules of the same id', async () => {
+    const { listener } = listenerOf([scheduleOf('twice', '@daily'), scheduleOf('twice', '@hourly')]);
+    await expect(listener.start(contextOf(resolverOf().resolve))).rejects.toThrow(
+      "The schedule listener 'jobs' has two schedules with the id 'twice'",
+    );
+  });
+
+  it('reports a fault the script did not cause to the system log, and the run as failed', async () => {
+    const { listener, logs, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')]);
+    await listener.start(contextOf(resolverOf().resolve, true));
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.data('run.failed')).toEqual([
+      { schedule: 'nightly', workflow: 'send-report', time: '2026-11-22T01:00:00.000Z', reason: 'internal' },
+    ]);
+    expect(logs.entries.find(({ level }) => level === 'error')?.details).toMatchObject({
+      listener: 'jobs',
+      schedule: 'nightly',
+      error: 'The store is gone',
+    });
+  });
+
+  it('reports an execution that cannot start to the system log only', async () => {
+    const context: ListenerContext = {
+      ...contextOf(resolverOf().resolve),
+      execute: () => Promise.reject(new Error('No executions left')),
+    };
+    const { listener, logs, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')]);
+    await listener.start(context);
+    await jest.advanceTimersByTimeAsync(60_000);
+    expect(events.emitted).toEqual([]);
+    expect(logs.entries.find(({ level }) => level === 'error')?.details).toMatchObject({
+      schedule: 'nightly',
+      error: 'No executions left',
+    });
+  });
+});

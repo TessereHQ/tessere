@@ -11,6 +11,7 @@ components:
   - '@tessere/workflow'
   - '@tessere/listener-http'
   - '@tessere/listener-mcp'
+  - '@tessere/listener-schedule'
   - '@tessere/connector-http'
   - '@tessere/connector-mcp'
   - '@tessere/agent'

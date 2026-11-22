@@ -1,0 +1,40 @@
+import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/core';
+
+/**
+ * A schedule's call of a workflow, with the parameters to pass it (LSN-008):
+ * the script type `ScheduleListener/Schedule/Workflow`, written
+ * `Workflow(@my-workflow) { params = ... }`. It is not the workflow itself.
+ */
+export class WorkflowCall {
+  /** What the call starts, which also names the value its result is kept as. */
+  readonly kind: 'workflow' | 'agent' = 'workflow';
+
+  /**
+   * @param workflowId The id of the workflow it calls, from `Workflow(@id)`.
+   * @param params Produces the parameters from the execution's values:
+   *   `config`, `schedule` and `session`. Undefined for none.
+   */
+  constructor(
+    private readonly workflowId: string,
+    private readonly params: IResolver | undefined,
+  ) {}
+
+  getWorkflowId(): string {
+    return this.workflowId;
+  }
+
+  /** @param context The execution's values. */
+  async getParams(context: ExpressionContext): Promise<WorkflowRequest | undefined> {
+    return this.params === undefined ? undefined : ((await this.params.resolve(context)) as WorkflowRequest);
+  }
+}
+
+/**
+ * A schedule's call of an agent: the script type
+ * `ScheduleListener/Schedule/Agent`, written `Agent(@my-agent) { params = ... }`.
+ * The listener starts it as it does a workflow, and keeps its result as
+ * `agent`.
+ */
+export class AgentCall extends WorkflowCall {
+  override readonly kind = 'agent';
+}

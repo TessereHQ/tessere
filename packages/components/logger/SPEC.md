@@ -253,11 +253,22 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `tool.failed`           | error | The workflow or agent failed; the client is told without details                    | `tool`, `error`, `duration`                                        |
 | `progress.event.failed` | warn  | An expression of a tool's `Progress` `Event` block failed; no notification was sent | `tool`, `form`, `event`, `error`                                   |
 
+**`ScheduleListener`** (`@tessere/listener-schedule`), a draft of [the proposal](../../../docs/proposals/schedule-listener.md). Each time a schedule is due ends in exactly one of `run.completed`, `run.rejected`, `run.failed` and `run.skipped`, so at `info` it gives at most one record. All of them carry `schedule` and `time`, when it was due. None of their fields is public: no client follows a scheduled run.
+
+| Event              | Level | When                                                                             | Further data                                                                                           |
+| ------------------ | ----- | -------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `session.unmapped` | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004)       | `error`. Emitted first. No `time`                                                                      |
+| `run.started`      | debug | A schedule was due, and its run starts                                           | `workflow` or `agent`, `delay`                                                                         |
+| `run.completed`    | info  | The workflow or agent finished                                                   | `workflow` or `agent`, `duration`                                                                      |
+| `run.skipped`      | warn  | The schedule was due while its last run was still going, with `overlap = "skip"` |                                                                                                        |
+| `run.rejected`     | error | Its parameters could not be mapped, or were rejected: a mistake in the script    | `workflow` or `agent`; `reason`: `mapping` or `parameters`; `problems`                                 |
+| `run.failed`       | error | The workflow or agent failed, or something the script did not cause              | `workflow` or `agent`; `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
+
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
 `Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
-What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`.
+What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`.
 
 ## 7. App log
 

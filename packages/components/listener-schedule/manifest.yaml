@@ -1,0 +1,200 @@
+# Manifest of @tessere/listener-schedule: the types it provides to scripts (CORE-016).
+types:
+  ScheduleListener:
+    kind: listener
+    export: ScheduleListener
+    description: Starts workflows and agents on a timetable, written as cron expressions.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # Whether any of its schedules is due. Every instance of a service runs
+        # every schedule, so a service that runs on several instances turns
+        # its schedules off on all but one, such as from the environment.
+        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
+        # The session mapping (EXC-004): the attributes of the session each
+        # run is handled in, from the schedule that is due, such as
+        # Session { job = {{ schedule.id }} }.
+        Session:
+          type: object
+          x-tessere: { expression: runtime, scope: [schedule] }
+        Config:
+          type: object
+          properties:
+            timezone:
+              type: string
+              default: UTC
+              description: The time zone of the schedules that name none, of the IANA database, such as Europe/Amsterdam.
+              x-tessere: { expression: instantiation }
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: Milliseconds to let runs in flight finish when the service stops.
+              x-tessere: { expression: instantiation }
+          additionalProperties: false
+        # The timetable: each schedule is one line of it, a cron expression
+        # and the workflow or agent to run when it is due.
+        Schedules:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Schedule } } }
+          x-tessere: { scope: [schedule, session] }
+      required: [Schedules]
+      additionalProperties: false
+    # Each time a schedule is due ends in exactly one of run.completed,
+    # run.rejected, run.failed and run.skipped, so at info it gives at most
+    # one record. None of their fields is public: no client follows a run.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a run
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the framework sets. The run is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            error: { type: string }
+      run.started:
+        level: debug
+        message: A scheduled run started
+        description: A schedule was due, and its run starts, before its parameters are mapped.
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            workflow: { type: string, description: The workflow it runs, if it runs one }
+            agent: { type: string, description: The agent it runs, if it runs one }
+            time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
+            delay: { type: number, description: Milliseconds after it was due that the run started }
+      run.completed:
+        level: info
+        message: A scheduled run completed
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
+            duration: { type: number, description: Milliseconds }
+      run.skipped:
+        level: warn
+        message: A scheduled run was skipped, since the last one was still going
+        description: The schedule was due while its last run was still going, and its overlap is skip.
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
+      run.rejected:
+        level: error
+        message: A scheduled run was rejected
+        description: >-
+          The schedule's call could not map its parameters, or its workflow or agent rejected them. The parameters
+          come from the script and its config, so this is a mistake in the script.
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
+            reason: { enum: [mapping, parameters] }
+            problems: { type: array, description: "The mapping's error, or what the workflow found wrong" }
+      run.failed:
+        level: error
+        message: A scheduled run failed
+        description: >-
+          The workflow or agent failed, and reports the error itself, in workflow.failed or agent.failed. With the
+          reason internal, something failed that the script did not cause, whose error is in the system log.
+        data:
+          type: object
+          properties:
+            schedule: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
+            reason: { enum: [workflow, agent, internal] }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, description, enabled, Config, Session, '@Logger', $events]
+      calls:
+        - method: setSchedules
+          args: [Schedules]
+    types:
+      # Inside a ScheduleListener, "Schedule" means this type: one line of its
+      # timetable.
+      Schedule:
+        kind: route
+        export: Schedule
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string }
+            # When it is due: five fields, minute, hour, day of month, month and
+            # day of week, or six with seconds first, such as "0 7 * * MON-FRI";
+            # or @yearly, @annually, @monthly, @weekly, @daily, @midnight or
+            # @hourly. Checked when the service starts.
+            cron: { type: string, x-tessere: { expression: instantiation } }
+            # The time zone of its times, of the IANA database. Without it, the
+            # listener's.
+            timezone: { type: string, x-tessere: { expression: instantiation } }
+            # What happens when it is due while its last run is still going:
+            # skip that time, or allow the runs side by side.
+            overlap: { enum: [skip, allow], default: skip }
+            # Whether it is ever due.
+            enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
+            # The call it makes: of a workflow, or of an agent.
+            Workflow: { x-tessere: { component: { type: Workflow } } }
+            Agent: { x-tessere: { component: { type: Agent } } }
+          required: [cron]
+          additionalProperties: false
+          x-tessere: { exactlyOne: [Workflow, Agent] }
+        construct:
+          args: [$id, description, cron, timezone, overlap, enabled, Workflow, Agent]
+        types:
+          # The call of a workflow, by a reference id: Workflow(@my-workflow).
+          # It is not the workflow itself. Its result is kept as workflow.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # The parameters of what it calls, from the schedule and the
+                # session. As an object, its keys are checked against the Params
+                # schema of what the call runs; it can also be one expression,
+                # for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+          # The call of an agent, by a reference id: Agent(@my-agent). Its
+          # result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                # The parameters of what it calls, from the schedule and the
+                # session. As an object, its keys are checked against the Params
+                # schema of what the call runs; it can also be one expression,
+                # for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]

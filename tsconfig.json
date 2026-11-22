@@ -80,6 +80,9 @@
       "path": "packages/components/listener-postgres"
     },
     {
+      "path": "packages/components/listener-schedule"
+    },
+    {
       "path": "packages/components/logger"
     },
     {

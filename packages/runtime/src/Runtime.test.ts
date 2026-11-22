@@ -14,6 +14,7 @@ const logging = join(root, 'examples/logging/index.tess');
 const helloAgent = join(root, 'examples/hello-agent/index.tess');
 const helloMcp = join(root, 'examples/hello-mcp/index.tess');
 const helloMcpClient = join(root, 'examples/hello-mcp-client/index.tess');
+const helloSchedule = join(root, 'examples/hello-schedule/index.tess');
 const teaShop = join(root, 'examples/tea-shop');
 const teaShopScript = join(teaShop, 'src/index.tess');
 // The Standard Distribution's service definition.
@@ -550,6 +551,78 @@ describe('examples/logging', () => {
     ]);
     expect(lines[0]).toContain('workflow.id=place-order workflow.stepId=stock');
     expect(lines[6]).toContain('"data":{"item":"tea","wanted":12,"available":10}');
+  });
+});
+
+// A record of the system log, as its console sink writes it, in JSON.
+type LogLine = {
+  stream: string;
+  message: string;
+  event?: { name?: string; data?: Record<string, unknown>; schedules?: unknown[] };
+};
+
+// A line of an app log that a console sink writes in the pretty format: its
+// level, stream and message, the session it belongs to, and its event.
+function prettyLine(line: string) {
+  const [, level, stream, message, ids, event] = /^\S+ (\S+) +(\S+) +(.+?) \(([^)]*)\) (\{.*\})$/.exec(line) ?? [];
+  return {
+    level,
+    stream,
+    message,
+    session: /session\.id=(\S+)/.exec(ids ?? '')?.[1],
+    event: JSON.parse(event ?? 'null') as LogLine['event'],
+  };
+}
+
+describe('examples/hello-schedule', () => {
+  it('validates', async () => {
+    const runtime = await Runtime.create(services, { env });
+    const { diagnostics } = await runtime.validate(helloSchedule);
+    await runtime.close();
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('writes its heartbeat to the terminal each time it is due, with the time it was due', async () => {
+    // Every second rather than every minute, with the system log written
+    // from info up.
+    const runtime = await Runtime.create(services, { env: { LOG_LEVEL: 'info', HEARTBEAT: '* * * * * *' } });
+    let app: string[] = [];
+    const system = await linesOn(process.stdout, async () => {
+      app = await linesOn(process.stderr, async () => {
+        try {
+          const { diagnostics } = await runtime.start(helloSchedule);
+          expect(diagnostics).toEqual([]);
+          await new Promise((resolve) => setTimeout(resolve, 1_500));
+        } finally {
+          await runtime.close();
+        }
+      });
+    });
+
+    // The system log stays on stdout, as JSON lines, and the app log, which
+    // the script's Logger block configures, goes to stderr.
+    const records = system.map((line) => JSON.parse(line) as LogLine);
+    expect(records.map(({ stream }) => stream)).toEqual(records.map(() => 'system'));
+    expect(records[0]).toMatchObject({
+      message: 'The schedule listener started',
+      event: {
+        schedules: [
+          { id: 'heartbeat', cron: '* * * * * *', timezone: 'UTC' },
+          { id: 'good-morning', cron: '0 9 * * MON-FRI', timezone: 'Europe/Amsterdam' },
+        ],
+      },
+    });
+    expect(records.at(-2)?.message).toBe('The schedule listener stopped');
+
+    const lines = app.map(prettyLine);
+    const beat = lines.find(({ message }) => message === 'Still here');
+    const completed = lines.find(({ message }) => message === 'A scheduled run completed');
+    expect([beat?.level, beat?.stream, completed?.level, completed?.stream]).toEqual(['INFO', 'app', 'INFO', 'app']);
+    expect(completed?.event?.data).toMatchObject({ schedule: 'heartbeat', workflow: 'heartbeat' });
+    expect(completed?.event?.data?.time).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.000Z$/);
+    expect(beat?.event?.data).toEqual({ time: completed?.event?.data?.time });
+    expect(beat?.session).toMatch(/^[0-9a-f-]{36}$/);
+    expect(beat?.session).toBe(completed?.session);
   });
 });
 

@@ -13,6 +13,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Configuration](#configuration)
 - [Expressions](#expressions)
 - [Receiving requests](#receiving-requests)
+- [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Workflows](#workflows)
 - [Calling other systems](#calling-other-systems)
 - [Agents](#agents)
@@ -416,7 +417,7 @@ body = (mus){{
 
 ## Receiving requests
 
-A listener receives requests and starts workflows. The Standard Distribution has one listener, `HttpListener`, for HTTP:
+A listener receives requests and starts workflows. The Standard Distribution has listeners for HTTP, `HttpListener`, which this section is about; for MCP, `McpListener` ([Agents elsewhere](#agents-elsewhere)); and for timetables, `ScheduleListener` ([Running workflows on a schedule](#running-workflows-on-a-schedule)):
 
 ```hcl
 Listeners [
@@ -588,6 +589,103 @@ HttpListener(api) {
 ```
 
 > **Not available yet.** Listeners for other protocols, such as gRPC, GraphQL, Kafka and OpenAPI, are planned. Their packages exist, but don't work yet.
+
+## Running workflows on a schedule
+
+A `ScheduleListener` starts workflows when it's time, rather than when a request arrives: a report every night, or a sync every 15 minutes. Think of it as your service's crontab. Each `Schedule` is one line of it: a cron expression that says when it is due, and the workflow or agent to run then.
+
+```hcl
+Listeners [
+  ScheduleListener(jobs) {
+    Config {
+      timezone = "Europe/Amsterdam"
+    }
+
+    Schedules [
+      Schedule(daily-report) {
+        description = "Yesterday's sales, every weekday at 7"
+        cron = "0 7 * * MON-FRI"
+
+        Workflow(@send-sales-report) {
+          params = {
+            day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+          }
+        }
+      }
+
+      Schedule(weekly-digest) {
+        cron = "0 9 * * MON"
+        Agent(@digest-writer) {
+          params = { week = {{ schedule.date }} }
+        }
+      }
+    ]
+  }
+]
+```
+
+A schedule runs exactly one workflow or agent, written as in a handler, with `params` checked against its `Params`. A job of several steps is a workflow, which can run other workflows with `WorkflowStep`s. To try one, run [examples/hello-schedule](../examples/hello-schedule/index.tess) with `HEARTBEAT="* * * * * *"`, and watch its heartbeat every second.
+
+> The schedule listener is a draft, described in [the proposal](proposals/schedule-listener.md).
+
+### Cron expressions
+
+`cron` has five fields: minute, hour, day of month, month and day of week. Six fields put seconds first.
+
+| Expression        | Due                                                              |
+| ----------------- | ---------------------------------------------------------------- |
+| `0 7 * * MON-FRI` | At 07:00, Monday to Friday                                       |
+| `*/15 * * * *`    | Every 15 minutes                                                 |
+| `0 9,17 * * *`    | At 09:00 and 17:00                                               |
+| `0 0 L * *`       | At midnight on the last day of each month                        |
+| `0 9 * * 1#1`     | At 09:00 on the first Monday of each month                       |
+| `*/10 * * * * *`  | Every 10 seconds                                                 |
+| `@daily`          | At midnight; also `@hourly`, `@weekly`, `@monthly` and `@yearly` |
+
+When you give both a day of month and a day of week, either one makes the day due, as in every cron: `0 9 1 * MON` is due on the 1st, and on every Monday. The [Reference](reference.md#schedule) lists every field and value.
+
+`cron`, `timezone` and `enabled` are evaluated when the service starts, so they can come from the config, such as `cron = {{ config.report_cron }}` with `report_cron = %env(REPORT_CRON, "0 7 * * *")%`. A mistake in an expression or a time zone stops `tessere run` with an error that names the schedule and its line. `tessere validate` doesn't catch these yet.
+
+### The time a run is about
+
+Each time a schedule is due, the listener runs it in an execution of its own, as it would a request, with `schedule`: its `id`, `cron` and `timezone`; `time`, when the run was due, in UTC; and `date`, the day it was due in the schedule's time zone. The listener's `Session` reads it too, such as `Session { job = {{ schedule.id }} }`.
+
+A workflow can't read the clock, so give it the time it is about as a parameter. `schedule.time` and `schedule.date` are when the run was due, not when it happened to start, so a run gives the same result when it is repeated, and you can run a workflow again for a day that went wrong by calling it with that day. For the day, use `schedule.date` rather than formatting `schedule.time`: `util.date` works in UTC, in which 00:30 in Amsterdam is still the day before.
+
+### Time zones
+
+A schedule's times are wall-clock times in its `timezone`, or the listener's `Config.timezone`, or else UTC. Name a zone as the IANA database does, such as `Europe/Amsterdam` or `America/New_York`.
+
+On the days the clocks change, a fixed time, such as `30 2 * * *` or `0 9,17 * * *`, still runs once: at the first time after the gap when the clocks skip it, and the first time when they repeat it. An interval, such as `*/15 * * * *`, doesn't run the times the clocks skip, and runs those they repeat twice. UTC has no daylight saving time, so use it for intervals that must not skip or repeat.
+
+### When a run is late, or still going
+
+A run never starts before its time. A run that starts late, such as after the host was suspended, runs once, and the times missed meanwhile aren't run, nor those while the service was stopped.
+
+When a schedule is due while its last run is still going, it skips that time, and writes `run.skipped` to the log. With `overlap = "allow"`, the runs go side by side instead.
+
+When the service stops, the listener lets the runs in flight finish for up to `Config.drainTimeout` milliseconds, 10000 by default.
+
+### How runs end
+
+Nobody waits for a scheduled run, so there is no responder: each run's outcome is written to the app log, as `run.completed`, `run.rejected`, `run.failed` or `run.skipped` ([ScheduleListener events](reference.md#schedulelistener-events)). A run that is rejected is an error, since its parameters come from your script: check its `problems`. Point your alerting at `run.failed` and `run.rejected`.
+
+### Running more than one instance
+
+Every instance of a service runs every schedule, so three replicas send a nightly report three times. Run a service with schedules on one instance, or turn its schedules off on the others with `enabled`:
+
+```hcl
+Config {
+  run_schedules = %env(RUN_SCHEDULES, "true")%
+}
+
+ScheduleListener(jobs) {
+  enabled = {{ config.run_schedules }}
+  // ...
+}
+```
+
+A single schedule can be turned off the same way, such as `enabled = {{ config.env == "PROD" }}`.
 
 ## Workflows
 
