@@ -39,109 +39,105 @@ Project {
     ]
   }
 
-  Listeners [
-    // A ScheduleListener is the service's crontab. Each Schedule is one line
-    // of it: a cron expression, and the workflow or agent to run when it is
-    // due.
-    ScheduleListener(jobs) {
-      description = "Jobs that run on a timetable"
+  // A ScheduleListener is the service's crontab. Each Schedule is one line
+  // of it: a cron expression, and the workflow or agent to run when it is
+  // due.
+  ScheduleListener(jobs) {
+    description = "Jobs that run on a timetable"
 
-      // The time zone of the schedules that name none. Without it, UTC.
-      Config {
-        timezone = "Europe/Amsterdam"
-      }
-
-      Schedules [
-        Schedule(heartbeat) {
-          description = "A sign of life, every minute"
-          cron = {{ config.heartbeat }}
-          // UTC has no daylight saving time, so a schedule that runs at an
-          // interval never skips a time or runs one twice.
-          timezone = "UTC"
-
-          // The schedule passes when it was due, which is the same every
-          // time the run is replayed, unlike the time it happens to start.
-          Workflow(@heartbeat) {
-            params = {
-              time = {{ schedule.time }}
-            }
-          }
-        }
-
-        Schedule(good-morning) {
-          description = "A greeting, every weekday at 9, Amsterdam time"
-          // Minute, hour, day of month, month and day of week.
-          cron = "0 9 * * MON-FRI"
-
-          // schedule.date is the day it was due in the schedule's time zone,
-          // Europe/Amsterdam, which can differ from the day in UTC.
-          Workflow(@greet) {
-            params = {
-              day = {{ schedule.date }}
-            }
-          }
-        }
-      ]
+    // The time zone of the schedules that name none. Without it, UTC.
+    Config {
+      timezone = "Europe/Amsterdam"
     }
-  ]
 
-  Workflows [
-    Workflow(heartbeat) {
-      description = "Says that the service is still running"
+    Schedules [
+      Schedule(heartbeat) {
+        description = "A sign of life, every minute"
+        cron = {{ config.heartbeat }}
+        // UTC has no daylight saving time, so a schedule that runs at an
+        // interval never skips a time or runs one twice.
+        timezone = "UTC"
 
-      Params {
-        Properties [
-          Property(time) {
-            format = "date-time"
-            description = "When the heartbeat was due"
-            required = true
+        // The schedule passes when it was due, which is the same every
+        // time the run is replayed, unlike the time it happens to start.
+        Workflow(@heartbeat) {
+          params = {
+            time = {{ schedule.time }}
           }
-        ]
+        }
       }
 
-      Result {
-        format = "date-time"
-        resolver = {{ params.time }}
-      }
+      Schedule(good-morning) {
+        description = "A greeting, every weekday at 9, Amsterdam time"
+        // Minute, hour, day of month, month and day of week.
+        cron = "0 9 * * MON-FRI"
 
-      Steps [
-        LogStep(beat) {
-          level = "info"
-          message = "Still here"
-          data = {
-            time = {{ params.time }}
+        // schedule.date is the day it was due in the schedule's time zone,
+        // Europe/Amsterdam, which can differ from the day in UTC.
+        Workflow(@greet) {
+          params = {
+            day = {{ schedule.date }}
           }
+        }
+      }
+    ]
+  }
+
+  Workflow(heartbeat) {
+    description = "Says that the service is still running"
+
+    Params {
+      Properties [
+        Property(time) {
+          format = "date-time"
+          description = "When the heartbeat was due"
+          required = true
         }
       ]
     }
 
-    Workflow(greet) {
-      description = "Wishes a good morning"
+    Result {
+      format = "date-time"
+      resolver = {{ params.time }}
+    }
 
-      Params {
-        Properties [
-          Property(day) {
-            format = "date"
-            description = "The day, in Amsterdam"
-            required = true
-          }
-        ]
+    Steps [
+      LogStep(beat) {
+        level = "info"
+        message = "Still here"
+        data = {
+          time = {{ params.time }}
+        }
       }
+    ]
+  }
 
-      Result {
-        type = "string"
-        resolver = {{ `Good morning! It is ${params.day}.` }}
-      }
+  Workflow(greet) {
+    description = "Wishes a good morning"
 
-      Steps [
-        LogStep(greeting) {
-          level = "info"
-          message = "Good morning"
-          data = {
-            day = {{ params.day }}
-          }
+    Params {
+      Properties [
+        Property(day) {
+          format = "date"
+          description = "The day, in Amsterdam"
+          required = true
         }
       ]
     }
-  ]
+
+    Result {
+      type = "string"
+      resolver = {{ `Good morning! It is ${params.day}.` }}
+    }
+
+    Steps [
+      LogStep(greeting) {
+        level = "info"
+        message = "Good morning"
+        data = {
+          day = {{ params.day }}
+        }
+      }
+    ]
+  }
 }

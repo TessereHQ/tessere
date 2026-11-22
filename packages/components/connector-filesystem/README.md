@@ -8,20 +8,18 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-Declare a `FilesystemConnector` once, in the project's `Connectors`, with its root: a directory anywhere on the host, such as a mounted volume or `/tmp`.
+Declare a `FilesystemConnector` once, directly in `Project`, with its root: a directory anywhere on the host, such as a mounted volume or `/tmp`.
 
 ```hcl
 Config {
   orders_dir = %env(ORDERS_DIR, "/var/spool/orders")%
 }
 
-Connectors [
-  FilesystemConnector(files) {
-    Config {
-      root = {{ config.orders_dir }}
-    }
+FilesystemConnector(files) {
+  Config {
+    root = {{ config.orders_dir }}
   }
-]
+}
 ```
 
 A `ConnectorStep`'s `options` name the operation and give its arguments. Paths are relative to the root:

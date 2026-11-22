@@ -63,13 +63,9 @@ A script is a text file, by convention `index.tess`, made of nested **blocks**:
 Project {
   title = "Hello"
 
-  Listeners [
-    HttpListener(api) { ... }
-  ]
+  HttpListener(api) { ... }
 
-  Workflows [
-    Workflow(greet) { ... }
-  ]
+  Workflow(greet) { ... }
 }
 ```
 
@@ -179,6 +175,8 @@ Inside a block, each entry goes on a line of its own:
 - A capitalized name with braces is a **child block**, such as `Config { ... }` or a handler's `Workflow(@greet) { ... }`.
 - A capitalized name with brackets is a **collection** of blocks, such as `Routes [ ... ]` or `Steps [ ... ]`.
 
+The blocks written directly in `Project` are its `Config`, its `Logger` and the project's **definitions**: its models, connectors, listeners, agents, workflows and named schemas. They go in any order, with no collection around them, because each one's type says what it is: `HttpListener` is a listener and `Workflow` is a workflow.
+
 A block's type decides whether it takes an id, which attributes it accepts and which of them are required, and which blocks each collection accepts. The [Reference](reference.md#blocks) lists these for every block, and `tessere validate` names what a block accepts when you get one wrong:
 
 ```
@@ -187,7 +185,7 @@ index.tess:42:15: error DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'
 
 ### Ids
 
-An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. Ids must be unique within a collection.
+An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. The ids of the project's definitions are unique across the project, whatever their kind, so a connector and a workflow can't both be `orders`. Other ids need to be unique only where they are written, such as among the routes of a listener or the steps of a workflow.
 
 Expressions read a step's value by its id, as `state.<id>`, so use `_` rather than `-` in step ids: `state.order_total` works, while `state.order-total` would be read as a subtraction.
 
@@ -228,7 +226,7 @@ A key can contain `-`, as in `Content-Type`. Quote a key that holds anything els
 
 ### References
 
-A reference, written `@id`, points to a block in one of the project's collections by its id. It stands for the block itself, not for a copy of it. A reference takes one of three forms:
+A reference, written `@id`, points to one of the project's definitions by its id. It stands for the block itself, not for a copy of it. A reference takes one of three forms:
 
 - **An attribute's value.** In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a step's `connector` must point to a connector.
 - **The id of a call.** In a handler, `Workflow(@greet) { params = ... }` calls the workflow `greet` with those parameters.
@@ -236,7 +234,18 @@ A reference, written `@id`, points to a block in one of the project's collection
 
 ### Splitting a script into files
 
-A collection can import blocks from another file:
+An `import` brings in the blocks of another file. It can stand wherever a block can: directly in `Project`, which is how a large project keeps each listener or workflow in a file of its own, or in a collection:
+
+```hcl
+Project {
+  title = "Shop"
+
+  import "./listener/web-listener.tess"
+  import "./workflow/checkout.tess"
+}
+```
+
+In a collection, the imported blocks are entries of the collection, such as the responders of a handler:
 
 ```hcl
 Responders [
@@ -538,7 +547,7 @@ The workflow checks its parameters before it runs any step, and applies their de
 
 `Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one; a skipped step doesn't count. A workflow can have a resolver and no steps at all.
 
-A shape that several workflows share, such as an address, can be written once in the project's `Schemas` as `Schema(address) { ... }` and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
+A shape that several workflows share, such as an address, can be written once in `Project` as `Schema(address) { ... }` and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
 
 ### Rules for parameters
 
@@ -730,43 +739,41 @@ A **listener** receives requests from outside and starts workflows. This section
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
 ```hcl
-Listeners [
-  HttpListener(api) {
-    Config {
-      port = {{ Number(config.port) }}
-    }
+HttpListener(api) {
+  Config {
+    port = {{ Number(config.port) }}
+  }
 
-    Routes [
-      Route(get-customer) {
-        method = "GET"
-        path = "/customers/{customerId}"
+  Routes [
+    Route(get-customer) {
+      method = "GET"
+      path = "/customers/{customerId}"
 
-        Handlers [
-          Handler {
-            Workflow(@get-customer) {
-              params = {
-                customerId = {{ request.params.customerId }}
+      Handlers [
+        Handler {
+          Workflow(@get-customer) {
+            params = {
+              customerId = {{ request.params.customerId }}
+            }
+          }
+
+          Responders [
+            Responder(found) {
+              condition = {{ workflow.found }}
+              body = {{ workflow.customer }}
+            }
+            Responder(not-found) {
+              statusCode = 404
+              body = {
+                message = "No such customer"
               }
             }
-
-            Responders [
-              Responder(found) {
-                condition = {{ workflow.found }}
-                body = {{ workflow.customer }}
-              }
-              Responder(not-found) {
-                statusCode = 404
-                body = {
-                  message = "No such customer"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
-]
+          ]
+        }
+      ]
+    }
+  ]
+}
 ```
 
 The listener's `Config` sets its `port`. It can also set its `host` (`0.0.0.0` by default) and its `drainTimeout`, the number of milliseconds that requests in progress get to finish when the service stops (10000 by default, or 10 seconds).
@@ -909,7 +916,7 @@ HttpListener(api) {
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in the project's `Connectors`, and any number of `ConnectorStep`s use it. Tessere has three:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has three:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `McpConnector` calls the tools of MCP servers ([Using tools from MCP servers](#using-tools-from-mcp-servers)).
@@ -922,16 +929,14 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 Declare an `HttpConnector` with the address to call:
 
 ```hcl
-Connectors [
-  HttpConnector(warehouse) {
-    Config {
-      baseUrl = {{ config.warehouse_url }}
-      headers = {
-        Authorization = "Bearer {{ config.warehouse_token }}"
-      }
+HttpConnector(warehouse) {
+  Config {
+    baseUrl = {{ config.warehouse_url }}
+    headers = {
+      Authorization = "Bearer {{ config.warehouse_token }}"
     }
   }
-]
+}
 ```
 
 `baseUrl` is the address that every call's path is added to, and `headers` are sent with every call. `timeout`, which isn't shown, is how many milliseconds a call may take, 30 seconds by default. These settings are evaluated when the service starts.
@@ -999,33 +1004,31 @@ To send a body, give `body` in `options`. How it is sent depends on the content 
 A `ScheduleListener` starts workflows when it's time, rather than when a request arrives: a report every night, or a sync every 15 minutes. Think of it as your service's crontab. Each `Schedule` is one line of it: a cron expression that says when it is due, and the workflow or agent to run then.
 
 ```hcl
-Listeners [
-  ScheduleListener(jobs) {
-    Config {
-      timezone = "Europe/Amsterdam"
+ScheduleListener(jobs) {
+  Config {
+    timezone = "Europe/Amsterdam"
+  }
+
+  Schedules [
+    Schedule(daily-report) {
+      description = "Yesterday's sales, every weekday at 7"
+      cron = "0 7 * * MON-FRI"
+
+      Workflow(@send-sales-report) {
+        params = {
+          day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+        }
+      }
     }
 
-    Schedules [
-      Schedule(daily-report) {
-        description = "Yesterday's sales, every weekday at 7"
-        cron = "0 7 * * MON-FRI"
-
-        Workflow(@send-sales-report) {
-          params = {
-            day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
-          }
-        }
+    Schedule(weekly-digest) {
+      cron = "0 9 * * MON"
+      Agent(@digest-writer) {
+        params = { week = {{ schedule.date }} }
       }
-
-      Schedule(weekly-digest) {
-        cron = "0 9 * * MON"
-        Agent(@digest-writer) {
-          params = { week = {{ schedule.date }} }
-        }
-      }
-    ]
-  }
-]
+    }
+  ]
+}
 ```
 
 A schedule runs exactly one workflow or agent, written as in a handler, with `params` checked against its `Params`. A job of several steps is a workflow, which can run other workflows with `WorkflowStep`s. To try one, run [examples/hello-schedule](../examples/hello-schedule/index.tess) with `HEARTBEAT="* * * * * *"`, and watch its heartbeat every second.
@@ -1117,36 +1120,32 @@ Config {
   orders_dir = %env(ORDERS_DIR, "/var/spool/orders")%
 }
 
-Connectors [
-  FilesystemConnector(files) {
-    Config {
-      root = {{ config.orders_dir }}
-    }
+FilesystemConnector(files) {
+  Config {
+    root = {{ config.orders_dir }}
   }
-]
+}
 
-Listeners [
-  FilesystemListener(orders) {
-    Config {
-      root = {{ config.orders_dir }}
-    }
+FilesystemListener(orders) {
+  Config {
+    root = {{ config.orders_dir }}
+  }
 
-    Watchers [
-      Watcher(new-orders) {
-        paths = ["inbox/*.json"]
-        on = ["created"]
-        existing = true
+  Watchers [
+    Watcher(new-orders) {
+      paths = ["inbox/*.json"]
+      on = ["created"]
+      existing = true
 
-        Workflow(@import-order) {
-          params = {
-            path = {{ file.path }}
-            name = {{ file.name }}
-          }
+      Workflow(@import-order) {
+        params = {
+          path = {{ file.path }}
+          name = {{ file.name }}
         }
       }
-    ]
-  }
-]
+    }
+  ]
+}
 ```
 
 To try them, run [examples/hello-files](../examples/hello-files/index.tess), drop its sample order into `/tmp/tessere-hello-files/inbox/`, and read the receipt it writes.
@@ -1277,60 +1276,56 @@ A workflow's steps are written by its author. An **agent** is a workflow whose s
 
 ### LLM Models
 
-An agent thinks with a model: a connection to an LLM provider, written in the project's `Models`. Each provider has a block of its own, with the settings it needs:
+An agent thinks with a model: a connection to an LLM provider, written in `Project`. Each provider has a block of its own, with the settings it needs:
 
 ```hcl
 Config {
   anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
 }
 
-Models [
-  AnthropicModel(claude) {
-    Config {
-      apiKey = {{ config.anthropic_api_key }}
-      model = "claude-opus-5-5"
-    }
+AnthropicModel(claude) {
+  Config {
+    apiKey = {{ config.anthropic_api_key }}
+    model = "claude-opus-5-5"
   }
-]
+}
 ```
 
 Tessere also has `OpenAIModel` and `BedrockModel`, for models on Amazon Bedrock. See the [Reference](reference.md#anthropicmodel) for the settings of all three. Agents refer to a model by its id, so moving an agent to another provider changes `model = @claude` and nothing else.
 
 ### An agent
 
-Agents are written in the project's `Agents`:
+Agents are written in `Project`, as workflows are:
 
 ```hcl
-Agents [
-  Agent(shipping-assistant) {
-    description = "Answers questions about shipping costs"
-    model = @claude
-    instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
-    prompt = {{ params.question }}
+Agent(shipping-assistant) {
+  description = "Answers questions about shipping costs"
+  model = @claude
+  instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+  prompt = {{ params.question }}
 
-    Params {
-      Properties [
-        Property(question) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-
-    Result {
-      Properties [
-        Property(answer) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-
-    Tools [
-      Workflow(@shipping-cost)
+  Params {
+    Properties [
+      Property(question) {
+        type = "string"
+        required = true
+      }
     ]
   }
-]
+
+  Result {
+    Properties [
+      Property(answer) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+
+  Tools [
+    Workflow(@shipping-cost)
+  ]
+}
 ```
 
 - `instructions` tell the model what it is and what it does. They are the same on every run, which lets the provider cache them, so anything that differs per run goes in the `prompt`. Long instructions can be written as Mustache text, `(mus){{ ... }}`, which can span lines, or kept in a [file](#values-from-files).
@@ -1442,24 +1437,20 @@ An `McpListener` offers workflows and agents as tools to agents elsewhere, such 
 An `McpConnector` goes the other way: it calls the tools of an MCP server elsewhere. A workflow calls one of them with a `ConnectorStep`, whose `options` name the tool and give its `arguments`. An agent offers them to its model with `Connector(@id)` in its `Tools`, beside its workflows:
 
 ```hcl
-Connectors [
-  McpConnector(shipping) {
-    Config {
-      url = "https://shipping.example.com/mcp"
-      headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
-    }
+McpConnector(shipping) {
+  Config {
+    url = "https://shipping.example.com/mcp"
+    headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
   }
-]
+}
 
-Agents [
-  Agent(shipping-assistant) {
-    Tools [
-      Connector(@shipping) {
-        include = ["shipping-cost", "delivery-time"]
-      }
-    ]
-  }
-]
+Agent(shipping-assistant) {
+  Tools [
+    Connector(@shipping) {
+      include = ["shipping-cost", "delivery-time"]
+    }
+  ]
+}
 ```
 
 The agent lists the server's tools when a run starts, and the model sees each one as the server describes it. Name the tools the model may use with `include`. Without it, the model gets every tool the server offers, which can change when the server does. A `prefix`, such as `prefix = "shipping_"`, keeps the tools of different servers apart.

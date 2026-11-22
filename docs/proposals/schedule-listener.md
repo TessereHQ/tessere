@@ -37,43 +37,41 @@ Core and the framework don't change: `ListenerContext` gives a listener all it n
 ## 2. A schedule
 
 ```hcl
-Listeners [
-  ScheduleListener(jobs) {
-    Config {
-      timezone = "Europe/Amsterdam"
-    }
-
-    Session {
-      job = {{ schedule.id }}
-    }
-
-    Schedules [
-      Schedule(daily-report) {
-        description = "Yesterday's sales, every weekday at 7"
-        cron = "0 7 * * MON-FRI"
-
-        Workflow(@send-sales-report) {
-          params = {
-            day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
-          }
-        }
-      }
-
-      Schedule(sync-stock) {
-        cron = {{ config.sync_cron }}
-        timezone = "UTC"
-        Workflow(@sync-stock)
-      }
-
-      Schedule(weekly-digest) {
-        cron = "0 9 * * MON"
-        Agent(@digest-writer) {
-          params = { week = {{ schedule.date }} }
-        }
-      }
-    ]
+ScheduleListener(jobs) {
+  Config {
+    timezone = "Europe/Amsterdam"
   }
-]
+
+  Session {
+    job = {{ schedule.id }}
+  }
+
+  Schedules [
+    Schedule(daily-report) {
+      description = "Yesterday's sales, every weekday at 7"
+      cron = "0 7 * * MON-FRI"
+
+      Workflow(@send-sales-report) {
+        params = {
+          day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
+        }
+      }
+    }
+
+    Schedule(sync-stock) {
+      cron = {{ config.sync_cron }}
+      timezone = "UTC"
+      Workflow(@sync-stock)
+    }
+
+    Schedule(weekly-digest) {
+      cron = "0 9 * * MON"
+      Agent(@digest-writer) {
+        params = { week = {{ schedule.date }} }
+      }
+    }
+  ]
+}
 ```
 
 - **A crontab in the script.** The listener's `Schedules` are its lines: when, and what to run. The workflows they run are the script's like any other, and can be called by a route or an agent too.

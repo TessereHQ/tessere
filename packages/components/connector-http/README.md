@@ -14,27 +14,25 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-Declare an `HttpConnector` once, in the project's `Connectors`, and call it from any number of steps with a `ConnectorStep`:
+Declare an `HttpConnector` once, directly in `Project`, and call it from any number of steps with a `ConnectorStep`:
 
 ```hcl
 Config {
   warehouse_token = %env(WAREHOUSE_TOKEN)%
 }
 
-Connectors [
-  HttpConnector(warehouse_api) {
-    description = "The warehouse API"
+HttpConnector(warehouse_api) {
+  description = "The warehouse API"
 
-    Config {
-      baseUrl = {{ config.warehouse_url }}
-      headers = {
-        Authorization = "Bearer {{ config.warehouse_token }}"
-      }
-      retryCount = 2
-      retryDelay = 500
+  Config {
+    baseUrl = {{ config.warehouse_url }}
+    headers = {
+      Authorization = "Bearer {{ config.warehouse_token }}"
     }
+    retryCount = 2
+    retryDelay = 500
   }
-]
+}
 ```
 
 ```hcl

@@ -75,6 +75,14 @@ export type SchemaOptions = {
    */
   uniqueIds?: boolean;
   /**
+   * On a collection: its blocks are written directly in the body of the
+   * block that holds it, as `HttpListener(api) { ... }`, not inside
+   * `Listeners [ ... ]` (DSL-126). Each block goes to the inline collection
+   * that accepts its type, or, for a collection of schema blocks, is written
+   * `Schema(name)`.
+   */
+  inline?: boolean;
+  /**
    * Expressions anywhere inside the value must give the same value on every
    * run (DSL-102), as those a durable workflow replays.
    */

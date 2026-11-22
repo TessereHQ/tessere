@@ -114,108 +114,102 @@ Project {
     chat_page = %file("chat.html")%
   }
 
-  Models [ ... ]
+  OpenAIModel(openai) { ... }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ config.port }}
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
+    }
+
+    Routes [
+      // The chat page: open http://localhost:8080/ in a browser. The
+      // handler calls nothing, and only responds (section 9).
+      Route(chat) {
+        method = "GET"
+        path = "/"
+
+        Handlers [
+          Handler {
+            Responders [
+              Responder(page) {
+                headers = { "content-type" = "text/html; charset=utf-8" }
+                body = {{ config.chat_page }}
+              }
+            ]
+          }
+        ]
       }
 
-      Routes [
-        // The chat page: open http://localhost:8080/ in a browser. The
-        // handler calls nothing, and only responds (section 9).
-        Route(chat) {
-          method = "GET"
-          path = "/"
+      Route(ask) {
+        method = "POST"
+        path = "/ask"
 
-          Handlers [
-            Handler {
-              Responders [
-                Responder(page) {
-                  headers = { "content-type" = "text/html; charset=utf-8" }
-                  body = {{ config.chat_page }}
-                }
-              ]
-            }
-          ]
-        }
-
-        Route(ask) {
-          method = "POST"
-          path = "/ask"
-
-          Handlers [
-            Handler {
-              Agent(@shipping-assistant) {
-                params = {
-                  question = {{ request.body?.question }}
-                  // The conversation so far, which the page keeps.
-                  history = {{ request.body?.history ?? [] }}
-                }
-
-                // Streams to a client that asks for server-sent events.
-                // Others get the JSON response, as before.
-                Stream {
-                  // Besides the answer, the client sees when the agent
-                  // uses a tool. Nothing else of the run is sent.
-                  events = ["tool.started", "tool.completed"]
-                }
+        Handlers [
+          Handler {
+            Agent(@shipping-assistant) {
+              params = {
+                question = {{ request.body?.question }}
+                // The conversation so far, which the page keeps.
+                history = {{ request.body?.history ?? [] }}
               }
 
-              Responders [
-                Responder(answer) {
-                  body = {
-                    answer = {{ agent.answer }}
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-
-  Agents [
-    Agent(shipping-assistant) {
-      description = "Answers questions about shipping costs"
-      model = @openai
-      instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
-      // The earlier turns, before the question (AGT-003).
-      messages = {{ params.history }}
-      prompt = {{ params.question }}
-
-      Params {
-        schema = {
-          type = "object"
-          properties = {
-            question = { type = "string" }
-            history = {
-              type = "array"
-              items = {
-                type = "object"
-                properties = {
-                  role = { enum = ["user", "assistant"] }
-                  text = { type = "string" }
-                }
-                required = ["role", "text"]
+              // Streams to a client that asks for server-sent events.
+              // Others get the JSON response, as before.
+              Stream {
+                // Besides the answer, the client sees when the agent
+                // uses a tool. Nothing else of the run is sent.
+                events = ["tool.started", "tool.completed"]
               }
+            }
+
+            Responders [
+              Responder(answer) {
+                body = {
+                  answer = {{ agent.answer }}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+
+  Agent(shipping-assistant) {
+    description = "Answers questions about shipping costs"
+    model = @openai
+    instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
+    // The earlier turns, before the question (AGT-003).
+    messages = {{ params.history }}
+    prompt = {{ params.question }}
+
+    Params {
+      schema = {
+        type = "object"
+        properties = {
+          question = { type = "string" }
+          history = {
+            type = "array"
+            items = {
+              type = "object"
+              properties = {
+                role = { enum = ["user", "assistant"] }
+                text = { type = "string" }
+              }
+              required = ["role", "text"]
             }
           }
-          required = ["question"]
         }
+        required = ["question"]
       }
-
-      Result { ... }   // { answer: string }, as now
-      Tools [ Workflow(@shipping-cost) ]
-      maxTurns = 4
     }
-  ]
 
-  Workflows [
-    Workflow(shipping-cost) { ... }   // as now
-  ]
+    Result { ... }   // { answer: string }, as now
+    Tools [ Workflow(@shipping-cost) ]
+    maxTurns = 4
+  }
+
+  Workflow(shipping-cost) { ... }   // as now
 }
 ```
 

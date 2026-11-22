@@ -11,33 +11,31 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 A `FilesystemListener` watches a directory, its root, which can be anywhere on the host, such as a mounted volume or `/tmp`. Each `Watcher` is one kind of file it reacts to: patterns relative to the root, and the workflow or agent to run for each change.
 
 ```hcl
-Listeners [
-  FilesystemListener(orders) {
-    Config {
-      root = %env(ORDERS_DIR, "/var/spool/orders")%
-    }
+FilesystemListener(orders) {
+  Config {
+    root = %env(ORDERS_DIR, "/var/spool/orders")%
+  }
 
-    Watchers [
-      Watcher(new-orders) {
-        paths = ["inbox/*.json", "inbox/**/*.csv"]
-        on = ["created"]
-        existing = true
+  Watchers [
+    Watcher(new-orders) {
+      paths = ["inbox/*.json", "inbox/**/*.csv"]
+      on = ["created"]
+      existing = true
 
-        Workflow(@import-order) {
-          params = {
-            path = {{ file.path }}
-            name = {{ file.name }}
-          }
+      Workflow(@import-order) {
+        params = {
+          path = {{ file.path }}
+          name = {{ file.name }}
         }
       }
+    }
 
-      Watcher(prices) {
-        paths = ["config/prices.yaml"]
-        Workflow(@reload-prices)
-      }
-    ]
-  }
-]
+    Watcher(prices) {
+      paths = ["config/prices.yaml"]
+      Workflow(@reload-prices)
+    }
+  ]
+}
 ```
 
 The listener says what changed; a workflow reads the file, if it needs to, with a [`FilesystemConnector`](../connector-filesystem/README.md) whose root is the same. `file.path` is relative to the root, so the connector takes it as it is. Nobody waits for the run, so there are no responders: how each one ended is written to the app log, as `run.completed`, `run.rejected` or `run.failed`. [examples/hello-files](../../../examples/hello-files/index.tess) is a small service to try.

@@ -23,177 +23,169 @@ Project {
     openai_api_key = %env(OPENAI_API_KEY)%
   }
 
-  // The model the agent thinks with.
-  Models [
-    OpenAIModel(openai) {
-      Config {
-        apiKey = {{ config.openai_api_key }}
-        model = "gpt-6-luna"
-      }
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
     }
-  ]
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ config.port }}
+    Routes [
+      // The chat page. The handler calls nothing: it only responds.
+      Route(chat) {
+        method = "GET"
+        path = "/"
+
+        Handlers [
+          Handler {
+            Responders [
+              Responder(page) {
+                headers = { "content-type" = "text/html; charset=utf-8" }
+                // The chat page, read from the file beside this script
+                // when the service starts.
+                body = %file("chat.html")%
+              }
+            ]
+          }
+        ]
       }
 
-      Routes [
-        // The chat page. The handler calls nothing: it only responds.
-        Route(chat) {
-          method = "GET"
-          path = "/"
+      Route(ask) {
+        method = "POST"
+        path = "/ask"
 
-          Handlers [
-            Handler {
-              Responders [
-                Responder(page) {
-                  headers = { "content-type" = "text/html; charset=utf-8" }
-                  // The chat page, read from the file beside this script
-                  // when the service starts.
-                  body = %file("chat.html")%
-                }
-              ]
-            }
-          ]
-        }
-
-        Route(ask) {
-          method = "POST"
-          path = "/ask"
-
-          Handlers [
-            Handler {
-              // Calls the agent. Its result is kept as agent, for the
-              // responders below.
-              Agent(@shipping-assistant) {
-                params = {
-                  question = {{ request.body?.question }}
-                  // The conversation so far, which the chat page keeps.
-                  history = {{ request.body?.history ?? [] }}
-                }
-
-                // Streams to a client that asks for server-sent events: the
-                // answer as the model writes it, and when the agent uses a
-                // tool. Nothing else of the run is sent. Other clients get
-                // the JSON response.
-                Stream {
-                  events = ["tool.started", "tool.completed"]
-                }
+        Handlers [
+          Handler {
+            // Calls the agent. Its result is kept as agent, for the
+            // responders below.
+            Agent(@shipping-assistant) {
+              params = {
+                question = {{ request.body?.question }}
+                // The conversation so far, which the chat page keeps.
+                history = {{ request.body?.history ?? [] }}
               }
 
-              Responders [
-                Responder(answer) {
-                  body = {
-                    answer = {{ agent.answer }}
-                  }
-                }
-              ]
+              // Streams to a client that asks for server-sent events: the
+              // answer as the model writes it, and when the agent uses a
+              // tool. Nothing else of the run is sent. Other clients get
+              // the JSON response.
+              Stream {
+                events = ["tool.started", "tool.completed"]
+              }
             }
-          ]
+
+            Responders [
+              Responder(answer) {
+                body = {
+                  answer = {{ agent.answer }}
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+
+  // The model the agent thinks with.
+  OpenAIModel(agent-model) {
+    Config {
+      apiKey = {{ config.openai_api_key }}
+      model = "gpt-6-luna"
+    }
+  }
+
+  Agent(shipping-assistant) {
+    description = "An agent that Answers questions about shipping costs"
+    model = @agent-model
+    instructions = %file("INSTRUCTIONS.md")%
+    // The earlier turns of the conversation, before the question.
+    messages = {{ params.history }}
+    prompt = {{ params.question }}
+    maxTurns = 4
+
+    Params {
+      Properties [
+        Property(question) {
+          type = "string"
+          required = true
+        }
+        Property(history) {
+          Items {
+            Properties [
+              Property(role) {
+                enum = ["user", "assistant"]
+                required = true
+              }
+              Property(text) {
+                type = "string"
+                required = true
+              }
+            ]
+          }
         }
       ]
     }
-  ]
 
-  Agents [
-    Agent(shipping-assistant) {
-      description = "An agent that Answers questions about shipping costs"
-      model = @openai
-      instructions = %file("INSTRUCTIONS.md")%
-      // The earlier turns of the conversation, before the question.
-      messages = {{ params.history }}
-      prompt = {{ params.question }}
-      maxTurns = 4
-
-      Params {
-        Properties [
-          Property(question) {
-            type = "string"
-            required = true
-          }
-          Property(history) {
-            Items {
-              Properties [
-                Property(role) {
-                  enum = ["user", "assistant"]
-                  required = true
-                }
-                Property(text) {
-                  type = "string"
-                  required = true
-                }
-              ]
-            }
-          }
-        ]
-      }
-
-      // The shape of the answer: asked of the model as structured output,
-      // and checked like any workflow's result.
-      Result {
-        Properties [
-          Property(answer) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // The agent's tools are workflows of this project, or other agents.
-      // The model can use the shipping-cost workflow as a tool: the workflow's 
-      // id is the tool's name and the workflow Params define to tool input.
-      Tools [
-        Workflow(@shipping-cost)
+    // The shape of the answer: asked of the model as structured output,
+    // and checked like any workflow's result.
+    Result {
+      Properties [
+        Property(answer) {
+          type = "string"
+          required = true
+        }
       ]
     }
-  ]
 
-  Workflows [
-    Workflow(shipping-cost) {
-      description = "Calculates the cost of shipping a parcel, in euros"
+    // The agent's tools are workflows of this project, or other agents.
+    // The model can use the shipping-cost workflow as a tool: the workflow's 
+    // id is the tool's name and the workflow Params define to tool input.
+    Tools [
+      Workflow(@shipping-cost)
+    ]
+  }
 
-      Params {
-        Properties [
-          Property(weight) {
-            type = "number"
-            exclusiveMinimum = 0
-            description = "The parcel's weight in kilograms"
-            required = true
-          }
-          Property(country) {
-            enum = ["NL", "DE", "FR"]
-            description = "The destination, as an ISO country code"
-            required = true
-          }
-        ]
-      }
+  Workflow(shipping-cost) {
+    description = "Calculates the cost of shipping a parcel, in euros"
 
-      Result {
-        Properties [
-          Property(cost) {
-            type = "number"
-            required = true
-          }
-          Property(currency) {
-            enum = ["EUR"]
-            required = true
-          }
-        ]
-
-        // A workflow without steps goes straight to its resolver.
-        resolver = {{
-          const rates = {
-            NL: { base: 4.5, perKg: 1 },
-            DE: { base: 5.5, perKg: 2 },
-            FR: { base: 6, perKg: 2.5 }
-          }
-          const rate = rates[params.country]
-          
-          return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
-        }}
-      }
+    Params {
+      Properties [
+        Property(weight) {
+          type = "number"
+          exclusiveMinimum = 0
+          description = "The parcel's weight in kilograms"
+          required = true
+        }
+        Property(country) {
+          enum = ["NL", "DE", "FR"]
+          description = "The destination, as an ISO country code"
+          required = true
+        }
+      ]
     }
-  ]
+
+    Result {
+      Properties [
+        Property(cost) {
+          type = "number"
+          required = true
+        }
+        Property(currency) {
+          enum = ["EUR"]
+          required = true
+        }
+      ]
+
+      // A workflow without steps goes straight to its resolver.
+      resolver = {{
+        const rates = {
+          NL: { base: 4.5, perKg: 1 },
+          DE: { base: 5.5, perKg: 2 },
+          FR: { base: 6, perKg: 2.5 }
+        }
+        const rate = rates[params.country]
+        
+        return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+      }}
+    }
+  }
 }

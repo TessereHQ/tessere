@@ -145,6 +145,10 @@ It reports:
   that is missing, or given where its type takes none.
 - An entry its manifest does not declare, a missing required one, one written in
   the wrong form or more than once, and a value that does not match its schema.
+- A collection whose manifest marks it `inline`, such as the project's
+  listeners, written as `Name [ ... ]` rather than as the blocks it holds,
+  directly in its block's body, and a block there that no collection of the
+  block accepts.
 - An expression, placeholder or reference where the manifest does not permit one,
   and a file placeholder, such as `%json("rates.json")%`, where a value must be
   known when validating or must be a reference.
@@ -158,8 +162,9 @@ It reports:
   does not match it.
 - A property an expression reads that the schema of what it reads does not
   declare, such as `params.nmae`.
-- An `@id` that is not defined directly in a collection of the root block, or
-  is not of the kind the manifest expects, and ids repeated there.
+- An `@id` that is not one of the root block's definitions, the blocks of its
+  collections, or is not of the kind the manifest expects, and ids repeated
+  among them.
 - An alias, such as `Handler(@check)`, that stands for no definition of its type
   in an enclosing block's collections, has a body, or is not an entry of a
   collection.
@@ -180,7 +185,7 @@ script     = block ;                  (* the main file *)
 imported   = block { NL block } ;     (* an imported file *)
 block      = Name [ "(" Id ")" ] body ;
 body       = "{" [ entry { NL entry } ] "}" ;
-entry      = attribute | block | collection ;
+entry      = attribute | block | collection | import ;
 attribute  = Name "=" value ;
 collection = Name "[" [ member { NL member } ] "]" ;
 member     = block | import ;
@@ -239,76 +244,72 @@ Project {
     greeting = "Hello"
   }
 
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ config.port }}
-      }
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
+    }
 
-      Routes [
-        Route(hello) {
-          method = "POST"
-          path = "/hello"
+    Routes [
+      Route(hello) {
+        method = "POST"
+        path = "/hello"
 
-          // Handlers run in order, until one of them answers. This one calls
-          // the workflow, with parameters mapped from the request.
-          Handlers [
-            Handler {
-              Workflow(@greet) {
-                params = {
-                  name = {{ request.body?.name }}
+        // Handlers run in order, until one of them answers. This one calls
+        // the workflow, with parameters mapped from the request.
+        Handlers [
+          Handler {
+            Workflow(@greet) {
+              params = {
+                name = {{ request.body?.name }}
+              }
+            }
+
+            // Turns the workflow's result, `workflow`, into the response.
+            Responders [
+              Responder(greeting) {
+                body = {
+                  message = {{ workflow.message }}
                 }
               }
-
-              // Turns the workflow's result, `workflow`, into the response.
-              Responders [
-                Responder(greeting) {
-                  body = {
-                    message = {{ workflow.message }}
-                  }
-                }
-              ]
-            }
-          ]
-        }
-      ]
-    }
-  ]
-
-  Workflows [
-    Workflow(greet) {
-      // Workflow params and results are schemas: an object's properties are
-      // Property blocks, optional unless they say required = true.
-      Params {
-        Properties [
-          Property(name) {
-            type = "string"
-            required = true
+            ]
           }
         ]
       }
+    ]
+  }
 
-      Result {
-        Properties [
-          Property(message) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-
-      // The result is the value of the last step.
-      Steps [
-        DataStep(message) {
-          resolver = {{
-            return {
-              message: `${config.greeting}, ${params.name}!`
-            }
-          }}
+  Workflow(greet) {
+    // Workflow params and results are schemas: an object's properties are
+    // Property blocks, optional unless they say required = true.
+    Params {
+      Properties [
+        Property(name) {
+          type = "string"
+          required = true
         }
       ]
     }
-  ]
+
+    Result {
+      Properties [
+        Property(message) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+
+    // The result is the value of the last step.
+    Steps [
+      DataStep(message) {
+        resolver = {{
+          return {
+            message: `${config.greeting}, ${params.name}!`
+          }
+        }}
+      }
+    ]
+  }
 }
 ```
 

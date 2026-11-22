@@ -3,24 +3,22 @@
 Lets agents elsewhere, such as Claude, ChatGPT or an organization's own, use a project's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io).
 
 ```hcl
-Listeners [
-  McpListener(shipping-tools) {
-    Config {
-      port = 8090
-    }
-
-    Session {
-      clientId = {{ request.headers['x-client-id'] }}
-    }
-
-    Tools [
-      Workflow(@shipping-cost)
-      Agent(@packaging-advisor) {
-        description = "Advises how to pack an item so that it arrives undamaged."
-      }
-    ]
+McpListener(shipping-tools) {
+  Config {
+    port = 8090
   }
-]
+
+  Session {
+    clientId = {{ request.headers['x-client-id'] }}
+  }
+
+  Tools [
+    Workflow(@shipping-cost)
+    Agent(@packaging-advisor) {
+      description = "Advises how to pack an item so that it arrives undamaged."
+    }
+  ]
+}
 ```
 
 A tool's name, description and input are those of the workflow or agent it calls: its id, its description and its `Params` schema. A tool's `description` replaces the one clients see, and its `params` fix values clients neither choose nor see, from `request` and `session`.

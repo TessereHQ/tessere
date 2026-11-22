@@ -36,17 +36,15 @@ The proposal adds:
 A connector is declared once, with the server's endpoint and, for a server that needs one, a token from the environment:
 
 ```hcl
-Connectors [
-  McpConnector(shipping) {
-    description = "The shipping tools of examples/hello-mcp"
+McpConnector(shipping) {
+  description = "The shipping tools of examples/hello-mcp"
 
-    Config {
-      url = {{ config.shipping_url }}
-      headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
-      timeout = 10000
-    }
+  Config {
+    url = {{ config.shipping_url }}
+    headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
+    timeout = 10000
   }
-]
+}
 ```
 
 A `ConnectorStep` calls one tool. Its `options` name the tool and give its arguments:

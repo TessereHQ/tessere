@@ -224,7 +224,9 @@ export class Parser {
     const start = this.location();
     const name = this.value();
     this.advance();
-    if (this.is(TokenType.OPERATOR_ASSIGN)) {
+    if (name === Keywords.IMPORT) {
+      node.addChild(this.parseImport());
+    } else if (this.is(TokenType.OPERATOR_ASSIGN)) {
       this.advance();
       this.skipNewlines();
       node.addAttribute(new Attribute(name, this.parseValue(), start));

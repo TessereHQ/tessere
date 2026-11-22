@@ -88,7 +88,7 @@ script     = block ;                  (* the main file *)
 imported   = block { NL block } ;     (* an imported file *)
 block      = Name [ "(" Id ")" ] body ;
 body       = "{" [ entry { NL entry } ] "}" ;
-entry      = attribute | block | collection ;
+entry      = attribute | block | collection | import ;
 attribute  = Name "=" value ;
 collection = Name "[" [ member { NL member } ] "]" ;
 member     = block | import ;
@@ -120,9 +120,9 @@ pair       = ( Key | String ) "=" value ;
 - **Newlines.** Entries, pairs and members are separated by newlines. Newlines may also follow `=` or an opening `{` or `[`, and precede a closing `}` or `]`.
 - **Commas** separate the items of a list, and only those. A comma must be followed by another item, so a trailing comma is an error.
 - **Comments.** `// ...` to the end of a line, and `/* ... */`, may appear between any tokens.
-- **Reserved words.** `true`, `false` and `null` can't be used as names, ids or keys.
+- **Reserved words.** `true`, `false` and `null` can't be used as names, ids or keys, and `import` can't be used as a name.
 - **Quoted keys.** A key in an object can be quoted to hold any other text, such as `"@timestamp"` or `"application/json"`. A quoted key can't contain an expression. The key `"$__value__"` is reserved.
-- **Imports.** `import "path"` inserts the blocks of another file into a collection, at that position. The path is relative to the importing file. A file can't be imported in a cycle.
+- **Imports.** `import "path"` inserts the blocks of another file where it stands, in a collection or in a block's body, such as `Project`'s. The path is relative to the importing file. A file can't be imported in a cycle.
 
 ## Values
 
@@ -190,13 +190,13 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 
 ### References
 
-`@id` refers to a block, by its id, in one of the project's collections. Each attribute that takes a reference says what it must point to:
+`@id` refers to one of the project's definitions, the blocks written directly in [`Project`](#project), by its id. Each attribute that takes a reference says what it must point to:
 
-| Attribute                 | Points to                                  |
-| ------------------------- | ------------------------------------------ |
-| `Handler.workflow`        | A workflow, in the project's `Workflows`   |
-| `ConnectorStep.connector` | A connector, in the project's `Connectors` |
-| A schema's `type`         | A named schema, in the project's `Schemas` |
+| Attribute                 | Points to                                               |
+| ------------------------- | ------------------------------------------------------- |
+| `Handler.workflow`        | A [Workflow](#workflow)                                 |
+| `ConnectorStep.connector` | A connector, such as an [HttpConnector](#httpconnector) |
+| A schema's `type`         | A [named schema](#named-schemas), `Schema(name)`        |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance.
 
@@ -386,22 +386,20 @@ Property(rates) {
 
 ### Named schemas
 
-A shape several workflows or agents share is written once, in the project's `Schemas`, and referred to as `type = @name`:
+A shape several workflows or agents share is written once, directly in `Project`, and referred to as `type = @name`:
 
 ```hcl
-Schemas [
-  Schema(address) {
-    Properties [
-      Property(city) {
-        type = "string"
-        required = true
-      }
-    ]
-  }
-]
+Schema(address) {
+  Properties [
+    Property(city) {
+      type = "string"
+      required = true
+    }
+  ]
+}
 ```
 
-A schema that refers to a named one can add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property `required`, `default` and `name`. Named schemas can't refer to each other in a cycle. Their ids are unique across the project, whatever the kind of definition, and `Schemas` can live in a file of its own: `Schemas [ import "./schemas.tess" ]`.
+A schema that refers to a named one can add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property `required`, `default` and `name`. Named schemas can't refer to each other in a cycle. Their ids are unique across the project, whatever the kind of definition, and named schemas can live in a file of their own, imported into `Project`: `import "./schemas.tess"`.
 
 ### Formats
 
@@ -470,14 +468,14 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Config](#config)                           | `@tessere/config`               | `Project`                                       |
 | [Logger](#logger)                           | `@tessere/logger`               | `Project`                                       |
 | [ConsoleSink](#consolesink)                 | `@tessere/sink-console`         | `Logger.Sinks`                                  |
-| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project.Listeners`                             |
+| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project`                                       |
 | [Route](#route)                             | `@tessere/listener-http`        | `HttpListener.Routes`                           |
 | [Handler](#handler)                         | `@tessere/listener-http`        | `HttpListener.Handlers`, `Route.Handlers`       |
 | [Responder](#responder)                     | `@tessere/listener-http`        | `HttpListener.Responders`, `Handler.Responders` |
-| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project.Connectors`                            |
-| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`        | `Project.Connectors`                            |
-| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem` | `Project.Connectors`                            |
-| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project.Workflows`                             |
+| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project`                                       |
+| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`        | `Project`                                       |
+| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem` | `Project`                                       |
+| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project`                                       |
 | [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
 | [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
 | [DelayStep](#delaystep)                     | `@tessere/workflow`             | `Workflow.Steps`                                |
@@ -485,21 +483,21 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [ConnectorStep](#connectorstep)             | `@tessere/workflow`             | `Workflow.Steps`                                |
 | [LogStep](#logstep)                         | `@tessere/workflow`             | `Workflow.Steps`                                |
 | [WorkflowStep](#workflowstep)               | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`      | `Project.Models`                                |
-| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`         | `Project.Models`                                |
-| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`        | `Project.Models`                                |
-| [Agent](#agent)                             | `@tessere/agent`                | `Project.Agents`                                |
+| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`      | `Project`                                       |
+| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`         | `Project`                                       |
+| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`        | `Project`                                       |
+| [Agent](#agent)                             | `@tessere/agent`                | `Project`                                       |
 | [AgentStep](#agentstep)                     | `@tessere/agent`                | `Workflow.Steps`                                |
 | [PromptStep](#promptstep)                   | `@tessere/agent`                | `Workflow.Steps`                                |
-| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`         | `Project.Listeners`                             |
-| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`    | `Project.Listeners`                             |
+| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`         | `Project`                                       |
+| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`    | `Project`                                       |
 | [Schedule](#schedule)                       | `@tessere/listener-schedule`    | `ScheduleListener.Schedules`                    |
-| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`  | `Project.Listeners`                             |
+| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`  | `Project`                                       |
 | [Watcher](#watcher)                         | `@tessere/listener-filesystem`  | `FilesystemListener.Watchers`                   |
 
 ### Project
 
-The root block of every script. It holds the service's configuration, its app log, and its connectors, listeners and workflows. It takes no id. [Manifest](../packages/components/project/manifest.yaml)
+The root block of every script. It holds the service's configuration, its app log, and its **definitions**: its models, connectors, listeners, agents, workflows and named schemas. It takes no id. [Manifest](../packages/components/project/manifest.yaml)
 
 | Attribute     | Value                                                                      | Required | Expression |
 | ------------- | -------------------------------------------------------------------------- | -------- | ---------- |
@@ -509,16 +507,18 @@ The root block of every script. It holds the service's configuration, its app lo
 | `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
 | `license`     | String                                                                     |          | —          |
 
-| Entry        | Holds                                                                                 | Required          |
-| ------------ | ------------------------------------------------------------------------------------- | ----------------- |
-| `Config`     | The project's [Config](#config)                                                       |                   |
-| `Logger`     | The app log's settings, a [Logger](#logger)                                           |                   |
-| `Connectors` | Connectors, such as [HttpConnector](#httpconnector) and [McpConnector](#mcpconnector) |                   |
-| `Listeners`  | Listeners, such as [HttpListener](#httplistener)                                      | Yes, at least one |
-| `Workflows`  | Workflows, [Workflow](#workflow)                                                      |                   |
-| `Schemas`    | Named schemas, `Schema(name)` ([Schemas](#schemas))                                   |                   |
+| Block          | What it is                                                                                                                                     | Required          |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `Config`       | The project's [Config](#config)                                                                                                                |                   |
+| `Logger`       | The app log's settings, a [Logger](#logger)                                                                                                    |                   |
+| A model        | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel) or [BedrockModel](#bedrockmodel)                                                |                   |
+| A connector    | [HttpConnector](#httpconnector), [McpConnector](#mcpconnector) or [FilesystemConnector](#filesystemconnector)                                  |                   |
+| A listener     | [HttpListener](#httplistener), [McpListener](#mcplistener), [ScheduleListener](#schedulelistener) or [FilesystemListener](#filesystemlistener) | Yes, at least one |
+| An agent       | [Agent](#agent)                                                                                                                                |                   |
+| A workflow     | [Workflow](#workflow)                                                                                                                          |                   |
+| A named schema | `Schema(name)` ([Named schemas](#named-schemas))                                                                                               |                   |
 
-Connectors, workflows and named schemas are referred to by their id, from anywhere in the script.
+`Config` and `Logger` are written at most once. The definitions are written directly in `Project`, as many as the project needs and in any order, each with an id that is unique across the project, whatever its kind. Models, connectors, agents, workflows and named schemas are referred to by their id, from anywhere in the script.
 
 ### Config
 
@@ -1614,31 +1614,31 @@ index.tess:30:24: error DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id
 
 That is the file, line and column; the severity, `error` or `warning`; the code; and a message, often with the alternatives. A problem in an imported file also names the files that imported it. Errors stop a script from running, and warnings don't.
 
-| Code                       | Raised when                                                                                                                                              |
-| -------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DSL_SYNTAX`               | The text doesn't match the grammar                                                                                                                       |
-| `DSL_IMPORT`               | An imported file is missing, holds no blocks, is outside the project root, or is imported in a cycle                                                     |
-| `DSL_UNKNOWN_TYPE`         | A block's type doesn't exist in the distribution                                                                                                         |
-| `DSL_TYPE_NOT_ACCEPTED`    | A block's type isn't accepted where it is written                                                                                                        |
-| `DSL_ID_REQUIRED`          | A block's type requires an id and none is given, or takes none and one is                                                                                |
-| `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child block or collection isn't declared by the block's type                                                                               |
-| `DSL_MISSING_REQUIRED`     | A required attribute, child block or collection is missing                                                                                               |
-| `DSL_INVALID_VALUE`        | A value doesn't match what its attribute accepts                                                                                                         |
-| `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object                                                                                             |
-| `DSL_DUPLICATE_ID`         | An id isn't unique where it must be                                                                                                                      |
-| `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or one of the wrong kind                                                                                                      |
-| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle, such as two agents that are each other's tools                                                               |
-| `DSL_EXCLUSIVE`            | A block gives more than one of the entries it takes only one of, such as a handler's `Workflow` and `Agent`                                              |
-| `DSL_UNKNOWN_EVENT`        | A name in a `Stream`'s or `Progress`'s `events`, or an `Event`'s `on`, matches no event a block declares                                                 |
-| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%`, `%json(...)%` or `%yaml(...)%` can't be read                                                                                |
-| `DSL_INVALID_FILE`         | The file of a `%json(...)%` or `%yaml(...)%` isn't valid JSON or YAML                                                                                    |
-| `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once |
-| `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                            |
-| `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                         |
-| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given                                                           |
-| `DSL_UNKNOWN_PROPERTY`     | An expression reads a property that the schema of what it reads doesn't declare, such as `params.nmae`                                                   |
-| `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects what is in it                                                                                   |
-| `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body without a `return`                                                                              |
+| Code                       | Raised when                                                                                                                                                                     |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DSL_SYNTAX`               | The text doesn't match the grammar                                                                                                                                              |
+| `DSL_IMPORT`               | An imported file is missing, holds no blocks, is outside the project root, or is imported in a cycle                                                                            |
+| `DSL_UNKNOWN_TYPE`         | A block's type doesn't exist in the distribution                                                                                                                                |
+| `DSL_TYPE_NOT_ACCEPTED`    | A block's type isn't accepted where it is written                                                                                                                               |
+| `DSL_ID_REQUIRED`          | A block's type requires an id and none is given, or takes none and one is                                                                                                       |
+| `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child block or collection isn't declared by the block's type, or blocks that go directly in a block, such as `Project`'s definitions, are written in a collection |
+| `DSL_MISSING_REQUIRED`     | A required attribute, child block or collection is missing                                                                                                                      |
+| `DSL_INVALID_VALUE`        | A value doesn't match what its attribute accepts                                                                                                                                |
+| `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object                                                                                                                    |
+| `DSL_DUPLICATE_ID`         | An id isn't unique where it must be                                                                                                                                             |
+| `DSL_UNRESOLVED_REFERENCE` | A reference has no target, or one of the wrong kind                                                                                                                             |
+| `DSL_REFERENCE_CYCLE`      | Definitions refer to each other in a cycle, such as two agents that are each other's tools                                                                                      |
+| `DSL_EXCLUSIVE`            | A block gives more than one of the entries it takes only one of, such as a handler's `Workflow` and `Agent`                                                                     |
+| `DSL_UNKNOWN_EVENT`        | A name in a `Stream`'s or `Progress`'s `events`, or an `Event`'s `on`, matches no event a block declares                                                                        |
+| `DSL_FILE_NOT_FOUND`       | The file of a `%file(...)%`, `%json(...)%` or `%yaml(...)%` can't be read                                                                                                       |
+| `DSL_INVALID_FILE`         | The file of a `%json(...)%` or `%yaml(...)%` isn't valid JSON or YAML                                                                                                           |
+| `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once                        |
+| `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                                                   |
+| `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                                                |
+| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given                                                                                  |
+| `DSL_UNKNOWN_PROPERTY`     | An expression reads a property that the schema of what it reads doesn't declare, such as `params.nmae`                                                                          |
+| `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects what is in it                                                                                                          |
+| `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body without a `return`                                                                                                     |
 
 Some problems only show when the service starts. They name the block and its place in the script:
 

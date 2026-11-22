@@ -7,37 +7,35 @@ The package also provides `PromptStep`, which asks a model once inside a workflo
 ## An agent
 
 ```hcl
-Agents [
-  Agent(shipping-assistant) {
-    description = "Answers questions about shipping costs"
-    model = @claude
-    instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price."
-    prompt = {{ params.question }}
+Agent(shipping-assistant) {
+  description = "Answers questions about shipping costs"
+  model = @claude
+  instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price."
+  prompt = {{ params.question }}
 
-    Params {
-      Properties [
-        Property(question) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-
-    Result {
-      Properties [
-        Property(answer) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
-
-    Tools [
-      Workflow(@shipping-cost)
-      Agent(@packaging-advisor)
+  Params {
+    Properties [
+      Property(question) {
+        type = "string"
+        required = true
+      }
     ]
   }
-]
+
+  Result {
+    Properties [
+      Property(answer) {
+        type = "string"
+        required = true
+      }
+    ]
+  }
+
+  Tools [
+    Workflow(@shipping-cost)
+    Agent(@packaging-advisor)
+  ]
+}
 ```
 
 | Entry           | Default        | Meaning                                                                                                  |

@@ -465,9 +465,27 @@ describe('Parser collections and imports', () => {
     ]);
   });
 
+  it('parses an import as an entry of a block body, in order with its other entries', () => {
+    const [root] = parse(`P {
+  x = 1
+  A(a) {}
+  import "./b.tess"
+  Items [
+    import "./c.tess"
+  ]
+}`);
+    expect(root?.children).toMatchObject([
+      { kind: NodeKind.Instance, name: 'A' },
+      { kind: NodeKind.Import, path: './b.tess' },
+      { kind: NodeKind.Collection, name: 'Items', children: [{ kind: NodeKind.Import, path: './c.tess' }] },
+    ]);
+  });
+
   it.each([
-    'P { import "./a.tess" }',
     'import "./a.tess"',
+    'P { import }',
+    'P { import foo }',
+    'P { import = "./a.tess" }',
     'P { A [ import ] }',
     'P { A [ import foo ] }',
     'P { A [ x = 1 ] }',
@@ -532,16 +550,11 @@ describe('Parser examples', () => {
       name: 'Project',
     });
     expect(collect(nodes, NodeKind.Collection).map(({ name }) => name)).toEqual(
-      expect.arrayContaining([
-        'Sinks',
-        'Connectors',
-        'Listeners',
-        'Routes',
-        'Handlers',
-        'Responders',
-        'Workflows',
-        'Steps',
-      ]),
+      expect.arrayContaining(['Sinks', 'Routes', 'Handlers', 'Responders', 'Steps']),
+    );
+    // The project's definitions are written directly in it.
+    expect(nodes[0]?.children.map(({ name }) => name)).toEqual(
+      expect.arrayContaining(['Config', 'Logger', 'AnthropicModel', 'HttpConnector', 'HttpListener', 'Workflow']),
     );
     expect(collect(nodes, NodeKind.Import).map(({ path }) => path)).toEqual(['./server-error.responder.tess']);
 

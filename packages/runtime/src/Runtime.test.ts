@@ -885,41 +885,37 @@ describe('Runtime.start', () => {
   Config {
     port = %env(TESSERE_TEST_PORT)%
   }
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = {{ Number(config.port) }}
-      }
-      Routes [
-        Route(ping) {
-          method = "GET"
-          path = "/ping"
-          Handlers [
-            Handler {
-              Workflow(@ping)
-              Responders [
-                Responder(pong) {
-                  body = "pong"
-                }
-              ]
-            }
-          ]
-        }
-      ]
+  HttpListener(api) {
+    Config {
+      port = {{ Number(config.port) }}
     }
-  ]
-  Workflows [
-    Workflow(ping) {
-      Result {
-        type = "boolean"
+    Routes [
+      Route(ping) {
+        method = "GET"
+        path = "/ping"
+        Handlers [
+          Handler {
+            Workflow(@ping)
+            Responders [
+              Responder(pong) {
+                body = "pong"
+              }
+            ]
+          }
+        ]
       }
-      Steps [
-        DataStep(pong) {
-          resolver = {{ true }}
-        }
-      ]
+    ]
+  }
+  Workflow(ping) {
+    Result {
+      type = "boolean"
     }
-  ]
+    Steps [
+      DataStep(pong) {
+        resolver = {{ true }}
+      }
+    ]
+  }
 }`;
     const runtime = await Runtime.create(services, {
       env: { ...env, TESSERE_TEST_PORT: String(port) },
@@ -938,48 +934,44 @@ describe('Runtime.start', () => {
     const port = await freePort();
     const script = (duration: string): string => `Project {
   title = "Delay"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(wait) {
-          method = "GET"
-          path = "/wait"
-          Handlers [
-            Handler {
-              Workflow(@wait)
-              Responders [
-                Responder(waited) {
-                  body = {{ workflow }}
-                }
-              ]
-            }
-          ]
-        }
-      ]
+  HttpListener(api) {
+    Config {
+      port = ${port}
     }
-  ]
-  Workflows [
-    Workflow(wait) {
-      Steps [
-        DelayStep(pause) {
-          description = "A short pause"
-          duration = ${duration}
-        }
-      ]
-      Result {
-        Properties [
-          Property(waited) {
-            type = "integer"
-            required = true
+    Routes [
+      Route(wait) {
+        method = "GET"
+        path = "/wait"
+        Handlers [
+          Handler {
+            Workflow(@wait)
+            Responders [
+              Responder(waited) {
+                body = {{ workflow }}
+              }
+            ]
           }
         ]
-        resolver = {{ ({ waited: state.pause }) }}
       }
+    ]
+  }
+  Workflow(wait) {
+    Steps [
+      DelayStep(pause) {
+        description = "A short pause"
+        duration = ${duration}
+      }
+    ]
+    Result {
+      Properties [
+        Property(waited) {
+          type = "integer"
+          required = true
+        }
+      ]
+      resolver = {{ ({ waited: state.pause }) }}
     }
-  ]
+  }
 }`;
     const invalid = await Runtime.create(services, { env, read: () => Promise.resolve(script('-1')) });
     const { diagnostics: rejected } = await invalid.validate('delay.tess');
@@ -999,98 +991,94 @@ describe('Runtime.start', () => {
     const port = await freePort();
     const script = `Project {
   title = "Sub-workflow"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(quote) {
-          method = "GET"
-          path = "/quote"
-          Handlers [
-            Handler {
-              Workflow(@quote) {
-                params = {
-                  country = {{ request.query.country }}
-                  code = {{ request.query.code }}
-                }
+  HttpListener(api) {
+    Config {
+      port = ${port}
+    }
+    Routes [
+      Route(quote) {
+        method = "GET"
+        path = "/quote"
+        Handlers [
+          Handler {
+            Workflow(@quote) {
+              params = {
+                country = {{ request.query.country }}
+                code = {{ request.query.code }}
               }
-              Responders [
-                Responder(quoted) {
-                  body = {{ workflow }}
-                }
-              ]
             }
-          ]
+            Responders [
+              Responder(quoted) {
+                body = {{ workflow }}
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+  Workflow(lookup) {
+    Params {
+      Properties [
+        Property(code) {
+          type = "string"
+          required = true
+          pattern = "^[A-Z]{2}$"
         }
       ]
     }
-  ]
-  Workflows [
-    Workflow(lookup) {
-      Params {
-        Properties [
-          Property(code) {
-            type = "string"
-            required = true
-            pattern = "^[A-Z]{2}$"
-          }
-        ]
-      }
-      Result {
-        Properties [
-          Property(code) {
-            type = "string"
-            required = true
-          }
-          Property(eu) {
-            type = "boolean"
-            required = true
-          }
-        ]
-      }
-      Steps [
-        DataStep(country) {
-          resolver = {{ ({ code: params.code, eu: params.code === "NL" }) }}
+    Result {
+      Properties [
+        Property(code) {
+          type = "string"
+          required = true
+        }
+        Property(eu) {
+          type = "boolean"
+          required = true
         }
       ]
     }
-    Workflow(quote) {
-      Params {
-        Properties [
-          Property(country) {
-            type = "string"
-            required = true
-          }
-          Property(code) {
-            type = "string"
-          }
-        ]
+    Steps [
+      DataStep(country) {
+        resolver = {{ ({ code: params.code, eu: params.code === "NL" }) }}
       }
-      Steps [
-        WorkflowStep(address) {
-          workflow = @lookup
-          params = {
-            code = {{ params.code ?? params.country.toUpperCase() }}
-          }
+    ]
+  }
+  Workflow(quote) {
+    Params {
+      Properties [
+        Property(country) {
+          type = "string"
+          required = true
+        }
+        Property(code) {
+          type = "string"
         }
       ]
-      Result {
-        Properties [
-          Property(country) {
-            type = "string"
-            required = true
-          }
-          Property(price) {
-            type = "number"
-            required = true
-          }
-        ]
-        resolver = {{ ({ country: state.address.code, price: state.address.eu ? 10 : 25 }) }}
-      }
     }
-  ]
+    Steps [
+      WorkflowStep(address) {
+        workflow = @lookup
+        params = {
+          code = {{ params.code ?? params.country.toUpperCase() }}
+        }
+      }
+    ]
+    Result {
+      Properties [
+        Property(country) {
+          type = "string"
+          required = true
+        }
+        Property(price) {
+          type = "number"
+          required = true
+        }
+      ]
+      resolver = {{ ({ country: state.address.code, price: state.address.eu ? 10 : 25 }) }}
+    }
+  }
 }`;
     const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
     running.push(runtime);
@@ -1114,87 +1102,83 @@ describe('Runtime.start', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
       edit(`Project {
   title = "Bundles"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(summary) {
-          method = "GET"
-          path = "/summary"
-          Handlers [
-            Handler {
-              Workflow(@summary) {
-                params = {
-                  userId = {{ request.query.user }}
-                }
+  HttpListener(api) {
+    Config {
+      port = ${port}
+    }
+    Routes [
+      Route(summary) {
+        method = "GET"
+        path = "/summary"
+        Handlers [
+          Handler {
+            Workflow(@summary) {
+              params = {
+                userId = {{ request.query.user }}
               }
-              Responders [
-                Responder(summarized) {
-                  body = {{ workflow }}
-                }
-              ]
             }
-          ]
-        }
-      ]
-    }
-  ]
-  Workflows [
-    Workflow(summary) {
-      Params {
-        Properties [
-          Property(userId) {
-            type = "string"
-            required = true
+            Responders [
+              Responder(summarized) {
+                body = {{ workflow }}
+              }
+            ]
           }
         ]
       }
-      Result {
-        Properties [
-          Property(text) {
-            type = "string"
-            required = true
-          }
-          Property(seen) {
-            Items {
-              type = "string"
-            }
-            required = true
-          }
-        ]
-      }
-      Steps [
-        BundleStep(profile) {
-          concurrent = true
-          Steps [
-            DataStep(user) {
-              resolver = {{ ({ name: params.userId === "ada" ? "Ada" : "Someone" }) }}
-            }
-            DataStep(orders) {
-              resolver = {{ [{ sku: "tea", amount: 4 }, { sku: "pot", amount: 20 }] }}
-            }
-          ]
-          resolver = {{ ({ name: state.user.name, orders: state.orders }) }}
-        }
-        BundleStep(invoice) {
-          Steps [
-            DataStep(lines) {
-              resolver = {{ state.profile.orders.map((o) => ({ sku: o.sku, amount: o.amount })) }}
-            }
-            DataStep(total) {
-              resolver = {{ state.lines.reduce((sum, l) => sum + l.amount, 0) }}
-            }
-          ]
-          resolver = {{ ({ lines: state.lines, total: state.total }) }}
-        }
-        DataStep(summary) {
-          resolver = {{ ({ text: \`\${state.profile.name}: \${state.invoice.total}\`, seen: Object.keys(state) }) }}
+    ]
+  }
+  Workflow(summary) {
+    Params {
+      Properties [
+        Property(userId) {
+          type = "string"
+          required = true
         }
       ]
     }
-  ]
+    Result {
+      Properties [
+        Property(text) {
+          type = "string"
+          required = true
+        }
+        Property(seen) {
+          Items {
+            type = "string"
+          }
+          required = true
+        }
+      ]
+    }
+    Steps [
+      BundleStep(profile) {
+        concurrent = true
+        Steps [
+          DataStep(user) {
+            resolver = {{ ({ name: params.userId === "ada" ? "Ada" : "Someone" }) }}
+          }
+          DataStep(orders) {
+            resolver = {{ [{ sku: "tea", amount: 4 }, { sku: "pot", amount: 20 }] }}
+          }
+        ]
+        resolver = {{ ({ name: state.user.name, orders: state.orders }) }}
+      }
+      BundleStep(invoice) {
+        Steps [
+          DataStep(lines) {
+            resolver = {{ state.profile.orders.map((o) => ({ sku: o.sku, amount: o.amount })) }}
+          }
+          DataStep(total) {
+            resolver = {{ state.lines.reduce((sum, l) => sum + l.amount, 0) }}
+          }
+        ]
+        resolver = {{ ({ lines: state.lines, total: state.total }) }}
+      }
+      DataStep(summary) {
+        resolver = {{ ({ text: \`\${state.profile.name}: \${state.invoice.total}\`, seen: Object.keys(state) }) }}
+      }
+    ]
+  }
 }`);
 
     it('runs steps in bundles, and gives the steps after a bundle only its value', async () => {
@@ -1211,7 +1195,7 @@ describe('Runtime.start', () => {
     it.each([
       [
         'a bundle without a resolver',
-        '          resolver = {{ ({ lines: state.lines, total: state.total }) }}\n',
+        '        resolver = {{ ({ lines: state.lines, total: state.total }) }}\n',
         '',
         'DSL_MISSING_REQUIRED',
       ],
@@ -1238,87 +1222,83 @@ describe('Runtime.start', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
       edit(`Project {
   title = "Conditions"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(points) {
-          method = "GET"
-          path = "/points"
-          Handlers [
-            Handler {
-              Workflow(@points) {
-                params = {
-                  customerId = {{ request.query.customer }}
-                }
+  HttpListener(api) {
+    Config {
+      port = ${port}
+    }
+    Routes [
+      Route(points) {
+        method = "GET"
+        path = "/points"
+        Handlers [
+          Handler {
+            Workflow(@points) {
+              params = {
+                customerId = {{ request.query.customer }}
               }
-              Responders [
-                Responder(found) {
-                  body = {{ workflow }}
-                }
-              ]
             }
-          ]
-        }
-      ]
-    }
-  ]
-  Workflows [
-    Workflow(points) {
-      Params {
-        Properties [
-          Property(customerId) {
-            type = "string"
-            required = true
+            Responders [
+              Responder(found) {
+                body = {{ workflow }}
+              }
+            ]
           }
         ]
       }
-      Result {
-        Properties [
-          Property(member) {
-            type = "boolean"
-            required = true
-          }
-          Property(points) {
-            type = "integer"
-            required = true
-          }
-          Property(seen) {
-            type = "any"
-            required = true
-          }
-        ]
-      }
-      Steps [
-        DataStep(customer) {
-          resolver = {{ ({ loyaltyId: params.customerId === "ada" ? "L1" : null }) }}
-        }
-        HaltStep(blocked) {
-          condition = {{ params.customerId === "mallory" }}
-          resolver = {{ ({ member: false, points: 0, seen: "blocked" }) }}
-        }
-        BundleStep(loyalty) {
-          condition = {{ state.customer.loyaltyId !== null }}
-          Steps [
-            DataStep(account) {
-              resolver = {{ ({ points: 120 }) }}
-            }
-          ]
-          resolver = {{ state.account }}
-        }
-        LogStep(note) {
-          condition = {{ state.loyalty === null }}
-          level = "info"
-          message = "Not a member"
-        }
-        DataStep(summary) {
-          resolver = {{ ({ member: state.loyalty !== null, points: state.loyalty?.points ?? 0, seen: state }) }}
+    ]
+  }
+  Workflow(points) {
+    Params {
+      Properties [
+        Property(customerId) {
+          type = "string"
+          required = true
         }
       ]
     }
-  ]
+    Result {
+      Properties [
+        Property(member) {
+          type = "boolean"
+          required = true
+        }
+        Property(points) {
+          type = "integer"
+          required = true
+        }
+        Property(seen) {
+          type = "any"
+          required = true
+        }
+      ]
+    }
+    Steps [
+      DataStep(customer) {
+        resolver = {{ ({ loyaltyId: params.customerId === "ada" ? "L1" : null }) }}
+      }
+      HaltStep(blocked) {
+        condition = {{ params.customerId === "mallory" }}
+        resolver = {{ ({ member: false, points: 0, seen: "blocked" }) }}
+      }
+      BundleStep(loyalty) {
+        condition = {{ state.customer.loyaltyId !== null }}
+        Steps [
+          DataStep(account) {
+            resolver = {{ ({ points: 120 }) }}
+          }
+        ]
+        resolver = {{ state.account }}
+      }
+      LogStep(note) {
+        condition = {{ state.loyalty === null }}
+        level = "info"
+        message = "Not a member"
+      }
+      DataStep(summary) {
+        resolver = {{ ({ member: state.loyalty !== null, points: state.loyalty?.points ?? 0, seen: state }) }}
+      }
+    ]
+  }
 }`);
 
     it('skips the steps whose condition does not hold, with null as their value', async () => {
@@ -1377,78 +1357,74 @@ describe('Runtime.start', () => {
     const script = (port: number, edit: (script: string) => string = (same) => same): string =>
       edit(`Project {
   title = "Step results"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(price) {
-          method = "GET"
-          path = "/price"
-          Handlers [
-            Handler {
-              Workflow(@price) {
-                params = {
-                  amount = {{ request.query.amount }}
-                }
-              }
-              Responders [
-                Responder(priced) {
-                  body = {{ workflow }}
-                }
-              ]
-            }
-          ]
-        }
-      ]
+  HttpListener(api) {
+    Config {
+      port = ${port}
     }
-  ]
-  Workflows [
-    Workflow(price) {
-      Params {
-        Properties [
-          Property(amount) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-      Result {
-        Properties [
-          Property(amount) {
-            type = "number"
-            required = true
-          }
-          Property(currency) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-      Steps [
-        HaltStep(free) {
-          condition = {{ params.amount === "0" }}
-          resolver = {{ ({ amount: 0, currency: "EUR" }) }}
-        }
-        DataStep(quote) {
-          resolver = {{ ({ amount: params.amount === "nonsense" ? "nonsense" : Number(params.amount) }) }}
-          Result {
-            Properties [
-              Property(amount) {
-                type = "number"
-                required = true
+    Routes [
+      Route(price) {
+        method = "GET"
+        path = "/price"
+        Handlers [
+          Handler {
+            Workflow(@price) {
+              params = {
+                amount = {{ request.query.amount }}
               }
-              Property(currency) {
-                type = "string"
-                default = "EUR"
+            }
+            Responders [
+              Responder(priced) {
+                body = {{ workflow }}
               }
             ]
           }
+        ]
+      }
+    ]
+  }
+  Workflow(price) {
+    Params {
+      Properties [
+        Property(amount) {
+          type = "string"
+          required = true
         }
       ]
     }
-  ]
+    Result {
+      Properties [
+        Property(amount) {
+          type = "number"
+          required = true
+        }
+        Property(currency) {
+          type = "string"
+          required = true
+        }
+      ]
+    }
+    Steps [
+      HaltStep(free) {
+        condition = {{ params.amount === "0" }}
+        resolver = {{ ({ amount: 0, currency: "EUR" }) }}
+      }
+      DataStep(quote) {
+        resolver = {{ ({ amount: params.amount === "nonsense" ? "nonsense" : Number(params.amount) }) }}
+        Result {
+          Properties [
+            Property(amount) {
+              type = "number"
+              required = true
+            }
+            Property(currency) {
+              type = "string"
+              default = "EUR"
+            }
+          ]
+        }
+      }
+    ]
+  }
 }`);
 
     it("checks a step's value against its Result, with its defaults applied", async () => {
@@ -1470,7 +1446,7 @@ describe('Runtime.start', () => {
       ['a HaltStep', 'resolver = {{ ({ amount: 0, currency: "EUR" }) }}'],
       ['a LogStep', null],
     ])('rejects a Result on %s, which stores no value', async (_what, from) => {
-      const result = '\n          Result {\n            type = "any"\n          }';
+      const result = '\n        Result {\n          type = "any"\n        }';
       const runtime = await Runtime.create(services, {
         env,
         read: () =>
@@ -1478,8 +1454,8 @@ describe('Runtime.start', () => {
             script(8080, (text) =>
               from === null
                 ? text.replace(
-                    '        DataStep(quote) {',
-                    `        LogStep(note) {\n          level = "info"\n          message = "Pricing"${result}\n        }\n        DataStep(quote) {`,
+                    '      DataStep(quote) {',
+                    `      LogStep(note) {\n        level = "info"\n        message = "Pricing"${result}\n      }\n      DataStep(quote) {`,
                   )
                 : text.replace(from, `${from}${result}`),
             ),
@@ -1496,29 +1472,25 @@ describe('Runtime.start', () => {
       `Workflow(${id}) {\n      Result {\n        type = "any"\n      }\n      Steps [\n        WorkflowStep(call) {\n          workflow = @${target}\n        }\n      ]\n    }`;
     const script = `Project {
   title = "Cycle"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = 8080
-      }
-      Routes [
-        Route(a) {
-          method = "GET"
-          path = "/a"
-          Handlers [
-            Handler {
-              Workflow(@a)
-            }
-          ]
-        }
-      ]
+  HttpListener(api) {
+    Config {
+      port = 8080
     }
-  ]
-  Workflows [
-    ${step('a', 'b')}
-    ${step('b', 'a')}
-    ${step('c', 'c')}
-  ]
+    Routes [
+      Route(a) {
+        method = "GET"
+        path = "/a"
+        Handlers [
+          Handler {
+            Workflow(@a)
+          }
+        ]
+      }
+    ]
+  }
+  ${step('a', 'b')}
+  ${step('b', 'a')}
+  ${step('c', 'c')}
 }`;
     const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
     const { diagnostics } = await runtime.validate('cycle.tess');
@@ -1539,34 +1511,30 @@ describe('Runtime.start', () => {
   ])('rejects a workflow %s, since every workflow says what it returns', async (_what, result, expected) => {
     const script = `Project {
   title = "Result"
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = 8080
+  HttpListener(api) {
+    Config {
+      port = 8080
+    }
+    Routes [
+      Route(ping) {
+        method = "GET"
+        path = "/ping"
+        Handlers [
+          Handler {
+            Workflow(@ping)
+          }
+        ]
       }
-      Routes [
-        Route(ping) {
-          method = "GET"
-          path = "/ping"
-          Handlers [
-            Handler {
-              Workflow(@ping)
-            }
-          ]
-        }
-      ]
-    }
-  ]
-  Workflows [
-    Workflow(ping) {
-      ${result}
-      Steps [
-        DataStep(pong) {
-          resolver = {{ true }}
-        }
-      ]
-    }
-  ]
+    ]
+  }
+  Workflow(ping) {
+    ${result}
+    Steps [
+      DataStep(pong) {
+        resolver = {{ true }}
+      }
+    ]
+  }
 }`;
     const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
     const { diagnostics } = await runtime.validate('result.tess');
@@ -1585,52 +1553,46 @@ describe('Runtime.start', () => {
     const port = await freePort();
     const script = `Project {
   title = "Connector"
-  Connectors [
-    HttpConnector(other) {
-      Config {
-        baseUrl = "http://127.0.0.1:${otherPort}"
-      }
+  HttpConnector(other) {
+    Config {
+      baseUrl = "http://127.0.0.1:${otherPort}"
     }
-  ]
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(call) {
-          method = "GET"
-          path = "/call"
-          Handlers [
-            Handler {
-              Workflow(@call)
-              Responders [
-                Responder(ok) {
-                  body = {{ workflow.data }}
-                }
-              ]
-            }
-          ]
-        }
-      ]
+  }
+  HttpListener(api) {
+    Config {
+      port = ${port}
     }
-  ]
-  Workflows [
-    Workflow(call) {
-      Result {
-        type = "any"
-      }
-      Steps [
-        ConnectorStep(other) {
-          connector = @other
-          options = {
-            method = "GET"
-            path = "/stock"
+    Routes [
+      Route(call) {
+        method = "GET"
+        path = "/call"
+        Handlers [
+          Handler {
+            Workflow(@call)
+            Responders [
+              Responder(ok) {
+                body = {{ workflow.data }}
+              }
+            ]
           }
-        }
-      ]
+        ]
+      }
+    ]
+  }
+  Workflow(call) {
+    Result {
+      type = "any"
     }
-  ]
+    Steps [
+      ConnectorStep(other) {
+        connector = @other
+        options = {
+          method = "GET"
+          path = "/stock"
+        }
+      }
+    ]
+  }
 }`;
     try {
       const runtime = await Runtime.create(services, { env, read: () => Promise.resolve(script) });
@@ -1665,54 +1627,48 @@ describe('Runtime.start', () => {
   Config {
     retries = "1"
   }
-  Connectors [
-    HttpConnector(flaky) {
-      Config {
-        baseUrl = "http://127.0.0.1:${flakyPort}"
-        retryCount = {{ Number(config.retries) }}
-        retryDelay = 10
-      }
+  HttpConnector(flaky) {
+    Config {
+      baseUrl = "http://127.0.0.1:${flakyPort}"
+      retryCount = {{ Number(config.retries) }}
+      retryDelay = 10
     }
-  ]
-  Listeners [
-    HttpListener(api) {
-      Config {
-        port = ${port}
-      }
-      Routes [
-        Route(call) {
-          method = "GET"
-          path = "/call"
-          Handlers [
-            Handler {
-              Workflow(@call)
-              Responders [
-                Responder(ok) {
-                  body = {{ workflow.data }}
-                }
-              ]
-            }
-          ]
-        }
-      ]
+  }
+  HttpListener(api) {
+    Config {
+      port = ${port}
     }
-  ]
-  Workflows [
-    Workflow(call) {
-      Result {
-        type = "any"
-      }
-      Steps [
-        ConnectorStep(flaky) {
-          connector = @flaky
-          options = {
-            method = "GET"
-            path = "/stock"
+    Routes [
+      Route(call) {
+        method = "GET"
+        path = "/call"
+        Handlers [
+          Handler {
+            Workflow(@call)
+            Responders [
+              Responder(ok) {
+                body = {{ workflow.data }}
+              }
+            ]
           }
-        }
-      ]
+        ]
+      }
+    ]
+  }
+  Workflow(call) {
+    Result {
+      type = "any"
     }
-  ]
+    Steps [
+      ConnectorStep(flaky) {
+        connector = @flaky
+        options = {
+          method = "GET"
+          path = "/stock"
+        }
+      }
+    ]
+  }
 }`;
     try {
       const runtime = await Runtime.create(services, {
@@ -1814,7 +1770,7 @@ describe('the app log', () => {
     const edit = (source: string): string =>
       source
         .replace(
-          '  Listeners [',
+          '  HttpListener(api) {',
           `  Logger {
     level = "warn"
 
@@ -1825,18 +1781,18 @@ describe('the app log', () => {
     ]
   }
 
-  Listeners [`,
+  HttpListener(api) {`,
         )
         .replace(
-          '      Steps [',
-          `      Steps [
-        LogStep(note) {
-          level = "warn"
-          message = "Greeting someone"
-          data = {{ params.name }}
-        }`,
+          '    Steps [',
+          `    Steps [
+      LogStep(note) {
+        level = "warn"
+        message = "Greeting someone"
+        data = {{ params.name }}
+      }`,
         )
-        .replace('        DataStep(message) {', '        DataStep(message) {\n          logLevel = "debug"');
+        .replace('      DataStep(message) {', '      DataStep(message) {\n        logLevel = "debug"');
     const records = await recordsOn(process.stderr, () => greet(edit, 'fatal'));
     expect(records.map(({ stream, event }) => `${stream} ${event?.name}`)).toEqual([
       'app outcome.logged',
@@ -1862,12 +1818,12 @@ describe('the app log', () => {
   it("ties every record of a request to its session, with what the listener's session mapping gives", async () => {
     const edit = (source: string): string =>
       source.replace(
-        '    HttpListener(api) {',
-        `    HttpListener(api) {
-      Session {
-        caller = {{ request.body.name }}
-        absent = {{ request.headers["x-absent"] }}
-      }`,
+        '  HttpListener(api) {',
+        `  HttpListener(api) {
+    Session {
+      caller = {{ request.body.name }}
+      absent = {{ request.headers["x-absent"] }}
+    }`,
       );
     const records = await recordsOn(process.stdout, () => greet(edit, 'debug'));
     const app = records.filter(({ stream }) => stream === 'app');
