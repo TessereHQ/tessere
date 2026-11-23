@@ -113,12 +113,7 @@ None holds the value of a parameter or a row.
 
 ## Testing
 
-`npm test connector-mysql` runs the connector around a stand-in for the driver, which behaves as `mysql2` does. MySQL has no server that runs inside the tests, as Postgres has PGlite, so the tests against MySQL itself, in [src/Database.test.ts](src/Database.test.ts), run only when `TESSERE_TEST_MYSQL_URL` names a database whose tables `tessere_customers`, `tessere_orders` and `tessere_kinds` they may replace. The database of `examples/hello-mysql` serves:
-
-```bash
-docker compose -f examples/hello-mysql/compose.yaml up -d --wait
-TESSERE_TEST_MYSQL_URL=mysql://shop:hello@127.0.0.1:3306/shop npm test connector-mysql
-```
+`npm test connector-mysql` runs the connector's unit tests, which need no database. [src/MysqlConnector.test.ts](src/MysqlConnector.test.ts) stands in for `mysql2`, to try every request, statement, value, failure, retry, timeout, lost connection, check and setting. [src/Driver.test.ts](src/Driver.test.ts) runs the connector with the real driver against a stand-in for MySQL's server: a server of the test's own that speaks MySQL's client/server protocol, records what each connection sends, and gives the replies the test scripts, encoded as MySQL encodes them. So it shows what the connector asks of MySQL, on which connection and in which order, and what it makes of the driver's own values and errors.
 
 ## Installation
 

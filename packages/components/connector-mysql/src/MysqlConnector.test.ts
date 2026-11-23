@@ -5,14 +5,17 @@ import type { IEventEmitter, LogInput } from '@tessere/core';
 // The connector's behavior around the driver, with a stand-in for mysql2
 // that behaves as the driver does: a pool of connections whose `execute`
 // emits `fields`, a `result` for each row or the header of a write, and
-// `end`, or `error`. What each statement gives is the test's `server`.
-// Database.test.ts runs the connector against MySQL itself.
+// `end`, or `error`; a connection that is lost emits `error` itself, and
+// tells the statement it runs nothing. What each statement gives is the
+// test's `server`. Driver.test.ts runs the connector with the real driver,
+// against a stand-in for MySQL's server.
 
 type Field = { name: string; columnType: number };
 type Reply =
   | { fields: Field[]; rows: unknown[][] }
   | { header: { affectedRows: number | string; insertId: number | string } }
   | { error: unknown }
+  | { lost: unknown }
   | { never: true };
 
 type Server = {
@@ -75,6 +78,10 @@ class FakeConnection extends EventEmitter {
     const reply = server.reply(options.sql, options.values);
     setImmediate(() => {
       if ('never' in reply) {
+        return;
+      }
+      if ('lost' in reply) {
+        this.emit('error', reply.lost);
         return;
       }
       if ('error' in reply) {
@@ -574,7 +581,7 @@ describe('failures', () => {
       calls += 1;
       return calls === 1
         ? {
-            error: Object.assign(new Error('Connection lost: The server closed the connection.'), {
+            lost: Object.assign(new Error('Connection lost: The server closed the connection.'), {
               code: 'PROTOCOL_CONNECTION_LOST',
               fatal: true,
             }),
@@ -623,8 +630,8 @@ describe('failures', () => {
 });
 
 describe('connections', () => {
-  it('report one that fails while idle, and not one a step uses', async () => {
-    const { connector, events, pool } = connectorOf({ timeout: 100 });
+  it('report one that fails while idle, and fail the step of one a step uses, without waiting for its timeout', async () => {
+    const { connector, events, pool } = connectorOf({ timeout: 30_000 });
     await connector.do({ sql: 'SELECT 1' });
     pool.all[0]?.emit('error', new Error('Connection lost: The server closed the connection.'));
     expect(events.named('connection.lost')).toEqual([{ error: 'Connection lost: The server closed the connection.' }]);
@@ -635,7 +642,10 @@ describe('connections', () => {
       await new Promise((resolve) => setImmediate(resolve));
     }
     pool.all[0]?.emit('error', new Error('lost while busy'));
-    await expect(running).resolves.toMatchObject({ code: 'MYSQL_TIMEOUT' });
+    await expect(running).resolves.toMatchObject({
+      code: 'MYSQL_CONNECTION',
+      message: 'The SQL of the step failed: lost while busy',
+    });
     expect(events.named('connection.lost')).toHaveLength(1);
   });
 

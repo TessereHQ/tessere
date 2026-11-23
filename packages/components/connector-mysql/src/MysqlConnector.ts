@@ -793,12 +793,19 @@ export class MysqlConnector implements IConnector {
       let header: ResultSetHeader | undefined;
       const rows: unknown[][] = [];
       let done = false;
+      // The driver tells only the connection, not the statement it runs,
+      // that the connection was lost.
+      const lost = (error: unknown): void => {
+        fail(error);
+      };
       const fail = (error: unknown): void => {
         if (!done) {
           done = true;
+          connection.off('error', lost);
           reject(this.located(error, statement, sql));
         }
       };
+      connection.on('error', lost);
       const command = connection.execute({ sql: statement.text, values, rowsAsArray: true });
       command.on('fields', (received: FieldPacket[] | undefined) => {
         fields = received;
@@ -822,6 +829,7 @@ export class MysqlConnector implements IConnector {
           return;
         }
         done = true;
+        connection.off('error', lost);
         try {
           resolve(this.response(fields, rows, header));
         } catch (error) {
