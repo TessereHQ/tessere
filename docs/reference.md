@@ -81,48 +81,67 @@ A file named `.env` in the working directory sets environment variables before t
 
 ## Script syntax
 
-A script is a main file, which holds the root block, and the files it imports, each holding one or more blocks. Files are UTF-8 text, and by convention end in `.tess`.
+A script is a main file, which holds the root block, and the files it imports, each holding one or more blocks. Files are UTF-8 text, and by convention end in `.tess`. The structure of a script is its indentation: the entries of a block are the lines below it, indented by two more spaces.
 
-```ebnf
-script     = block ;                  (* the main file *)
-imported   = block { NL block } ;     (* an imported file *)
-block      = Name [ "(" Id ")" ] body ;
-body       = "{" [ entry { NL entry } ] "}" ;
-entry      = attribute | block | collection | import ;
-attribute  = Name "=" value ;
-collection = Name "[" [ member { NL member } ] "]" ;
-member     = block | import ;
-import     = "import" String ;
+```text
+Project
+  title = "Hello"
 
-value      = String | Number | Boolean | Null | list | object | Reference
-           | EnvPlaceholder | SecretPlaceholder | FilePlaceholder | Expression ;
-list       = "[" [ value { "," value } ] "]" ;
-object     = "{" [ pair { NL pair } ] "}" ;
-pair       = ( Key | String ) "=" value ;
+  HttpListener(api)
+    Config
+      port = 8080
+
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
 ```
 
-| Terminal            | Form                                                                            |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `NL`                | One or more newlines                                                            |
-| `Name`              | A letter or `_`, then letters, digits or `_`                                    |
-| `Id`, `Key`         | A `Name` that may also contain `-` after the first character                    |
-| `String`            | `" ... "` or `' ... '`                                                          |
-| `Number`            | Integer, float or exponent, optionally negative, or `0x`, `0b` or `0o` prefixed |
-| `Boolean`           | `true` or `false`                                                               |
-| `Null`              | `null`                                                                          |
-| `Reference`         | `@` followed by an `Id`                                                         |
-| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
-| `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
-| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                 |
-| `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
+```ebnf
+script     = block ;                                 (* the main file *)
+imported   = block { block } ;                       (* an imported file *)
+block      = header NL [ INDENT { entry } DEDENT ] ;
+header     = Name [ "(" [ "@" ] Id ")" ] [ ":" type ] ;
+entry      = attribute | object | block | property | import ;
+attribute  = Name "=" value NL ;
+object     = Name NL [ INDENT ( { pair } | { item } ) DEDENT ] ;   (* an object, or a list of items *)
+pair       = Key "=" value NL | Key NL [ INDENT ( { pair } | { item } ) DEDENT ] ;
+item       = "- " ( value NL | pair { pair } ) ;
+import     = "import" String NL ;
 
-- **Names.** A name that starts with a capital letter is a block's type, a child block or a collection. One that starts with a lower-case letter or `_` is an attribute.
-- **Newlines.** Entries, pairs and members are separated by newlines. Newlines may also follow `=` or an opening `{` or `[`, and precede a closing `}` or `]`.
-- **Commas** separate the items of a list, and only those. A comma must be followed by another item, so a trailing comma is an error.
+value      = String | Number | Boolean | Null | list | Reference
+           | EnvPlaceholder | SecretPlaceholder | FilePlaceholder | Expression ;
+list       = "[" [ value { "," value } ] "]" ;
+Key        = Id | String ;
+```
+
+Properties and their types, written in schema blocks, are in [Schemas](#schemas).
+
+| Terminal            | Form                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| `NL`                | The end of a line                                                                            |
+| `INDENT`, `DEDENT`  | The start of the lines indented by two more spaces, and of the line indented less after them |
+| `Name`              | A letter or `_`, then letters, digits or `_`                                                 |
+| `Id`, `Key`         | A `Name` that may also contain `-` after the first character                                 |
+| `String`            | `" ... "` or `' ... '`                                                                       |
+| `Number`            | Integer, float or exponent, optionally negative, or `0x`, `0b` or `0o` prefixed              |
+| `Boolean`           | `true` or `false`                                                                            |
+| `Null`              | `null`                                                                                       |
+| `Reference`         | `@` followed by an `Id`                                                                      |
+| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                              |
+| `SecretPlaceholder` | `%secret(` `Id` `)%`                                                                         |
+| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                              |
+| `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                                     |
+
+- **Indentation.** Each entry is on a line of its own. The entries of a block, an object or a list are the lines below it, indented by exactly two more spaces, and the first line indented less ends them. A line indented by an odd number of spaces, with a tab, or more than one level deeper than the entries it belongs to, is an error that says how far it should be. Blank lines and lines that hold only a comment don't count, however they are indented. There are no braces: a `{` or `}` outside an expression is an error.
+- **Names.** A name that starts with a capital letter is a block: its type, a child or a collection, which are written alike, as a name with entries below it. One that starts with a lower-case letter or `_` is an attribute: with its value after `=`, on the same line, or alone on its line, with an object or a list below it.
+- **Objects and lists.** An object is its name alone on a line, with `key = value` entries below it; a nested object is a key alone, with its own entries below it. A list of values is written in brackets, `["a", "b"]`, or as items below its name, each starting with `- `. An item that is an object has its first entry after the dash, and its others aligned with that first one. A name with nothing below it is an empty object.
+- **Spanning lines.** An expression, a list in brackets and a block comment can span lines, and the lines inside them can be indented in any way, so that JavaScript, Mustache and CoffeeScript keep their own layout.
+- **Commas** separate the items of a list in brackets, and only those. A comma must be followed by another item, so a trailing comma is an error.
 - **Comments.** `// ...` to the end of a line, and `/* ... */`, may appear between any tokens.
 - **Reserved words.** `true`, `false` and `null` can't be used as names, ids or keys, and `import` can't be used as a name.
-- **Quoted keys.** A key in an object can be quoted to hold any other text, such as `"@timestamp"` or `"application/json"`. A quoted key can't contain an expression. The key `"$__value__"` is reserved.
-- **Imports.** `import "path"` inserts the blocks of another file where it stands, in a collection or in a block's body, such as `Project`'s. The path is relative to the importing file. A file can't be imported in a cycle.
+- **Quoted keys.** A key in an object, and the name of a property, can be quoted to hold any other text, such as `"@timestamp"` or `"application/json"`. A quoted key can't contain an expression. The key `"$__value__"` is reserved.
+- **Imports.** `import "path"` inserts the blocks of another file where it stands, at the level of the entries it brings in, such as below a collection's name or in `Project`. The imported file's blocks start at its first column. The path is relative to the importing file. A file can't be imported in a cycle.
 
 ## Values
 
@@ -132,8 +151,8 @@ pair       = ( Key | String ) "=" value ;
 | Number      | `8080`, `-1.5`, `1e3`, `0x1F`, `30_000`                   | Everywhere                                                   |
 | Boolean     | `true`, `false`                                           | Everywhere                                                   |
 | Null        | `null`                                                    | Everywhere                                                   |
-| List        | `[value, value]`                                          | Everywhere                                                   |
-| Object      | `{` one `key = value` per line `}`                        | Everywhere                                                   |
+| List        | `[value, value]`, or `- value` items below its name       | Everywhere                                                   |
+| Object      | Its name alone, with one `key = value` below it per line  | Everywhere                                                   |
 | Reference   | `@id`                                                     | Where an attribute takes one, such as a handler's `workflow` |
 | Placeholder | `%env(NAME)%`, `%env(NAME, "default")%`, `%secret(NAME)%` | Only in the project's `Config`                               |
 | File        | `%file("path")%`, `%json("path")%`, `%yaml("path")%`      | Where a literal is, with the exceptions in [Files](#files)   |
@@ -168,11 +187,11 @@ A file of the project gives a value, read when the service starts:
 | `%json("path")%` | The data the file holds, as JSON                                        |
 | `%yaml("path")%` | The data the file holds, as one YAML 1.2 document, such as `rates.yaml` |
 
-```hcl
-Responder(page) {
-  headers = { "content-type" = "text/html; charset=utf-8" }
+```text
+Responder(page)
+  headers
+    "content-type" = "text/html; charset=utf-8"
   body = %file("chat.html")%
-}
 ```
 
 The files belong to the project, unlike its environment, so a file can be read anywhere a literal can be written, including inside a list or an object, and in `Config`. The exceptions are values that must be known when you validate, and references:
@@ -258,7 +277,7 @@ The names are read-only. Using a name that isn't in scope is a `DSL_UNKNOWN_NAME
 
 An expression is a single JavaScript expression, whose result is its value, or a body of statements, whose `return` gives the value. A body that doesn't return gives `undefined`, and is reported as a warning.
 
-```hcl
+```text
 total = {{ params.items.length * 2 }}
 
 adults = {{
@@ -287,7 +306,7 @@ These limits guard against mistakes. They are not a security boundary: scripts a
 
 ### Mustache
 
-```hcl
+```text
 body = (mus){{
   <ul>
     {{#params.users}}<li>{{name}}</li>{{/params.users}}
@@ -301,108 +320,90 @@ A Mustache template always gives a string. `{{name}}` escapes HTML, which suits 
 
 A schema describes the shape of a value: a workflow's or an agent's parameters, in `Params`, and result, in `Result`, and the value a step stores, in its own `Result`. Each of these blocks is a schema itself. Tessere checks values against it, and gives MCP clients and models its JSON Schema. [Specification](../packages/components/schema/SPEC.md)
 
-```hcl
-Params {
-  Properties [
-    Property(weight) {
-      type = "number"
-      exclusiveMinimum = 0
-      description = "The parcel's weight in kilograms"
-      required = true
-    }
-    Property(country) {
-      enum = ["NL", "DE", "FR"]
-      required = true
-    }
-    Property(express) {
-      type = "boolean"
-      default = false
-    }
-  ]
-}
+```text
+Params
+  weight: number
+    exclusiveMinimum = 0
+    description = "The parcel's weight in kilograms"
+  country: "NL" | "DE" | "FR"
+  express: boolean = false
 ```
 
 ### Types
 
-| `type`      | Accepts                                                        | Implied by                                                          |
-| ----------- | -------------------------------------------------------------- | ------------------------------------------------------------------- |
-| `"string"`  | A string                                                       | `minLength`, `maxLength`, `pattern`, a format, an `enum` of strings |
-| `"number"`  | A number                                                       | `minimum`, `maximum`, `exclusiveMinimum`, `exclusiveMaximum`        |
-| `"integer"` | A number without a fractional part                             | An `enum` of integers                                               |
-| `"boolean"` | `true` or `false`                                              |                                                                     |
-| `"object"`  | An object with the properties its `Properties` declares        | `Properties`, `additionalProperties`                                |
-| `"array"`   | A list whose items each match its `Items`                      | `Items`, `minItems`, `maxItems`, `uniqueItems`                      |
-| `"map"`     | An object whose keys are data, and whose values match `Values` | `Values`                                                            |
-| `"any"`     | Any value, unchecked                                           |                                                                     |
-| `@name`     | What the named schema `name` accepts                           |                                                                     |
+| Written as             | Accepts                                                            |
+| ---------------------- | ------------------------------------------------------------------ |
+| `string`               | A string                                                           |
+| `number`               | A number                                                           |
+| `integer`              | A number without a fractional part                                 |
+| `boolean`              | `true` or `false`                                                  |
+| `object`               | An object, which takes any keys with `additionalProperties = true` |
+| `any`                  | Any value, unchecked                                               |
+| `email`, `date`, ...   | A string in that [format](#formats)                                |
+| `"NL" \| "DE" \| "FR"` | One of those values, all strings or all integers                   |
+| `@name`                | What the [named schema](#named-schemas) `name` accepts             |
+| `[string]`, `[@line]`  | A list whose items are of that type                                |
+| `map(number)`          | An object whose keys are data, and whose values are of that type   |
 
-`type` is needed only where nothing implies it. A `type` that differs from what a keyword implies, or keywords that imply different types, are an error; an integer is a number. `null` is accepted only with `nullable = true`, or by `"any"`.
+A type is written after the colon of a property, or of a schema block, as in `Params: string`. Where the lines below give it, it is left out: properties make an object, and a `- ` item a list. `|` lists values only: `string | integer` is an error, since a value has one type. A keyword of another type, such as `maxLength` on a number, is an error; an integer is a number. `null` is accepted only with `nullable = true`, or by `any`.
 
 ### Keywords
 
-| Keyword                                | For               | Meaning                                                                                  |
-| -------------------------------------- | ----------------- | ---------------------------------------------------------------------------------------- |
-| `minLength`, `maxLength`               | Strings           | The length in characters, counted as code points                                         |
-| `pattern`                              | Strings           | A JavaScript regular expression, with the `u` flag, that the **whole** string must match |
-| `format`                               | Its base type     | One of the [formats](#formats)                                                           |
-| `minimum`, `maximum`                   | Numbers           | Bounds the value may equal                                                               |
-| `exclusiveMinimum`, `exclusiveMaximum` | Numbers           | Bounds the value must not equal                                                          |
-| `minItems`, `maxItems`                 | Lists             | How many items there may be                                                              |
-| `uniqueItems`                          | Lists             | `true`: no two items are equal                                                           |
-| `enum`                                 | Strings, integers | The values allowed, all of one type                                                      |
-| `additionalProperties`                 | Objects           | `true`: keys the object doesn't declare are accepted, unchecked                          |
-| `nullable`                             | Any               | `true`: `null` is accepted too                                                           |
-| `sensitive`                            | Any               | `true`: the value holds a secret or personal data, and is left out of logs and events    |
-| `description`, `title`                 | Any               | Documentation, for people, models and MCP clients                                        |
-| `examples`                             | Any               | A list of example values, each of which must match the schema                            |
+| Keyword                                | For     | Meaning                                                                                  |
+| -------------------------------------- | ------- | ---------------------------------------------------------------------------------------- |
+| `minLength`, `maxLength`               | Strings | The length in characters, counted as code points                                         |
+| `pattern`                              | Strings | A JavaScript regular expression, with the `u` flag, that the **whole** string must match |
+| `minimum`, `maximum`                   | Numbers | Bounds the value may equal                                                               |
+| `exclusiveMinimum`, `exclusiveMaximum` | Numbers | Bounds the value must not equal                                                          |
+| `minItems`, `maxItems`                 | Lists   | How many items there may be                                                              |
+| `uniqueItems`                          | Lists   | `true`: no two items are equal                                                           |
+| `additionalProperties`                 | Objects | `true`: keys the object doesn't declare are accepted, unchecked                          |
+| `nullable`                             | Any     | `true`: `null` is accepted too                                                           |
+| `sensitive`                            | Any     | `true`: the value holds a secret or personal data, and is left out of logs and events    |
+| `description`, `title`                 | Any     | Documentation, for people, models and MCP clients                                        |
+| `examples`                             | Any     | A list of example values, each of which must match the schema                            |
 
-A property also takes:
-
-| Keyword    | Meaning                                                                                   |
-| ---------- | ----------------------------------------------------------------------------------------- |
-| `required` | `true`: the property must be given. Without it, the property may be left out              |
-| `default`  | The value the property gets when it is left out. A property with a default isn't required |
-| `name`     | The property's name, when it can't be the block's id, such as `"@type"`                   |
-
-A keyword's value is written as plain data: an expression, a placeholder or a reference is an error, except `type = @name`. A keyword that doesn't apply to the schema's type, such as `maxLength` on a number, is an error.
+Keywords are written on the lines below the property or the block they belong to, as plain data: an expression, a placeholder or a reference is an error.
 
 ### Properties, lists and maps
 
-- An object's properties are `Property(name)` blocks in its `Properties`. A property's name is its block's id, unique in its `Properties`, and they keep their order. Expressions read them as `params.weight`, or `params["x-request-id"]` for a name with `-`.
-- An object accepts only the properties it declares, unless it says `additionalProperties = true`.
-- A default applies when a property is left out, inside objects that are there, including one a default gives. It is a literal value, and must match the property's schema.
-- An array's items are an `Items` block, and a map's values a `Values` block, each a schema of its own:
+- **A property** is its name, a colon and its type, as `weight: number`, with its keywords below it. It must be given unless a `?` follows its name, as in `note?: string`, or it has a default, written after its type, as in `express: boolean = false`. Writing both is an error, since the default makes it optional already.
+- **A property's name** has the form of a key, or is quoted for any other text, as in `"@type": string`. Names are unique in their object, and keep their order. Expressions read them as `params.weight`, or `params["x-request-id"]` for a name with `-`.
+- **An object** accepts only the properties it declares, unless it says `additionalProperties = true`.
+- **A default** applies when a property is left out, inside objects that are there. It is a literal value, on the line of its property, and must match the property's schema.
+- **A list's items** have the schema of the `- ` item below it: a type with its keywords below it, or the properties of an object, the first after the dash. The list's own keywords are written beside its item, and a list has one item. `[T]` is the one-line form of a list whose items are a type word or a named schema.
+- **A map's values** have the type of `map(T)`. Values that need keywords are written as a `Values` entry below a `map`, as `Values: number` with its keywords below it. Below any other type, `Values: number` declares a property named `Values`.
 
-```hcl
-Property(tags) {
-  Items {
-    type = "string"
-  }
+```text
+tags:
   uniqueItems = true
-}
-Property(rates) {
-  Values {
-    type = "number"
-  }
-}
+  - string
+    minLength = 1
+lines:
+  - sku: string
+    quantity: integer
+      minimum = 1
+skus?: [string]
+rates?: map(number)
+limits?: map
+  Values: number
+    minimum = 0
 ```
 
 ### Named schemas
 
-A shape several workflows or agents share is written once, directly in `Project`, and referred to as `type = @name`:
+A shape several workflows or agents share is written once, directly in `Project`, and referred to as a type, `@name`:
 
-```hcl
-Schema(address) {
-  Properties [
-    Property(city) {
-      type = "string"
-      required = true
-    }
-  ]
-}
+```text
+Schema(address)
+  city: string
+
+Workflow(ship)
+  Params
+    to: @address
 ```
 
-A schema that refers to a named one can add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property `required`, `default` and `name`. Named schemas can't refer to each other in a cycle. Their ids are unique across the project, whatever the kind of definition, and named schemas can live in a file of their own, imported into `Project`: `import "./schemas.tess"`.
+A schema that refers to a named one can add only `title`, `description`, `examples`, `nullable` and `sensitive`, and as a property a `?` and a default. Named schemas can't refer to each other in a cycle. Their ids are unique across the project, whatever the kind of definition, and named schemas can live in a file of their own, imported into `Project`: `import "./schemas.tess"`.
 
 ### Formats
 
@@ -431,18 +432,15 @@ A workflow's or an agent's `Params` can give `Rules`, for what a schema can't st
 | `when`      | The path of a parameter, or a list of them, that must be given, present and not `null`, for the rule to run |          |
 | `path`      | The path of the parameter the rule is about, reported with its error                                        |          |
 
-```hcl
-Rules [
-  Rule(australian-number) {
+```text
+Rules
+  Rule(australian-number)
     when = "account"
     path = "account.number"
     condition = {{ params.account.country !== "AU" || params.account.number.startsWith("61") }}
-    error = {
+    error
       code = "INVALID_ACCOUNT_NUMBER"
       message = "The number of an Australian account must start with 61"
-    }
-  }
-]
 ```
 
 A path is written as an expression reads it, such as `account.number`, or `headers["x-request-id"]` for a name with `-`, through the properties of objects. `tessere validate` checks that each names a parameter, and warns about a `when` that names one always given, required or with a default.
@@ -532,13 +530,12 @@ The root block of every script. It holds the service's configuration, its app lo
 
 The project's configuration: the values the service depends on, under keys you choose. It is the only block where `%env(...)%` and `%secret(...)%` are allowed, and it takes no id. [Manifest](../packages/components/config/manifest.yaml)
 
-```hcl
-Config {
+```text
+Config
   port = %env(PORT, "8080")%
   api_token = %secret(API_TOKEN)%
   region = "eu-west-1"
   auth = "Bearer {{ config.api_token }}"
-}
 ```
 
 Each attribute is a key, named like any attribute. Its value can be plain data, a placeholder, a [file](#files), or an expression or template evaluated at start, which reads `config` with the keys above it. The keys are evaluated once, from top to bottom. Every expression in the script can read them as `config.<key>`.
@@ -619,14 +616,12 @@ Each request ends in exactly one of the events `request.completed`, `request.unm
 
 Each request is handled in an execution of its own, whose session ties together its log records ([Log records](#log-records)), including a request that matches no route. Tessere gives the session only its `id`. The `Session` block adds values of your own, taken from the request, which every record of the request holds in its `session`, beside the `id`, such as the id it came in with:
 
-```hcl
-HttpListener(api) {
-  Session {
+```text
+HttpListener(api)
+  Session
     requestId = {{ request.headers["x-request-id"] }}
     tenant = {{ request.headers["x-tenant-id"] }}
-  }
   // ...
-}
 ```
 
 An attribute whose value is undefined, such as a header the request doesn't have, is left out. An attribute can't be named `id`, which is Tessere's. If `Session` fails, or doesn't give an object, the request is still handled, in a session with only its `id`, and the listener reports `session.unmapped`. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
@@ -665,28 +660,23 @@ One step of answering a request: it calls a workflow or an agent, if it has a ca
 | --------- | ------------------------------------------------------------------- | ----------- |
 | `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
 
-| Entry        | Holds                                                                                     | Required               |
-| ------------ | ----------------------------------------------------------------------------------------- | ---------------------- |
-| `Workflow`   | The call of a workflow: `Workflow(@id) { params = ... }`. Its result is `workflow`        | At most one of the two |
-| `Agent`      | The call of an agent: `Agent(@id) { params = ... }`. Its result is `agent`                | At most one of the two |
-| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id |                        |
+| Entry        | Holds                                                                                         | Required               |
+| ------------ | --------------------------------------------------------------------------------------------- | ---------------------- |
+| `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow` | At most one of the two |
+| `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`         | At most one of the two |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id     |                        |
 
-```hcl
-Handler {
-  Workflow(@place-order) {
-    params = {
+```text
+Handler
+  Workflow(@place-order)
+    params
       item = {{ request.body?.item }}
       quantity = {{ request.body?.quantity }}
-    }
-  }
-  Responders [
-    Responder {
+  Responders
+    Responder
       condition = {{ workflow.accepted }}
       statusCode = 201
       body = {{ workflow }}
-    }
-  ]
-}
 ```
 
 `Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params`, that every required one without a default is given, and that each value written as a literal, at any depth, matches its property's schema. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
@@ -737,19 +727,15 @@ An event of a run sent in your own form, under the block's id, inside a [Stream]
 
 Its expressions read `event`: its `name`, `type`, `component`, `workflow`, `step`, `message` and `data`, with all of the data, not only the public fields; a field you write into `data` is sent. The first block that takes an event and whose condition holds sends it, and the event isn't also sent under its own name. A block whose expression fails sends nothing for that event, and the listener reports `stream.event.failed`.
 
-```hcl
-Stream {
+```text
+Stream
   events = ["tool.completed"]
-  Events [
-    Event(status) {
+  Events
+    Event(status)
       on = "tool.started"
-      data = {
+      data
         text = "Looking up the price…"
         tool = {{ event.data.tool }}
-      }
-    }
-  ]
-}
 ```
 
 ### Responder
@@ -763,7 +749,7 @@ Turns what a request's handlers found, such as `workflow`, into an HTTP response
 | `headers`    | An object of header names and string values |                                                  | Per request |
 | `body`       | Any value                                   | No body                                          | Per request |
 
-A handler tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last. A `body` that is an object or a list is sent as JSON, and a string as plain text.
+A handler tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last: `tessere validate` warns about every responder after it, which is never reached. A `body` that is an object or a list is sent as JSON, and a string as plain text.
 
 ### HttpConnector
 
@@ -1165,19 +1151,19 @@ The operations, and the documents each takes:
 | `findOneAndUpdate`, `findOneAndReplace` | `filter`, and `update` or `replacement` | `projection`, `sort`, `upsert`                  |
 | `findOneAndDelete`                      | `filter`                                | `projection`, `sort`                            |
 
-| Document      | Value                                                                                                       |
-| ------------- | ----------------------------------------------------------------------------------------------------------- |
-| `filter`      | Which documents: an object, as `{ status = "open" }`. `{}` matches every document; a write needs one        |
-| `projection`  | The fields to give, an object, as `{ total = 1 }`; its values are aggregation expressions                   |
-| `sort`        | An object of fields and directions, as `{ _id = -1 }`                                                       |
-| `skip`        | How many documents to pass over, a whole number, or a parameter                                             |
-| `limit`       | The most documents to give, a whole number, or a parameter; `0` for no limit but `maxDocuments`             |
-| `pipeline`    | The stages of an aggregation, a list, as `[{ "$match" = { ... } }]`                                         |
-| `document`    | The document to insert, or a parameter whose value is one                                                   |
-| `documents`   | The documents to insert, in order, a list, or a parameter whose value is one; an empty list inserts nothing |
-| `update`      | Update operators, as `{ "$set" = { status = "paid" } }`, or a pipeline of `$set`, `$unset` and the like     |
-| `replacement` | The document that replaces the one matched, without operators, or a parameter whose value is one            |
-| `upsert`      | Boolean: whether to insert a document when the filter matches none. `false` if not given                    |
+| Document      | Value                                                                                                                              |
+| ------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `filter`      | Which documents: an object, such as one with `status = "open"` below it. An empty object matches every document; a write needs one |
+| `projection`  | The fields to give, an object, such as one with `total = 1` below it; its values are aggregation expressions                       |
+| `sort`        | An object of fields and directions, such as one with `_id = -1` below it                                                           |
+| `skip`        | How many documents to pass over, a whole number, or a parameter                                                                    |
+| `limit`       | The most documents to give, a whole number, or a parameter; `0` for no limit but `maxDocuments`                                    |
+| `pipeline`    | The stages of an aggregation, a list of `- ` items, such as `- "$match"` with its document below it                                |
+| `document`    | The document to insert, or a parameter whose value is one                                                                          |
+| `documents`   | The documents to insert, in order, a list, or a parameter whose value is one; an empty list inserts nothing                        |
+| `update`      | Update operators, such as `"$set"` with `status = "paid"` below it, or a pipeline of `$set`, `$unset` and the like                 |
+| `replacement` | The document that replaces the one matched, without operators, or a parameter whose value is one                                   |
+| `upsert`      | Boolean: whether to insert a document when the filter matches none. `false` if not given                                           |
 
 A key that starts with `$` is quoted, as `"$set"`. A document may be read from a file of the project, as `pipeline = %json("queries/sales.json")%`.
 
@@ -1193,7 +1179,7 @@ The step stores:
 
 - **Parameters.** A parameter is a whole string, `":name"`: a colon, then a letter or `_`, then letters, digits and `_`. `params` must give exactly the names the documents use, each with a value: `null` is MongoDB's `null`, and a value that is `undefined` must be written `?? null`. A name used twice is one parameter. A parameter is never part of a string, nor a key.
 - **Values** are JSON data, and none may hold a key that starts with `$`, at any depth: `{ "$ne": null }` from a request fails with `MONGODB_INVALID_VALUE`, wherever it was to go. A value is copied before it is sent.
-- **Types JSON lacks** are written around a parameter, or a literal: `{ "$oid" = ":id" }` for an ObjectId, of 24 hexadecimal digits; `{ "$date" = ":at" }` for a date, of ISO 8601 text with its offset, as `2026-11-23T10:00:00Z`, a day, or milliseconds since 1970; `{ "$numberLong" = ":n" }` for a 64-bit integer, of a whole number or its digits; `{ "$numberDecimal" = ":total" }` for a decimal, of a number or its digits; and `{ "$uuid" = ":key" }` for a UUID, of its text. Any other number is sent as a 32-bit integer when it is a whole number that fits, and otherwise as a double.
+- **Types JSON lacks** are written as an object around a parameter, or a literal, whose one key names the type, as `_id` with `"$oid" = ":id"` below it: `"$oid"` for an ObjectId, of 24 hexadecimal digits; `"$date"` for a date, of ISO 8601 text with its offset, as `2026-11-23T10:00:00Z`, a day, or milliseconds since 1970; `"$numberLong"` for a 64-bit integer, of a whole number or its digits; `"$numberDecimal"` for a decimal, of a number or its digits; and `"$uuid"` for a UUID, of its text. Any other number is sent as a 32-bit integer when it is a whole number that fits, and otherwise as a double.
 - **Where a parameter goes.** As the value of a field of a filter, or of a query operator, such as `$gt`, `$in` or `$regex`; as a value an update operator sets; in a document to insert or replace; and as a whole document, or list, to insert or replace: its value is sent as it is. In an aggregation expression, in `$expr`, a projection, or a stage other than `$match`, `$limit`, `$skip` and the parts of `$lookup`, `$facet`, `$unionWith`, `$graphLookup`, `$geoNear`, `$vectorSearch`, `$search` and `$searchMeta` that aren't expressions, its value is sent inside `$literal`, so that `"$status"` is text, not a field. A value of `$pull` must not be a document; `skip`, `limit`, `$limit` and `$skip` must be whole numbers, 0 or more.
 - **Where a parameter can't go**: a whole filter, or one of `$and`, `$or`, `$nor` or `$elemMatch`; a whole update, or what an update operator holds; a pipeline or a stage; a sort; the new name in `$rename`; and the names of a stage, such as `$lookup`'s `from` or `$unwind`'s path. A query that puts one there doesn't start, naming the place, as `sort.total`; a step's own operation fails with `MONGODB_INVALID_QUERY`.
 - **Refused**: `$where`, `$function` and `$accumulator`, which run JavaScript on the server, and in `aggregate`, `$out` and `$merge`, which write.
@@ -1271,16 +1257,11 @@ How a workflow runs:
 2. It runs the steps in order, skipping those whose [condition](#conditions-on-steps) gives `false`. A step that produces a value stores it in the state, under the step's id, checked against the step's [Result](#what-a-step-produces) if it gives one. A workflow without steps goes straight to its result.
 3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. The result is checked against the `Result`'s schema, and a result that doesn't match fails the workflow, a halt's result too. Every workflow gives a `Result` with a schema, so that its callers, such as handlers, steps, agents and MCP clients, know what they get; one whose result isn't checked says so with `type = "any"`.
 
-```hcl
-Workflow(check-id) {
-  Params {
-    type = "string"
-  }
-  Result {
-    type = "boolean"
+```text
+Workflow(check-id)
+  Params: string
+  Result: boolean
     resolver = {{ params.length === 36 }}
-  }
-}
 ```
 
 Values its schemas mark `sensitive` are left out of the events `workflow.started` and `workflow.completed`.
@@ -1293,21 +1274,18 @@ A step that fails ends the workflow, which fails with the step's error.
 
 Every step takes a `condition`, evaluated when the step's turn comes, with `config`, `params` and `state` in scope. The step runs only when it gives `true`; without one, it always runs.
 
-```hcl
+```text
 // Only customers with a loyalty account have points to look up.
-ConnectorStep(loyalty) {
+ConnectorStep(loyalty)
   condition = {{ state.customer.body.loyaltyId !== null }}
   connector = @loyalty
-  options = {
+  options
     method = "GET"
     path = {{ `/accounts/${state.customer.body.loyaltyId}` }}
-  }
-}
 
 // state.loyalty is null when the step above was skipped.
-DataStep(points) {
+DataStep(points)
   resolver = {{ state.loyalty?.body.points ?? 0 }}
-}
 ```
 
 - A skipped step stores `null` under its id, so later steps can test for it. A [LogStep](#logstep), which never stores a value, stores nothing.
@@ -1320,34 +1298,19 @@ DataStep(points) {
 
 A step that stores a value can say what the value is, with a `Result`: a [schema](#schemas), as a workflow's `Result` is, without a `resolver`. It tells a reader what `state.<id>` holds, and the value is checked against it when the step has run:
 
-```hcl
-ConnectorStep(payment) {
+```text
+ConnectorStep(payment)
   connector = @payments
-  options = {
+  options
     method = "POST"
     path = "/payments"
-  }
   // What the workflow reads of the response, which has other keys too.
-  Result {
+  Result
     additionalProperties = true
-    Properties [
-      Property(data) {
-        required = true
-        additionalProperties = true
-        Properties [
-          Property(id) {
-            type = "string"
-            required = true
-          }
-          Property(retryAfterMs) {
-            type = "integer"
-            default = 0
-          }
-        ]
-      }
-    ]
-  }
-}
+    data:
+      additionalProperties = true
+      id: string
+      retryAfterMs: integer = 0
 ```
 
 - The step stores the checked value, with the schema's defaults applied: here `state.payment.data.retryAfterMs` is `0` when the response leaves it out.
@@ -1394,10 +1357,9 @@ Waits a number of milliseconds, and stores that number in the state under the st
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
 | `duration`    | Integer from 0 to 2147483647: milliseconds                                                                                            | Yes      | Per step   |
 
-```hcl
-DelayStep(backoff) {
+```text
+DelayStep(backoff)
   duration = {{ params.retryAfterSeconds * 1000 }}
-}
 ```
 
 The step stores the duration it was given, not the time it measured, so a later step can read it, as `state.backoff` here. A duration written as a number is checked by `tessere validate`. A computed one that isn't a whole number in that range fails the step with `WORKFLOW_INVALID_DELAY`. The wait happens in the service's process: it holds the run, and doesn't survive a restart.
@@ -1416,27 +1378,21 @@ Groups steps. It runs them one after another, or all at once if `concurrent` is 
 | `Steps`       | One or more steps, of any type, bundles too                                                                                           | Yes      |             | —          |
 | `resolver`    | Any value: the bundle's value                                                                                                         | Yes      |             | Per step   |
 
-```hcl
-BundleStep(profile) {
+```text
+BundleStep(profile)
   concurrent = true
-  Steps [
-    ConnectorStep(user) {
+  Steps
+    ConnectorStep(user)
       connector = @users
-      options = {
+      options
         method = "GET"
         path = {{ `/users/${params.userId}` }}
-      }
-    }
-    ConnectorStep(orders) {
+    ConnectorStep(orders)
       connector = @orders
-      options = {
+      options
         method = "GET"
         path = {{ `/orders?user=${params.userId}` }}
-      }
-    }
-  ]
   resolver = {{ ({ name: state.user.body.name, orders: state.orders.body }) }}
-}
 ```
 
 What `state` holds, besides `config` and `params`, which every step and resolver reads:
@@ -1465,7 +1421,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 | `connector`   | A reference to a connector                                                                                                            | Yes      | —                     |
 | `options`     | An object: the request, whose fields the connector's type declares                                                                    |          | As the connector says |
 
-A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as `{}`, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
+A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as an empty object, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
 
 For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. For a [MongodbConnector](#mongodbconnector), `options` name one of its queries or give an operation, with the values of its parameters, and the step stores the documents. Every field of the first three may be an expression; the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
 
@@ -1497,13 +1453,11 @@ Runs another workflow, and stores its result in the state under the step's id. I
 | `workflow`    | A reference to a workflow                                                                                                             | Yes      | —          |
 | `params`      | The workflow's parameters; as an object, its keys are checked against its `Params`                                                    |          | Per step   |
 
-```hcl
-WorkflowStep(address) {
+```text
+WorkflowStep(address)
   workflow = @lookup-address
-  params = {
+  params
     customerId = {{ params.customerId }}
-  }
-}
 ```
 
 The other workflow checks its parameters as it does for a handler. If it rejects them, the step fails with `WORKFLOW_STEP_INVALID_PARAMS`, and so does the workflow that runs it: the client's request was valid, and the script gave the wrong values, so an HTTP listener answers 500, not 400. The other workflow emits its own events, with its own id and its steps' ids. Workflows that call each other in a cycle, or one that calls itself, are rejected with `DSL_REFERENCE_CYCLE`.
@@ -1998,7 +1952,7 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_NOT_ALLOWED`          | A reference, placeholder or expression appears where it isn't allowed, or an expression whose result can differ between runs is evaluated more than once                        |
 | `DSL_UNKNOWN_NAME`         | An expression uses a name that isn't in scope                                                                                                                                   |
 | `DSL_UNKNOWN_CONFIG_KEY`   | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                                                |
-| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given                                                                                  |
+| `DSL_NO_EFFECT`            | A warning: an entry has no effect, such as a rule's `when` that names a parameter always given, or a responder after one without a condition, which is never reached            |
 | `DSL_UNKNOWN_PROPERTY`     | An expression reads a property that the schema of what it reads doesn't declare, such as `params.nmae`                                                                          |
 | `DSL_INVALID_EXPRESSION`   | An expression's engine is unknown, or the engine rejects what is in it                                                                                                          |
 | `DSL_EXPRESSION_WARNING`   | An expression's engine reports a warning, such as a body without a `return`                                                                                                     |

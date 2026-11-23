@@ -1,25 +1,10 @@
-Workflow(backend-loyalty) {
-  Params {
-    type = "string"
-  }
-  Result {
-    Properties [
-      Property(tier) {
-        type = "string"
-        required = true
-      }
-      Property(discount) {
-        type = "number"
-        required = true
-      }
-    ]
-  }
-  Steps [
-    DelayStep(loyalty-latency) {
+Workflow(backend-loyalty)
+  Params: string
+  Result
+    tier: string
+    discount: number
+  Steps
+    DelayStep(loyalty-latency)
       duration = {{ config.shop.latency.loyalty }}
-    }
-    DataStep(membership) {
+    DataStep(membership)
       resolver = {{ config.shop.loyalty[params] ?? { tier: "none", discount: 0 } }}
-    }
-  ]
-}

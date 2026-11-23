@@ -6,6 +6,15 @@ import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';
 import { Diagnostic, Validator } from './Validator';
 
+// Indents every line of a script's text by `by` spaces, so that it can be
+// put at a depth of a script, in the indented syntax (DSL-032).
+function indent(text: string, by: number): string {
+  return text
+    .split('\n')
+    .map((line) => (line === '' ? line : ' '.repeat(by) + line))
+    .join('\n');
+}
+
 // Reads the whitespace-separated paths in its source. "?" makes the source
 // invalid, "~" adds a warning, "$" makes it non-deterministic, and
 // "let <name>" declares a name, which is invalid if it is in the scope given.
@@ -180,24 +189,17 @@ function messages(source: string): string[] {
 
 // A project with one step whose body is `body`.
 function step(body: string, extra = ''): string {
-  return `Project {
-    Config {
-      a = 1
-    }
-    Connectors [
-      Connector(http) {}
-    ]
-    Workflows [
-      Workflow(flow) {
-        Steps [
-          Step(one) {
-            ${body}
-          }
-        ]
-      }
-    ]
-    ${extra}
-  }`;
+  return `Project
+  Config
+    a = 1
+  Connectors
+    Connector(http)
+  Workflows
+    Workflow(flow)
+      Steps
+        Step(one)
+${indent(body, 10)}
+${indent(extra, 2)}`;
 }
 
 describe('references', () => {
@@ -206,12 +208,11 @@ describe('references', () => {
   });
 
   it('accepts a reference to a definition written later', () => {
-    const source = `Project {
-      Connectors [
-        Connector(a) { other = @b }
-        Connector(b) {}
-      ]
-    }`;
+    const source = `Project
+  Connectors
+    Connector(a)
+      other = @b
+    Connector(b)`;
     expect(codes(source)).toEqual([]);
   });
 
@@ -230,52 +231,47 @@ describe('references', () => {
   });
 
   it('checks references inside lists and objects', () => {
-    expect(codes(step('targets = [@http, @nope]\nmap = { k = @gone }'))).toEqual([
+    expect(codes(step('targets = [@http, @nope]\nmap\n  k = @gone'))).toEqual([
       'DSL_UNRESOLVED_REFERENCE',
       'DSL_UNRESOLVED_REFERENCE',
     ]);
   });
 
   it('reports the second definition of a repeated id', () => {
-    const source = `Project {
-      Connectors [
-        Connector(a) {}
-      ]
-      Workflows [
-        Workflow(a) {}
-      ]
-    }`;
+    const source = `Project
+  Connectors
+    Connector(a)
+  Workflows
+    Workflow(a)`;
     const [diagnostic, ...rest] = validate(parse(source));
     expect(rest).toEqual([]);
     expect(diagnostic).toMatchObject({
       code: 'DSL_DUPLICATE_ID',
-      location: { line: 5, column: 8 },
+      location: { line: 4, column: 4 },
     });
   });
 
   it('allows the same id in different parents below the root', () => {
-    const source = `Project {
-      Workflows [
-        Workflow(a) {
-          Steps [
-            Step(s) {}
-          ]
-        }
-        Workflow(b) {
-          Steps [
-            Step(s) {}
-          ]
-        }
-      ]
-    }`;
+    const source = `Project
+  Workflows
+    Workflow(a)
+      Steps
+        Step(s)
+    Workflow(b)
+      Steps
+        Step(s)`;
     expect(codes(source)).toEqual([]);
   });
 });
 
 describe('ids below the root', () => {
   function steps(...ids: string[]): string {
-    const blocks = ids.map((id) => `Step(${id}) {}`).join('\n');
-    return `Project {\n Workflows [\n Workflow(w) {\n Steps [\n${blocks}\n]\n}\n]\n}`;
+    const blocks = ids.map((id) => `Step(${id})`).join('\n');
+    return `Project
+  Workflows
+    Workflow(w)
+      Steps
+${indent(blocks, 8)}`;
   }
 
   it('reports the second of two ids in one collection', () => {
@@ -293,38 +289,29 @@ describe('ids below the root', () => {
   });
 
   it('allows one id in two collections of a block', () => {
-    const source = `Project {
-      Workflows [
-        Workflow(w) {
-          Steps [
-            Step(s) {}
-          ]
-          Others [
-            Step(s) {}
-          ]
-        }
-      ]
-    }`;
+    const source = `Project
+  Workflows
+    Workflow(w)
+      Steps
+        Step(s)
+      Others
+        Step(s)`;
     expect(codes(source)).toEqual([]);
   });
 
   it('reports the same id on two child blocks of one block', () => {
-    const source = `Project {
-      Connectors [
-        Connector(c) {
-          A(x) {}
-          B(x) {}
-        }
-      ]
-    }`;
+    const source = `Project
+  Connectors
+    Connector(c)
+      A(x)
+      B(x)`;
     expect(codes(source)).toEqual(['DSL_DUPLICATE_ID']);
   });
 
   it('reports a repeat from an imported file', async () => {
     const files: Record<string, string> = {
-      'main.tess':
-        'Project {\n  Workflows [\n    Workflow(w) {\n      Steps [\n        Step(a) {}\n        import "./a.tess"\n      ]\n    }\n  ]\n}',
-      'a.tess': 'Step(a) {}',
+      'main.tess': 'Project\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        import "./a.tess"',
+      'a.tess': 'Step(a)',
     };
     const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     expect(validate(rootOf(nodes))).toMatchObject([
@@ -343,12 +330,12 @@ describe('values that differ between runs', () => {
   });
 
   it('allows them in the project Config', () => {
-    expect(codes('Project {\n  Config {\n    a = {{ $ }}\n  }\n}')).toEqual([]);
+    expect(codes('Project\n  Config\n    a = {{ $ }}')).toEqual([]);
   });
 
   it('allows them in a run-time expression where the manifest does not ask for the same value on every run', () => {
     expect(
-      codes('Project {\n Workflows [\n Workflow(w) {\n Others [\n Step(a) {\n value = {{ $ }}\n }\n ]\n }\n ]\n}'),
+      codes('Project\n  Workflows\n    Workflow(w)\n      Others\n        Step(a)\n          value = {{ $ }}'),
     ).toEqual([]);
   });
 });
@@ -392,47 +379,44 @@ describe('names in scope', () => {
   });
 
   it('does not leak scope to a sibling', () => {
-    const source = `Project {
-      Workflows [
-        Workflow(w) {
-          Steps [
-            Step(s) { value = {{ steps }} }
-          ]
-          Hook { run = {{ steps }} }
-        }
-      ]
-    }`;
+    const source = `Project
+  Workflows
+    Workflow(w)
+      Steps
+        Step(s)
+          value = {{ steps }}
+      Hook
+        run = {{ steps }}`;
     expect(messages(source)).toEqual(["The name 'steps' is not available here. Available: config, hooked"]);
   });
 
   it('resolves nested types from the enclosing type', () => {
-    const source = `Project {
-      Workflows [
-        Workflow(w) {
-          Hook { run = {{ hooked }} }
-        }
-      ]
-    }`;
+    const source = `Project
+  Workflows
+    Workflow(w)
+      Hook
+        run = {{ hooked }}`;
     expect(codes(source)).toEqual([]);
   });
 
   it('reports a block the manifests do not describe, not what it reads', () => {
-    const source = `Project {
-      Unknown [
-        Mystery(m) { v = {{ request }} }
-      ]
-    }`;
+    const source = `Project
+  Unknown
+    Mystery(m)
+      v = {{ request }}`;
     expect(codes(source)).toEqual(['DSL_UNKNOWN_ATTRIBUTE']);
   });
 
   it('checks expressions inside lists and objects', () => {
-    expect(codes(step('x = [{{ no1 }}]\ny = { k = {{ no2 }} }'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
+    expect(codes(step('x = [{{ no1 }}]\ny\n  k = {{ no2 }}'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
   });
 });
 
 describe('config keys', () => {
   function config(...entries: string[]): string {
-    return `Project {\n  Config {\n${entries.join('\n')}\n  }\n}`;
+    return `Project
+  Config
+${indent(entries.join('\n'), 4)}`;
   }
 
   it('allows reading a key defined above', () => {
@@ -450,7 +434,7 @@ describe('config keys', () => {
   });
 
   it('applies the order inside objects and lists in Config', () => {
-    expect(codes(config('a = { k = {{ config.b }} }', 'b = [{{ config.a }}]'))).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
+    expect(codes(config('a\n  k = {{ config.b }}', 'b = [{{ config.a }}]'))).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('allows any defined key outside Config', () => {
@@ -470,28 +454,22 @@ describe('config keys', () => {
   });
 
   it('reports keys when the project has no Config', () => {
-    const source = `Project {
-      Connectors [
-        Connector(c) { v = {{ config.a }} }
-      ]
-    }`;
+    const source = `Project
+  Connectors
+    Connector(c)
+      v = {{ config.a }}`;
     expect(messages(source)).toEqual(["'config.a' is not defined in Config. Defined: none"]);
   });
 
   it('does not treat a data child named Config as the project Config', () => {
-    const source = `Project {
-      Config {
-        a = 1
-      }
-      Connectors [
-        Connector(c) {
-          Config {
-            url = {{ config.a }}
-            b = {{ config.url }}
-          }
-        }
-      ]
-    }`;
+    const source = `Project
+  Config
+    a = 1
+  Connectors
+    Connector(c)
+      Config
+        url = {{ config.a }}
+        b = {{ config.url }}`;
     expect(messages(source)).toEqual(["'config.url' is not defined in Config. Defined: a"]);
   });
 });
@@ -513,9 +491,7 @@ describe('template strings', () => {
   });
 
   it('applies the order of Config', () => {
-    expect(codes('Project {\n  Config {\n    a = "{{ config.b }}"\n    b = 1\n  }\n}')).toEqual([
-      'DSL_UNKNOWN_CONFIG_KEY',
-    ]);
+    expect(codes('Project\n  Config\n    a = "{{ config.b }}"\n    b = 1')).toEqual(['DSL_UNKNOWN_CONFIG_KEY']);
   });
 
   it('refuses values that differ between runs in a run-time string', () => {
@@ -523,7 +499,7 @@ describe('template strings', () => {
   });
 
   it('points at the expression inside the string', () => {
-    const source = 'Project {\n  Connectors [\n    Connector(c) {\n      v = "a {{ nope }}"\n    }\n  ]\n}';
+    const source = 'Project\n  Connectors\n    Connector(c)\n      v = "a {{ nope }}"';
     expect(validate(parse(source))[0]?.location).toMatchObject({
       line: 3,
       column: 13,
@@ -531,7 +507,7 @@ describe('template strings', () => {
   });
 
   it('checks templates inside lists and objects', () => {
-    expect(codes(step('x = ["{{ no1 }}"]\ny = { k = "{{ no2 }}" }'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
+    expect(codes(step('x = ["{{ no1 }}"]\ny\n  k = "{{ no2 }}"'))).toEqual(['DSL_UNKNOWN_NAME', 'DSL_UNKNOWN_NAME']);
   });
 });
 
@@ -567,15 +543,15 @@ describe('engine results', () => {
 
 describe('source locations', () => {
   it('names the line and column of an expression', () => {
-    const source = 'Project {\n  Connectors [\n    Connector(c) {\n      v = {{ nope }}\n    }\n  ]\n}';
+    const source = 'Project\n  Connectors\n    Connector(c)\n      v = {{ nope }}';
     const [diagnostic] = validate(parse(source));
     expect(diagnostic?.location).toMatchObject({ line: 3, column: 10 });
   });
 
   it('names the file an imported definition came from', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'Project {\n  Connectors [\n    import "./a.tess"\n  ]\n}',
-      'a.tess': 'Connector(c) {\n  r = @missing\n}',
+      'main.tess': 'Project\n  Connectors\n    import "./a.tess"',
+      'a.tess': 'Connector(c)\n  r = @missing',
     };
     const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     const [diagnostic] = validate(rootOf(nodes));

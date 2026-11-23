@@ -96,7 +96,7 @@ export function parameterOf(value: unknown): string | undefined {
   return typeof value === 'string' ? PARAMETER.exec(value)?.[1] : undefined;
 }
 
-// A type the script names, as { "$oid" = ":id" }: an object of one key, in a
+// A type the script names, as { "$oid": ":id" }: an object of one key, in a
 // place where it stands for a value.
 function typedKey(value: Record<string, unknown>, context: Context): Typed | undefined {
   const keys = Object.keys(value);
@@ -182,7 +182,7 @@ export class DocumentReader {
   private list(value: readonly unknown[], context: Context, path: string): Template {
     switch (context) {
       case 'filter':
-        throw new DocumentError(path, 'a filter must be a document, as { status = "open" }');
+        throw new DocumentError(path, 'a filter must be a document, as { "status": "open" }');
       case 'count':
         throw new DocumentError(path, 'must be a whole number, 0 or more, or a parameter');
       case 'pipeline':
@@ -216,7 +216,7 @@ export class DocumentReader {
       case 'update':
         return this.update(value, path);
       case 'pipeline':
-        throw new DocumentError(path, 'a pipeline must be a list of stages, as [{ "$match" = { ... } }]');
+        throw new DocumentError(path, 'a pipeline must be a list of stages, as [{ "$match": { ... } }]');
       case 'count':
         throw new DocumentError(path, 'must be a whole number, 0 or more, or a parameter');
       case 'condition':
@@ -247,11 +247,11 @@ export class DocumentReader {
   private scalar(value: unknown, context: Context, path: string): Template {
     switch (context) {
       case 'filter':
-        throw new DocumentError(path, 'a filter must be a document, as { status = "open" }');
+        throw new DocumentError(path, 'a filter must be a document, as { "status": "open" }');
       case 'update':
         throw new DocumentError(path, 'an update must be a document of update operators, such as $set, or a pipeline');
       case 'pipeline':
-        throw new DocumentError(path, 'a pipeline must be a list of stages, as [{ "$match" = { ... } }]');
+        throw new DocumentError(path, 'a pipeline must be a list of stages, as [{ "$match": { ... } }]');
       case 'count':
         if (typeof value !== 'number' || !Number.isSafeInteger(value) || value < 0) {
           throw new DocumentError(path, 'must be a whole number, 0 or more, or a parameter');
@@ -325,7 +325,7 @@ export class DocumentReader {
           return [operator, this.read(fields, 'update', at)];
         }
         if (!isPlainObject(fields)) {
-          throw new DocumentError(at, `${operator} takes a document of fields, as { status = "paid" }`);
+          throw new DocumentError(at, `${operator} takes a document of fields, as { "status": "paid" }`);
         }
         const context: Context = operator === '$rename' ? 'names' : operator === '$pull' ? 'pull' : 'data';
         return [operator, this.entries(fields, at, () => context)];
@@ -344,7 +344,7 @@ export class DocumentReader {
         const keys = isPlainObject(stage) ? Object.keys(stage) : [];
         const [name] = keys;
         if (!isPlainObject(stage) || keys.length !== 1 || !name?.startsWith('$')) {
-          throw new DocumentError(at, 'a stage is a document of one key, its name, as { "$match" = { ... } }');
+          throw new DocumentError(at, 'a stage is a document of one key, its name, as { "$match": { ... } }');
         }
         const where = child(at, name);
         if (WRITING.has(name)) {

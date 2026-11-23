@@ -1,93 +1,66 @@
 // The shop, which clients call.
-HttpListener(shop) {
-  Config {
+HttpListener(shop)
+  Config
     port = {{ Number(config.port) }}
-  }
 
-  Routes [
+  Routes
     // What the shop knows about a customer, from three systems at once.
-    Route(customer) {
+    Route(customer)
       method = "GET"
       path = "/customers/{customerId}"
 
-      Handlers [
-        Handler {
-          Workflow(@customer-overview) {
-            params = {
+      Handlers
+        Handler
+          Workflow(@customer-overview)
+            params
               customerId = {{ request.params.customerId }}
-            }
-          }
 
-          Responders [
-            Responder(unknown) {
+          Responders
+            Responder(unknown)
               condition = {{ !workflow.found }}
               statusCode = 404
               body = {{ workflow }}
-            }
-            Responder(found) {
+            Responder(found)
               body = {{ workflow }}
-            }
-          ]
-        }
-      ]
-    }
 
     // What shipping a parcel costs. The checkout runs the same workflow.
-    Route(shipping) {
+    Route(shipping)
       method = "GET"
       path = "/shipping/{country}"
 
-      Handlers [
-        Handler {
-          Workflow(@quote-shipping) {
-            params = {
+      Handlers
+        Handler
+          Workflow(@quote-shipping)
+            params
               country = {{ request.params.country }}
               weight = {{ Number(request.query.weight ?? 1) }}
-            }
-          }
 
-          Responders [
-            Responder(quote) {
+          Responders
+            Responder(quote)
               body = {{ workflow }}
-            }
-          ]
-        }
-      ]
-    }
 
     // Prices a basket, charges the customer, and waits for the payment
     // to settle.
-    Route(checkout) {
+    Route(checkout)
       method = "POST"
       path = "/checkout"
 
-      Handlers [
-        Handler {
-          Workflow(@checkout) {
-            params = {
+      Handlers
+        Handler
+          Workflow(@checkout)
+            params
               customerId = {{ request.body?.customerId }}
               items = {{ request.body?.items }}
-            }
-          }
 
-          Responders [
-            Responder(unknown-customer) {
+          Responders
+            Responder(unknown-customer)
               condition = {{ workflow.error === "unknown-customer" }}
               statusCode = 404
               body = {{ workflow }}
-            }
-            Responder(unknown-item) {
+            Responder(unknown-item)
               condition = {{ workflow.error === "unknown-item" }}
               statusCode = 422
               body = {{ workflow }}
-            }
-            Responder(placed) {
+            Responder(placed)
               statusCode = 201
               body = {{ workflow }}
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}

@@ -15,7 +15,7 @@ types:
         enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
         # The session mapping (EXC-004): the attributes of the session each
         # run is handled in, from the schedule that is due, such as
-        # Session { job = {{ schedule.id }} }.
+        # job = {{ schedule.id }} below Session.
         Session:
           type: object
           x-tessere: { expression: runtime, scope: [schedule] }

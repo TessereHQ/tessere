@@ -17,17 +17,16 @@
 // Bundle it:     tessere bundle --script examples/tea-shop/src/index.tess --target examples/tea-shop/dist
 // Then call it:  curl localhost:8080/customers/ada
 //                curl -X POST localhost:8080/checkout -H 'content-type: application/json' -d '{"customerId":"ada","items":[{"sku":"tea","quantity":2},{"sku":"pot","quantity":1}]}'
-Project {
+Project
   title = "Steps"
   description = "A tea shop that shows how workflow steps fit together."
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
     // The stand-in systems listen on the next port.
     backend_port = {{ Number(config.port) + 1 }}
     // The shop's data, and how long its stand-in systems take to answer.
     shop = %yaml("data/shop.yaml")%
-  }
 
   // Each import puts the blocks of its file here, as if they were written in
   // this file: the connector to the stand-ins, the two listeners, and the
@@ -48,4 +47,3 @@ Project {
   import "workflow/backend/backend-loyalty.tess"
   import "workflow/backend/backend-pay.tess"
   import "workflow/backend/backend-payment.tess"
-}

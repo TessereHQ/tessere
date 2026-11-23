@@ -33,7 +33,7 @@ A schema describes the shape of a value: a workflow's or an agent's parameters (
   | `uri`          | An absolute URI, RFC 3986                                       |
   | `uuid`         | A UUID of any version, in upper or lower case                   |
 
-- **SCH-021** (MUST) A distribution MAY add formats, declared under `formats` in the manifests of its component packages (CORE-016): each with its `type`, an optional `description`, and either a `pattern`, as data, or an `export` of the package, a function that takes a value of the base type and says whether it is valid. A format's name MUST be unique in the distribution, and MUST NOT be a built-in format's. The service locator MUST build the distribution's formats when it is created, and give them to components as `$formats` (CORE-020). `tessere validate` MUST check literal values against a pattern-based format, and only the name of one checked in code (CORE-017).
+- **SCH-021** (MUST) A distribution MAY add formats, declared under `formats` in the manifests of its component packages (CORE-016): each with its `type`, an optional `description`, and either a `pattern`, as data, or an `export` of the package, a function that takes a value of the base type and says whether it is valid. A format's name MUST be unique in the distribution, and MUST NOT be a built-in format's, nor a word a script writes a type with: `string`, `number`, `integer`, `boolean`, `object`, `array`, `map`, `any` and `list` (DSL-118). The service locator MUST build the distribution's formats when it is created, and give them to components as `$formats` (CORE-020). `tessere validate` MUST check literal values against a pattern-based format, and only the name of one checked in code (CORE-017).
 
 ## 3. Checking values
 

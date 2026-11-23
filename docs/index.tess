@@ -5,116 +5,78 @@
 // Then call it:  curl localhost:8080/greet/Ada
 //                curl 'localhost:8080/greet/Ada?shout=true'
 //                curl -i localhost:8080/greet/stranger
-Project {
+Project
   title = "Tutorial"
 
   // Read when the service starts. The default is used when the variable is
   // not set; a variable without one fails the start if it is not set.
-  Config {
+  Config
     port = %env(PORT, "8080")%
     greeting = %env(GREETING, "Hello")%
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ parseInt(config.port ?? 0) }}
-    }
 
-    Routes [
-      Route(greet) {
+    Routes
+      Route(greet)
         method = "GET"
         path = "/greet/{name}"
 
         // Handlers run in order, until one of them answers. `request` is in
         // scope here: its params, query, headers and body.
-        Handlers [
-          Handler {
-            Workflow(@greet) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
                 name = {{ request.params.name }}
                 shout = {{ request.query.shout === "true" }}
-              }
-            }
 
             // The first responder whose condition holds sends the response.
             // `workflow`, the workflow's result, is in scope here too.
-            Responders [
-              Responder(refused) {
+            Responders
+              Responder(refused)
                 condition = {{ workflow.refused }}
                 statusCode = 403
-                body = {
+                body
                   message = {{ workflow.message }}
-                }
-              }
-              Responder(greeting) {
-                body = {
+              Responder(greeting)
+                body
                   message = {{ workflow.message }}
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(greet) {
+  Workflow(greet)
     description = "Greets someone by name."
 
-    // The parameters and the result, as schemas: a property may be left out
-    // unless it says required = true, and a default is applied when the
+    // The parameters and the result, as schemas: a property must be given
+    // unless a ? follows its name, and a default is applied when the
     // parameter is not given.
-    Params {
-      Properties [
-        Property(name) {
-          description = "Somebody's name."
-          type = "string"
-          required = true
-        }
-        Property(shout) {
-          description = "If somebody should shout it, or not."
-          type = "boolean"
-          default = false
-        }
-      ]
-    }
+    Params
+      name: string
+        description = "Somebody's name."
+      shout: boolean = false
+        description = "If somebody should shout it, or not."
 
-    Result {
-      Properties [
-        Property(message) {
-          type = "string"
-          required = true
-        }
-        Property(refused) {
-          type = "boolean"
-          required = true
-        }
-      ]
-    }
+    Result
+      message: string
+      refused: boolean
 
     // `params` and `state` are in scope in every step. Each step's value is
     // stored in the state under its id, so later steps read it as
     // state.<id>.
-    Steps [
+    Steps
       // Ends the workflow early, with its resolver's value as its result.
-      HaltStep(stranger) {
+      HaltStep(stranger)
         condition = {{ params.name === "stranger" }}
         resolver = {{
           return { message: "I don't talk to strangers", refused: true }
         }}
-      }
-      DataStep(text) {
+      DataStep(text)
         resolver = {{ `${config.greeting}, ${params.name}!` }}
-      }
       // The workflow's result is the value of its last step.
-      DataStep(reply) {
+      DataStep(reply)
         resolver = {{
           return {
             message: params.shout ? state.text.toUpperCase() : state.text,
             refused: false
           }
         }}
-      }
-    ]
-  }
-}

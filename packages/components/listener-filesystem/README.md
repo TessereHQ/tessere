@@ -10,32 +10,25 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 A `FilesystemListener` watches a directory, its root, which can be anywhere on the host, such as a mounted volume or `/tmp`. Each `Watcher` is one kind of file it reacts to: patterns relative to the root, and the workflow or agent to run for each change.
 
-```hcl
-FilesystemListener(orders) {
-  Config {
+```text
+FilesystemListener(orders)
+  Config
     root = %env(ORDERS_DIR, "/var/spool/orders")%
-  }
 
-  Watchers [
-    Watcher(new-orders) {
+  Watchers
+    Watcher(new-orders)
       paths = ["inbox/*.json", "inbox/**/*.csv"]
       on = ["created"]
       existing = true
 
-      Workflow(@import-order) {
-        params = {
+      Workflow(@import-order)
+        params
           path = {{ file.path }}
           name = {{ file.name }}
-        }
-      }
-    }
 
-    Watcher(prices) {
+    Watcher(prices)
       paths = ["config/prices.yaml"]
       Workflow(@reload-prices)
-    }
-  ]
-}
 ```
 
 The listener says what changed; a workflow reads the file, if it needs to, with a [`FilesystemConnector`](../connector-filesystem/README.md) whose root is the same. `file.path` is relative to the root, so the connector takes it as it is. Nobody waits for the run, so there are no responders: how each one ended is written to the app log, as `run.completed`, `run.rejected` or `run.failed`. [examples/hello-files](../../../examples/hello-files/index.tess) is a small service to try.
@@ -110,15 +103,13 @@ A name that starts with a dot is matched only by a pattern that names the dot, s
 
 Every instance that watches a shared directory sees every change, so each file is handled once by each. Watch on one instance, and turn the listener off on the others:
 
-```hcl
-Config {
+```text
+Config
   watch_files = %env(WATCH_FILES, "true")%
-}
 
-FilesystemListener(orders) {
+FilesystemListener(orders)
   enabled = {{ config.watch_files }}
-  ...
-}
+  …
 ```
 
 ## Events

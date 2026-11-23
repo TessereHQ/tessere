@@ -11,7 +11,7 @@ types:
         description: { type: string }
         # The session mapping (EXC-004): the attributes of the session each
         # request is handled in, taken from the request, such as
-        # Session { tenant = {{ request.headers["x-tenant-id"] }} }. They are
+        # tenant = {{ request.headers["x-tenant-id"] }} below Session. They are
         # written with every record of the session, beside its id. Tessere
         # gives a session only its id, so an attribute cannot be named id;
         # anything else, such as a correlation id, is the script's to define.
@@ -250,11 +250,14 @@ types:
               type: object
               x-tessere: { expression: runtime }
             # The handler's responders read the result of its call, which has
-            # the shape of the Result of what it calls (DSL-094).
+            # the shape of the Result of what it calls (DSL-094). The first
+            # whose condition holds answers (LHTTP-008), so one after a
+            # responder without a condition never does (DSL-127).
             Responders:
               type: array
               items: { x-tessere: { component: { type: Responder } } }
               x-tessere:
+                firstMatch: { attribute: condition }
                 schemas:
                   workflow: { child: Workflow, of: Result }
                   agent: { child: Agent, of: Result }
@@ -325,11 +328,12 @@ types:
             # Also the text of the agents the call runs. It can show a client
             # what those agents see, such as what their tools return.
             nestedText: { type: boolean, default: false }
-            # Events sent in the script's own form.
+            # Events sent in the script's own form: each event in that of the
+            # first block that takes it and whose condition holds (LHTTP-018).
             Events:
               type: array
               items: { x-tessere: { component: { type: Event } } }
-              x-tessere: { scope: [event] }
+              x-tessere: { scope: [event], firstMatch: { attribute: condition, per: 'on' } }
           additionalProperties: false
         construct:
           args: [events, nested, nestedText, Events]

@@ -11,6 +11,15 @@ import { ServiceModelBuilder } from './ServiceModelBuilder';
 import { Validator } from './Validator';
 import type { Diagnostic } from './Validator';
 
+// Indents every line of a script's text by `by` spaces, so that it can be
+// put at a depth of a script, in the indented syntax (DSL-032).
+function indent(text: string, by: number): string {
+  return text
+    .split('\n')
+    .map((line) => (line === '' ? line : ' '.repeat(by) + line))
+    .join('\n');
+}
+
 const engines: ExpressionEngines = {
   default: 'js',
   engines: {
@@ -114,7 +123,7 @@ const manifest: Manifest = {
   },
 };
 
-// The same types, with every collection written as Name [ ... ].
+// The same types, with every collection written under its name.
 const collections = JSON.parse(JSON.stringify(manifest).replaceAll('"inline":true', '"inline":false')) as Manifest;
 
 function parse(source: string): Node {
@@ -146,77 +155,46 @@ function ids(model: ServiceModelNode, name: string): (string | undefined)[] {
   return (model.children[name] as ServiceModelNode[]).map(({ id }) => id);
 }
 
-const direct = `Project {
+const direct = `Project
   title = "t"
-  Workflow(first) {
+  Workflow(first)
     connector = @api
-  }
-  Listener(web) {
-    Route(home) {
+  Listener(web)
+    Route(home)
       path = "/"
-      Handlers [
-        Handler {
+      Handlers
+        Handler
           workflow = @first
-        }
-      ]
-    }
-    Route(about) {
+    Route(about)
       path = "/about"
-    }
-  }
-  Connector(api) {
+  Connector(api)
     url = "http://example.com"
-  }
-  Schema(code) {
-    type = "string"
-  }
-  Workflow(second) {
-    Params {
-      type = @code
-    }
-  }
-}`;
+  Schema(code): string
+  Workflow(second)
+    Params: @code`;
 
-const wrapped = `Project {
+const wrapped = `Project
   title = "t"
-  Workflows [
-    Workflow(first) {
+  Workflows
+    Workflow(first)
       connector = @api
-    }
-    Workflow(second) {
-      Params {
-        type = @code
-      }
-    }
-  ]
-  Listeners [
-    Listener(web) {
-      Routes [
-        Route(home) {
+    Workflow(second)
+      Params: @code
+  Listeners
+    Listener(web)
+      Routes
+        Route(home)
           path = "/"
-          Handlers [
-            Handler {
+          Handlers
+            Handler
               workflow = @first
-            }
-          ]
-        }
-        Route(about) {
+        Route(about)
           path = "/about"
-        }
-      ]
-    }
-  ]
-  Connectors [
-    Connector(api) {
+  Connectors
+    Connector(api)
       url = "http://example.com"
-    }
-  ]
-  Schemas [
-    Schema(code) {
-      type = "string"
-    }
-  ]
-}`;
+  Schemas
+    Schema(code): string`;
 
 describe('groupInline', () => {
   it('gathers the blocks of each inline collection where its first block is, in the order written', () => {
@@ -247,13 +225,13 @@ describe('groupInline', () => {
   });
 
   it('leaves the blocks that no collection accepts, and the children the schema names', () => {
-    const root = parse('Project {\n Config {}\n Stray {}\n Nope(x) {}\n Connector(a) {}\n}');
+    const root = parse('Project\n  Config\n  Stray\n  Nope(x)\n  Connector(a)');
     groupInline(root, linkManifests([manifest]));
     expect(root.children.map(({ name }) => name)).toEqual(['Config', 'Stray', 'Nope', 'Connectors']);
   });
 
   it('does nothing to a root whose type is unknown', () => {
-    const root = parse('Other {\n Connector(a) {}\n}');
+    const root = parse('Other\n  Connector(a)');
     groupInline(root, linkManifests([manifest]));
     expect(root.children.map(({ kind }) => kind)).toEqual([NodeKind.Instance]);
   });
@@ -270,48 +248,59 @@ describe('inline collections', () => {
   });
 
   it('take several blocks of the same type, told apart by their ids', () => {
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Listener(b) {}\n}')).toEqual([]);
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Connector(a) {}\n}')).toEqual([
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Listener(b)')).toEqual([]);
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Connector(a)')).toEqual([
       "error DSL_DUPLICATE_ID: The id 'a' is already used by another definition",
     ]);
   });
 
   it('reject the collection form, and still check its blocks', () => {
-    expect(validate('Project {\n title = "t"\n Listeners [\n Listener(web) {}\n Connector(x) {}\n ]\n}')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(web) { ... }, not in Listeners [ ... ]',
+    expect(validate('Project\n  title = "t"\n  Listeners\n    Listener(web)\n    Connector(x)')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(web), not under Listeners',
       'error DSL_TYPE_NOT_ACCEPTED: Connector is not accepted here. Accepted here: Listener',
     ]);
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Schemas []\n}')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Schemas are written directly in Project, as Schema(my-id) { ... }, not in Schemas [ ... ]',
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Schemas')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Schemas are written directly in Project, as Schema(my-id), not under Schemas',
     ]);
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Connectors {}\n}')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Connectors are written directly in Project, as Connector(my-id) { ... }, not in Connectors [ ... ]',
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Connectors')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Connectors are written directly in Project, as Connector(my-id), not under Connectors',
     ]);
   });
 
   it('report a block of no type they accept, listing what can be written here', () => {
     const accepted = 'Accepted here: Config, Connector, Listener, Workflow, Schema';
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Listenr(b) {}\n}')).toEqual([
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Listenr(b)')).toEqual([
       `error DSL_UNKNOWN_TYPE: Unknown type 'Listenr'. ${accepted}`,
     ]);
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n Stray {}\n}')).toEqual([
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  Stray')).toEqual([
       `error DSL_TYPE_NOT_ACCEPTED: Stray is not accepted here. ${accepted}`,
     ]);
   });
 
+  it('suggest that a block their block takes may be indented one level too deep', () => {
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n    Route(r)\n      Route(s)')).toEqual([
+      "error DSL_UNKNOWN_ATTRIBUTE: Route has no 'Route'. Available: path, Handlers. Listener(a) takes Route: is it indented one level too deep?",
+    ]);
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n    Workflow(w)')).toEqual([
+      'error DSL_TYPE_NOT_ACCEPTED: Workflow is not accepted here. Accepted here: Route. Project takes Workflow: is it indented one level too deep?',
+    ]);
+  });
+
   it('leave themselves out of the entries listed for an unknown attribute', () => {
-    expect(validate('Project {\n title = "t"\n Listener(a) {}\n nope = 1\n}')).toEqual([
+    expect(validate('Project\n  title = "t"\n  Listener(a)\n  nope = 1')).toEqual([
       "error DSL_UNKNOWN_ATTRIBUTE: Project has no 'nope'. Available: title, Config",
     ]);
   });
 
   it('count their blocks for required, minItems and maxItems, naming the types', () => {
-    expect(validate('Project {\n title = "t"\n}')).toEqual([
+    expect(validate('Project\n  title = "t"')).toEqual([
       'error DSL_MISSING_REQUIRED: Project needs at least one of: Listener',
     ]);
-    const four = 'Listener(a) {}\n Listener(b) {}\n Listener(c) {}\n Listener(d) {}';
+    const four = 'Listener(a)\nListener(b)\nListener(c)\nListener(d)';
     const diagnostics = new Validator([manifest], engines, 'Project').validate(
-      parse(`Project {\n title = "t"\n ${four}\n}`),
+      parse(`Project
+  title = "t"
+${indent(four, 2)}`),
     );
     expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Project can have at most 3 of: Listener']);
     expect(diagnostics[0]?.location).toMatchObject({ line: 5 });
@@ -320,22 +309,22 @@ describe('inline collections', () => {
   it('report a missing minimum at the block that holds them', () => {
     const atLeastTwo = JSON.parse(JSON.stringify(manifest).replace('"minItems":1', '"minItems":2')) as Manifest;
     const diagnostics = new Validator([atLeastTwo], engines, 'Project').validate(
-      parse('Project {\n title = "t"\n Listener(a) {}\n}'),
+      parse('Project\n  title = "t"\n  Listener(a)'),
     );
     expect(diagnostics.map(summary)).toEqual(['error DSL_INVALID_VALUE: Project needs at least 2 of: Listener']);
     expect(diagnostics[0]?.location).toMatchObject({ line: 0 });
   });
 
-  it('do not clash with a collection of the same name written as Name [ ... ]', () => {
-    expect(validate('Project {\n title = "t"\n Listeners [\n Listener(a) {}\n ]\n Listener(b) {}\n}')).toEqual([
-      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(a) { ... }, not in Listeners [ ... ]',
+  it('do not clash with a collection of the same name written under its name', () => {
+    expect(validate('Project\n  title = "t"\n  Listeners\n    Listener(a)\n  Listener(b)')).toEqual([
+      'error DSL_UNKNOWN_ATTRIBUTE: The blocks of Listeners are written directly in Project, as Listener(a), not under Listeners',
     ]);
   });
 
   it('take imported blocks, at the position of the import', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'Project {\n  title = "t"\n  Listener(web) {}\n  import "./more.tess"\n}',
-      'more.tess': 'Connector(api) {}\n\nWorkflow(run) {\n  connector = @api\n}\n',
+      'main.tess': 'Project\n  title = "t"\n  Listener(web)\n  import "./more.tess"',
+      'more.tess': 'Connector(api)\n\nWorkflow(run)\n  connector = @api\n',
     };
     const dsl = new Dsl({
       read: (path) => {
@@ -352,7 +341,7 @@ describe('inline collections', () => {
 
     const { bundle } = await dsl.bundle('main.tess');
     expect(bundle?.source).toContain(
-      'Project {\n  title = "t"\n  Listener(web) {}\n  // more.tess\n  Connector(api) {}\n\n  Workflow(run) {\n    connector = @api\n  }\n}',
+      'Project\n  title = "t"\n  Listener(web)\n  // more.tess\n  Connector(api)\n\n  Workflow(run)\n    connector = @api',
     );
   });
 });

@@ -14,6 +14,14 @@ export enum TokenType {
   PAREN_OPEN,
   PAREN_CLOSE,
   OPERATOR_ASSIGN,
+  // `:` after a property's name or a schema block's header, `?` after the
+  // name of a property that may be left out, and `|` between the values of
+  // an enum (DSL-116).
+  COLON,
+  QUESTION,
+  PIPE,
+  // `- ` at the start of a list's item (DSL-032).
+  ITEM,
   LITERAL_STRING,
   LITERAL_NUMBER_EXPONENT,
   LITERAL_NUMBER_FLOAT,
@@ -152,6 +160,13 @@ const spec: SpecRule[] = [
 
   // Assignment
   new SpecRule(/^=/, TokenType.OPERATOR_ASSIGN),
+
+  // The notation of schemas, and items of lists. An item's dash is followed
+  // by a space, so that it is never the sign of a number.
+  new SpecRule(/^:/, TokenType.COLON),
+  new SpecRule(/^\?/, TokenType.QUESTION),
+  new SpecRule(/^\|/, TokenType.PIPE),
+  new SpecRule(/^-(?= )/, TokenType.ITEM),
 
   // Strings
   new SpecRule(/^["']/, TokenType.LITERAL_STRING),

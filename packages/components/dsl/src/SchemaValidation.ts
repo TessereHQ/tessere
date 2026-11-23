@@ -34,6 +34,7 @@ import {
   SCHEMA_CHILDREN,
 } from './Schemas';
 import type { NamedSchemas } from './Schemas';
+import { TYPE_WORDS } from './Shapes';
 import { literalValue, plainValue } from './Values';
 import type { DiagnosticCode, DiagnosticSeverity } from './Validator';
 
@@ -77,6 +78,37 @@ const COUNTS = new Set(['minLength', 'maxLength', 'minItems', 'maxItems']);
 const BOUNDS = new Set(['minimum', 'maximum', 'exclusiveMinimum', 'exclusiveMaximum']);
 const TEXTS = new Set(['title', 'description', 'pattern', 'format', 'name']);
 const FLAGS = new Set(['nullable', 'sensitive', 'uniqueItems', 'additionalProperties', 'required']);
+
+// The entries of the schema language that its notation writes (DSL-116),
+// which a script doesn't write itself, with what it writes instead.
+const NOTATION: Readonly<Record<string, string>> = {
+  type: "A schema writes its type after a colon, as in name: string or Params: string, not as 'type'",
+  format: "A schema writes a format as its type, after a colon, as in email: email, not as 'format'",
+  enum: 'A schema writes the values of an enum as its type, after a colon, as in country: "NL" | "DE", not as \'enum\'',
+  required: "A property is required unless a ? follows its name, as in name?: string, so it takes no 'required'",
+  default: "A property's default follows its type, as in shout: boolean = false, not 'default'",
+  name: 'A property is named by its key, quoted if need be, as in "@type": string, not by \'name\'',
+  Properties: "A schema's properties are written below it, one on each line, as in name: string, not in Properties",
+  Property: "A schema's properties are written below it, one on each line, as in name: string, not as Property blocks",
+  Items: 'The items of a list are written as a - item below it, as in - string, or as [string], not in Items',
+};
+
+// The keywords a script writes in a schema (DSL-116).
+const WRITTEN_KEYWORDS = Object.keys(KEYWORDS).filter((name) => !['type', 'format', 'enum'].includes(name));
+
+// How a schema of each kind gives its type, for the diagnostic of one that
+// gives none.
+function typeExample(node: Node, label: string, kind: 'root' | 'property' | 'items'): string {
+  if (kind === 'property') {
+    return `${label} needs a type, as in ${node.id ?? 'name'}: string`;
+  }
+  if (kind === 'items') {
+    return node.name === 'Values'
+      ? `${label} need a type, as in map(number), or Values: number`
+      : `${label} need a type, as in - string, or [string]`;
+  }
+  return `${label} needs a type: properties below it, as in name: string, or a type after it, as in ${node.name}: string`;
+}
 
 // How a diagnostic names the values of a type, as in "applies to strings".
 const PLURALS: Readonly<Record<SchemaType, string>> = {
@@ -137,20 +169,20 @@ export class SchemaValidation<P> {
       if (node.name !== 'Schema') {
         this.report(
           'DSL_UNKNOWN_TYPE',
-          `Schemas holds Schema blocks, as in Schema(address) { ... }, not ${node.name}`,
+          `Schemas holds Schema blocks, as in Schema(address), not ${node.name}`,
           node.location,
         );
       }
       if (node.reference) {
         this.report(
           'DSL_NOT_ALLOWED',
-          `${node.name}(@${node.id ?? ''}) can't stand for another schema: refer to it with type = @${node.id ?? ''}`,
+          `${node.name}(@${node.id ?? ''}) can't stand for another schema: refer to it as its type, as in name: @${node.id ?? ''}`,
           node.location,
         );
         return;
       }
       if (node.id === null) {
-        this.report('DSL_ID_REQUIRED', 'A named schema needs a name, as in Schema(address) { ... }', node.location);
+        this.report('DSL_ID_REQUIRED', 'A named schema needs a name, as in Schema(address)', node.location);
       }
     } else if (node.id !== null) {
       this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
@@ -158,6 +190,14 @@ export class SchemaValidation<P> {
 
     const declared = property.properties ?? {};
     const own = (name: string): boolean => Object.hasOwn(declared, name);
+    this.rejectNotation(node, own);
+    if (node.optional) {
+      this.report(
+        'DSL_INVALID_VALUE',
+        `${label} can't be optional: only a property can, as in name?: string`,
+        node.location,
+      );
+    }
     for (const attribute of node.attributes) {
       const entry = own(attribute.name) ? declared[attribute.name] : undefined;
       if (entry !== undefined) {
@@ -173,7 +213,7 @@ export class SchemaValidation<P> {
           rules.location,
         );
       } else if (rules.kind !== NodeKind.Collection) {
-        this.report('DSL_UNKNOWN_ATTRIBUTE', `'Rules' must be written as Rules [ ... ]`, rules.location);
+        this.report('DSL_UNKNOWN_ATTRIBUTE', 'Rules holds Rule blocks, indented below it', rules.location);
       } else {
         this.checkRules(rules, place, readSchema(node, this.host.named, this.host.formats));
       }
@@ -181,11 +221,7 @@ export class SchemaValidation<P> {
 
     if (!hasSchemaEntries(node)) {
       if (!options.optional) {
-        this.report(
-          'DSL_MISSING_REQUIRED',
-          `${label} needs a type, as in type = "object", or the Properties of an object`,
-          node.location,
-        );
+        this.report('DSL_MISSING_REQUIRED', typeExample(node, label, 'root'), node.location);
       }
       this.checkUnknown(node, label, 'root', own);
       return;
@@ -201,6 +237,7 @@ export class SchemaValidation<P> {
     own: (name: string) => boolean = () => false,
   ): void {
     const before = this.errors;
+    this.rejectNotation(node, own);
     this.checkDuplicates(node, label);
     this.checkUnknown(node, label, kind, own);
     for (const attribute of node.attributes) {
@@ -215,19 +252,41 @@ export class SchemaValidation<P> {
       if (child.name === 'Properties' && child.kind === NodeKind.Collection) {
         this.checkProperties(child, label);
       } else if ((child.name === 'Items' || child.name === 'Values') && child.kind === NodeKind.Instance) {
-        this.checkInner(child);
+        this.checkInner(child, label);
       }
     }
-    this.checkType(node, label);
+    this.checkType(node, label, kind);
     if (this.errors === before) {
       this.checkLiterals(node, kind);
     }
   }
 
+  // The entries of the schema language that its notation writes, such as
+  // `type` or a Property block, written by the script instead: each is
+  // reported with what to write, and left out of the other checks. A root
+  // block's own entries, which its manifest declares, are not.
+  private rejectNotation(node: Node, own: (name: string) => boolean): void {
+    const written = (entry: Attribute | Node): boolean => {
+      const message = entry.synthetic || own(entry.name) ? undefined : NOTATION[entry.name];
+      if (message !== undefined) {
+        this.report('DSL_UNKNOWN_ATTRIBUTE', message, entry.location);
+      }
+      return message !== undefined;
+    };
+    node.attributes = node.attributes.filter((attribute) => !written(attribute));
+    node.children = node.children.filter((child) => !written(child));
+  }
+
   private checkDuplicates(node: Node, label: string): void {
     const seen = new Set<string>();
     for (const { name, location } of [...node.attributes, ...node.children]) {
-      if (seen.has(name)) {
+      if (seen.has(name) && name === 'Items') {
+        this.report(
+          'DSL_INVALID_VALUE',
+          `A list has one schema for its items, but ${label} gives more than one: a - item, or [T], not both or two`,
+          location,
+        );
+      } else if (seen.has(name)) {
         this.report('DSL_DUPLICATE_NAME', `'${name}' appears more than once in ${label}`, location);
       }
       seen.add(name);
@@ -241,21 +300,13 @@ export class SchemaValidation<P> {
     kind: 'root' | 'property' | 'items',
     own: (name: string) => boolean,
   ): void {
-    const available = [
-      ...Object.keys(KEYWORDS),
-      ...(kind === 'property' ? PROPERTY_KEYWORDS : []),
-      ...Object.keys(SCHEMA_CHILDREN),
-    ];
+    const available = [...WRITTEN_KEYWORDS, 'Values', ...(kind === 'root' ? ['Rules'] : [])];
     for (const { name, location } of node.attributes) {
       if (
         own(name) ||
         Object.hasOwn(KEYWORDS, name) ||
         (kind === 'property' && (PROPERTY_KEYWORDS as readonly string[]).includes(name))
       ) {
-        continue;
-      }
-      if ((PROPERTY_KEYWORDS as readonly string[]).includes(name)) {
-        this.report('DSL_UNKNOWN_ATTRIBUTE', `Only a Property takes '${name}', not ${label}`, location);
         continue;
       }
       this.report('DSL_UNKNOWN_ATTRIBUTE', `${label} has no '${name}'. Available: ${listOf(available)}`, location);
@@ -265,10 +316,8 @@ export class SchemaValidation<P> {
       if (own(name) || (kind === 'root' && name === 'Rules')) {
         continue;
       }
-      if (name === 'Properties' && child.kind !== NodeKind.Collection) {
-        this.report('DSL_UNKNOWN_ATTRIBUTE', `'Properties' must be written as Properties [ ... ]`, location);
-      } else if ((name === 'Items' || name === 'Values') && child.kind !== NodeKind.Instance) {
-        this.report('DSL_UNKNOWN_ATTRIBUTE', `'${name}' must be written as ${name} { ... }`, location);
+      if ((name === 'Items' || name === 'Values') && child.kind !== NodeKind.Instance) {
+        this.report('DSL_UNKNOWN_ATTRIBUTE', `'${name}' is written as a block, with its schema below it`, location);
       } else if (!Object.hasOwn(SCHEMA_CHILDREN, name)) {
         this.report('DSL_UNKNOWN_ATTRIBUTE', `${label} has no '${name}'. Available: ${listOf(available)}`, location);
       }
@@ -277,7 +326,7 @@ export class SchemaValidation<P> {
 
   // A keyword's value: plain, and of the kind the keyword takes. `type` may
   // refer to a named schema.
-  private checkKeyword({ name, value, location }: Attribute): void {
+  private checkKeyword({ name, value, location, synthetic }: Attribute): void {
     if (name === 'type' && value instanceof IdReference) {
       this.host.checkReference(value);
       return;
@@ -311,11 +360,30 @@ export class SchemaValidation<P> {
       } else if (name === 'pattern') {
         this.checkPattern(plain, location);
       } else if (name === 'format' && !formatNames(this.host.formats).includes(plain)) {
-        fail(`one of the formats there are: ${listOf(formatNames(this.host.formats))}`);
+        if (synthetic) {
+          const list = ['array', 'list'].includes(plain)
+            ? ': a list is written with a - item below it, or as [string]'
+            : '';
+          this.report(
+            'DSL_INVALID_VALUE',
+            `'${plain}' is not a type${list}. Types: ${listOf(TYPE_WORDS)}; formats: ${listOf(formatNames(this.host.formats))}; or a named schema, as in @address`,
+            location,
+          );
+        } else {
+          fail(`one of the formats there are: ${listOf(formatNames(this.host.formats))}`);
+        }
       }
     } else if (name === 'enum') {
       if (!Array.isArray(plain) || enumType(plain) === undefined) {
-        fail('a list of strings, or of integers, all of one type');
+        if (synthetic) {
+          this.report(
+            'DSL_INVALID_VALUE',
+            'The values of an enum, joined by |, must all be strings, or all integers',
+            location,
+          );
+        } else {
+          fail('a list of strings, or of integers, all of one type');
+        }
       }
     } else if (name === 'examples') {
       if (!Array.isArray(plain)) {
@@ -374,7 +442,7 @@ export class SchemaValidation<P> {
 
   // The type a block gives agrees with the types its keywords imply, and a
   // block that refers to a named schema adds only what it may.
-  private checkType(node: Node, label: string): void {
+  private checkType(node: Node, label: string, kind: 'root' | 'property' | 'items'): void {
     const given = node.attributes.find(({ name }) => name === 'type');
     const implied = impliedTypes(node, this.host.formats);
     if (given?.value instanceof IdReference) {
@@ -417,7 +485,10 @@ export class SchemaValidation<P> {
     }
     const [first] = implied;
     if (first === undefined) {
-      this.report('DSL_MISSING_REQUIRED', `${label} needs a type, as in type = "string"`, node.location);
+      // A type word that names no type or format is reported as such.
+      if (!node.attributes.some(({ name, synthetic }) => synthetic && name === 'format')) {
+        this.report('DSL_MISSING_REQUIRED', typeExample(node, label, kind), node.location);
+      }
       return;
     }
     for (const { type: other, entry } of implied.slice(1)) {
@@ -446,10 +517,10 @@ export class SchemaValidation<P> {
     const attribute = (name: string): Attribute | undefined => node.attributes.find((each) => each.name === name);
     const fallback = kind === 'property' ? attribute('default') : undefined;
     if (fallback !== undefined) {
-      if (plainValue(attribute('required')?.value ?? 'false') === true) {
+      if (node.optional) {
         this.report(
           'DSL_INVALID_VALUE',
-          `'${node.id ?? ''}' has a default, so it can't be required: a caller never has to give it`,
+          `'${node.id ?? ''}' has a default, which makes it optional already: leave out the ?`,
           fallback.location,
         );
       }
@@ -474,8 +545,8 @@ export class SchemaValidation<P> {
     }
   }
 
-  // An object's properties: `Property(name)` blocks, with names unique in
-  // their object, also when one renames itself with `name`.
+  // An object's properties, written `name: type` and read into Property(name)
+  // blocks (DSL-116), with names unique in their object.
   private checkProperties(collection: Node, label: string): void {
     const names = new Set<string>();
     for (const member of collection.children) {
@@ -483,23 +554,19 @@ export class SchemaValidation<P> {
         continue;
       }
       if (member.name !== 'Property') {
-        this.report(
-          'DSL_UNKNOWN_TYPE',
-          `Properties holds Property blocks, as in Property(name) { ... }, not ${member.name}`,
-          member.location,
-        );
+        this.report('DSL_UNKNOWN_TYPE', `Properties holds Property blocks, not ${member.name}`, member.location);
         continue;
       }
       if (member.reference) {
         this.report(
           'DSL_NOT_ALLOWED',
-          `Property(@${member.id ?? ''}) can't stand for another property: write the property, or give it type = @${member.id ?? ''}`,
+          `Property(@${member.id ?? ''}) can't stand for another property: write the property, as in name: @${member.id ?? ''}`,
           member.location,
         );
         continue;
       }
       if (member.id === null) {
-        this.report('DSL_ID_REQUIRED', 'A property needs a name, as in Property(name) { ... }', member.location);
+        this.report('DSL_ID_REQUIRED', 'A property needs a name, as in name: string', member.location);
         continue;
       }
       const renamed = member.attributes.find(({ name }) => name === 'name')?.value;
@@ -507,26 +574,35 @@ export class SchemaValidation<P> {
       const name = typeof plain === 'string' ? plain : member.id;
       if (names.has(name)) {
         this.report(
-          'DSL_DUPLICATE_ID',
+          'DSL_DUPLICATE_NAME',
           `The property '${name}' is declared more than once in ${label}`,
           member.location,
         );
       }
       names.add(name);
-      this.block(member, `Property(${member.id})`, 'property');
+      this.block(member, `'${name}'`, 'property');
     }
   }
 
-  // An array's Items, or a map's Values: a schema block without an id.
-  private checkInner(node: Node): void {
+  // The schema of a list's items, its `- item` or `[T]`, or of a map's
+  // values, `map(T)` or its Values: a schema block without an id.
+  private checkInner(node: Node, owner: string): void {
+    const label = `The ${node.name === 'Values' ? 'values' : 'items'} of ${owner}`;
     if (node.id !== null) {
       this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
     }
+    if (node.optional) {
+      this.report(
+        'DSL_INVALID_VALUE',
+        `${label} can't be optional: only a property can, as in name?: string`,
+        node.location,
+      );
+    }
     if (!hasSchemaEntries(node)) {
-      this.report('DSL_MISSING_REQUIRED', `${node.name} needs a type, as in type = "string"`, node.location);
+      this.report('DSL_MISSING_REQUIRED', typeExample(node, label, 'items'), node.location);
       return;
     }
-    this.block(node, node.name, 'items');
+    this.block(node, label, 'items');
   }
 
   // The rules of a block's Params (WF-045): `Rule(name)` blocks, each with a
@@ -541,13 +617,13 @@ export class SchemaValidation<P> {
       if (rule.name !== 'Rule' || rule.reference) {
         this.report(
           'DSL_UNKNOWN_TYPE',
-          `Rules holds Rule blocks, as in Rule(name) { condition = {{ ... }} error = { ... } }, not ${rule.name}`,
+          `Rules holds Rule blocks, each with a condition and an error, not ${rule.name}`,
           rule.location,
         );
         continue;
       }
       if (rule.id === null) {
-        this.report('DSL_ID_REQUIRED', 'A rule needs a name, as in Rule(in-order) { ... }', rule.location);
+        this.report('DSL_ID_REQUIRED', 'A rule needs a name, as in Rule(in-order)', rule.location);
       } else if (ids.has(rule.id)) {
         this.report('DSL_DUPLICATE_ID', `The rule '${rule.id}' is declared more than once in Rules`, rule.location);
       } else {
@@ -654,7 +730,7 @@ export class SchemaValidation<P> {
     if (!(value instanceof ObjectValue)) {
       this.report(
         'DSL_INVALID_VALUE',
-        "A rule's 'error' must be an object, as in error = { message = \"...\" }",
+        "A rule's 'error' must be an object: write error alone on its line, with its entries below it",
         location,
       );
       return;

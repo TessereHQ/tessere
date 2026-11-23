@@ -15,85 +15,66 @@ or to see the answer streamed as events, use:
     -d '{"question":"What does it cost to send a 2 kg parcel to Germany?"}' \
     -N -H 'accept: text/event-stream'
 */
-Project {
+Project
   title = "Shipping assistant"
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
     openai_api_key = %env(OPENAI_API_KEY)%
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
+    Routes
       // The chat page. The handler calls nothing: it only responds.
-      Route(chat) {
+      Route(chat)
         method = "GET"
         path = "/"
 
-        Handlers [
-          Handler {
-            Responders [
-              Responder(page) {
-                headers = { "content-type" = "text/html; charset=utf-8" }
+        Handlers
+          Handler
+            Responders
+              Responder(page)
+                headers
+                  "content-type" = "text/html; charset=utf-8"
                 // The chat page, read from the file beside this script
                 // when the service starts.
                 body = %file("chat.html")%
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(ask) {
+      Route(ask)
         method = "POST"
         path = "/ask"
 
-        Handlers [
-          Handler {
+        Handlers
+          Handler
             // Calls the agent. Its result is kept as agent, for the
             // responders below.
-            Agent(@shipping-assistant) {
-              params = {
+            Agent(@shipping-assistant)
+              params
                 question = {{ request.body?.question }}
                 // The conversation so far, which the chat page keeps.
                 history = {{ request.body?.history ?? [] }}
-              }
 
               // Streams to a client that asks for server-sent events: the
               // answer as the model writes it, and when the agent uses a
               // tool. Nothing else of the run is sent. Other clients get
               // the JSON response.
-              Stream {
+              Stream
                 events = ["tool.started", "tool.completed"]
-              }
-            }
 
-            Responders [
-              Responder(answer) {
-                body = {
+            Responders
+              Responder(answer)
+                body
                   answer = {{ agent.answer }}
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
   // The model the agent thinks with.
-  OpenAIModel(agent-model) {
-    Config {
+  OpenAIModel(agent-model)
+    Config
       apiKey = {{ config.openai_api_key }}
       model = "gpt-6-luna"
-    }
-  }
 
-  Agent(shipping-assistant) {
+  Agent(shipping-assistant)
     description = "An agent that Answers questions about shipping costs"
     model = @agent-model
     instructions = %file("INSTRUCTIONS.md")%
@@ -102,78 +83,36 @@ Project {
     prompt = {{ params.question }}
     maxTurns = 4
 
-    Params {
-      Properties [
-        Property(question) {
-          type = "string"
-          required = true
-        }
-        Property(history) {
-          Items {
-            Properties [
-              Property(role) {
-                enum = ["user", "assistant"]
-                required = true
-              }
-              Property(text) {
-                type = "string"
-                required = true
-              }
-            ]
-          }
-        }
-      ]
-    }
+    Params
+      question: string
+      history?:
+        - role: "user" | "assistant"
+          text: string
 
     // The shape of the answer: asked of the model as structured output,
     // and checked like any workflow's result.
-    Result {
-      Properties [
-        Property(answer) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+    Result
+      answer: string
 
     // The agent's tools are workflows of this project, or other agents.
     // The model can use the shipping-cost workflow as a tool: the workflow's 
     // id is the tool's name and the workflow Params define to tool input.
-    Tools [
+    Tools
       Workflow(@shipping-cost)
-    ]
-  }
 
-  Workflow(shipping-cost) {
+  Workflow(shipping-cost)
     description = "Calculates the cost of shipping a parcel, in euros"
 
-    Params {
-      Properties [
-        Property(weight) {
-          type = "number"
-          exclusiveMinimum = 0
-          description = "The parcel's weight in kilograms"
-          required = true
-        }
-        Property(country) {
-          enum = ["NL", "DE", "FR"]
-          description = "The destination, as an ISO country code"
-          required = true
-        }
-      ]
-    }
+    Params
+      weight: number
+        exclusiveMinimum = 0
+        description = "The parcel's weight in kilograms"
+      country: "NL" | "DE" | "FR"
+        description = "The destination, as an ISO country code"
 
-    Result {
-      Properties [
-        Property(cost) {
-          type = "number"
-          required = true
-        }
-        Property(currency) {
-          enum = ["EUR"]
-          required = true
-        }
-      ]
+    Result
+      cost: number
+      currency: "EUR"
 
       // A workflow without steps goes straight to its resolver.
       resolver = {{
@@ -186,6 +125,3 @@ Project {
         
         return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
       }}
-    }
-  }
-}

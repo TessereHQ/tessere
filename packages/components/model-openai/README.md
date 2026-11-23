@@ -2,13 +2,11 @@
 
 OpenAI models, through the OpenAI Responses API, for Tessere's agents and prompt steps.
 
-```hcl
-OpenAIModel(gpt) {
-  Config {
+```text
+OpenAIModel(gpt)
+  Config
     apiKey = {{ config.openai_api_key }}
     model = {{ config.openai_model }}
-  }
-}
 ```
 
 | Setting            | Default   | Meaning                                                                                                  |

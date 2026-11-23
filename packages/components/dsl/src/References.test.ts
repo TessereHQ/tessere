@@ -1,10 +1,18 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, IResolver, ServiceModelNode } from '@tessere/core';
 import type { Manifest, ManifestSchema, ManifestType } from '@tessere/manifest';
-import { NodeKind } from './Node';
 import { Parser } from './Parser';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
 import { Validator } from './Validator';
+
+// Indents every line of a script's text by `by` spaces, so that it can be
+// put at a depth of a script, in the indented syntax (DSL-032).
+function indent(text: string, by: number): string {
+  return text
+    .split('\n')
+    .map((line) => (line === '' ? line : ' '.repeat(by) + line))
+    .join('\n');
+}
 
 const engines: ExpressionEngines = {
   default: 'js',
@@ -130,36 +138,24 @@ function diagnostics(source: string): string[] {
 // A project with a workflow `w` taking `a`, a connector `conn`, and a listener
 // with `listener` in its body.
 function project(listener: string): string {
-  return `Project {
-  Workflows [
-    Workflow(w) {
-      Params {
-        Properties [
-          Property(a) {
-            type = "string"
-            required = true
-          }
-        ]
-      }
-    }
-  ]
-  Connectors [
-    Connector(conn) {}
-  ]
-  Listeners [
-    Listener(l) {
-      ${listener}
-    }
-  ]
-}`;
+  return `Project
+  Workflows
+    Workflow(w)
+      Params
+        a: string
+  Connectors
+    Connector(conn)
+  Listeners
+    Listener(l)
+${indent(listener, 6)}`;
 }
 
-const check = 'Handler(check) {\n Workflow(@w) {\n params = {\n a = "x"\n }\n }\n }';
+const check = 'Handler(check)\n  Workflow(@w)\n    params\n      a = "x"';
 
 describe('parsing reference blocks', () => {
   it('reads an alias without a body, and a reference id with one', () => {
-    const [root] = new Parser('Root {\n Items [\n Item(@a)\n Item(@b) {\n x = 1\n }\n ]\n}', engines).parse();
-    const items = root?.children.find(({ kind }) => kind === NodeKind.Collection)?.children ?? [];
+    const [root] = new Parser('Root\n  Items\n    Item(@a)\n    Item(@b)\n      x = 1', engines).parse();
+    const items = root?.children.find(({ name }) => name === 'Items')?.children ?? [];
     expect(items.map(({ id, reference, hasBody }) => [id, reference, hasBody])).toEqual([
       ['a', true, false],
       ['b', true, true],
@@ -167,22 +163,40 @@ describe('parsing reference blocks', () => {
     expect(items[1]?.attributes.map(({ name }) => name)).toEqual(['x']);
   });
 
-  it('still needs a body after an id that is not a reference', () => {
-    expect(() => new Parser('Root {\n Items [\n Item(a)\n ]\n}', engines).parse()).toThrow();
+  it('reads a block without entries, whose id is not a reference, as an empty block', () => {
+    const [root] = new Parser('Root\n  Items\n    Item(a)', engines).parse();
+    expect(root?.children[0]?.children[0]).toMatchObject({ id: 'a', reference: false, hasBody: true, children: [] });
   });
 });
 
 describe('aliases', () => {
   it('stand for a definition of the same type in an enclosing collection, wherever it is written', () => {
     const routes =
-      'Routes [\n Route(r) {\n Handlers [\n Handler(@check)\n Handler {\n Workflow(@w) {\n params = {\n a = "y"\n }\n }\n }\n ]\n }\n ]';
-    expect(diagnostics(project(`Handlers [\n ${check}\n ]\n ${routes}`))).toEqual([]);
-    expect(diagnostics(project(`${routes}\n Handlers [\n ${check}\n ]`))).toEqual([]);
+      'Routes\n  Route(r)\n    Handlers\n      Handler(@check)\n      Handler\n        Workflow(@w)\n          params\n            a = "y"';
+    expect(
+      diagnostics(
+        project(`Handlers
+${indent(check, 2)}
+${routes}`),
+      ),
+    ).toEqual([]);
+    expect(
+      diagnostics(
+        project(`${routes}
+Handlers
+${indent(check, 2)}`),
+      ),
+    ).toEqual([]);
   });
 
   it('must resolve, and list what they could stand for', () => {
     const source = project(
-      `Handlers [\n ${check}\n ]\n Routes [\n Route(r) {\n Handlers [\n Handler(@nope)\n ]\n }\n ]`,
+      `Handlers
+${indent(check, 2)}
+Routes
+  Route(r)
+    Handlers
+      Handler(@nope)`,
     );
     expect(diagnostics(source)).toEqual([
       "DSL_UNRESOLVED_REFERENCE: No Handler here has the id 'nope'. Available: check",
@@ -191,7 +205,12 @@ describe('aliases', () => {
 
   it('must stand for a definition of the very same type, not one of the same name', () => {
     const source = project(
-      `Handlers [\n ${check}\n ]\n Routes [\n ShadowRoute(r) {\n Handlers [\n Handler(@check)\n ]\n }\n ]`,
+      `Handlers
+${indent(check, 2)}
+Routes
+  ShadowRoute(r)
+    Handlers
+      Handler(@check)`,
     );
     expect(diagnostics(source)).toEqual([
       "DSL_UNRESOLVED_REFERENCE: No Handler here has the id 'check'. Available: check",
@@ -200,7 +219,13 @@ describe('aliases', () => {
 
   it('have no body of their own', () => {
     const source = project(
-      `Handlers [\n ${check}\n ]\n Routes [\n Route(r) {\n Handlers [\n Handler(@check) {}\n ]\n }\n ]`,
+      `Handlers
+${indent(check, 2)}
+Routes
+  Route(r)
+    Handlers
+      Handler(@check)
+        Workflow(@w)`,
     );
     expect(diagnostics(source)).toEqual([
       'DSL_NOT_ALLOWED: Handler(@check) stands for the definition it refers to, so it cannot have a body of its own',
@@ -208,21 +233,33 @@ describe('aliases', () => {
   });
 
   it('are only entries of a collection', () => {
-    expect(diagnostics(project(`Handlers [\n ${check}\n ]\n Handler(@check)`))).toEqual([
+    expect(
+      diagnostics(
+        project(`Handlers
+${indent(check, 2)}
+Handler(@check)`),
+      ),
+    ).toEqual([
       'DSL_NOT_ALLOWED: Handler(@check) stands for another definition, so it can only be an entry of a collection',
     ]);
   });
 
   it('are never inside the definition they stand for', () => {
     const source = project(
-      'Handlers [\n Handler(check) {\n Workflow(@w) {\n params = {\n a = "x"\n }\n }\n Handlers [\n Handler(@check)\n ]\n }\n ]',
+      'Handlers\n  Handler(check)\n    Workflow(@w)\n      params\n        a = "x"\n    Handlers\n      Handler(@check)',
     );
     expect(diagnostics(source)).toEqual(['DSL_NOT_ALLOWED: Handler(@check) is inside the definition it stands for']);
   });
 
   it('count as their id in their collection', () => {
     const source = project(
-      `Handlers [\n ${check}\n ]\n Routes [\n Route(r) {\n Handlers [\n Handler(@check)\n Handler(@check)\n ]\n }\n ]`,
+      `Handlers
+${indent(check, 2)}
+Routes
+  Route(r)
+    Handlers
+      Handler(@check)
+      Handler(@check)`,
     );
     expect(diagnostics(source)).toEqual(["DSL_DUPLICATE_ID: The id 'check' is already used by another definition"]);
   });
@@ -230,22 +267,26 @@ describe('aliases', () => {
 
 describe('ids a collection requires', () => {
   it('needs an id for a block the collection holds, whatever its type says', () => {
-    expect(
-      diagnostics(project('Handlers [\n Handler {\n Workflow(@w) {\n params = {\n a = "x"\n }\n }\n }\n ]')),
-    ).toEqual(['DSL_ID_REQUIRED: Handler needs an id, as in Handler(my-id) { ... }']);
+    expect(diagnostics(project('Handlers\n  Handler\n    Workflow(@w)\n      params\n        a = "x"'))).toEqual([
+      'DSL_ID_REQUIRED: Handler needs an id, as in Handler(my-id)',
+    ]);
   });
 });
 
 describe('reference ids', () => {
   const routeWith = (call: string) =>
-    project(`Routes [\n Route(r) {\n Handlers [\n Handler {\n ${call}\n }\n ]\n }\n ]`);
+    project(`Routes
+  Route(r)
+    Handlers
+      Handler
+${indent(call, 8)}`);
 
   it('refer to a definition of their kind, with or without a body', () => {
-    expect(diagnostics(routeWith('Workflow(@w) {\n params = {\n a = "x"\n }\n }'))).toEqual([]);
+    expect(diagnostics(routeWith('Workflow(@w)\n  params\n    a = "x"'))).toEqual([]);
   });
 
   it('check the keys of params against the schema of what they refer to', () => {
-    expect(diagnostics(routeWith('Workflow(@w) {\n params = {\n b = "x"\n }\n }'))).toEqual([
+    expect(diagnostics(routeWith('Workflow(@w)\n  params\n    b = "x"'))).toEqual([
       "DSL_INVALID_VALUE: 'b' is not one of the Params of @w. Available: a",
       "DSL_MISSING_REQUIRED: 'a' is required by the Params of @w",
     ]);
@@ -255,19 +296,19 @@ describe('reference ids', () => {
   });
 
   it('must be written as a reference', () => {
-    expect(diagnostics(routeWith('Workflow(w) {}'))).toEqual([
-      'DSL_ID_REQUIRED: Workflow refers to a workflow by its id, as in Workflow(@my-id) { ... }',
+    expect(diagnostics(routeWith('Workflow(w)'))).toEqual([
+      'DSL_ID_REQUIRED: Workflow refers to a workflow by its id, as in Workflow(@my-id)',
     ]);
-    expect(diagnostics(routeWith('Workflow {}'))).toEqual([
-      'DSL_ID_REQUIRED: Workflow refers to a workflow by its id, as in Workflow(@my-id) { ... }',
+    expect(diagnostics(routeWith('Workflow'))).toEqual([
+      'DSL_ID_REQUIRED: Workflow refers to a workflow by its id, as in Workflow(@my-id)',
     ]);
   });
 
   it('must resolve to a definition of their kind', () => {
-    expect(diagnostics(routeWith('Workflow(@nope) {}'))).toEqual([
+    expect(diagnostics(routeWith('Workflow(@nope)'))).toEqual([
       "DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'nope'. Available: w",
     ]);
-    expect(diagnostics(routeWith('Workflow(@conn) {}'))).toEqual([
+    expect(diagnostics(routeWith('Workflow(@conn)'))).toEqual([
       "DSL_UNRESOLVED_REFERENCE: '@conn' is a connector, but a workflow is expected here",
     ]);
   });
@@ -280,7 +321,12 @@ describe('the service model of reference blocks', () => {
 
   it('points an alias at its definition, and a reference id at what it refers to', () => {
     const source = project(
-      `Routes [\n Route(r) {\n Handlers [\n Handler(@check)\n ]\n }\n ]\n Handlers [\n ${check}\n ]`,
+      `Routes
+  Route(r)
+    Handlers
+      Handler(@check)
+Handlers
+${indent(check, 2)}`,
     );
     const model = new ServiceModelBuilder([manifest], 'js').build(parse(source));
     const [listener] = collection(model, 'Listeners');
@@ -360,30 +406,32 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
     },
   };
   const toolValidator = new Validator([tools], engines, 'Project');
-  const params =
-    'Params {\n Properties [\n Property(a) {\n type = "string"\n required = true\n }\n Property(b) {\n type = "string"\n required = true\n }\n ]\n }';
+  const params = 'Params\n  a: string\n  b: string';
   const run = (source: string) =>
     toolValidator.validate(parse(source)).map(({ code, message }) => `${code}: ${message}`);
-  const workflows = (...bodies: string[]) => `Project {\n Workflows [\n ${bodies.join('\n')}\n ]\n}`;
+  const workflows = (...bodies: string[]) => `Project
+  Workflows
+${indent(bodies.join('\n'), 4)}`;
 
   it('checks partial keys against the parameters, without the required ones', () => {
-    const callee = `Workflow(callee) {\n ${params}\n }`;
-    expect(
-      run(workflows(callee, 'Workflow(w) {\n Tools [\n Tool(@callee) {\n params = {\n a = "x"\n }\n }\n ]\n }')),
-    ).toEqual([]);
-    expect(
-      run(workflows(callee, 'Workflow(w) {\n Tools [\n Tool(@callee) {\n params = {\n c = "x"\n }\n }\n ]\n }')),
-    ).toEqual(["DSL_INVALID_VALUE: 'c' is not one of the Params of @callee. Available: a, b"]);
+    const callee = `Workflow(callee)
+${indent(params, 2)}`;
+    expect(run(workflows(callee, 'Workflow(w)\n  Tools\n    Tool(@callee)\n      params\n        a = "x"'))).toEqual(
+      [],
+    );
+    expect(run(workflows(callee, 'Workflow(w)\n  Tools\n    Tool(@callee)\n      params\n        c = "x"'))).toEqual([
+      "DSL_INVALID_VALUE: 'c' is not one of the Params of @callee. Available: a, b",
+    ]);
   });
 
   it('reports definitions that refer to each other in a cycle, once', () => {
     expect(
       run(
         workflows(
-          'Workflow(a) {\n Tools [\n Tool(@b)\n ]\n }',
-          'Workflow(b) {\n Tools [\n Tool(@a)\n ]\n }',
-          'Workflow(c) {\n Tools [\n Tool(@c)\n ]\n }',
-          'Workflow(d) {\n Tools [\n Tool(@a)\n ]\n }',
+          'Workflow(a)\n  Tools\n    Tool(@b)',
+          'Workflow(b)\n  Tools\n    Tool(@a)',
+          'Workflow(c)\n  Tools\n    Tool(@c)',
+          'Workflow(d)\n  Tools\n    Tool(@a)',
         ),
       ),
     ).toEqual([
@@ -393,19 +441,25 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
   });
 
   it('requires exactly one of the entries a type names', () => {
-    const callers = (body: string) => `Project {\n Callers [\n Caller(x) {\n ${body}\n }\n ]\n}`;
+    const callers = (body: string) => `Project
+  Callers
+    Caller(x)
+${indent(body, 6)}`;
     expect(run(callers('first = "1"'))).toEqual([]);
     expect(run(callers(''))).toEqual(['DSL_MISSING_REQUIRED: Caller needs one of: first, second']);
-    expect(run(callers('first = "1"\n second = "2"'))).toEqual([
+    expect(run(callers('first = "1"\nsecond = "2"'))).toEqual([
       'DSL_EXCLUSIVE: Caller takes only one of first, second, not first and second',
     ]);
   });
 
   it('takes none or one of the entries a type names in atMostOne, and reports several', () => {
-    const optional = (body: string) => `Project {\n Callers [\n Optional(x) {\n ${body}\n }\n ]\n}`;
+    const optional = (body: string) => `Project
+  Callers
+    Optional(x)
+${indent(body, 6)}`;
     expect(run(optional(''))).toEqual([]);
     expect(run(optional('first = "a"'))).toEqual([]);
-    expect(run(optional('first = "a"\n second = "b"'))).toEqual([
+    expect(run(optional('first = "a"\nsecond = "b"'))).toEqual([
       'DSL_EXCLUSIVE: Optional takes only one of first, second, not first and second',
     ]);
   });
@@ -450,12 +504,17 @@ describe('streams: event names and reserved ids', () => {
   const validator = new Validator([streams], engines, 'Project');
   const run = (body: string) =>
     validator
-      .validate(parse(`Project {\n Listeners [\n Listener(l) {\n ${body}\n }\n ]\n}`))
+      .validate(
+        parse(`Project
+  Listeners
+    Listener(l)
+${indent(body, 6)}`),
+      )
       .map(({ code, message }) => `${code}: ${message}`);
 
   it('accepts names that a type declares, nested types included, and patterns that match one', () => {
     expect(run('events = ["request.completed", "tool.*", "*.started"]')).toEqual([]);
-    expect(run('Events [\n Event(status) {\n on = "tool.started"\n }\n ]')).toEqual([]);
+    expect(run('Events\n  Event(status)\n    on = "tool.started"')).toEqual([]);
   });
 
   it('reports names that no type declares', () => {
@@ -463,14 +522,217 @@ describe('streams: event names and reserved ids', () => {
       "DSL_UNKNOWN_EVENT: 'events' names 'tool.strated', which no type declares as an event",
       "DSL_UNKNOWN_EVENT: 'events' names 'tool.*.x', which no type declares as an event",
     ]);
-    expect(run('Events [\n Event(status) {\n on = "step.*"\n }\n ]')).toEqual([
+    expect(run('Events\n  Event(status)\n    on = "step.*"')).toEqual([
       "DSL_UNKNOWN_EVENT: 'on' names 'step.*', which no type declares as an event",
     ]);
   });
 
   it('reports a block with an id its type reserves', () => {
-    expect(run('Events [\n Event(result) {\n on = "tool.started"\n }\n ]')).toEqual([
+    expect(run('Events\n  Event(result)\n    on = "tool.started"')).toEqual([
       "DSL_INVALID_VALUE: Event cannot have the id 'result', which is reserved: start, result",
+    ]);
+  });
+});
+
+describe('first match: blocks that are never reached', () => {
+  const condition: ManifestSchema = { 'x-tessere': { expression: 'runtime' } };
+  const firstMatch = (items: ManifestSchema, options: { attribute: string; per?: string }): ManifestSchema => ({
+    ...list(items),
+    'x-tessere': { firstMatch: options },
+  });
+  const matching: Manifest = {
+    types: {
+      Project: {
+        kind: 'project',
+        id: 'none',
+        schema: { type: 'object', properties: { Listeners: list(ofKind('listener')) } },
+      },
+      // Shaped as the HTTP listener: reusable responders, which a handler's
+      // responders can stand for, and the first of those that matches answers.
+      Listener: {
+        kind: 'listener',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            Responders: list(ofType('Responder', { id: 'required' })),
+            Handlers: list(ofType('Handler')),
+            Events: firstMatch(ofType('Event'), { attribute: 'condition', per: 'on' }),
+            Matchers: firstMatch(ofType('Matcher'), { attribute: 'condition', per: 'kind' }),
+          },
+        },
+        events: {
+          'tool.started': { level: 'debug', message: 'A tool was called' },
+          'tool.completed': { level: 'debug', message: 'A tool answered' },
+          'call.started': { level: 'debug', message: 'A call started' },
+        },
+        types: {
+          Handler: {
+            kind: 'handler',
+            id: 'optional',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { Responders: firstMatch(ofType('Responder'), { attribute: 'condition' }) },
+            },
+          },
+          Responder: {
+            kind: 'responder',
+            id: 'optional',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { condition, statusCode: { type: 'integer' } },
+            },
+          },
+          Event: {
+            kind: 'stream-event',
+            id: 'required',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: { on: { type: 'string', 'x-tessere': { events: true } }, condition },
+            },
+          },
+          Matcher: {
+            kind: 'matcher',
+            id: 'required',
+            schema: { type: 'object', additionalProperties: false, properties: { kind: {}, condition } },
+          },
+        },
+      },
+    },
+  };
+  const matchValidator = new Validator([matching], engines, 'Project');
+  const run = (body: string) =>
+    matchValidator
+      .validate(
+        parse(`Project
+  Listeners
+    Listener(l)
+${indent(body, 6)}`),
+      )
+      .map(({ severity, code, message }) => `${severity} ${code}: ${message}`);
+  const handler = (...responders: string[]) =>
+    `Handlers
+  Handler
+    Responders
+${indent(responders.join('\n'), 6)}`;
+
+  it('takes conditions in order, and a last responder without one', () => {
+    expect(
+      run(
+        handler(
+          'Responder(found)\n  condition = {{ workflow.found }}',
+          'Responder(gone)\n  condition = {{ workflow.gone }}',
+          'Responder(missing)\n  statusCode = 404',
+        ),
+      ),
+    ).toEqual([]);
+  });
+
+  it('warns about each responder after one without a condition', () => {
+    expect(
+      run(
+        handler(
+          'Responder(greeting)\n  statusCode = 200',
+          'Responder(missing)\n  condition = {{ !workflow }}',
+          'Responder\n  statusCode = 500',
+        ),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Responder(missing) is never reached: Responder(greeting) above it has no condition, so it always matches first',
+      'warning DSL_NO_EFFECT: This Responder is never reached: Responder(greeting) above it has no condition, so it always matches first',
+    ]);
+  });
+
+  it('takes a condition that is true as always holding, and names a block without an id', () => {
+    expect(run(handler('Responder\n  condition = true', 'Responder(late)\n  statusCode = 200'))).toEqual([
+      'warning DSL_NO_EFFECT: Responder(late) is never reached: a Responder above it has a condition that is always true, so it always matches first',
+    ]);
+  });
+
+  it('judges an alias by the definition it stands for', () => {
+    const library =
+      'Responders\n  Responder(fallback)\n    statusCode = 500\n  Responder(guard)\n    condition = {{ !workflow }}';
+    expect(run(`${library}\n${handler('Responder(@guard)', 'Responder(@fallback)')}`)).toEqual([]);
+    expect(run(`${library}\n${handler('Responder(@fallback)', 'Responder(late)\n  statusCode = 200')}`)).toEqual([
+      'warning DSL_NO_EFFECT: Responder(late) is never reached: Responder(@fallback) above it has no condition, so it always matches first',
+    ]);
+    // An alias that stands for nothing may or may not match, so it hides nothing.
+    expect(run(`${library}\n${handler('Responder(@nothing)', 'Responder(late)\n  statusCode = 200')}`)).toEqual([
+      "error DSL_UNRESOLVED_REFERENCE: No Responder here has the id 'nothing'. Available: fallback, guard, late",
+    ]);
+  });
+
+  it('lets blocks compete only for the events their on takes', () => {
+    const events = (...blocks: string[]) => `Events
+${indent(blocks.join('\n'), 2)}`;
+    expect(run(events('Event(started)\n  on = "tool.started"', 'Event(completed)\n  on = "tool.completed"'))).toEqual(
+      [],
+    );
+    expect(
+      run(
+        events(
+          'Event(guarded)\n  on = "tool.*"\n  condition = {{ event.data.tool }}',
+          'Event(started)\n  on = "tool.started"',
+        ),
+      ),
+    ).toEqual([]);
+    expect(run(events('Event(started)\n  on = "*.started"', 'Event(tool)\n  on = "tool.started"'))).toEqual([
+      'warning DSL_NO_EFFECT: Event(tool) is never reached: Event(started) above it has no condition, and takes every event that Event(tool) takes',
+    ]);
+    expect(
+      run(
+        events(
+          'Event(started)\n  on = "tool.started"',
+          'Event(completed)\n  on = "tool.completed"',
+          'Event(any)\n  on = "tool.*"',
+        ),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Event(any) is never reached: Event(started) and Event(completed) above it have no condition, and between them take every event that Event(any) takes',
+    ]);
+  });
+
+  it('leaves a block that takes no known event to the check of event names', () => {
+    expect(
+      run(`Events
+  Event(any)
+    on = "tool.*"
+  Event(typo)
+    on = "tool.strated"`),
+    ).toEqual(["error DSL_UNKNOWN_EVENT: 'on' names 'tool.strated', which no type declares as an event"]);
+  });
+
+  it('compares the values of another attribute, as given', () => {
+    const matchers = (...blocks: string[]) => `Matchers
+${indent(blocks.join('\n'), 2)}`;
+    expect(run(matchers('Matcher(a)\n  kind = "x"', 'Matcher(b)\n  kind = "y"'))).toEqual([]);
+    expect(
+      run(
+        matchers(
+          'Matcher(a)\n  kind = "x"',
+          'Matcher(b)\n  kind = "y"\n  condition = true',
+          'Matcher(c)\n  kind = ["x", "y"]',
+        ),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Matcher(c) is never reached: Matcher(a) and Matcher(b) above it have no condition, or one that is always true, and between them have every kind that Matcher(c) has',
+    ]);
+    expect(
+      run(
+        matchers(
+          'Matcher(a)\n  kind = "x"\n  condition = true',
+          'Matcher(b)\n  kind = "y"\n  condition = true',
+          'Matcher(c)\n  kind = ["x", "y"]',
+          'Matcher(d)\n  kind = "x"',
+        ),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Matcher(c) is never reached: Matcher(a) and Matcher(b) above it each have a condition that is always true, and between them have every kind that Matcher(c) has',
+      'warning DSL_NO_EFFECT: Matcher(d) is never reached: Matcher(a) above it has a condition that is always true, and has every kind that Matcher(d) has',
     ]);
   });
 });

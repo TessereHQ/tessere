@@ -16,33 +16,27 @@ Requires Node.js 24 or later.
 
 Declare an `HttpConnector` once, directly in `Project`, and call it from any number of steps with a `ConnectorStep`:
 
-```hcl
-Config {
+```text
+Config
   warehouse_token = %env(WAREHOUSE_TOKEN)%
-}
 
-HttpConnector(warehouse_api) {
+HttpConnector(warehouse_api)
   description = "The warehouse API"
 
-  Config {
+  Config
     baseUrl = {{ config.warehouse_url }}
-    headers = {
+    headers
       Authorization = "Bearer {{ config.warehouse_token }}"
-    }
     retryCount = 2
     retryDelay = 500
-  }
-}
 ```
 
-```hcl
-ConnectorStep(stock) {
+```text
+ConnectorStep(stock)
   connector = @warehouse_api
-  options = {
+  options
     method = "GET"
     path = "/stock/{{ params.item }}"
-  }
-}
 ```
 
 The step stores the response under its id, so the steps after it read it as `state.stock`.
@@ -67,7 +61,7 @@ A `ConnectorStep`'s `options` say what to call:
 | --------- | ------------------------------------------------------------------------------- |
 | `method`  | `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` or `TRACE`. Required |
 | `path`    | Added to `baseUrl`. Required                                                    |
-| `query`   | Query parameters, as an object, such as `{ page = "2" }`                        |
+| `query`   | Query parameters, as an object, such as one with `page = "2"` below it          |
 | `headers` | Headers for this call. They replace the connector's headers of the same name    |
 | `body`    | The body                                                                        |
 
@@ -91,11 +85,10 @@ How the body is sent depends on its content type, from the step's `headers` or e
 
 A response with an error status, such as 404 or 500, doesn't fail the step, so check `status` where it matters:
 
-```hcl
-HaltStep(unknown_item) {
+```text
+HaltStep(unknown_item)
   condition = {{ state.stock.status === 404 }}
   resolver = {{ ({ accepted: false, message: "No such item" }) }}
-}
 ```
 
 ### When a call fails

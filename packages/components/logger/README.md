@@ -31,38 +31,31 @@ Every record is one JSON object: `timestamp`, `level`, `stream`, `message` and `
 
 Tessere gives a session only its `id`. To find a request's records by values of your own, such as the id the request came in with, give the listener a `Session` block. What it takes from the request is in every record of that request, beside the session's `id`, and nothing else of the request reaches the log:
 
-```hcl
-HttpListener(api) {
-  Session {
+```text
+HttpListener(api)
+  Session
     requestId = {{ request.headers["x-request-id"] }}
-  }
   // ...
-}
 ```
 
 ## The app log in a script
 
 Without any setup, the app log goes with the system log: to the same sinks, from the same level. To give it its own, add a `Logger` block to the project, with the level, and in its `Sinks` collection the sinks the app log is delivered to:
 
-```hcl
-Project {
+```text
+Project
   title = "Orders"
 
-  Config {
+  Config
     logLevel = %env(APP_LOG_LEVEL, "info")%
-  }
 
-  Logger {
+  Logger
     level = {{ config.logLevel }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
-}
 ```
 
 Leave out `level` to keep the system log's level, or `Sinks` to keep its sinks. `Sinks` accepts a sink from any package in the distribution. A script can't change the system log.
@@ -71,27 +64,24 @@ Leave out `level` to keep the system log's level, or `Sinks` to keep its sinks. 
 
 `logLevel` on a `Workflow` or a step sets the app log's level while it runs, for everything it does, including the calls its connectors make. The innermost one wins:
 
-```hcl
-ConnectorStep(stock) {
+```text
+ConnectorStep(stock)
   logLevel = "debug"
   connector = @warehouse
-}
 ```
 
 ### One record on purpose
 
 A `LogStep` writes one record with your level, message and data, if its `condition` holds. Its record shows if its level is at or above the level that applies. It doesn't change the workflow's state or result:
 
-```hcl
-LogStep(order_rejected) {
+```text
+LogStep(order_rejected)
   condition = {{ state.check.approved === false }}
   level = "warn"
   message = "The order was rejected"
-  data = {
+  data
     order = {{ params.orderId }}
     reason = {{ state.check.reason }}
-  }
-}
 ```
 
 ## In a distribution

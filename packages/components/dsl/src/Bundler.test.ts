@@ -43,8 +43,8 @@ async function body(files: Record<string, string>, path?: string, root?: string)
 describe('Bundler', () => {
   it('says what it was bundled from, and lists the files it read', async () => {
     const result = await bundle({
-      'app/src/main.tess': 'Project {\n  Items [\n    import "item.tess"\n  ]\n}\n',
-      'app/src/item.tess': 'Item(a) {}\n',
+      'app/src/main.tess': 'Project\n  Items\n    import "item.tess"\n',
+      'app/src/item.tess': 'Item(a)\n',
     });
     expect(result.source.split('\n')[0]).toBe(
       '// Bundled by tessere bundle from src/main.tess. Edit the sources instead.',
@@ -59,39 +59,34 @@ describe('Bundler', () => {
     const files = {
       'app/src/main.tess': [
         '// The project.',
-        'Project {',
-        '  Items [',
+        'Project',
+        '  Items',
         '    // Comes first.',
         '    import "items/a.tess"',
         '    import "items/b.tess"',
-        '  ]',
-        '}',
         '',
       ].join('\n'),
-      'app/src/items/a.tess': '\n// Item a.\nItem(a) {\n  Parts [\n    import "../parts/p.tess"\n  ]\n}\n\n',
-      'app/src/items/b.tess': 'Item(b) {}',
-      'app/src/parts/p.tess': 'Part(p) {\n  size = 2\n}\n',
+      'app/src/items/a.tess': '// Item a.\nItem(a)\n  Parts\n    import "../parts/p.tess"\n',
+      'app/src/items/b.tess': 'Item(b)',
+      'app/src/parts/p.tess': 'Part(p)\n  size = 2\n',
     };
+    // Each line comes in at the depth of its import, since the structure of
+    // a script is its indentation (DSL-032).
     expect(await body(files)).toBe(
       [
         '// The project.',
-        'Project {',
-        '  Items [',
+        'Project',
+        '  Items',
         '    // Comes first.',
         '    // src/items/a.tess',
         '    // Item a.',
-        '    Item(a) {',
-        '      Parts [',
+        '    Item(a)',
+        '      Parts',
         '        // src/parts/p.tess',
-        '        Part(p) {',
+        '        Part(p)',
         '          size = 2',
-        '        }',
-        '      ]',
-        '    }',
         '    // src/items/b.tess',
-        '    Item(b) {}',
-        '  ]',
-        '}',
+        '    Item(b)',
         '',
       ].join('\n'),
     );
@@ -99,25 +94,24 @@ describe('Bundler', () => {
 
   it('gives each import of a file its own copy', async () => {
     const text = await body({
-      'app/src/main.tess': 'Project {\n  Items [\n    import "a.tess"\n    import "a.tess"\n  ]\n}',
-      'app/src/a.tess': 'Item {}',
+      'app/src/main.tess': 'Project\n  Items\n    import "a.tess"\n    import "a.tess"',
+      'app/src/a.tess': 'Item',
     });
-    expect(text.match(/Item \{\}/g)).toHaveLength(2);
-    expect(text.endsWith('}\n')).toBe(true);
+    expect(text.match(/^ {4}Item$/gm)).toHaveLength(2);
+    expect(text.endsWith('    Item\n')).toBe(true);
   });
 
   it('ignores an import in a comment', async () => {
     const text = await body({
-      'app/src/main.tess': 'Project {\n  Items [\n    // import "missing.tess"\n  ]\n}\n',
+      'app/src/main.tess': 'Project\n  Items\n    // import "missing.tess"\n',
     });
     expect(text).toContain('// import "missing.tess"');
   });
 
   it('embeds each file as a data URL, read relative to the file that names it', async () => {
     const files = {
-      'app/src/main.tess':
-        'Project {\n  shop = %yaml("../data/shop.yaml")%\n  Items [\n    import "deep/er/item.tess"\n  ]\n}\n',
-      'app/src/deep/er/item.tess': 'Item {\n  prompt = %file( \'prompts/a.md\' )%\n  rates = %json("r.json")%\n}\n',
+      'app/src/main.tess': 'Project\n  shop = %yaml("../data/shop.yaml")%\n  Items\n    import "deep/er/item.tess"\n',
+      'app/src/deep/er/item.tess': 'Item\n  prompt = %file( \'prompts/a.md\' )%\n  rates = %json("r.json")%\n',
       'app/data/shop.yaml': 'name: Thé {{ shop }}\n',
       'app/src/deep/er/prompts/a.md': '# Prompt\n\nHello, {{ name }}.\n',
       'app/src/deep/er/r.json': '{"a": 1}',
@@ -187,22 +181,20 @@ describe('Bundler', () => {
   it('keeps the line endings of each file', async () => {
     const text = await body(
       {
-        'main.tess': 'Project {\r\n  Items [\r\n    import "a.tess"\r\n  ]\r\n}\r\n',
-        'a.tess': 'Item {\r\n  size = 1\r\n}\r\n',
+        'main.tess': 'Project\r\n  Items\r\n    import "a.tess"\r\n',
+        'a.tess': 'Item\r\n  size = 1\r\n',
       },
       'main.tess',
       '.',
     );
-    expect(text).toBe(
-      'Project {\r\n  Items [\r\n    // a.tess\r\n    Item {\r\n      size = 1\r\n    }\r\n  ]\r\n}\r\n',
-    );
+    expect(text).toBe('Project\r\n  Items\r\n    // a.tess\r\n    Item\r\n      size = 1\r\n');
   });
 
   it('rejects imports that lead in a circle', async () => {
     await expect(
       bundle({
-        'app/src/main.tess': 'Project {\n  Items [\n    import "a.tess"\n  ]\n}\n',
-        'app/src/a.tess': 'Item {\n  Items [\n    import "a.tess"\n  ]\n}\n',
+        'app/src/main.tess': 'Project\n  Items\n    import "a.tess"\n',
+        'app/src/a.tess': 'Item\n  Items\n    import "a.tess"\n',
       }),
     ).rejects.toThrow('Circular import of app/src/a.tess');
   });

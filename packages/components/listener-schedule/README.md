@@ -10,32 +10,25 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 A `ScheduleListener` is your service's crontab. Each `Schedule` is one line of it: a cron expression, and the workflow or agent to run when it is due.
 
-```hcl
-ScheduleListener(jobs) {
-  Config {
+```text
+ScheduleListener(jobs)
+  Config
     timezone = "Europe/Amsterdam"
-  }
 
-  Schedules [
-    Schedule(daily-report) {
+  Schedules
+    Schedule(daily-report)
       description = "Yesterday's sales, every weekday at 7"
       cron = "0 7 * * MON-FRI"
 
-      Workflow(@send-sales-report) {
-        params = {
+      Workflow(@send-sales-report)
+        params
           day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
-        }
-      }
-    }
 
-    Schedule(weekly-digest) {
+    Schedule(weekly-digest)
       cron = "0 9 * * MON"
-      Agent(@digest-writer) {
-        params = { week = {{ schedule.date }} }
-      }
-    }
-  ]
-}
+      Agent(@digest-writer)
+        params
+          week = {{ schedule.date }}
 ```
 
 Nobody waits for a scheduled run, so there are no responders: how each run ended is written to the app log, as `run.completed`, `run.rejected`, `run.failed` or `run.skipped`. [examples/hello-schedule](../../../examples/hello-schedule/index.tess) is a small service to try.
@@ -131,15 +124,13 @@ UTC has no daylight saving time, so use it for intervals that must not skip or r
 
 Every instance of a service runs every schedule: three replicas send a nightly report three times. Run a service with schedules on one instance, or turn its schedules off on the others, such as with an environment variable:
 
-```hcl
-Config {
+```text
+Config
   run_schedules = %env(RUN_SCHEDULES, "true")%
-}
 
-ScheduleListener(jobs) {
+ScheduleListener(jobs)
   enabled = {{ config.run_schedules }}
-  ...
-}
+  …
 ```
 
 ## Events

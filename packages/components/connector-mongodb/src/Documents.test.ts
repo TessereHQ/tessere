@@ -167,7 +167,7 @@ describe('DocumentReader', () => {
 
     it('refuses a field that is not an operator, and an operator of anything but fields', () => {
       expect(refused({ status: 'paid' }, 'update').message).toContain('an update is made of update operators');
-      expect(refused({ $set: [1] }, 'update').message).toBe('$set takes a document of fields, as { status = "paid" }');
+      expect(refused({ $set: [1] }, 'update').message).toBe('$set takes a document of fields, as { "status": "paid" }');
       expect(refused('x', 'update').message).toContain('an update must be a document of update operators');
     });
 

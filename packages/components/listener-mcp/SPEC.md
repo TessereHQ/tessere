@@ -12,7 +12,7 @@ This document specifies the MCP listener, which lets agents elsewhere use a proj
 | `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                       |
 | `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                              |
 
-Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`) and `drainTimeout` (10000 milliseconds). Its `Session` reads `request`; its tools' `params` read `request` and `session`.
+Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`) and `drainTimeout` (10000 milliseconds). Its `Session` reads `request`; its tools' `params` read `request` and `session`. A `Progress` block's `Events` declare `x-tessere.firstMatch` with `per: on` (CORE-018), so that `tessere validate` warns about an `Event` block whose events the blocks above it, without a condition, always take first (DSL-127).
 
 ## 2. Behavior
 

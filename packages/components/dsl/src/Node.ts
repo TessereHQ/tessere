@@ -106,7 +106,7 @@ export class IdReference {
   }
 }
 
-/** A `[ ... ]` value. */
+/** A list value: `[ ... ]`, or `- ` items below its name. */
 export class ListValue {
   constructor(public items: AttributeValue[]) {}
 
@@ -137,12 +137,44 @@ export type AttributeValue =
   | ObjectValue;
 
 export class Attribute {
+  /**
+   * True for an attribute that the DSL wrote itself, from the notation of a
+   * schema, such as the `type` of `name: string` (DSL-116), rather than one
+   * the script gives.
+   */
+  public synthetic = false;
+
   constructor(
     public name: string,
     public value: AttributeValue,
     public location: SourceLocation | null = null,
   ) {}
 }
+
+/**
+ * The type of a property, or of a schema block, as a script writes it after
+ * a colon (DSL-116): a word, such as `string` or `email`; a named schema,
+ * `@address`; a list of a type, `[string]`; a map of one, `map(number)`; or
+ * the values of an enum, `"NL" | "DE"`, as written, quotes included.
+ */
+export type TypeExpression = (
+  | { kind: 'word'; name: string }
+  | { kind: 'reference'; reference: IdReference }
+  | { kind: 'list'; items: TypeExpression }
+  | { kind: 'map'; values: TypeExpression }
+  | { kind: 'enum'; values: string[] }
+) & { location: SourceLocation | null };
+
+/**
+ * What a `name: type` entry declares, or the type a block's header gives
+ * after a colon, as in `Params: string`: whether it may be left out, `?`, its
+ * type and its default, `= value`. Each is undefined when it is not written.
+ */
+export type Declaration = {
+  optional: boolean;
+  type: TypeExpression | undefined;
+  defaultValue: AttributeValue | undefined;
+};
 
 export class Node {
   public name = '';
@@ -157,9 +189,29 @@ export class Node {
   public hasBody = true;
   /**
    * True for a collection gathered from the blocks written directly in a
-   * body, rather than written as `Name [ ... ]` (DSL-126).
+   * body, rather than under its name (DSL-126).
    */
   public inline = false;
+  /**
+   * What a `name: type` entry, or a header such as `Params: string`,
+   * declares. The block's name is the property's (DSL-116). Undefined for any
+   * other block, and for one whose declaration the DSL has read into the
+   * entries of a schema.
+   */
+  public declaration: Declaration | undefined = undefined;
+  /**
+   * True for a `-` item written in a block, which in a schema gives the
+   * schema of a list's items. The DSL reads it into an `Items` block.
+   */
+  public item = false;
+  /**
+   * True for a block the DSL wrote itself, from the notation of a schema,
+   * such as the `Property` of `name: string`, rather than one the script
+   * gives.
+   */
+  public synthetic = false;
+  /** True for a property written with a `?`, which may be left out. */
+  public optional = false;
 
   constructor(public kind: NodeKind) {}
 

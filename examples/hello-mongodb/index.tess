@@ -24,10 +24,10 @@ And try it, or use the RESTClient script in this directory:
 The service signs in as shop_service, which may only read customers, and
 read, add and update orders: what its workflows need.
 */
-Project {
+Project
   title = "Hello, MongoDB"
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
     app_log_level = %env(APP_LOG_LEVEL, "info")%
 
@@ -35,502 +35,329 @@ Project {
     // database in the uri is the one shop_service is defined in. The
     // password is a secret: it is read from the environment, and never
     // logged.
-    mongodb = {
+    mongodb
       uri = %env(MONGODB_URI, "mongodb://127.0.0.1:27017/shop")%
       database = %env(MONGODB_DATABASE, "shop")%
       user = %env(MONGODB_USER, "shop_service")%
       password = %secret(MONGODB_PASSWORD)%
-    }
-  }
 
   // The app log, in a format for reading in a terminal, on stderr: what the
   // listener, the workflows and the connector do. At debug, each operation
   // the connector runs, without the values it was given.
-  Logger {
+  Logger
     level = {{ config.app_log_level }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
 
   // Reads and writes the shop's documents. The documents of each operation,
   // its filter, update or pipeline, are written here, as queries, or in a
   // step's options, and are never an expression. A value a step gives is a
   // parameter, written ":name", whose value is in params: MongoDB can only
   // read it as a value, never as an operator such as $ne.
-  MongodbConnector(shop) {
+  MongodbConnector(shop)
     description = "The shop's orders and customers"
 
-    Config {
+    Config
       uri = {{ config.mongodb.uri }}
       database = {{ config.mongodb.database }}
       user = {{ config.mongodb.user }}
       password = {{ config.mongodb.password }}
-    }
 
-    Queries [
-      Query(customers-all) {
+    Queries
+      Query(customers-all)
         description = "Every customer"
         collection = "customers"
         operation = "find"
-        sort = { _id = 1 }
-      }
+        sort
+          _id = 1
 
       // One order, with its customer's name, from the customers collection,
       // and when it was made, which its ObjectId holds. An ObjectId is a type
       // JSON lacks: the query says so, with "$oid", and the step gives its
       // 24 hexadecimal digits.
-      Query(order-by-id) {
+      Query(order-by-id)
         description = "One order, with its customer's name"
         collection = "orders"
         operation = "aggregate"
-        pipeline = [
-          { "$match" = { _id = { "$oid" = ":id" } } },
-          {
-            "$lookup" = {
+        pipeline
+          - "$match"
+              _id
+                "$oid" = ":id"
+          - "$lookup"
               from = "customers"
               localField = "customer"
               foreignField = "_id"
               as = "buyer"
-            }
-          },
-          {
-            "$set" = {
-              customer = { "$first" = "$buyer.name" }
-              created = { "$toDate" = "$_id" }
-            }
-          },
-          { "$unset" = "buyer" }
-        ]
-      }
+          - "$set"
+              customer
+                "$first" = "$buyer.name"
+              created
+                "$toDate" = "$_id"
+          - "$unset" = "buyer"
 
       // The total is stored as a decimal, so that 19.99 stays 19.99: a type
       // JSON lacks, which the query names. The step gets the order's new
       // ObjectId as insertedId.
-      Query(add-order) {
+      Query(add-order)
         collection = "orders"
         operation = "insertOne"
-        document = {
+        document
           customer = ":customer"
           status = "open"
-          total = { "$numberDecimal" = ":total" }
-        }
-      }
+          total
+            "$numberDecimal" = ":total"
 
       // Only an open order is cancelled. One that isn't matches nothing, so
       // count is 0: an answer rather than a failure.
-      Query(cancel-order) {
+      Query(cancel-order)
         collection = "orders"
         operation = "updateOne"
-        filter = {
-          _id = { "$oid" = ":id" }
+        filter
+          _id
+            "$oid" = ":id"
           status = "open"
-        }
-        update = { "$set" = { status = "cancelled" } }
-      }
-    ]
-  }
+        update
+          "$set"
+            status = "cancelled"
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(customers) {
+    Routes
+      Route(customers)
         method = "GET"
         path = "/customers"
 
-        Handlers [
-          Handler {
+        Handlers
+          Handler
             Workflow(@list-customers)
 
-            Responders [
-              Responder {
+            Responders
+              Responder
                 body = {{ workflow.customers }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(order) {
+      Route(order)
         method = "GET"
         path = "/orders/{id}"
 
-        Handlers [
-          Handler {
-            Workflow(@get-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@get-order)
+              params
                 id = {{ request.params.id }}
-              }
-            }
 
-            Responders [
-              Responder(found) {
+            Responders
+              Responder(found)
                 condition = {{ workflow.found }}
                 body = {{ workflow.order }}
-              }
-              Responder(missing) {
+              Responder(missing)
                 statusCode = 404
-                body = {
+                body
                   message = "No such order"
-                }
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(orders) {
+      Route(orders)
         method = "GET"
         path = "/orders"
 
-        Handlers [
-          Handler {
-            Workflow(@list-orders) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@list-orders)
+              params
                 status = {{ request.query.status }}
-              }
-            }
 
-            Responders [
-              Responder(list) {
+            Responders
+              Responder(list)
                 body = {{ workflow }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(new-order) {
+      Route(new-order)
         method = "POST"
         path = "/orders"
 
-        Handlers [
-          Handler {
-            Workflow(@add-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@add-order)
+              params
                 customer = {{ request.body?.customer }}
                 total = {{ request.body?.total }}
-              }
-            }
 
-            Responders [
-              Responder(created) {
+            Responders
+              Responder(created)
                 condition = {{ workflow.added }}
                 statusCode = 201
-                body = {
+                body
                   id = {{ workflow.id }}
-                }
-              }
-              Responder(no-customer) {
+              Responder(no-customer)
                 statusCode = 422
-                body = {
+                body
                   message = "No such customer"
-                }
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(cancel) {
+      Route(cancel)
         method = "POST"
         path = "/orders/{id}/cancel"
 
-        Handlers [
-          Handler {
-            Workflow(@cancel-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@cancel-order)
+              params
                 id = {{ request.params.id }}
-              }
-            }
 
-            Responders [
-              Responder(cancelled) {
+            Responders
+              Responder(cancelled)
                 condition = {{ workflow.cancelled }}
-                body = {
+                body
                   cancelled = true
-                }
-              }
-              Responder(not-open) {
+              Responder(not-open)
                 statusCode = 409
-                body = {
+                body
                   message = "The order is not open"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(list-customers) {
+  Workflow(list-customers)
     description = "Every customer"
 
-    Result {
-      Properties [
-        Property(customers) {
-          type = "array"
-          Items {
-            Properties [
-              Property(_id) {
-                type = "integer"
-                required = true
-              }
-              Property(name) {
-                type = "string"
-                required = true
-              }
-              Property(email) {
-                format = "email"
-                required = true
-              }
-            ]
-          }
-          required = true
-        }
-      ]
+    Result
+      customers:
+        - _id: integer
+          name: string
+          email: email
 
       resolver = {{ ({ customers: state.customers.documents }) }}
-    }
 
-    Steps [
-      ConnectorStep(customers) {
+    Steps
+      ConnectorStep(customers)
         connector = @shop
-        options = {
+        options
           query = @customers-all
-        }
-      }
-    ]
-  }
 
-  Workflow(get-order) {
+  Workflow(get-order)
     description = "One order, by its id"
 
     // An id that isn't an ObjectId is refused here, and the listener
     // answers 400, rather than the step failing.
-    Params {
-      Properties [
-        Property(id) {
-          type = "string"
-          pattern = "[0-9a-f]{24}"
-          required = true
-        }
-      ]
-    }
+    Params
+      id: string
+        pattern = "[0-9a-f]{24}"
 
-    Result {
-      Properties [
-        Property(found) {
-          type = "boolean"
-          required = true
-        }
-        Property(order) {
-          type = "object"
-          additionalProperties = true
-        }
-      ]
+    Result
+      found: boolean
+      order?: object
+        additionalProperties = true
 
       // A lookup that finds nothing gives document = null. An ObjectId is
       // its hexadecimal digits, a decimal is a number when it is exact, and
       // a date is ISO 8601 in UTC.
       resolver = {{ ({ found: state.order.document !== null, order: state.order.document ?? undefined }) }}
-    }
 
-    Steps [
+    Steps
       // query refers to one of the connector's queries: tessere validate
       // checks that shop has one with this id.
-      ConnectorStep(order) {
+      ConnectorStep(order)
         connector = @shop
-        options = {
+        options
           query = @order-by-id
-          params = {
+          params
             id = {{ params.id }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(list-orders) {
+  Workflow(list-orders)
     description = "The orders, the latest first, of a status if one is given"
 
-    Params {
-      Properties [
-        Property(status) {
-          enum = ["open", "paid", "cancelled"]
-        }
-      ]
-    }
+    Params
+      status?: "open" | "paid" | "cancelled"
 
-    Result {
-      Properties [
-        Property(orders) {
-          type = "array"
-          Items {
-            Properties [
-              Property(_id) {
-                type = "string"
-                required = true
-              }
-              Property(status) {
-                type = "string"
-                required = true
-              }
-              Property(total) {
-                type = "number"
-                required = true
-              }
-              Property(created) {
-                format = "date-time"
-                required = true
-              }
-            ]
-          }
-          required = true
-        }
-      ]
+    Result
+      orders:
+        - _id: string
+          status: string
+          total: number
+          created: date-time
 
       resolver = {{ ({ orders: state.orders.documents }) }}
-    }
 
-    Steps [
+    Steps
       // An operation of the step's own: its documents are literals, never
       // an expression. In "$expr", MongoDB reads a value as an expression,
-      // so the connector sends a parameter there as { "$literal" = ... }:
+      // so the connector sends a parameter there inside "$literal":
       // a status of "$total" is text, not the order's total. With no status,
       // the first condition holds for every order.
-      ConnectorStep(orders) {
+      ConnectorStep(orders)
         connector = @shop
-        options = {
+        options
           collection = "orders"
           operation = "find"
-          filter = {
-            "$or" = [
-              { "$expr" = { "$eq" = [":status", null] } },
-              { status = ":status" }
-            ]
-          }
-          projection = {
+          filter
+            "$or"
+              - "$expr"
+                  "$eq" = [":status", null]
+              - status = ":status"
+          projection
             status = 1
             total = 1
-            created = { "$toDate" = "$_id" }
-          }
-          sort = { _id = -1 }
+            created
+              "$toDate" = "$_id"
+          sort
+            _id = -1
           limit = 50
-          params = {
+          params
             status = {{ params.status ?? null }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(add-order) {
+  Workflow(add-order)
     description = "Adds an open order for a customer"
 
-    Params {
-      Properties [
-        Property(customer) {
-          type = "integer"
-          required = true
-        }
-        Property(total) {
-          type = "number"
-          minimum = 0
-          required = true
-        }
-      ]
-    }
+    Params
+      customer: integer
+      total: number
+        minimum = 0
 
-    Result {
-      Properties [
-        Property(added) {
-          type = "boolean"
-          required = true
-        }
-        Property(id) {
-          type = "string"
-        }
-      ]
+    Result
+      added: boolean
+      id?: string
 
       resolver = {{ ({ added: true, id: state.order.insertedId }) }}
-    }
 
-    Steps [
+    Steps
       // MongoDB has no foreign keys, so the workflow looks the customer up
       // first.
-      ConnectorStep(customer) {
+      ConnectorStep(customer)
         connector = @shop
-        options = {
+        options
           collection = "customers"
           operation = "count"
-          filter = { _id = ":id" }
-          params = {
+          filter
+            _id = ":id"
+          params
             id = {{ params.customer }}
-          }
-        }
-      }
 
-      HaltStep(no-customer) {
+      HaltStep(no-customer)
         condition = {{ state.customer.count === 0 }}
         resolver = {{ ({ added: false }) }}
-      }
 
-      ConnectorStep(order) {
+      ConnectorStep(order)
         connector = @shop
-        options = {
+        options
           query = @add-order
-          params = {
+          params
             customer = {{ params.customer }}
             total = {{ params.total }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(cancel-order) {
+  Workflow(cancel-order)
     description = "Cancels an order, if it is open"
 
-    Params {
-      Properties [
-        Property(id) {
-          type = "string"
-          pattern = "[0-9a-f]{24}"
-          required = true
-        }
-      ]
-    }
+    Params
+      id: string
+        pattern = "[0-9a-f]{24}"
 
-    Result {
-      Properties [
-        Property(cancelled) {
-          type = "boolean"
-          required = true
-        }
-      ]
+    Result
+      cancelled: boolean
 
       resolver = {{ ({ cancelled: state.cancel.count === 1 }) }}
-    }
 
-    Steps [
-      ConnectorStep(cancel) {
+    Steps
+      ConnectorStep(cancel)
         connector = @shop
-        options = {
+        options
           query = @cancel-order
-          params = {
+          params
             id = {{ params.id }}
-          }
-        }
-      }
-    ]
-  }
-}

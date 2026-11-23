@@ -373,24 +373,19 @@ The records are still marked `app`, so they can be told apart, and a record look
 
 A script that wants its app log apart from the system log, somewhere else or at another level, says so in a `Logger` block: from which level, and in its `Sinks` collection, the sinks the app log is delivered to:
 
-```hcl
-Project {
+```text
+Project
   title = "Orders"
 
-  Config {
+  Config
     logLevel = %env(APP_LOG_LEVEL, "info")%
-  }
 
-  Logger {
+  Logger
     level = {{ config.logLevel }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         format = "pretty"
-      }
-    ]
-  }
-}
 ```
 
 `Sinks` accepts every type of kind `sink`, so sinks can come from any component package (LOG-017). They belong to the app log: nothing else in a script uses them.
@@ -403,19 +398,15 @@ For the author, `Logger` is a block like any other. What is specified here is wh
 
 At `info`, an app log shows requests and failures, not every step. An author who wants more for one workflow or one step raises the level there:
 
-```hcl
-Workflow(place-order) {
-  Steps [
-    ConnectorStep(stock) {
+```text
+Workflow(place-order)
+  Steps
+    ConnectorStep(stock)
       logLevel = "debug"
       connector = @warehouse
-      options = {
+      options
         method = "GET"
         path = "/stock"
-      }
-    }
-  ]
-}
 ```
 
 While `stock` runs, events from `debug` up are written: `step.started` and `step.completed`, with the step's output, and also the connector's `call.completed`. The level applies to everything the step does, not only to the step's own events, because that is what following a step means. The workflow component sets it for the code the workflow or step runs, under `APP_LOG_LEVEL` (EXC-006), and only the logger reads it. Like the `Logger` block's `level`, it can be an expression evaluated when the service starts, such as `{{ config.orderLogLevel }}`, so that it can be changed per environment.
@@ -426,24 +417,21 @@ While `stock` runs, events from `debug` up are written: `step.started` and `step
 
 `logLevel` shows everything a step does. To record exactly one thing, whatever the level of anything else, the author writes a log step. Its level, its message and its data are the author's:
 
-```hcl
+```text
 // The result of one step, which would otherwise show only at debug.
-LogStep(stock_level) {
+LogStep(stock_level)
   level = "info"
   message = "Stock level"
   data = {{ state.stock }}
-}
 
 // An outcome that needs attention.
-LogStep(order_rejected) {
+LogStep(order_rejected)
   condition = {{ state.check.approved === false }}
   level = "warn"
   message = "The order was rejected"
-  data = {
+  data
     order = {{ params.orderId }}
     reason = {{ state.check.reason }}
-  }
-}
 ```
 
 Its record is written like any other event's, if its level is at or above the level that applies there, so an author chooses a level that shows. A log step at `debug` records something only while that workflow is being followed. A log step produces no value: it leaves the state and the workflow's result as they were, even as the last step.
@@ -483,10 +471,10 @@ Without a layout, a sink writes the record as Tessere builds it (section 2), as 
 
 In a script, the layout is the `Logger` block's `layout`:
 
-```hcl
-Logger {
+```text
+Logger
   level = "info"
-  layout = {
+  layout
     "@timestamp" = {{ log.timestamp }}
     severity = {{ log.level.toLowerCase() }}
     message = {{ log.message }}
@@ -495,8 +483,6 @@ Logger {
     step = {{ log.workflow?.stepId }}
     request_id = {{ session?.requestId }}
     data = {{ log.event.data }}
-  }
-}
 ```
 
 In a service definition, the layouts are arguments of the logger, next to the level and the sinks of each stream. Their values are written as in a script, in YAML strings, and can also be read from the distribution's environment, with `%env(NAME)%`:

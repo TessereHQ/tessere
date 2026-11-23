@@ -21,6 +21,7 @@ import {
 import type { Attribute, AttributeValue, Node } from './Node';
 import { findAliasTarget, isReferenceRule } from './Definitions';
 import { groupInline } from './Inline';
+import { shapeTree } from './Shapes';
 import { childOf, manifestFormats, readSchema } from './Schemas';
 import type { NamedSchemas } from './Schemas';
 import { cook, literalValue, plainValue } from './Values';
@@ -92,6 +93,7 @@ export class ServiceModelBuilder {
    * @throws Error if the script does not match the manifests.
    */
   build(root: Node): ServiceModelNode {
+    shapeTree(root, this.topLevel);
     groupInline(root, this.topLevel);
     return new Build(this.topLevel, this.defaultEngine, this.formats).run(root);
   }

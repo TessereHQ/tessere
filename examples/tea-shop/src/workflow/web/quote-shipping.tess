@@ -1,47 +1,25 @@
 // Scenario 2: a workflow of its own, which a route runs, and which the
 // checkout runs with a WorkflowStep.
-Workflow(quote-shipping) {
+Workflow(quote-shipping)
   description = "What shipping a parcel to a country costs."
 
-  Params {
-    Properties [
-      Property(country) {
-        type = "string"
-        required = true
-      }
-      Property(weight) {
-        type = "number"
-        description = "Kilograms"
-        minimum = 0
-        required = true
-      }
-    ]
-  }
+  Params
+    country: string
+    weight: number
+      description = "Kilograms"
+      minimum = 0
 
   // The last step's value: quote.
-  Result {
-    Properties [
-      Property(country) {
-        type = "string"
-        required = true
-      }
-      Property(weight) {
-        type = "number"
-        required = true
-      }
-      Property(cost) {
-        type = "number"
-        description = "Euros"
-        required = true
-      }
-    ]
-  }
+  Result
+    country: string
+    weight: number
+    cost: number
+      description = "Euros"
 
-  Steps [
-    DataStep(rate) {
+  Steps
+    DataStep(rate)
       resolver = {{ config.shop.shipping[params.country] ?? config.shop.shipping.default }}
-    }
-    DataStep(quote) {
+    DataStep(quote)
       resolver = {{
         const cost = state.rate.base + state.rate.perKg * params.weight
         return {
@@ -50,6 +28,3 @@ Workflow(quote-shipping) {
           cost: Math.round(cost * 100) / 100
         }
       }}
-    }
-  ]
-}

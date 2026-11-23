@@ -67,6 +67,15 @@ export type SchemaOptions = {
    */
   atMostOne?: string[];
   /**
+   * On a collection whose blocks are tried in order, and the first that
+   * matches is used, such as a handler's responders: `attribute` says whether
+   * a block matches, and a block without it, or whose value is `true`,
+   * always does. The DSL warns about each block that one above it always
+   * takes first (DSL-127). With `per`, blocks compete only for what that
+   * attribute of theirs takes, such as the events their `on` names.
+   */
+  firstMatch?: { attribute: string; per?: string };
+  /**
    * The value names events, as a name or a list of names, in which a `*`
    * stands for one word, such as `tool.*`. Each must match an event that a
    * type declares.
@@ -94,8 +103,8 @@ export type SchemaOptions = {
   uniqueIds?: boolean;
   /**
    * On a collection: its blocks are written directly in the body of the
-   * block that holds it, as `HttpListener(api) { ... }`, not inside
-   * `Listeners [ ... ]` (DSL-126). Each block goes to the inline collection
+   * block that holds it, as `HttpListener(api)` in `Project`, not below
+   * `Listeners` (DSL-126). Each block goes to the inline collection
    * that accepts its type, or, for a collection of schema blocks, is written
    * `Schema(name)`.
    */
@@ -137,7 +146,7 @@ export type IdRule = 'required' | 'optional' | 'none' | IdReferenceRule;
 /**
  * An id that refers to a definition of a kind, written `Type(@id)`: the block
  * is its own instance, built with the id of the definition it refers to
- * (DSL-107), such as a handler's `Workflow(@my-workflow) { ... }`.
+ * (DSL-107), such as a handler's `Workflow(@my-workflow)`.
  */
 export type IdReferenceRule = { reference: string };
 

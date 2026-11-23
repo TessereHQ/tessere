@@ -179,7 +179,7 @@ function checkShape(part: Exclude<Part, 'upsert'>, value: unknown): void {
     case 'projection':
     case 'sort':
       if (!isPlainObject(value)) {
-        throw new DocumentError(part, `${part} must be a document, as { total = 1 }`);
+        throw new DocumentError(part, `${part} must be a document, as { "total": 1 }`);
       }
       return;
     case 'document':

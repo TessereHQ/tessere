@@ -80,7 +80,7 @@ describe('Tokenizer', () => {
 
 describe('Parser', () => {
   it('visualizes tokens, attributes, and nested instances', () => {
-    const result = visualize('Project(root) {\n  name = "x"\n  Child {}\n}');
+    const result = visualize('Project(root)\n  name = "x"\n  Child');
     expect(result).toContain('=== Token Visualization ===');
     expect(result).toContain('Token: type=IDENTIFIER, value=Project');
     expect(result).toContain('=== AST Visualization ===\nTotal nodes: 1');
@@ -90,25 +90,26 @@ describe('Parser', () => {
     expect(() => visualize('Project {')).toThrow(UnexpectedTokenException);
   });
 
-  it('visualizes collections, imports and the new value kinds', () => {
-    const result = visualize(`Project {
+  it('visualizes blocks, imports and the new value kinds', () => {
+    const result = visualize(`Project
   a = %env(A)%
   b = %secret(B)%
   c = {{ config.c }}
   d = @my-id
   e = ["x", 1]
-  f = { g-h = 2 }
-  Items [
-    import "./a.tess"
-  ]
-}`);
+  f
+    g-h = 2
+  Items
+    import "./a.tess"`);
     expect(result).toContain('a = %env(A)%');
     expect(result).toContain('b = %secret(B)%');
     expect(result).toContain('c = {{ config.c }}');
     expect(result).toContain('d = @my-id');
     expect(result).toContain('e = ["x", 1]');
     expect(result).toContain('f = { g-h = 2 }');
-    expect(result).toContain('COLLECTION: Items');
+    // The parser reads a collection as a block: whether Items is one, the DSL
+    // learns from the manifests (DSL-043).
+    expect(result).toContain('INSTANCE: Items');
     expect(result).toContain('IMPORT: ./a.tess');
   });
 
@@ -120,13 +121,13 @@ describe('Parser', () => {
   });
 
   it('parses nested instances and literals', () => {
-    const parser = new Parser(`
-Project(root) {
+    const parser = new Parser(`Project(root)
   title = 'hello'
   count = 0x10
   enabled = true
-  Child(first) { Child { x = 1.5e2 } }
-}
+  Child(first)
+    Child
+      x = 1.5e2
 `);
     const nodes = parser.parse();
     expect(nodes).toHaveLength(1);
@@ -157,11 +158,16 @@ Project(root) {
   });
 
   it.each([
-    'Project { value = [1 2] }',
-    'Project { value = "unterminated',
-    'Project { Child(id) {',
+    'Project\n  value = [1, 2',
+    'Project\n  value = "unterminated',
+    'Project {',
+    'Project\n  Child(id) {',
     'type Person { name string }',
-    'Project { target = A. }',
+    'Project\n  target = A.',
+    'Project\n   a = 1',
+    'Project\n\ta = 1',
+    'Project\n  a = 1\n    b = 2',
+    'Project\n  Child\n      a = 1',
   ])('reports malformed or unsupported input: %s', (source) => {
     expect(() => new Parser(source).parse()).toThrow(UnexpectedTokenException);
   });

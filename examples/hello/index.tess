@@ -10,72 +10,44 @@ Then call it:
 
 Or use the RESTClient script in this directory.
 */
-Project {
+Project
   title = "Hello"
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
     greeting = "Hello"
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(hello) {
+    Routes
+      Route(hello)
         method = "POST"
         path = "/hello"
 
-        Handlers [
-          Handler {
-            Workflow(@greet) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
                 name = {{ request.body?.name }}
-              }
-            }
 
-            Responders [
-              Responder(greeting) {
-                body = {
+            Responders
+              Responder(greeting)
+                body
                   message = {{ workflow.message }}
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(greet) {
-    Params {
-      Properties [
-        Property(name) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+  Workflow(greet)
+    Params
+      name: string
 
-    Result {
-      Properties [
-        Property(message) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+    Result
+      message: string
 
-    Steps [
-      DataStep(message) {
+    Steps
+      DataStep(message)
         resolver = {{
             return {
               message: `${config.greeting}, ${params.name}!`
             }
           }}
-      }
-    ]
-  }
-}

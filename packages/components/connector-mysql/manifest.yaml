@@ -9,7 +9,7 @@ types:
       type: object
       properties:
         description: { type: string }
-        # A data child: written as Config { ... } in a script. Each value may be
+        # A data child: written as Config, with its entries below it, in a script. Each value may be
         # an expression evaluated when the service starts, such as
         # host = {{ config.mysql.host }}, and a password from a secret.
         Config:

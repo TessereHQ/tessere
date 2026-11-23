@@ -20,186 +20,123 @@ tools itself:
 
 Or use the RESTClient script in this directory.
 */
-Project {
+Project
   title = "Shipping desk"
 
-  Config {
+  Config
     port = %env(PORT, "8081")%
     // The MCP server's endpoint.
     shipping_url = %env(SHIPPING_MCP_URL, "http://localhost:8080/mcp")%
     // Only the agent needs it. Without a key, /quote still works.
     openai_api_key = %env(OPENAI_API_KEY, "not-set")%
-  }
 
   // A connection to another MCP server, over Streamable HTTP. It is opened
   // on first use, and kept while the service runs.
-  McpConnector(shipping) {
+  McpConnector(shipping)
     description = "The shipping tools of examples/hello-mcp"
 
-    Config {
+    Config
       url = {{ config.shipping_url }}
       // A server that needs a token gets it in a header, such as:
-      // headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
+      // headers
+      //   Authorization = "Bearer %env(SHIPPING_TOKEN)%"
       timeout = 10000
-    }
-  }
 
-  OpenAIModel(openai) {
-    Config {
+  OpenAIModel(openai)
+    Config
       apiKey = {{ config.openai_api_key }}
       model = "gpt-6-luna"
-    }
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(quote) {
+    Routes
+      Route(quote)
         method = "POST"
         path = "/quote"
 
-        Handlers [
-          Handler {
-            Workflow(@quote) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@quote)
+              params
                 weight = {{ request.body?.weight }}
                 country = {{ request.body?.country }}
-              }
-            }
 
-            Responders [
-              Responder(quote) {
+            Responders
+              Responder(quote)
                 body = {{ workflow }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(ask) {
+      Route(ask)
         method = "POST"
         path = "/ask"
 
-        Handlers [
-          Handler {
-            Agent(@shipping-assistant) {
-              params = {
+        Handlers
+          Handler
+            Agent(@shipping-assistant)
+              params
                 question = {{ request.body?.question }}
-              }
-            }
 
-            Responders [
-              Responder(answer) {
-                body = {
+            Responders
+              Responder(answer)
+                body
                   answer = {{ agent.answer }}
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Agent(shipping-assistant) {
+  Agent(shipping-assistant)
     description = "Answers questions about shipping costs and delivery times"
     model = @openai
     instructions = "You answer questions about shipping parcels. Use the tools for costs and delivery times; never guess them."
     prompt = {{ params.question }}
     maxTurns = 4
 
-    Params {
-      Properties [
-        Property(question) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+    Params
+      question: string
 
-    Result {
-      Properties [
-        Property(answer) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+    Result
+      answer: string
 
     // The MCP server's tools, listed when the agent runs. include names
     // the ones the model may use; without it, it may use them all. A
     // prefix, such as prefix = "shipping_", keeps the tools of different
     // servers apart.
-    Tools [
-      Connector(@shipping) {
+    Tools
+      Connector(@shipping)
         include = ["shipping-cost", "delivery-time"]
-      }
-    ]
-  }
 
-  Workflow(quote) {
+  Workflow(quote)
     description = "Quotes the cost of shipping a parcel, from the shipping server"
 
-    Params {
-      Properties [
-        Property(weight) {
-          type = "number"
-          exclusiveMinimum = 0
-          required = true
-        }
-        Property(country) {
-          enum = ["NL", "DE", "FR"]
-          required = true
-        }
-      ]
-    }
+    Params
+      weight: number
+        exclusiveMinimum = 0
+      country: "NL" | "DE" | "FR"
 
-    Result {
-      Properties [
-        Property(cost) {
-          type = "number"
-          required = true
-        }
-        Property(currency) {
-          type = "string"
-          required = true
-        }
-      ]
+    Result
+      cost: number
+      currency: string
 
       // The tool's structured content: { cost, currency }.
       resolver = {{ state.cost.structuredContent }}
-    }
 
-    Steps [
+    Steps
       // Calls one tool of the server. Its value holds the tool's content,
       // its structuredContent if it has any, its text, and isError, which
       // is true when the tool reports a failure.
-      ConnectorStep(cost) {
+      ConnectorStep(cost)
         connector = @shipping
-        options = {
+        options
           tool = "shipping-cost"
-          arguments = {
+          arguments
             weight = {{ params.weight }}
             country = {{ params.country }}
-          }
-        }
-      }
 
       // A tool that reports a failure is an answer, not an error, so the
       // workflow decides what it means. Here it is logged, with what the
       // tool said, and the Result, which has no cost to check, fails the
       // workflow.
-      LogStep(tool_failed) {
+      LogStep(tool_failed)
         condition = {{ state.cost.isError }}
         level = "warn"
         message = "The shipping server could not quote the parcel"
-        data = {
+        data
           reason = {{ state.cost.text }}
-        }
-      }
-    ]
-  }
-}

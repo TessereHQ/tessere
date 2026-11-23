@@ -94,7 +94,7 @@ export type ServiceModelNode = {
    */
   alias?: ServiceModelReference;
   /**
-   * For a block whose id is a reference, written `Type(@id) { ... }`
+   * For a block whose id is a reference, written `Type(@id)`
    * (DSL-107): the definition its id refers to.
    */
   target?: ServiceModelReference;

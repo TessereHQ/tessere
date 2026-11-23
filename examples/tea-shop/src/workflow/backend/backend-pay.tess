@@ -1,37 +1,15 @@
-Workflow(backend-pay) {
-  Params {
-    Properties [
-      Property(customerId) {
-        type = "string"
-        required = true
-      }
-      Property(amount) {
-        type = "number"
-        required = true
-      }
-    ]
-  }
-  Result {
-    Properties [
-      Property(id) {
-        type = "string"
-        required = true
-      }
-      Property(status) {
-        type = "string"
-        required = true
-      }
-      Property(retryAfterMs) {
-        type = "integer"
-        required = true
-      }
-    ]
-  }
-  Steps [
-    DelayStep(pay-latency) {
+Workflow(backend-pay)
+  Params
+    customerId: string
+    amount: number
+  Result
+    id: string
+    status: string
+    retryAfterMs: integer
+  Steps
+    DelayStep(pay-latency)
       duration = {{ config.shop.latency.payments }}
-    }
-    DataStep(answer) {
+    DataStep(answer)
       resolver = {{
         const settled = params.amount < config.shop.payments.settleAt
         return {
@@ -40,6 +18,3 @@ Workflow(backend-pay) {
           retryAfterMs: settled ? 0 : 250
         }
       }}
-    }
-  ]
-}

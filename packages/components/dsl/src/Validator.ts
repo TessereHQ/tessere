@@ -1,5 +1,5 @@
 import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
-import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
+import { matchesEvent, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
 import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
 import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
@@ -26,8 +26,11 @@ import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
 import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { isInside } from './Files';
 import { aliasCandidates, findAliasTarget, findType, isAccepted, isReferenceRule } from './Definitions';
+import { unreachedBlocks } from './FirstMatch';
+import type { Contender } from './FirstMatch';
 import { groupInline, inlineCollections, isInline, SCHEMA_BLOCK } from './Inline';
 import { manifestFormats, readSchema } from './Schemas';
+import { shapeTree } from './Shapes';
 import type { NamedSchemas } from './Schemas';
 import { SchemaValidation } from './SchemaValidation';
 import { plainValue, valueProblem } from './Values';
@@ -145,9 +148,9 @@ function written(form: Form, name: string): string {
     case 'attribute':
       return `${name} = ...`;
     case 'block':
-      return `${name} { ... }`;
+      return `${name}, with its entries below it`;
     case 'collection':
-      return `${name} [ ... ]`;
+      return `${name}, with its blocks below it`;
   }
 }
 
@@ -171,6 +174,18 @@ type Member = { idRequired: boolean };
 
 // A block being visited, with the types its own entries resolve against.
 type Ancestor = { node: Node; types: readonly TypeTable[] };
+
+// What holds a block in the text of a script, one level up: the block, or the
+// collection under whose name it is written, with whether it takes an entry.
+type Container = { node: Node; takes: (name: string, form: Form) => boolean };
+
+// A block, for a message: its type and id, as written.
+function blockLabel(node: Node): string {
+  if (node.id === null) {
+    return node.name;
+  }
+  return `${node.name}(${node.reference ? '@' : ''}${node.id})`;
+}
 
 /**
  * What is wrong with the path of a `%file(...)%`, or undefined. A data URL
@@ -266,6 +281,7 @@ export class Validator {
    */
   validate(root: Node, options: ValidateOptions = {}): Diagnostic[] {
     if (root.name === this.rootType) {
+      shapeTree(root, this.topLevel);
       groupInline(root, this.topLevel);
     }
     return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root, options.projectRoot).run();
@@ -282,6 +298,9 @@ class Validation {
   // The blocks enclosing the one being visited, the root first, so that an
   // alias can find the definition it stands for (DSL-108).
   private readonly ancestors: Ancestor[] = [];
+  // What holds each block being visited, one level up in the text, to tell
+  // an author that an entry may be indented too deep (DSL-015).
+  private readonly containers = new Map<Node, Container>();
   // The blocks reported for an id another block uses, each reported once.
   private readonly duplicates = new Set<Node>();
   private readonly rootPlace: Place;
@@ -426,7 +445,16 @@ class Validation {
   }
 
   private visitBody(node: Node, schema: ManifestSchema | undefined, place: Place, fixed: ReadonlySet<string>): void {
-    this.checkNames(node);
+    // The entries of this block are held by it, one level up from theirs.
+    const container: Container = { node, takes: (name, form) => this.takes(schema, place, name, form) };
+    for (const child of node.children) {
+      if (child.kind === NodeKind.Instance) {
+        this.containers.set(child, container);
+      } else if (child.inline) {
+        child.children.forEach((member) => this.containers.set(member, container));
+      }
+    }
+    this.checkNames(node, place);
     // Ids directly in the root's collections are checked project-wide instead.
     if (node !== this.root) {
       this.checkSiblingIds(node.children);
@@ -456,6 +484,9 @@ class Validation {
   }
 
   private visitEntry(child: Node, parent: Node, schema: ManifestSchema | undefined, place: Place): void {
+    if (this.rejectNotation(child, parent, schema)) {
+      return;
+    }
     const isCollection = child.kind === NodeKind.Collection;
     const { property, inner } = this.enterEntry(
       child.name,
@@ -470,21 +501,71 @@ class Validation {
       this.visitChild(child, property, inner);
       return;
     }
+    // A block written under a collection's name became the collection (DSL-043),
+    // which has no id or attributes of its own.
+    if (child.id !== null) {
+      this.report('DSL_ID_REQUIRED', `${child.name} is a collection, which takes no id`, child.location);
+    }
+    for (const { name, location } of child.attributes) {
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `${child.name} holds blocks only, so it can't have '${name}': write it in ${parent.name}`,
+        location,
+      );
+    }
     if (parent !== this.root) {
       this.checkSiblingIds(child.children);
     }
     if (property?.['x-tessere']?.uniqueIds === true) {
       this.checkNestedIds(child.children);
     }
-    if (!inner.unresolved) {
-      this.checkItemCount(child, property, parent, inner);
-    }
     const items = property?.items;
     const memberPlace = enter(inner, items);
-    const idRequired = items?.['x-tessere']?.id === 'required';
-    for (const member of child.children) {
-      this.visitChild(member, items, memberPlace, { idRequired });
+    if (!inner.unresolved) {
+      this.checkItemCount(child, property, parent, inner);
+      this.checkFirstMatch(child, property, memberPlace);
     }
+    const idRequired = items?.['x-tessere']?.id === 'required';
+    if (!child.inline) {
+      const container: Container = {
+        node: child,
+        takes: (name, form) => form === 'block' && !inner.unresolved && this.membersOf(property, inner).has(name),
+      };
+      child.children.forEach((member) => this.containers.set(member, container));
+    }
+    for (const member of child.children) {
+      if (!this.rejectNotation(member, child, items)) {
+        this.visitChild(member, items, memberPlace, { idRequired });
+      }
+    }
+  }
+
+  // A declaration, `name: type`, or a `-` item is the notation of a schema
+  // (DSL-116), which only a schema block takes. One written elsewhere is
+  // reported, with what is written there instead, and nothing more is
+  // checked of it.
+  private rejectNotation(node: Node, owner: Node, schema: ManifestSchema | undefined): boolean {
+    if (node.item) {
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `${owner.name} takes no - item: an item is written below the name of a list, or in a schema`,
+        node.location,
+      );
+      return true;
+    }
+    if (node.declaration === undefined) {
+      return false;
+    }
+    const named =
+      /^[A-Z]/.test(node.name) && schema?.properties !== undefined && Object.hasOwn(schema.properties, node.name);
+    this.report(
+      'DSL_UNKNOWN_ATTRIBUTE',
+      named
+        ? `${node.name} takes no type after a colon: only a schema block, such as Params, does`
+        : `'${node.name}:' declares a property, which only a schema block, such as Params, does: a value is written ${node.name} = ...`,
+      node.location,
+    );
+    return true;
   }
 
   // Finds what the manifest says about an entry of a block, and reports an
@@ -507,7 +588,7 @@ class Validation {
     if (place.data && form !== 'attribute') {
       this.report(
         'DSL_UNKNOWN_ATTRIBUTE',
-        `${owner} holds only attributes, so it cannot contain ${written(form, name)}`,
+        `${owner} holds only attributes, so it cannot contain the ${form === 'collection' ? 'collection' : 'block'} ${name}${this.tooDeep(name, form, node, location)}`,
         location,
       );
       return { property: undefined, inner: unresolved };
@@ -519,23 +600,28 @@ class Validation {
       };
     }
     if (!isDeclared(schema, name)) {
+      const hint = this.tooDeep(name, form, node, location);
       if (form === 'block' && inlineCollections(schema).length > 0) {
-        this.reportUnknownBlock(name, schema, place, location);
+        this.reportUnknownBlock(name, schema, place, location, hint);
         return { property: undefined, inner: unresolved };
       }
       const available = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
         isInline(property) ? [] : [each],
       );
-      this.report('DSL_UNKNOWN_ATTRIBUTE', `${owner} has no '${name}'. Available: ${listOf(available)}`, location);
+      this.report(
+        'DSL_UNKNOWN_ATTRIBUTE',
+        `${owner} has no '${name}'. Available: ${listOf(available)}${hint}`,
+        location,
+      );
       return { property: undefined, inner: unresolved };
     }
     const property = propertyOf(schema, name);
     // An inline collection is written as the blocks it holds (DSL-126). Those
-    // written as Name [ ... ] are checked all the same.
+    // written under the collection's name are checked all the same.
     if (isInline(property) && entry?.inline !== true) {
       this.report(
         'DSL_UNKNOWN_ATTRIBUTE',
-        `The blocks of ${name} are written directly in ${owner}, as ${this.exampleOf(name, property, place, entry)}, not in ${name} [ ... ]`,
+        `The blocks of ${name} are written directly in ${owner}, as ${this.exampleOf(name, property, place, entry)}, not under ${name}`,
         location,
       );
       if (form !== 'collection') {
@@ -728,12 +814,12 @@ class Validation {
       } else {
         this.report(
           'DSL_ID_REQUIRED',
-          `${node.name} refers to a ${id.reference} by its id, as in ${node.name}(@my-id) { ... }`,
+          `${node.name} refers to a ${id.reference} by its id, as in ${node.name}(@my-id)`,
           node.location,
         );
       }
     } else if ((id === 'required' || member?.idRequired === true) && node.id === null) {
-      this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id) { ... }`, node.location);
+      this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id)`, node.location);
     } else if (id === 'none' && node.id !== null) {
       this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
     }
@@ -793,6 +879,7 @@ class Validation {
     schema: ManifestSchema,
     place: Place,
     location: SourceLocation | null,
+    hint: string,
   ): void {
     const children = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
       /^[A-Z]/.test(each) && formOf(each, property) === 'block' ? [each] : [],
@@ -800,10 +887,47 @@ class Validation {
     const members = inlineCollections(schema).flatMap(([, property]) => [...this.membersOf(property, place)]);
     const accepted = listOf(new Set([...children, ...members]));
     if (findType(place.types, name) === undefined) {
-      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${name}'. Accepted here: ${accepted}`, location);
+      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${name}'. Accepted here: ${accepted}${hint}`, location);
     } else {
-      this.report('DSL_TYPE_NOT_ACCEPTED', `${name} is not accepted here. Accepted here: ${accepted}`, location);
+      this.report('DSL_TYPE_NOT_ACCEPTED', `${name} is not accepted here. Accepted here: ${accepted}${hint}`, location);
     }
+  }
+
+  // An entry that its block doesn't take, but that what holds the block one
+  // level up in the text does, may be indented one level too deep (DSL-015).
+  // Says so, as the end of a message, or gives ''. The hint is left out for
+  // an entry in another file than that, since an import decides its level.
+  private tooDeep(name: string, form: Form, node: Node, location: SourceLocation | null): string {
+    const container = this.containers.get(node);
+    if (container === undefined || container.node.location?.file !== location?.file) {
+      return '';
+    }
+    if (!container.takes(name, form)) {
+      return '';
+    }
+    return `. ${blockLabel(container.node)} takes ${form === 'attribute' ? `'${name}'` : name}: is it indented one level too deep?`;
+  }
+
+  // Whether a block of this schema takes an entry written in this form: as a
+  // property of its own, or as a block of one of its inline collections. A
+  // child and a collection are written alike (DSL-043).
+  private takes(schema: ManifestSchema | undefined, place: Place, name: string, form: Form): boolean {
+    if (schema === undefined || place.unresolved) {
+      return false;
+    }
+    if (schema.properties !== undefined && Object.hasOwn(schema.properties, name)) {
+      const property = propertyOf(schema, name);
+      if (isInline(property)) {
+        return false;
+      }
+      const expected = formOf(name, property);
+      return form === 'attribute' ? expected === 'attribute' : expected !== 'attribute';
+    }
+    return (
+      form === 'block' &&
+      !place.data &&
+      inlineCollections(schema).some(([, property]) => this.membersOf(property, place).has(name))
+    );
   }
 
   // The names of the blocks a collection can hold: the types its items accept,
@@ -822,14 +946,17 @@ class Validation {
   private exampleOf(name: string, property: ManifestSchema | undefined, place: Place, entry?: Node): string {
     const block = entry?.children.find((each) => each.kind === NodeKind.Instance);
     const type = block?.name ?? [...this.membersOf(property, place)][0] ?? name;
-    return `${type}(${block?.id ?? 'my-id'}) { ... }`;
+    return `${type}(${block?.id ?? 'my-id'})`;
   }
 
   // A collection gathered from blocks written directly in a body has no name
   // of its own in the script, so it cannot clash with one that does.
-  private checkNames(node: Node): void {
-    const entries = [...node.attributes, ...node.children.filter((child) => !child.inline)];
-    this.checkDuplicates(entries, node.name);
+  // Below a block whose type isn't known, a block may be a collection, written
+  // like a child (DSL-043), whose members share a name: only attributes are
+  // checked there.
+  private checkNames(node: Node, place: Place): void {
+    const children = place.unresolved ? [] : node.children.filter((child) => !child.inline);
+    this.checkDuplicates([...node.attributes, ...children], node.name);
   }
 
   private checkDuplicates(entries: readonly (Attribute | Node)[], owner: string): void {
@@ -942,6 +1069,58 @@ class Validation {
         location,
       );
     }
+  }
+
+  // The blocks of a collection that are tried in order, the first that
+  // matches being used, which a block above them always takes first
+  // (`x-tessere.firstMatch`, DSL-127). An alias is judged by the definition
+  // it stands for, which checkAlias finds as it does here.
+  private checkFirstMatch(collection: Node, property: ManifestSchema | undefined, place: Place): void {
+    const options = property?.['x-tessere']?.firstMatch;
+    if (options === undefined) {
+      return;
+    }
+    const ancestors = this.ancestors.map(({ node }) => node);
+    const contenders = collection.children.flatMap((block): Contender[] => {
+      if (block.kind !== NodeKind.Instance) {
+        return [];
+      }
+      const type = findType(place.types, block.name);
+      const alias = block.reference && type !== undefined && !isReferenceRule(type.id);
+      const decides = alias ? findAliasTarget(ancestors, block)?.node : block;
+      if (options.per === undefined || decides === undefined) {
+        return [{ block, decides }];
+      }
+      return [{ block, decides, ...this.takenBy(decides, type, options.per) }];
+    });
+    for (const { block, message } of unreachedBlocks(contenders, options)) {
+      this.report('DSL_NO_EFFECT', message, block.location, 'warning');
+    }
+  }
+
+  // What a block of a firstMatch collection competes for: the events of the
+  // distribution its attribute `per` takes, as the listener matches them
+  // (matchesEvent), where the type declares that attribute as one that names
+  // events; or else the values it gives. Unknown unless it gives them as
+  // literal strings.
+  private takenBy(
+    block: Node,
+    type: ManifestType | undefined,
+    per: string,
+  ): { takes: ReadonlySet<string> | undefined; events: boolean } {
+    const events = propertyOf(type?.schema, per)?.['x-tessere']?.events === true;
+    const value = block.attributes.find(({ name }) => name === per)?.value;
+    const values = [value === undefined ? undefined : plainValue(value)].flat();
+    if (!values.every((each): each is string => typeof each === 'string')) {
+      return { takes: undefined, events };
+    }
+    if (!events) {
+      return { takes: new Set(values), events };
+    }
+    return {
+      takes: new Set([...this.eventNames].filter((event) => values.some((each) => matchesEvent(each, event)))),
+      events,
+    };
   }
 
   // An object can be tied to the parameters a schema block of the definition
