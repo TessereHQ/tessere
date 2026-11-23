@@ -22,6 +22,7 @@ components:
   - '@tessere/connector-http'
   - '@tessere/connector-postgres'
   - '@tessere/connector-mysql'
+  - '@tessere/connector-mongodb'
   - '@tessere/connector-filesystem'
   - '@tessere/listener-http'
   - '@tessere/listener-grpc'

@@ -192,12 +192,12 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 
 `@id` refers to one of the project's definitions, the blocks written directly in [`Project`](#project), by its id. Each attribute that takes a reference says what it must point to:
 
-| Attribute                                                                                                                     | Points to                                               |
-| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `Handler.workflow`                                                                                                            | A [Workflow](#workflow)                                 |
-| `ConnectorStep.connector`                                                                                                     | A connector, such as an [HttpConnector](#httpconnector) |
-| `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector) | A [Query](#query) of that connector                     |
-| A schema's `type`                                                                                                             | A [named schema](#named-schemas), `Schema(name)`        |
+| Attribute                                                                                                                                                              | Points to                                                                                      |
+| ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `Handler.workflow`                                                                                                                                                     | A [Workflow](#workflow)                                                                        |
+| `ConnectorStep.connector`                                                                                                                                              | A connector, such as an [HttpConnector](#httpconnector)                                        |
+| `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector), a [MysqlConnector](#mysqlconnector) or a [MongodbConnector](#mongodbconnector) | A [Query](#query) of that connector, or [a MongodbConnector's](#queries-of-a-mongodbconnector) |
+| A schema's `type`                                                                                                                                                      | A [named schema](#named-schemas), `Schema(name)`                                               |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance.
 
@@ -481,6 +481,8 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`                             | `Project`                                             |
 | [MysqlConnector](#mysqlconnector)           | `@tessere/connector-mysql`                                | `Project`                                             |
 | [Query](#query)                             | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries` |
+| [MongodbConnector](#mongodbconnector)       | `@tessere/connector-mongodb`                              | `Project`                                             |
+| [Query](#queries-of-a-mongodbconnector)     | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                            |
 | [Workflow](#workflow)                       | `@tessere/workflow`                                       | `Project`                                             |
 | [DataStep](#datastep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
 | [HaltStep](#haltstep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
@@ -1105,6 +1107,149 @@ A statement, or several, that the [ConnectorSteps](#connectorstep) of its [Postg
 
 An SQL that can't be read, such as one with a string that isn't closed, stops the service from starting, naming the query and the line and column of its SQL.
 
+### MongodbConnector
+
+Reads and writes the documents of a MongoDB database, 4.4 or later, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/mongodb.md). [Manifest](../packages/components/connector-mongodb/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry     | Holds                                                                          | Required |
+| --------- | ------------------------------------------------------------------------------ | -------- |
+| `Config`  | The connector's settings, below                                                | Yes      |
+| `Queries` | [Query](#queries-of-a-mongodbconnector) blocks: the operations steps run by id |          |
+
+`Config`:
+
+| Attribute         | Value                                                                                                                                                   | Required | Default   | Expression |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `uri`             | Where the deployment is, `mongodb://host:27017` or `mongodb+srv://cluster.example.com`, with MongoDB's options after `?`, such as `replicaSet` or `tls` | Yes      |           | At start   |
+| `database`        | The database the connector works in                                                                                                                     | Yes      |           | At start   |
+| `user`            | The user it signs in as, when the uri doesn't say                                                                                                       |          |           | At start   |
+| `password`        | The user's password, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                                                  |          |           | At start   |
+| `tlsCa`           | The certificate of the authority to trust, in PEM, such as `%file("ca.pem")%`; it turns TLS on                                                          |          |           | At start   |
+| `readOnly`        | Boolean: whether the connector refuses every write                                                                                                      |          | `false`   | At start   |
+| `poolSize`        | How many connections it keeps at most, 1 or more                                                                                                        |          | `10`      | At start   |
+| `timeout`         | Milliseconds an attempt may take, 1 or more: finding a server, connecting, and running the operation, which MongoDB stops at `maxTimeMS`                |          | `30000`   | At start   |
+| `maxDocuments`    | Documents a step may get, 1 or more                                                                                                                     |          | `1000`    | At start   |
+| `retryCount`      | How many times an operation that failed in a way that is safe to repeat is tried again, 0 or more                                                       |          | `0`       | At start   |
+| `retryDelay`      | Milliseconds to wait before each retry, 0 or more                                                                                                       |          | `0`       | At start   |
+| `verify`          | Boolean: whether the collections of the queries are checked when the service starts, and a step's own when it first runs                                |          | `true`    | At start   |
+| `applicationName` | The name its connections give, as their `appName`, which MongoDB's logs show                                                                            |          | `tessere` | At start   |
+
+The service doesn't start with a uri that isn't `mongodb://` or `mongodb+srv://`; one that sets `appName`, `maxPoolSize`, `serverSelectionTimeoutMS`, `connectTimeoutMS` or `waitQueueTimeoutMS`, which the connector's own settings say; one that holds a user beside `user` or `password`; a `password` without a user; or a `readOnly` connector with a query that writes. Its errors never show the uri, which can hold a password.
+
+A [ConnectorStep](#connectorstep)'s `options`:
+
+| Field                                             | Value                                                                                                   | Expression |
+| ------------------------------------------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
+| `query`                                           | A reference to one of the connector's [queries](#queries-of-a-mongodbconnector), such as `@order-by-id` | —          |
+| `collection`, `operation` and the documents below | An operation of the step's own, as a query gives it                                                     | —          |
+| `params`                                          | An object: the value of each parameter of the documents, by name                                        | Per step   |
+
+`options` give exactly one of `query` and `operation`. No document may be an expression or a template, so that nothing a run gives can change an operation: `tessere validate` refuses `filter = {{ ... }}`, and an expression inside one, with `DSL_NOT_ALLOWED`. An operation of the step's own is read the first time the step runs.
+
+The operations, and the documents each takes:
+
+| `operation`                             | Needs                                   | Takes besides                                   |
+| --------------------------------------- | --------------------------------------- | ----------------------------------------------- |
+| `find`                                  |                                         | `filter`, `projection`, `sort`, `skip`, `limit` |
+| `count`                                 |                                         | `filter`                                        |
+| `aggregate`                             | `pipeline`                              |                                                 |
+| `insertOne`                             | `document`                              |                                                 |
+| `insertMany`                            | `documents`                             |                                                 |
+| `updateOne`, `updateMany`               | `filter`, `update`                      | `upsert`                                        |
+| `replaceOne`                            | `filter`, `replacement`                 | `upsert`                                        |
+| `deleteOne`, `deleteMany`               | `filter`                                |                                                 |
+| `findOneAndUpdate`, `findOneAndReplace` | `filter`, and `update` or `replacement` | `projection`, `sort`, `upsert`                  |
+| `findOneAndDelete`                      | `filter`                                | `projection`, `sort`                            |
+
+| Document      | Value                                                                                                       |
+| ------------- | ----------------------------------------------------------------------------------------------------------- |
+| `filter`      | Which documents: an object, as `{ status = "open" }`. `{}` matches every document; a write needs one        |
+| `projection`  | The fields to give, an object, as `{ total = 1 }`; its values are aggregation expressions                   |
+| `sort`        | An object of fields and directions, as `{ _id = -1 }`                                                       |
+| `skip`        | How many documents to pass over, a whole number, or a parameter                                             |
+| `limit`       | The most documents to give, a whole number, or a parameter; `0` for no limit but `maxDocuments`             |
+| `pipeline`    | The stages of an aggregation, a list, as `[{ "$match" = { ... } }]`                                         |
+| `document`    | The document to insert, or a parameter whose value is one                                                   |
+| `documents`   | The documents to insert, in order, a list, or a parameter whose value is one; an empty list inserts nothing |
+| `update`      | Update operators, as `{ "$set" = { status = "paid" } }`, or a pipeline of `$set`, `$unset` and the like     |
+| `replacement` | The document that replaces the one matched, without operators, or a parameter whose value is one            |
+| `upsert`      | Boolean: whether to insert a document when the filter matches none. `false` if not given                    |
+
+A key that starts with `$` is quoted, as `"$set"`. A document may be read from a file of the project, as `pipeline = %json("queries/sales.json")%`.
+
+The step stores:
+
+| Field         | What it holds                                                                                             |
+| ------------- | --------------------------------------------------------------------------------------------------------- |
+| `documents`   | The documents found, in order: for `find`, `aggregate` and the `findOneAnd` operations; otherwise `[]`    |
+| `document`    | The first of them, or `null` when there is none                                                           |
+| `count`       | The documents found or counted; for a write, those it inserted, matched, inserted by `upsert`, or deleted |
+| `insertedIds` | The `_id` of each document inserted, by `insertOne`, `insertMany` or `upsert`, in order                   |
+| `insertedId`  | The first of them, or `null`                                                                              |
+
+- **Parameters.** A parameter is a whole string, `":name"`: a colon, then a letter or `_`, then letters, digits and `_`. `params` must give exactly the names the documents use, each with a value: `null` is MongoDB's `null`, and a value that is `undefined` must be written `?? null`. A name used twice is one parameter. A parameter is never part of a string, nor a key.
+- **Values** are JSON data, and none may hold a key that starts with `$`, at any depth: `{ "$ne": null }` from a request fails with `MONGODB_INVALID_VALUE`, wherever it was to go. A value is copied before it is sent.
+- **Types JSON lacks** are written around a parameter, or a literal: `{ "$oid" = ":id" }` for an ObjectId, of 24 hexadecimal digits; `{ "$date" = ":at" }` for a date, of ISO 8601 text with its offset, as `2026-11-23T10:00:00Z`, a day, or milliseconds since 1970; `{ "$numberLong" = ":n" }` for a 64-bit integer, of a whole number or its digits; `{ "$numberDecimal" = ":total" }` for a decimal, of a number or its digits; and `{ "$uuid" = ":key" }` for a UUID, of its text. Any other number is sent as a 32-bit integer when it is a whole number that fits, and otherwise as a double.
+- **Where a parameter goes.** As the value of a field of a filter, or of a query operator, such as `$gt`, `$in` or `$regex`; as a value an update operator sets; in a document to insert or replace; and as a whole document, or list, to insert or replace: its value is sent as it is. In an aggregation expression, in `$expr`, a projection, or a stage other than `$match`, `$limit`, `$skip` and the parts of `$lookup`, `$facet`, `$unionWith`, `$graphLookup`, `$geoNear`, `$vectorSearch`, `$search` and `$searchMeta` that aren't expressions, its value is sent inside `$literal`, so that `"$status"` is text, not a field. A value of `$pull` must not be a document; `skip`, `limit`, `$limit` and `$skip` must be whole numbers, 0 or more.
+- **Where a parameter can't go**: a whole filter, or one of `$and`, `$or`, `$nor` or `$elemMatch`; a whole update, or what an update operator holds; a pipeline or a stage; a sort; the new name in `$rename`; and the names of a stage, such as `$lookup`'s `from` or `$unwind`'s path. A query that puts one there doesn't start, naming the place, as `sort.total`; a step's own operation fails with `MONGODB_INVALID_QUERY`.
+- **Refused**: `$where`, `$function` and `$accumulator`, which run JavaScript on the server, and in `aggregate`, `$out` and `$merge`, which write.
+- **Collections that exist.** When the service starts, with `verify`, the connector checks that the collection of every query exists, and the service doesn't start when one doesn't, or when the database can't be reached. A step's own operation has its collection checked the first time it runs. Without `verify`, nothing is checked, and an insert makes a collection that doesn't exist.
+- **One command per operation.** A change to one document is all or nothing. An operation on several, such as `updateMany` or `insertMany`, that fails part way has made some of its changes; the error of `insertMany`, which inserts in order, says how many. A write that timed out may have been made. A write whose result can't be given, such as a `findOneAndUpdate` whose document holds a 64-bit integer beyond 2^53, fails, and its error says MongoDB made the change.
+- **`readOnly`** refuses every operation but `find`, `count` and `aggregate` before anything is sent, with `MONGODB_READ_ONLY`.
+- **At most `maxDocuments` documents.** A `find` asks for one more, and a pipeline gets a `$limit` stage at its end that keeps one more: a result with more fails with `MONGODB_TOO_MANY_DOCUMENTS`, without the rest being read.
+- **Retries.** With `retryCount`, an operation is tried again only when it can't have changed anything: when no server could be reached; when a server that isn't the primary refused it; and, for a read, when its connection failed or the server was in a state the driver's own retries wait out. Each retry emits `call.retried`. An operation that timed out isn't tried again. The driver's own retryable reads and writes stay as the uri says.
+
+Each value is given as JSON data:
+
+| BSON type                                                  | Value                                                                            |
+| ---------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| Double, 32-bit integer                                     | A number                                                                         |
+| 64-bit integer, decimal                                    | A number when it is exact; otherwise the step fails with `MONGODB_UNSAFE_NUMBER` |
+| String, boolean, null                                      | As it is                                                                         |
+| ObjectId                                                   | Its 24 hexadecimal digits, `"6b02bd200000000000000001"`                          |
+| Date                                                       | ISO 8601 in UTC, `"2026-11-23T10:00:00.123Z"`                                    |
+| UUID (binary, subtype 4)                                   | Its text, `"0f8fad5b-d9cb-469f-a165-70867728950e"`                               |
+| Other binary                                               | Its bytes in Base64                                                              |
+| Array, embedded document                                   | A list, an object                                                                |
+| Anything else, such as a timestamp or a regular expression | MongoDB's relaxed Extended JSON, as `{ "$timestamp": { "t": 1, "i": 1 } }`       |
+
+A number is never rounded: a 64-bit integer beyond 2^53, a decimal with more digits than a JavaScript number holds, a double that is `NaN` or infinite, and a date beyond what JavaScript holds fail with `MONGODB_UNSAFE_NUMBER`, naming the field, as `items.0.price`; convert it to text in the query, with `$toString` in a projection.
+
+A step that fails has one of these error codes:
+
+| Code                         | When                                                                                                                                                                  |
+| ---------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MONGODB_INVALID_REQUEST`    | `params` misses a name the documents use, gives one they don't, gives a value that is `undefined`, or isn't an object; or `options` give a query and an operation     |
+| `MONGODB_INVALID_QUERY`      | A step's own operation can't be read, as for a parameter where a name must be; its collection doesn't exist; or MongoDB refuses the query, as for an unknown operator |
+| `MONGODB_INVALID_VALUE`      | A value isn't JSON data, holds a key that starts with `$`, isn't of the type its document names, or MongoDB can't convert it                                          |
+| `MONGODB_CONSTRAINT`         | A unique index, or the collection's validation, refused a document                                                                                                    |
+| `MONGODB_READ_ONLY`          | A write on a `readOnly` connector                                                                                                                                     |
+| `MONGODB_PERMISSION`         | The user may not do it                                                                                                                                                |
+| `MONGODB_CONNECTION`         | No server could be reached, the credentials were refused, or the connection was lost                                                                                  |
+| `MONGODB_TIMEOUT`            | The attempt took longer than `timeout`                                                                                                                                |
+| `MONGODB_TOO_MANY_DOCUMENTS` | A `find` or a pipeline found more than `maxDocuments`                                                                                                                 |
+| `MONGODB_UNSAFE_NUMBER`      | A 64-bit integer, a decimal or a date can't be given exactly                                                                                                          |
+| `MONGODB_ERROR`              | Anything else                                                                                                                                                         |
+
+The error gives MongoDB's number for it, as `serverCode`, and its name, as `codeName`; and for a unique index, the index, as `index`, and the names of its fields, as `keys`. It never gives a value: a duplicate key is said as `a document with the same email exists, which the unique index 'customers_email' refuses`, a document that fails validation without MongoDB's details, and in any other message of MongoDB's, every document and quoted text is written `…`, except the quoted name of an operator. A workflow can't catch a step that fails, so a lookup that finds nothing gives `document = null`, and an update that matches nothing `count = 0`.
+
+#### Queries of a MongodbConnector
+
+An operation that the [ConnectorSteps](#connectorstep) of its [MongodbConnector](#mongodbconnector) run by its id, as `query = @order-by-id`. It is written `Query`, in the connector's `Queries`, and takes an id, unique among the connector's queries. [Manifest](../packages/components/connector-mongodb/manifest.yaml)
+
+| Attribute                  | Value                                                                                           | Required              | Expression |
+| -------------------------- | ----------------------------------------------------------------------------------------------- | --------------------- | ---------- |
+| `description`              | String                                                                                          |                       | —          |
+| `collection`               | The name of a collection                                                                        | Yes                   | —          |
+| `operation`                | One of the operations above                                                                     | Yes                   | —          |
+| `filter` and the documents | The documents the operation takes, as for a step's own; each a literal or a file of the project | As the operation says | —          |
+
+A query that can't be read, such as one that gives a document its operation doesn't take, or a parameter where a name must be, stops the service from starting, naming the query and the place in it.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers refer to. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -1322,7 +1467,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 
 A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as `{}`, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. Every field of the first three may be an expression; the SQL of the last two may not.
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. For a [MongodbConnector](#mongodbconnector), `options` name one of its queries or give an operation, with the values of its parameters, and the step stores the documents. Every field of the first three may be an expression; the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
 
 ### LogStep
 
@@ -1808,6 +1953,17 @@ As the [PostgresConnector's](#postgresconnector-events), with MySQL's error numb
 | `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query` or `sql`, `attempt`, `errno`, `error`                                                        |
 | `call.failed`     | `warn`  | An operation failed                                                     | `query` or `sql`, `code`, `errno`, `error`, `duration`                                               |
 | `connection.lost` | `warn`  | An idle connection of the pool failed                                   | `error`                                                                                              |
+
+### MongodbConnector events
+
+One for each operation and retry. None holds the value of a parameter or a document; the collection and the operation are part of the script, not data.
+
+| Event             | Level   | When                                                                    | Data                                                                                      |
+| ----------------- | ------- | ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `queries.checked` | `debug` | The collections of the queries were found, when the service started     | `count`, `duration`                                                                       |
+| `call.completed`  | `debug` | An operation completed                                                  | `query`, the query's id, if it is one; `collection`, `operation`, `count`, `duration`     |
+| `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
+| `call.failed`     | `warn`  | An operation failed                                                     | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
 The other blocks of the Standard Distribution emit no events of their own.
 

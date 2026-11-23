@@ -576,6 +576,7 @@ describe('Parser examples', () => {
       FilePlaceholder,
       ObjectValue,
       ObjectValue,
+      ObjectValue,
     ]);
     const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');
     expect(sinks?.kind).toBe(NodeKind.Collection);

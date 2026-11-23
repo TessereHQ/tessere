@@ -70,6 +70,11 @@ Project {
       user = %env(MYSQL_USER, "loyalty")%
       pass = %secret(MYSQL_PASS)%
     }
+    // A uri of MongoDB can hold the user and password it signs in with, so
+    // it is a secret as a whole.
+    mongodb = {
+      uri = %secret(MONGODB_URI)%
+    }
   }
 
   // This is where an end-user can configure the application logger: from which
@@ -266,6 +271,48 @@ Project {
       Query(cancel-order) {
         description = "Releases the stock an open order holds, and cancels it"
         sql = %file("sql/cancel-order.sql")%
+      }
+    ]
+  }
+
+  /*
+  MongodbConnector reads and writes the documents of a MongoDB database.
+  Each operation is written here, as Queries, or in a ConnectorStep's
+  options: its collection, what it does, and its documents, such as a
+  filter, an update or a pipeline, which are never an expression. A value a
+  run gives is a parameter, written as the whole string ":name", whose value
+  is in the step's params. The connector sends it so that MongoDB can only
+  read it as a value: a value that holds an operator, such as { "$ne" =
+  null }, is refused, and in an aggregation expression, where "$total" would
+  be a field, a parameter is sent inside $literal. A type JSON lacks, such
+  as an ObjectId or a decimal, is named in the document, as
+  { "$oid" = ":id" }. When the service starts, the connector checks that
+  the collection of every query exists, since MongoDB would make a
+  misspelt one on the first insert.
+  */
+  MongodbConnector(my-mongodb-connector) {
+    description = "What happened to each order, as documents"
+
+    Config {
+      uri = {{ config.mongodb.uri }}
+      database = "history"
+      // Documents a step may get. A find or a pipeline that gives more
+      // fails, rather than load them all into the step's value.
+      maxDocuments = 200
+      timeout = 3000
+    }
+
+    Queries [
+      // An event of an order. Its ObjectId holds when it was recorded, so
+      // it needs no field for the time.
+      Query(record-event) {
+        description = "Adds an event to an order's history"
+        collection = "order_events"
+        operation = "insertOne"
+        document = {
+          order = ":order"
+          type = ":type"
+        }
       }
     ]
   }
@@ -1377,7 +1424,7 @@ Project {
         }
       ]
 
-      resolver = {{ ({ found: true, order: { ...state.order.row, customer: state.customer.row, loyalty: state.loyalty.row } }) }}
+      resolver = {{ ({ found: true, order: { ...state.order.row, customer: state.customer.row, loyalty: state.loyalty.row, history: state.history.documents } }) }}
     }
 
     Steps [
@@ -1425,6 +1472,30 @@ Project {
           }
         }
       }
+
+      // The order's latest events, from MongoDB: an operation of the step's
+      // own, whose documents are literals. A projection is an aggregation
+      // expression, in which { "$toDate" = "$_id" } is when the event was
+      // recorded. The step stores documents, count and document, the first
+      // or null.
+      ConnectorStep(history) {
+        connector = @my-mongodb-connector
+        options = {
+          collection = "order_events"
+          operation = "find"
+          filter = { order = ":order" }
+          projection = {
+            _id = 0
+            type = 1
+            at = { "$toDate" = "$_id" }
+          }
+          sort = { _id = -1 }
+          limit = 10
+          params = {
+            order = {{ params.id }}
+          }
+        }
+      }
     ]
   }
 
@@ -1462,6 +1533,22 @@ Project {
           query = @cancel-order
           params = {
             id = {{ params.id }}
+          }
+        }
+      }
+
+      // The cancellation in the order's history, when the order was
+      // cancelled. This is another database, so it is not in the
+      // transaction of the step before: if it fails, the order stays
+      // cancelled, and the workflow fails.
+      ConnectorStep(recorded) {
+        condition = {{ state.cancel.row !== null }}
+        connector = @my-mongodb-connector
+        options = {
+          query = @record-event
+          params = {
+            order = {{ params.id }}
+            type = "cancelled"
           }
         }
       }

@@ -25,6 +25,9 @@
       "path": "../components/connector-mcp"
     },
     {
+      "path": "../components/connector-mongodb"
+    },
+    {
       "path": "../components/connector-mysql"
     },
     {
