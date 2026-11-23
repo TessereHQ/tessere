@@ -1,11 +1,12 @@
 {
   "name": "@tessere/connector-mongodb",
   "version": "0.1.0",
-  "description": "MongoDB connector component for Tessere.",
+  "description": "MongoDB connector for Tessere: documents fixed in the script, and values that are never operators.",
   "keywords": [
     "tessere",
     "microservices",
     "mongodb",
+    "nosql",
     "connector"
   ],
   "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/connector-mongodb#readme",
@@ -43,5 +44,9 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "mongodb": "^7.8.0"
   }
 }

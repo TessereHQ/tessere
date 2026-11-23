@@ -373,6 +373,8 @@ A draft of the PostgreSQL connector, `PostgresConnector`, whose SQL is fixed whe
 
 A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL connector does, against MySQL, is in [its proposal](docs/proposals/mysql.md).
 
+A draft of the MongoDB connector, `MongodbConnector`, whose documents of each operation are fixed when a script is written, and whose values MongoDB can only read as values, is in [its proposal](docs/proposals/mongodb.md).
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.

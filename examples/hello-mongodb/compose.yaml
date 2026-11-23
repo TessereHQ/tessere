@@ -1,0 +1,35 @@
+# The database of examples/hello-mongodb: MongoDB 8.0 with the collections,
+# indexes, users and documents of init.js. From the repository's root:
+#
+#   docker compose -f examples/hello-mongodb/compose.yaml up -d --wait
+#   MONGODB_PASSWORD=hello tessere run --script examples/hello-mongodb/index.tess
+#
+# Stop it, and remove its data, so that the next start begins again from
+# init.js, with:
+#
+#   docker compose -f examples/hello-mongodb/compose.yaml down -v
+#
+# With MONGODB_PORT set, the database listens on that port of the host
+# instead of 27017.
+name: tessere-hello-mongodb
+
+services:
+  mongodb:
+    image: mongo:8.0
+    environment:
+      # The administrator, who runs init.js. The service signs in as
+      # shop_service, which init.js creates.
+      MONGO_INITDB_ROOT_USERNAME: root
+      MONGO_INITDB_ROOT_PASSWORD: hello
+      MONGO_INITDB_DATABASE: shop
+    ports:
+      - '${MONGODB_PORT:-27017}:27017'
+    volumes:
+      # Run once, when the database is created.
+      - ./init.js:/docker-entrypoint-initdb.d/init.js:ro
+    # Ready once it answers, which it does on its port only after init.js ran.
+    healthcheck:
+      test: ['CMD', 'mongosh', '--quiet', '-u', 'root', '-p', 'hello', '--eval', "db.adminCommand('ping').ok"]
+      interval: 2s
+      timeout: 5s
+      retries: 30

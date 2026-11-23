@@ -250,6 +250,15 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.failed`     | warn  | An operation failed                                             | `query` or `sql`, `code`, `errno`, `error`, `duration`                              |
 | `connection.lost` | warn  | An idle connection of the pool failed                           | `error`                                                                             |
 
+**`MongodbConnector`** (`@tessere/connector-mongodb`), a draft of [its proposal](../../../docs/proposals/mongodb.md). Each names the operation by its `collection` and `operation`, and its `query` if it is one, and gives MongoDB's number and name for an error, `serverCode` and `codeName`. None holds the value of a parameter or a document.
+
+| Event             | Level | When                                                                   | Data                                                                                      |
+| ----------------- | ----- | ---------------------------------------------------------------------- | ----------------------------------------------------------------------------------------- |
+| `queries.checked` | debug | The collections of the connector's queries were found, when it started | `count`, `duration`                                                                       |
+| `call.completed`  | debug | An operation completed                                                 | `query`, `collection`, `operation`, `count`, `duration`                                   |
+| `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)         | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
+| `call.failed`     | warn  | An operation failed                                                    | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                  | Data                                                             |

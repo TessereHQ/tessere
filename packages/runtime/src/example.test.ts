@@ -100,6 +100,11 @@ describe('examples/extended', () => {
       'sql = {{ `SELECT name FROM customers WHERE id = ${params.id}` }}',
       'DSL_NOT_ALLOWED',
     ],
+    // So is a document of MongoDB: a value a run gives is a parameter.
+    ['filter = { order = ":order" }', 'filter = { order = {{ params.id }} }', 'DSL_NOT_ALLOWED'],
+    ['filter = { order = ":order" }', 'filter = {{ ({ order: params.id }) }}', 'DSL_NOT_ALLOWED'],
+    ['query = @record-event', 'query = @record-evnt', 'DSL_UNRESOLVED_REFERENCE'],
+    ['operation = "find"', 'operation = "findAll"', 'DSL_INVALID_VALUE'],
   ])('rejects %s changed to %s', async (from, to, code) => {
     await expect(validate(replacing(from, to))).resolves.toContain(code);
   });
@@ -223,6 +228,7 @@ describe.each([
   'examples/hello/index.tess',
   'examples/hello-postgres/index.tess',
   'examples/hello-mysql/index.tess',
+  'examples/hello-mongodb/index.tess',
   'examples/logging/index.tess',
   'examples/tea-shop/src/index.tess',
   'docs/index.tess',

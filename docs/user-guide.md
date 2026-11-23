@@ -90,6 +90,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/connector-mcp`        | `McpConnector`                                                                                            | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
 | `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                              | [Working with a database](#working-with-a-database)                               |
 | `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                 | [Working with a database](#working-with-a-database)                               |
+| `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                               | [MongoDB](#mongodb)                                                               |
 | `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                        | [Agents](#agents)                                                                 |
 | `@tessere/model-anthropic`      | `AnthropicModel`                                                                                          | [Models](#models)                                                                 |
 | `@tessere/model-openai`         | `OpenAIModel`                                                                                             | [Models](#models)                                                                 |
@@ -1283,7 +1284,7 @@ Every instance of a service that watches a shared directory sees every change, s
 
 ## Working with a database
 
-A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist, and a `MysqlConnector` a MySQL database, as [MySQL](#mysql) describes. Neither creates or changes tables: each runs the statements you write, against the database as it is. This section uses Postgres; what it says holds for MySQL too, except where [MySQL](#mysql) says otherwise.
+A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist, and a `MysqlConnector` a MySQL database, as [MySQL](#mysql) describes. Neither creates or changes tables: each runs the statements you write, against the database as it is. This section uses Postgres; what it says holds for MySQL too, except where [MySQL](#mysql) says otherwise. A `MongodbConnector` reads and writes the documents of a MongoDB database, with documents where these have SQL, as [MongoDB](#mongodb) describes.
 
 ```hcl
 Config {
@@ -1437,6 +1438,83 @@ Where MySQL differs:
 To try it, start the database of [examples/hello-mysql](../examples/hello-mysql/index.tess) with its [compose.yaml](../examples/hello-mysql/compose.yaml), and run the example. The [Reference](reference.md#mysqlconnector) lists everything that differs.
 
 > The MySQL connector is a draft, described in [its proposal](proposals/mysql.md).
+
+### MongoDB
+
+A `MongodbConnector` reads and writes the documents of a MongoDB database. It keeps the guarantees of the SQL connectors, with documents where they have SQL: the documents of an operation are written in the script and are never an expression, and the values a run gives are parameters, which MongoDB can only read as values.
+
+```hcl
+Config {
+  mongodb = {
+    uri = %secret(MONGODB_URI)%
+  }
+}
+
+MongodbConnector(shop) {
+  Config {
+    uri = {{ config.mongodb.uri }}
+    database = "shop"
+  }
+
+  Queries [
+    Query(order-by-id) {
+      collection = "orders"
+      operation = "find"
+      filter = { _id = { "$oid" = ":id" } }
+    }
+
+    Query(cancel-order) {
+      collection = "orders"
+      operation = "updateOne"
+      filter = {
+        _id = { "$oid" = ":id" }
+        status = "open"
+      }
+      update = { "$set" = { status = "cancelled" } }
+    }
+  ]
+}
+```
+
+A query names its collection, its operation, such as `find`, `aggregate`, `insertOne` or `updateMany`, and the documents the operation takes: a `filter` for both of these, and an `update` for the second. A document is an object of the script, and a key that starts with `$`, as MongoDB's operators do, is quoted. A long pipeline can live in a file of the project, as `pipeline = %json("queries/sales.json")%`. A uri can hold the password it signs in with, so it is a secret as a whole; or give `user` and `password` as settings of their own.
+
+A step runs one of the queries, or an operation of its own, as it runs SQL:
+
+```hcl
+ConnectorStep(orders) {
+  connector = @shop
+  options = {
+    collection = "orders"
+    operation = "find"
+    filter = { customer = ":customer" }
+    sort = { _id = -1 }
+    limit = 20
+    params = {
+      customer = {{ params.customer }}
+    }
+  }
+}
+```
+
+**Parameters.** A value the run gives is written where it goes, as the whole string `":customer"`, and given in `params` under that name. As for SQL, `params` gives exactly the names the documents use, and an optional value is written `{{ params.status ?? null }}`. JSON has no ObjectId, date or decimal, so the document says which type a value is: `{ "$oid" = ":id" }` takes the 24 hexadecimal digits of an ObjectId, `{ "$date" = ":at" }` ISO 8601 text such as `"2026-11-23T10:00:00Z"`, and `{ "$numberDecimal" = ":total" }` a number. These are MongoDB's own Extended JSON.
+
+**What a step stores.** `documents`, the documents found; `document`, the first, or `null`; `count`, how many it found, counted, inserted, matched or deleted; and `insertedIds` and `insertedId`, the `_id` of each document it inserted. An ObjectId is given as its hexadecimal digits, a date as ISO 8601 in UTC, and a decimal as a number when the number is exact. A lookup that finds nothing gives `document = null`, and an update that matches nothing `count = 0`: answers, not failures. A step gets at most 1000 documents, or the connector's `maxDocuments`.
+
+**Why a value stays a value.** NoSQL injection is a value from outside that MongoDB reads as more than a value: a request whose email is `{ "$ne": null }` matches every customer, and in an aggregation expression the text `"$status"` is a field. The connector rules both out. A value that holds a key starting with `$` is refused, wherever it goes. In an expression, such as in `$expr` or a projection, a parameter is sent inside `$literal`, so that it is only ever text or data. And a parameter can't stand where MongoDB reads names or conditions, such as a whole filter, a sort, or what `$set` holds: names come from the script, as they do in SQL.
+
+**When the service starts**, the connector checks that the collection of every query exists, since MongoDB makes a misspelt collection on the first insert into it rather than say so. An operation of a step's own has its collection checked the first time it runs. `verify = false` skips the checks.
+
+Where MongoDB differs from the SQL connectors:
+
+- **No transactions.** Each operation is one command of MongoDB's. A change to one document happens all at once or not at all, but an `updateMany` or `insertMany` that fails part way has made some of its changes.
+- **No foreign keys.** A workflow that needs a document to exist looks it up first, as the workflow of `hello-mongodb` that adds an order does.
+- **No `RETURNING`.** `findOneAndUpdate` changes one document and gives it back, as it is after the change.
+- **`readOnly`** is the connector's own: it refuses every write before anything is sent. Give the service's user only the roles it needs too, such as `read`.
+- **Error codes** start with `MONGODB_`, such as `MONGODB_CONSTRAINT` for a unique index that refused a document, and give MongoDB's number and name for the error, `serverCode` and `codeName`.
+
+To try it, start the database of [examples/hello-mongodb](../examples/hello-mongodb/index.tess) with its [compose.yaml](../examples/hello-mongodb/compose.yaml), and run the example. The [Reference](reference.md#mongodbconnector) lists every operation, setting and code.
+
+> The MongoDB connector is a draft, described in [its proposal](proposals/mongodb.md).
 
 ## Agents
 
