@@ -192,12 +192,12 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 
 `@id` refers to one of the project's definitions, the blocks written directly in [`Project`](#project), by its id. Each attribute that takes a reference says what it must point to:
 
-| Attribute                                                                              | Points to                                               |
-| -------------------------------------------------------------------------------------- | ------------------------------------------------------- |
-| `Handler.workflow`                                                                     | A [Workflow](#workflow)                                 |
-| `ConnectorStep.connector`                                                              | A connector, such as an [HttpConnector](#httpconnector) |
-| `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector) | A [Query](#query) of that connector                     |
-| A schema's `type`                                                                      | A [named schema](#named-schemas), `Schema(name)`        |
+| Attribute                                                                                                                     | Points to                                               |
+| ----------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------- |
+| `Handler.workflow`                                                                                                            | A [Workflow](#workflow)                                 |
+| `ConnectorStep.connector`                                                                                                     | A connector, such as an [HttpConnector](#httpconnector) |
+| `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector) | A [Query](#query) of that connector                     |
+| A schema's `type`                                                                                                             | A [named schema](#named-schemas), `Schema(name)`        |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance.
 
@@ -465,40 +465,41 @@ Each section below describes one block: the package that provides it, where it g
 
 In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
 
-| Block                                       | Package                         | Goes in                                         |
-| ------------------------------------------- | ------------------------------- | ----------------------------------------------- |
-| [Project](#project)                         | `@tessere/project`              | The root of the script                          |
-| [Config](#config)                           | `@tessere/config`               | `Project`                                       |
-| [Logger](#logger)                           | `@tessere/logger`               | `Project`                                       |
-| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`         | `Logger.Sinks`                                  |
-| [HttpListener](#httplistener)               | `@tessere/listener-http`        | `Project`                                       |
-| [Route](#route)                             | `@tessere/listener-http`        | `HttpListener.Routes`                           |
-| [Handler](#handler)                         | `@tessere/listener-http`        | `HttpListener.Handlers`, `Route.Handlers`       |
-| [Responder](#responder)                     | `@tessere/listener-http`        | `HttpListener.Responders`, `Handler.Responders` |
-| [HttpConnector](#httpconnector)             | `@tessere/connector-http`       | `Project`                                       |
-| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`        | `Project`                                       |
-| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem` | `Project`                                       |
-| [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`   | `Project`                                       |
-| [Query](#query)                             | `@tessere/connector-postgres`   | `PostgresConnector.Queries`                     |
-| [Workflow](#workflow)                       | `@tessere/workflow`             | `Project`                                       |
-| [DataStep](#datastep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [HaltStep](#haltstep)                       | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [DelayStep](#delaystep)                     | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [BundleStep](#bundlestep)                   | `@tessere/workflow`             | `Workflow.Steps`, `BundleStep.Steps`            |
-| [ConnectorStep](#connectorstep)             | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [LogStep](#logstep)                         | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [WorkflowStep](#workflowstep)               | `@tessere/workflow`             | `Workflow.Steps`                                |
-| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`      | `Project`                                       |
-| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`         | `Project`                                       |
-| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`        | `Project`                                       |
-| [Agent](#agent)                             | `@tessere/agent`                | `Project`                                       |
-| [AgentStep](#agentstep)                     | `@tessere/agent`                | `Workflow.Steps`                                |
-| [PromptStep](#promptstep)                   | `@tessere/agent`                | `Workflow.Steps`                                |
-| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`         | `Project`                                       |
-| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`    | `Project`                                       |
-| [Schedule](#schedule)                       | `@tessere/listener-schedule`    | `ScheduleListener.Schedules`                    |
-| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`  | `Project`                                       |
-| [Watcher](#watcher)                         | `@tessere/listener-filesystem`  | `FilesystemListener.Watchers`                   |
+| Block                                       | Package                                                   | Goes in                                               |
+| ------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------- |
+| [Project](#project)                         | `@tessere/project`                                        | The root of the script                                |
+| [Config](#config)                           | `@tessere/config`                                         | `Project`                                             |
+| [Logger](#logger)                           | `@tessere/logger`                                         | `Project`                                             |
+| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`                                   | `Logger.Sinks`                                        |
+| [HttpListener](#httplistener)               | `@tessere/listener-http`                                  | `Project`                                             |
+| [Route](#route)                             | `@tessere/listener-http`                                  | `HttpListener.Routes`                                 |
+| [Handler](#handler)                         | `@tessere/listener-http`                                  | `HttpListener.Handlers`, `Route.Handlers`             |
+| [Responder](#responder)                     | `@tessere/listener-http`                                  | `HttpListener.Responders`, `Handler.Responders`       |
+| [HttpConnector](#httpconnector)             | `@tessere/connector-http`                                 | `Project`                                             |
+| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`                                  | `Project`                                             |
+| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem`                           | `Project`                                             |
+| [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`                             | `Project`                                             |
+| [MysqlConnector](#mysqlconnector)           | `@tessere/connector-mysql`                                | `Project`                                             |
+| [Query](#query)                             | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries` |
+| [Workflow](#workflow)                       | `@tessere/workflow`                                       | `Project`                                             |
+| [DataStep](#datastep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [HaltStep](#haltstep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [DelayStep](#delaystep)                     | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [BundleStep](#bundlestep)                   | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                  |
+| [ConnectorStep](#connectorstep)             | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [LogStep](#logstep)                         | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [WorkflowStep](#workflowstep)               | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`                                | `Project`                                             |
+| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`                                   | `Project`                                             |
+| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`                                  | `Project`                                             |
+| [Agent](#agent)                             | `@tessere/agent`                                          | `Project`                                             |
+| [AgentStep](#agentstep)                     | `@tessere/agent`                                          | `Workflow.Steps`                                      |
+| [PromptStep](#promptstep)                   | `@tessere/agent`                                          | `Workflow.Steps`                                      |
+| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`                                   | `Project`                                             |
+| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`                              | `Project`                                             |
+| [Schedule](#schedule)                       | `@tessere/listener-schedule`                              | `ScheduleListener.Schedules`                          |
+| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`                            | `Project`                                             |
+| [Watcher](#watcher)                         | `@tessere/listener-filesystem`                            | `FilesystemListener.Watchers`                         |
 
 ### Project
 
@@ -1030,14 +1031,77 @@ A step that fails has one of these error codes:
 
 The error gives Postgres's message, with the parts of a class `22` message that quote a value written `"…"`; its code, as `sqlState`; and the constraint, table and column it names. It never gives Postgres's detail or context, which can hold the values of a row or a parameter. A workflow can't catch a step that fails, so a lookup that finds nothing gives `row = null`, and an insert that may clash says what to do, as with `ON CONFLICT (email) DO NOTHING RETURNING id`, which gives `row = null` when nothing was inserted.
 
+### MysqlConnector
+
+Runs SQL against a MySQL database, 8.0 or later, whose tables exist, for the [ConnectorSteps](#connectorstep) that refer to it. It works as the [PostgresConnector](#postgresconnector) does, and this section gives where it differs. It takes an id. A draft, described in [the proposal](proposals/mysql.md). [Manifest](../packages/components/connector-mysql/manifest.yaml)
+
+| Entry     | Holds                                                  | Required |
+| --------- | ------------------------------------------------------ | -------- |
+| `Config`  | The connector's settings: the PostgresConnector's      | Yes      |
+| `Queries` | [Query](#query) blocks: the statements steps run by id |          |
+
+Its `Config` is the PostgresConnector's, with these differences: `port` is `3306` by default; a `connectionString` is written `mysql://user:password@host:3306/database`, and one with settings after `?` stops the service from starting, since they could change how the driver behaves; and `applicationName` is the connections' `program_name`.
+
+A [ConnectorStep](#connectorstep)'s `options` are the PostgresConnector's: `query` or `sql`, neither an expression, and `params`. The step stores:
+
+| Field      | What it holds                                                                                                |
+| ---------- | ------------------------------------------------------------------------------------------------------------ |
+| `rows`     | The rows the statement returned, as objects keyed by column name                                             |
+| `rowCount` | The rows it returned, or for a write, the rows it matched                                                    |
+| `row`      | The first row, or `null` when there is none                                                                  |
+| `insertId` | The id the statement gave a row it inserted, for an `AUTO_INCREMENT` column, the first of several; or `null` |
+
+- **Parameters** are written `:name`, as for the PostgresConnector; a positional `?` is refused. A name used twice is sent twice. A list or an object is sent as its JSON, as text: to match one of a list, write `id MEMBER OF (CAST(:ids AS JSON))`.
+- **The statements it runs.** Each statement must start with `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`, `VALUES` or `TABLE`, since MySQL prepares statements that change tables, which commit on their own. `INTO OUTFILE`, `INTO DUMPFILE` and a comment MySQL runs, `/*! ... */`, are refused too. Each is `MYSQL_INVALID_QUERY`, before anything is sent.
+- **SQL** is read as MySQL reads it by default: strings quoted with `'` or `"`, with backslash escapes; names quoted with backticks; comments that start with `#`, `-- ` with a space, or `/*`.
+- **No `RETURNING`.** Several statements run in one transaction on one connection, so a statement after an `INSERT` reads its row back with `WHERE id = LAST_INSERT_ID()`.
+- **Checked by MySQL.** When the service starts, with `verify`, MySQL prepares every statement of every query, which finds a table or column that doesn't exist without running it. SQL in a step is checked when it first runs.
+- **Stopping a statement.** MySQL stops a `SELECT` that runs longer than `timeout` itself; for any other statement, the connector sends `KILL QUERY` from a connection of its own, and drops the statement's, which rolls its transaction back.
+- **Retries** are as the PostgresConnector's, with a deadlock (`1213`) and a lock not granted in time (`1205`) as the conflicts.
+
+Each column is given as JSON data:
+
+| MySQL type                                                      | Value                                                                          |
+| --------------------------------------------------------------- | ------------------------------------------------------------------------------ |
+| `TINYINT`, `SMALLINT`, `MEDIUMINT`, `INT`, `YEAR`, `DOUBLE`     | A number                                                                       |
+| `FLOAT`                                                         | The shortest decimal that is its value, such as `0.1`                          |
+| `BIGINT`, `DECIMAL`                                             | A number when it is exact; otherwise the step fails with `MYSQL_UNSAFE_NUMBER` |
+| `BOOLEAN`, which is `TINYINT(1)`                                | `0` or `1`                                                                     |
+| `BIT`                                                           | The number its bits make                                                       |
+| `DATE`                                                          | `"2026-11-23"`                                                                 |
+| `DATETIME`                                                      | `"2026-11-23T10:00:00.123"`, without a time zone                               |
+| `TIMESTAMP`                                                     | ISO 8601 in UTC, `"2026-11-23T10:00:00.123Z"`                                  |
+| `JSON`                                                          | The data it holds                                                              |
+| `BINARY`, `VARBINARY`, `BLOB`                                   | Its bytes in Base64                                                            |
+| Anything else, such as `VARCHAR`, `TEXT`, `ENUM`, `SET`, `TIME` | The text MySQL gives                                                           |
+
+A step that fails has one of these error codes, which follow MySQL's error numbers:
+
+| Code                    | When                                                                                                                                              |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `MYSQL_INVALID_REQUEST` | `params` misses a name the SQL uses, gives one it doesn't, gives a value that is `undefined`, or isn't an object                                  |
+| `MYSQL_INVALID_QUERY`   | The SQL can't be read, isn't a statement the connector runs, or MySQL refuses it, such as a column that doesn't exist, or two columns of one name |
+| `MYSQL_INVALID_VALUE`   | A value doesn't fit its column, such as `"abc"` for an `INT`, or is too long for it                                                               |
+| `MYSQL_CONSTRAINT`      | A unique key, foreign key, `NOT NULL` or check refused a change                                                                                   |
+| `MYSQL_CONFLICT`        | A deadlock, or a lock not granted in time, and retries didn't help                                                                                |
+| `MYSQL_READ_ONLY`       | A write on a `readOnly` connector, or on a server that is read-only                                                                               |
+| `MYSQL_PERMISSION`      | The user may not do it                                                                                                                            |
+| `MYSQL_CONNECTION`      | The database can't be reached, refused the credentials, or the connection was lost                                                                |
+| `MYSQL_TIMEOUT`         | The attempt took longer than `timeout`                                                                                                            |
+| `MYSQL_TOO_MANY_ROWS`   | The statement gave more than `maxRows` rows                                                                                                       |
+| `MYSQL_UNSAFE_NUMBER`   | A `BIGINT`, `DECIMAL` or `BIT` value can't be a number exactly                                                                                    |
+| `MYSQL_ERROR`           | Anything else                                                                                                                                     |
+
+The error gives MySQL's message, with the values it quotes, as in `Duplicate entry '…' for key 'customers.email'`, written `'…'`; its error number, as `errno`, and SQLSTATE; and the constraint, table and column its message names.
+
 ### Query
 
-A statement, or several, that the [ConnectorSteps](#connectorstep) of its [PostgresConnector](#postgresconnector) run by its id, as `query = @order-by-id`. It goes in `PostgresConnector.Queries`, and takes an id, unique among the connector's queries. [Manifest](../packages/components/connector-postgres/manifest.yaml)
+A statement, or several, that the [ConnectorSteps](#connectorstep) of its [PostgresConnector](#postgresconnector) or [MysqlConnector](#mysqlconnector) run by its id, as `query = @order-by-id`. It goes in the connector's `Queries`, and takes an id, unique among the connector's queries. Manifests: [Postgres](../packages/components/connector-postgres/manifest.yaml), [MySQL](../packages/components/connector-mysql/manifest.yaml)
 
-| Attribute     | Value                                                                                                                        | Required | Expression |
-| ------------- | ---------------------------------------------------------------------------------------------------------------------------- | -------- | ---------- |
-| `description` | String                                                                                                                       |          | —          |
-| `sql`         | The SQL, as [PostgresConnector](#postgresconnector) describes it: a string, or a file of the project read with `%file(...)%` | Yes      | —          |
+| Attribute     | Value                                                                                              | Required | Expression |
+| ------------- | -------------------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                             |          | —          |
+| `sql`         | The SQL, as its connector describes it: a string, or a file of the project read with `%file(...)%` | Yes      | —          |
 
 An SQL that can't be read, such as one with a string that isn't closed, stops the service from starting, naming the query and the line and column of its SQL.
 
@@ -1258,7 +1322,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 
 A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as `{}`, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. Every field of the first three may be an expression; a PostgresConnector's SQL may not.
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. Every field of the first three may be an expression; the SQL of the last two may not.
 
 ### LogStep
 
@@ -1731,6 +1795,18 @@ One for each operation and retry. None holds the value of a parameter or a row; 
 | `call.completed`  | `debug` | An operation completed                                                  | `query`, the query's id, or `sql`, cut short at 200 characters; `statements`, `rowCount`, `duration` |
 | `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query` or `sql`, `attempt`, `sqlState`, `error`                                                     |
 | `call.failed`     | `warn`  | An operation failed                                                     | `query` or `sql`, `code`, `sqlState`, `error`, `duration`                                            |
+| `connection.lost` | `warn`  | An idle connection of the pool failed                                   | `error`                                                                                              |
+
+### MysqlConnector events
+
+As the [PostgresConnector's](#postgresconnector-events), with MySQL's error number, `errno`, where they give `sqlState`.
+
+| Event             | Level   | When                                                                    | Data                                                                                                 |
+| ----------------- | ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `queries.checked` | `debug` | MySQL checked the queries, when the service started                     | `count`, `duration`                                                                                  |
+| `call.completed`  | `debug` | An operation completed                                                  | `query`, the query's id, or `sql`, cut short at 200 characters; `statements`, `rowCount`, `duration` |
+| `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query` or `sql`, `attempt`, `errno`, `error`                                                        |
+| `call.failed`     | `warn`  | An operation failed                                                     | `query` or `sql`, `code`, `errno`, `error`, `duration`                                               |
 | `connection.lost` | `warn`  | An idle connection of the pool failed                                   | `error`                                                                                              |
 
 The other blocks of the Standard Distribution emit no events of their own.

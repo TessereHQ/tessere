@@ -131,6 +131,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-kafka`         | `packages/components/connector-kafka`         | Components        |
 | `@tessere/connector-amqp`          | `packages/components/connector-amqp`          | Components        |
 | `@tessere/connector-postgres`      | `packages/components/connector-postgres`      | Components        |
+| `@tessere/connector-mysql`         | `packages/components/connector-mysql`         | Components        |
 | `@tessere/connector-mongodb`       | `packages/components/connector-mongodb`       | Components        |
 | `@tessere/connector-redis`         | `packages/components/connector-redis`         | Components        |
 | `@tessere/console`                 | `packages/components/console`                 | Components        |
@@ -369,6 +370,8 @@ A connector performs operations against another system on a workflow's behalf. A
 A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
 
 A draft of the PostgreSQL connector, `PostgresConnector`, whose SQL is fixed when a script is written and whose values are sent apart from it, is in [the proposal](docs/proposals/postgres.md). It proposes too that every connector type declare the request a `ConnectorStep` gives it in `options`, which `tessere validate` checks.
+
+A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL connector does, against MySQL, is in [its proposal](docs/proposals/mysql.md).
 
 ### 3.4 Listeners
 

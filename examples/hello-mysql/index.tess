@@ -1,0 +1,452 @@
+/*
+The smallest service with a MySQL database: a shop's customers and orders,
+read and written through a MysqlConnector, in tables that already exist.
+
+Start its database with Docker Compose: MySQL with the tables of
+schema.sql, the user the service connects as, from roles.sql, and the rows
+of seed.sql:
+  docker compose -f examples/hello-mysql/compose.yaml up -d --wait
+
+Then run the service. When it starts, MySQL checks every query against the
+tables, so a misspelt column stops it from starting:
+  MYSQL_PASSWORD=hello tessere run --script examples/hello-mysql/index.tess
+
+To stop the database, and remove its data, use:
+  docker compose -f examples/hello-mysql/compose.yaml down -v
+
+And try it, or use the RESTClient script in this directory:
+  curl localhost:8080/customers
+  curl localhost:8080/orders/1
+  curl 'localhost:8080/orders?status=open'
+  curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"customer": 2, "total": 19.99}'
+  curl -X POST localhost:8080/orders/1/cancel
+
+The service connects as shop_service, which may only read customers, and
+read, add and update orders: what its workflows need.
+*/
+Project {
+  title = "Hello, MySQL"
+
+  Config {
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // Where the database is, by default the one compose.yaml starts. The
+    // password is a secret: it is read from the environment, and never
+    // logged.
+    mysql = {
+      host = %env(MYSQL_HOST, "127.0.0.1")%
+      port = %env(MYSQL_PORT, "3306")%
+      database = %env(MYSQL_DATABASE, "shop")%
+      user = %env(MYSQL_USER, "shop_service")%
+      password = %secret(MYSQL_PASSWORD)%
+    }
+  }
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listener, the workflows and the connector do. At debug, each statement
+  // the connector runs, without the values it was given.
+  Logger {
+    level = {{ config.app_log_level }}
+
+    Sinks [
+      ConsoleSink {
+        output = "stderr"
+        format = "pretty"
+      }
+    ]
+  }
+
+  // Runs SQL against the shop's database. The SQL is written here, as
+  // queries, or in a step's options, and is never an expression, so data
+  // can't change a statement. The values a step gives go in params, by name,
+  // as :id in the SQL, and are sent apart from it.
+  MysqlConnector(shop) {
+    description = "The shop's orders and customers"
+
+    Config {
+      host = {{ config.mysql.host }}
+      port = {{ config.mysql.port }}
+      database = {{ config.mysql.database }}
+      user = {{ config.mysql.user }}
+      password = {{ config.mysql.password }}
+    }
+
+    Queries [
+      Query(customers-all) {
+        description = "Every customer"
+        sql = "SELECT id, name, email FROM customers ORDER BY id"
+      }
+
+      Query(order-by-id) {
+        description = "One order, with its customer's name"
+        sql = "SELECT o.id, o.status, o.total, o.created_at, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = :id"
+      }
+
+      // MySQL has no RETURNING: the second statement reads back the row the
+      // first inserted, in the same transaction, by LAST_INSERT_ID(). The
+      // step gets the last statement's rows.
+      Query(add-order) {
+        sql = "INSERT INTO orders (customer_id, total) VALUES (:customer, :total); SELECT id, status, created_at FROM orders WHERE id = LAST_INSERT_ID()"
+      }
+
+      // Only an open order is cancelled. One that isn't matches no row, so
+      // rowCount is 0: an answer rather than a failure.
+      Query(cancel-order) {
+        sql = "UPDATE orders SET status = 'cancelled' WHERE id = :id AND status = 'open'"
+      }
+    ]
+  }
+
+  HttpListener(api) {
+    Config {
+      port = {{ config.port }}
+    }
+
+    Routes [
+      Route(customers) {
+        method = "GET"
+        path = "/customers"
+
+        Handlers [
+          Handler {
+            Workflow(@list-customers)
+
+            Responders [
+              Responder {
+                body = {{ workflow.customers }}
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(order) {
+        method = "GET"
+        path = "/orders/{id}"
+
+        Handlers [
+          Handler {
+            Workflow(@get-order) {
+              params = {
+                id = {{ Number(request.params.id) }}
+              }
+            }
+
+            Responders [
+              Responder(found) {
+                condition = {{ workflow.found }}
+                body = {{ workflow.order }}
+              }
+              Responder(missing) {
+                statusCode = 404
+                body = {
+                  message = "No such order"
+                }
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(orders) {
+        method = "GET"
+        path = "/orders"
+
+        Handlers [
+          Handler {
+            Workflow(@list-orders) {
+              params = {
+                status = {{ request.query.status }}
+              }
+            }
+
+            Responders [
+              Responder(list) {
+                body = {{ workflow }}
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(new-order) {
+        method = "POST"
+        path = "/orders"
+
+        Handlers [
+          Handler {
+            Workflow(@add-order) {
+              params = {
+                customer = {{ request.body?.customer }}
+                total = {{ request.body?.total }}
+              }
+            }
+
+            Responders [
+              Responder(created) {
+                statusCode = 201
+                body = {{ workflow }}
+              }
+            ]
+          }
+        ]
+      }
+
+      Route(cancel) {
+        method = "POST"
+        path = "/orders/{id}/cancel"
+
+        Handlers [
+          Handler {
+            Workflow(@cancel-order) {
+              params = {
+                id = {{ Number(request.params.id) }}
+              }
+            }
+
+            Responders [
+              Responder(cancelled) {
+                condition = {{ workflow.cancelled }}
+                body = {
+                  cancelled = true
+                }
+              }
+              Responder(not-open) {
+                statusCode = 409
+                body = {
+                  message = "The order is not open"
+                }
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  }
+
+  Workflow(list-customers) {
+    description = "Every customer"
+
+    Result {
+      Properties [
+        Property(customers) {
+          type = "array"
+          Items {
+            Properties [
+              Property(id) {
+                type = "integer"
+                required = true
+              }
+              Property(name) {
+                type = "string"
+                required = true
+              }
+              Property(email) {
+                format = "email"
+                required = true
+              }
+            ]
+          }
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ customers: state.customers.rows }) }}
+    }
+
+    Steps [
+      ConnectorStep(customers) {
+        connector = @shop
+        options = {
+          query = @customers-all
+        }
+      }
+    ]
+  }
+
+  Workflow(get-order) {
+    description = "One order, by its id"
+
+    Params {
+      Properties [
+        Property(id) {
+          type = "integer"
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(found) {
+          type = "boolean"
+          required = true
+        }
+        Property(order) {
+          type = "object"
+          additionalProperties = true
+        }
+      ]
+
+      // A lookup that finds nothing gives row = null. A DECIMAL is a number
+      // when it is exact, and a TIMESTAMP is ISO 8601 in UTC.
+      resolver = {{ ({ found: state.order.row !== null, order: state.order.row ?? undefined }) }}
+    }
+
+    Steps [
+      // query refers to one of the connector's queries: tessere validate
+      // checks that shop has one with this id.
+      ConnectorStep(order) {
+        connector = @shop
+        options = {
+          query = @order-by-id
+          params = {
+            id = {{ params.id }}
+          }
+        }
+      }
+    ]
+  }
+
+  Workflow(list-orders) {
+    description = "The orders, the latest first, of a status if one is given"
+
+    Params {
+      Properties [
+        Property(status) {
+          enum = ["open", "paid", "cancelled"]
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(orders) {
+          type = "array"
+          Items {
+            Properties [
+              Property(id) {
+                type = "integer"
+                required = true
+              }
+              Property(status) {
+                type = "string"
+                required = true
+              }
+              Property(total) {
+                type = "number"
+                required = true
+              }
+            ]
+          }
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ orders: state.orders.rows }) }}
+    }
+
+    Steps [
+      // SQL of the step's own: a string, never an expression. A name used
+      // twice is sent twice.
+      ConnectorStep(orders) {
+        connector = @shop
+        options = {
+          sql = "SELECT id, status, total FROM orders WHERE :status IS NULL OR status = :status ORDER BY id DESC LIMIT 50"
+          params = {
+            status = {{ params.status ?? null }}
+          }
+        }
+      }
+    ]
+  }
+
+  Workflow(add-order) {
+    description = "Adds an open order for a customer"
+
+    Params {
+      Properties [
+        Property(customer) {
+          type = "integer"
+          required = true
+        }
+        Property(total) {
+          type = "number"
+          minimum = 0
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(id) {
+          type = "integer"
+          required = true
+        }
+        Property(status) {
+          type = "string"
+          required = true
+        }
+        Property(created_at) {
+          type = "string"
+          required = true
+        }
+      ]
+
+      resolver = {{ state.order.row }}
+    }
+
+    Steps [
+      // A customer that doesn't exist fails the step with MYSQL_CONSTRAINT,
+      // and the change is rolled back.
+      ConnectorStep(order) {
+        connector = @shop
+        options = {
+          query = @add-order
+          params = {
+            customer = {{ params.customer }}
+            total = {{ params.total }}
+          }
+        }
+      }
+    ]
+  }
+
+  Workflow(cancel-order) {
+    description = "Cancels an order, if it is open"
+
+    Params {
+      Properties [
+        Property(id) {
+          type = "integer"
+          required = true
+        }
+      ]
+    }
+
+    Result {
+      Properties [
+        Property(cancelled) {
+          type = "boolean"
+          required = true
+        }
+      ]
+
+      resolver = {{ ({ cancelled: state.cancel.rowCount === 1 }) }}
+    }
+
+    Steps [
+      ConnectorStep(cancel) {
+        connector = @shop
+        options = {
+          query = @cancel-order
+          params = {
+            id = {{ params.id }}
+          }
+        }
+      }
+    ]
+  }
+}

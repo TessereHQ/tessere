@@ -222,6 +222,7 @@ describe('examples/extended', () => {
 describe.each([
   'examples/hello/index.tess',
   'examples/hello-postgres/index.tess',
+  'examples/hello-mysql/index.tess',
   'examples/logging/index.tess',
   'examples/tea-shop/src/index.tess',
   'docs/index.tess',

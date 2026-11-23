@@ -240,6 +240,16 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.failed`     | warn  | An operation failed                                                | `query` or `sql`, `code`, `sqlState`, `error`, `duration`                           |
 | `connection.lost` | warn  | An idle connection of the pool failed                              | `error`                                                                             |
 
+**`MysqlConnector`** (`@tessere/connector-mysql`), a draft of [its proposal](../../../docs/proposals/mysql.md). The events of `PostgresConnector`, with MySQL's error number, `errno`, where they give `sqlState`.
+
+| Event             | Level | When                                                            | Data                                                                                |
+| ----------------- | ----- | --------------------------------------------------------------- | ----------------------------------------------------------------------------------- |
+| `queries.checked` | debug | MySQL checked the connector's queries, when the service started | `count`, `duration`                                                                 |
+| `call.completed`  | debug | An operation completed                                          | `query` or `sql`, cut short at 200 characters; `statements`, `rowCount`, `duration` |
+| `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)  | `query` or `sql`, `attempt`, `errno`, `error`                                       |
+| `call.failed`     | warn  | An operation failed                                             | `query` or `sql`, `code`, `errno`, `error`, `duration`                              |
+| `connection.lost` | warn  | An idle connection of the pool failed                           | `error`                                                                             |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                  | Data                                                             |

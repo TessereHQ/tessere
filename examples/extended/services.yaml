@@ -21,6 +21,7 @@ components:
   - '@tessere/workflow'
   - '@tessere/connector-http'
   - '@tessere/connector-postgres'
+  - '@tessere/connector-mysql'
   - '@tessere/connector-filesystem'
   - '@tessere/listener-http'
   - '@tessere/listener-grpc'

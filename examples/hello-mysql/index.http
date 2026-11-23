@@ -1,0 +1,23 @@
+### All customers
+GET http://localhost:8080/customers
+
+### All orders
+GET http://localhost:8080/orders
+
+### One order, with its customer's name
+GET http://localhost:8080/orders/1
+
+### An order that doesn't exist: 404
+GET http://localhost:8080/orders/404
+
+### The open orders
+GET http://localhost:8080/orders?status=open
+
+### A new order for Bob
+POST http://localhost:8080/orders
+content-type: application/json
+
+{ "customer": 2, "total": 19.99 }
+
+### Cancels order 1, if it is open; again: 409
+POST http://localhost:8080/orders/1/cancel

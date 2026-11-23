@@ -49,6 +49,7 @@
     "@tessere/connector-filesystem": "^0",
     "@tessere/connector-http": "^0",
     "@tessere/connector-mcp": "^0",
+    "@tessere/connector-mysql": "^0",
     "@tessere/connector-postgres": "^0",
     "@tessere/console": "^0",
     "@tessere/core": "^0",

@@ -1,0 +1,42 @@
+# The database of examples/hello-mysql: MySQL 8.4 with the tables of
+# schema.sql, the user the service connects as (roles.sql), and rows to read
+# (seed.sql). From the repository's root:
+#
+#   docker compose -f examples/hello-mysql/compose.yaml up -d --wait
+#   MYSQL_PASSWORD=hello tessere run --script examples/hello-mysql/index.tess
+#
+# Stop it, and remove its data, so that the next start begins again from
+# these files, with:
+#
+#   docker compose -f examples/hello-mysql/compose.yaml down -v
+#
+# With MYSQL_PORT set, the database listens on that port of the host instead
+# of 3306, and the service connects to it there. The connector's own tests
+# can use it too, as its owner:
+#
+#   TESSERE_TEST_MYSQL_URL=mysql://shop:hello@127.0.0.1:3306/shop npm test connector-mysql
+name: tessere-hello-mysql
+
+services:
+  mysql:
+    image: mysql:8.4
+    environment:
+      MYSQL_DATABASE: shop
+      MYSQL_ROOT_PASSWORD: hello
+      # The owner of the database, for the connector's tests. The service
+      # connects as shop_service, which roles.sql creates.
+      MYSQL_USER: shop
+      MYSQL_PASSWORD: hello
+    ports:
+      - '${MYSQL_PORT:-3306}:3306'
+    volumes:
+      # Run in the order of their names, once, when the database is created.
+      - ./schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
+      - ./seed.sql:/docker-entrypoint-initdb.d/3-seed.sql:ro
+    # Ready once it answers over TCP, which it does only after the files ran.
+    healthcheck:
+      test: ['CMD-SHELL', 'mysqladmin ping -h 127.0.0.1 -u root -phello --silent']
+      interval: 2s
+      timeout: 5s
+      retries: 30
