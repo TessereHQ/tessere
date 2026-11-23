@@ -65,6 +65,11 @@ Project {
       user = %env(PG_USER, "postgres")%
       pass = %env(PG_PASS)%
     }
+    mysql = {
+      host = %env(MYSQL_HOST, "localhost")%
+      user = %env(MYSQL_USER, "loyalty")%
+      pass = %secret(MYSQL_PASS)%
+    }
   }
 
   // This is where an end-user can configure the application logger: from which
@@ -183,6 +188,36 @@ Project {
         Authorization = "Bearer {{ config.key_a }}"
       }
     }
+  }
+
+  /*
+  MysqlConnector works as PostgresConnector, below, does, against MySQL 8:
+  its SQL is fixed in the script, values are given by name as :name and sent
+  apart from it, and each operation runs in a transaction of its own. MySQL
+  prepares statements that change tables, which commit on their own, so the
+  connector runs only those that read and write rows: SELECT, INSERT,
+  UPDATE, DELETE, REPLACE, WITH, VALUES and TABLE. MySQL has no RETURNING:
+  a step that inserts gets the id it gave as insertId.
+  */
+  MysqlConnector(my-mysql-connector) {
+    description = "The loyalty program's accounts"
+
+    Config {
+      host = {{ config.mysql.host }}
+      database = "loyalty"
+      user = {{ config.mysql.user }}
+      password = {{ config.mysql.pass }}
+      // A connector that only reads: MySQL refuses its writes, as
+      // MYSQL_READ_ONLY.
+      readOnly = true
+      timeout = 2000
+    }
+
+    Queries [
+      Query(points-of-customer) {
+        sql = "SELECT points, tier FROM accounts WHERE customer_id = :customer"
+      }
+    ]
   }
 
   /*
@@ -1342,7 +1377,7 @@ Project {
         }
       ]
 
-      resolver = {{ ({ found: true, order: { ...state.order.row, customer: state.customer.row } }) }}
+      resolver = {{ ({ found: true, order: { ...state.order.row, customer: state.customer.row, loyalty: state.loyalty.row } }) }}
     }
 
     Steps [
@@ -1375,6 +1410,18 @@ Project {
           sql = "SELECT name, email FROM customers WHERE id = :id"
           params = {
             id = {{ state.order.row.customer_id }}
+          }
+        }
+      }
+
+      // The same customer in another database: the loyalty program's, in
+      // MySQL. Its row is null for a customer without an account.
+      ConnectorStep(loyalty) {
+        connector = @my-mysql-connector
+        options = {
+          query = @points-of-customer
+          params = {
+            customer = {{ state.order.row.customer_id }}
           }
         }
       }

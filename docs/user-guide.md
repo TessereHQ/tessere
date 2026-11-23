@@ -89,6 +89,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                     | [Working with files](#working-with-files)                                         |
 | `@tessere/connector-mcp`        | `McpConnector`                                                                                            | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
 | `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                              | [Working with a database](#working-with-a-database)                               |
+| `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                 | [Working with a database](#working-with-a-database)                               |
 | `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                        | [Agents](#agents)                                                                 |
 | `@tessere/model-anthropic`      | `AnthropicModel`                                                                                          | [Models](#models)                                                                 |
 | `@tessere/model-openai`         | `OpenAIModel`                                                                                             | [Models](#models)                                                                 |
@@ -922,12 +923,13 @@ HttpListener(api) {
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has four:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has five:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `McpConnector` calls the tools of MCP servers ([Using tools from MCP servers](#using-tools-from-mcp-servers)).
 - `FilesystemConnector` reads and writes files ([Working with files](#working-with-files)).
 - `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
+- `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
@@ -1281,7 +1283,7 @@ Every instance of a service that watches a shared directory sees every change, s
 
 ## Working with a database
 
-A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist. It doesn't create or change tables: it runs the statements you write, against the database as it is.
+A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist, and a `MysqlConnector` a MySQL database, as [MySQL](#mysql) describes. Neither creates or changes tables: each runs the statements you write, against the database as it is. This section uses Postgres; what it says holds for MySQL too, except where [MySQL](#mysql) says otherwise.
 
 ```hcl
 Config {
@@ -1402,6 +1404,39 @@ When the service starts, Postgres checks every statement of every `Query` agains
 The check needs the database. To start a service before its database is up, set `verify = false`: each query is then checked the first time it runs.
 
 A step that fails has an error code, such as `PG_CONSTRAINT` for a unique or foreign key that refused a change, or `PG_CONNECTION` for a database that can't be reached. Its message never holds the value of a row or a parameter. `retryCount` tries an operation again, but only when it can't have changed anything: a connection that couldn't be had, or a conflict with another transaction that Postgres rolled back. The [Reference](reference.md#postgresconnector) lists the settings, the codes and the events.
+
+### MySQL
+
+A `MysqlConnector` is written as a `PostgresConnector` is, for MySQL 8.0 or later, with the same `Config`, `Queries` and `options`, and the same guarantees: SQL that is never an expression, values sent apart from it, statements checked when the service starts, and a step that fails having changed nothing.
+
+```hcl
+MysqlConnector(loyalty) {
+  Config {
+    host = {{ config.mysql.host }}
+    database = "loyalty"
+    user = {{ config.mysql.user }}
+    password = {{ config.mysql.password }}
+  }
+
+  Queries [
+    Query(add-account) {
+      sql = "INSERT INTO accounts (customer_id) VALUES (:customer); SELECT id, points FROM accounts WHERE id = LAST_INSERT_ID()"
+    }
+  ]
+}
+```
+
+Where MySQL differs:
+
+- **No `RETURNING`.** A step stores `insertId` beside its rows, the id the statement gave a row it inserted. To read the row back, a second statement selects it by `LAST_INSERT_ID()`, as above: both run in one transaction, and the step stores the last one's rows. For a write, `rowCount` counts the rows it matched.
+- **Only statements that read and write rows.** MySQL commits a statement that changes a table on its own, so the connector runs only `SELECT`, `INSERT`, `UPDATE`, `DELETE`, `REPLACE`, `WITH`, `VALUES` and `TABLE`, and refuses anything else before it is sent.
+- **No arrays.** A list is sent as JSON, so to match one of a list, write `id MEMBER OF (CAST(:ids AS JSON))`.
+- **Booleans** are `TINYINT(1)` in MySQL, and give `0` or `1`. A `TIMESTAMP` is ISO 8601 in UTC; a `DATETIME` has no time zone, and is given without one.
+- **Error codes** start with `MYSQL_`, such as `MYSQL_CONSTRAINT`, and give MySQL's error number, `errno`.
+
+To try it, start the database of [examples/hello-mysql](../examples/hello-mysql/index.tess) with its [compose.yaml](../examples/hello-mysql/compose.yaml), and run the example. The [Reference](reference.md#mysqlconnector) lists everything that differs.
+
+> The MySQL connector is a draft, described in [its proposal](proposals/mysql.md).
 
 ## Agents
 

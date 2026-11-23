@@ -38,6 +38,9 @@
       "path": "packages/components/connector-mongodb"
     },
     {
+      "path": "packages/components/connector-mysql"
+    },
+    {
       "path": "packages/components/connector-postgres"
     },
     {

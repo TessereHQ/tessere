@@ -35,6 +35,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/connector-kafka`         | [packages/components/connector-kafka](packages/components/connector-kafka)                 | Kafka connector                                                      |
 | `@tessere/connector-mongodb`       | [packages/components/connector-mongodb](packages/components/connector-mongodb)             | MongoDB connector                                                    |
 | `@tessere/connector-postgres`      | [packages/components/connector-postgres](packages/components/connector-postgres)           | PostgreSQL connector: SQL fixed in the script, values sent apart     |
+| `@tessere/connector-mysql`         | [packages/components/connector-mysql](packages/components/connector-mysql)                 | MySQL connector: SQL fixed in the script, values sent apart          |
 | `@tessere/connector-redis`         | [packages/components/connector-redis](packages/components/connector-redis)                 | Redis connector                                                      |
 | `@tessere/console`                 | [packages/components/console](packages/components/console)                                 | Console output with color tags and quiet mode                        |
 | `@tessere/dsl`                     | [packages/components/dsl](packages/components/dsl)                                         | Parses and validates Tessere scripts                                 |

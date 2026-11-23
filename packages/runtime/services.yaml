@@ -17,6 +17,7 @@ components:
   - '@tessere/connector-mcp'
   - '@tessere/connector-filesystem'
   - '@tessere/connector-postgres'
+  - '@tessere/connector-mysql'
   - '@tessere/agent'
   - '@tessere/model-anthropic'
   - '@tessere/model-bedrock'
