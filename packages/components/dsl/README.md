@@ -63,7 +63,7 @@ if (bundle !== null) {
 ```ts
 import { Parser } from '@tessere/dsl';
 
-const nodes = new Parser('Project { title = "Example" }').parse();
+const nodes = new Parser('Project\n  title = "Example"').parse();
 ```
 
 The parser returns an array of AST nodes, of kind `Instance`, `Collection` or
@@ -72,8 +72,8 @@ The parser returns an array of AST nodes, of kind `Instance`, `Collection` or
 | Syntax                        | AST value                                                     |
 | ----------------------------- | ------------------------------------------------------------- |
 | String, number, boolean, null | `string`, keeping any quotes, so `null` differs from `"null"` |
-| `[ ... ]`                     | `ListValue`                                                   |
-| `{ key = value }`             | `ObjectValue`                                                 |
+| `["a", "b"]`, or `- ` items   | `ListValue`                                                   |
+| `key = value` entries below   | `ObjectValue`                                                 |
 | `{{ ... }}`                   | `Expression`, with its text left unparsed                     |
 | `"Bearer {{ ... }}"`          | `Template`: its text and `Expression` parts, in order         |
 | `%env(NAME)%`                 | `EnvPlaceholder`                                              |
@@ -146,9 +146,12 @@ It reports:
 - An entry its manifest does not declare, a missing required one, one written in
   the wrong form or more than once, and a value that does not match its schema.
 - A collection whose manifest marks it `inline`, such as the project's
-  listeners, written as `Name [ ... ]` rather than as the blocks it holds,
+  listeners, written under its name rather than as the blocks it holds,
   directly in its block's body, and a block there that no collection of the
   block accepts.
+- A block that can never be used, because a block above it in a collection
+  whose manifest declares `firstMatch`, such as a handler's responders, always
+  matches first (a warning).
 - An expression, placeholder or reference where the manifest does not permit one,
   and a file placeholder, such as `%json("rates.json")%`, where a value must be
   known when validating or must be a reference.
@@ -180,137 +183,126 @@ It reports:
 
 ## Grammar
 
-```ebnf
-script     = block ;                  (* the main file *)
-imported   = block { NL block } ;     (* an imported file *)
-block      = Name [ "(" Id ")" ] body ;
-body       = "{" [ entry { NL entry } ] "}" ;
-entry      = attribute | block | collection | import ;
-attribute  = Name "=" value ;
-collection = Name "[" [ member { NL member } ] "]" ;
-member     = block | import ;
-import     = "import" String ;
+The structure of a script is its indentation: the entries of a block, an
+object or a list are the lines below it, indented by exactly two more spaces.
 
-value      = String | Number | Boolean | Null | list | object | Reference
+```ebnf
+script     = block ;                                 (* the main file *)
+imported   = block { block } ;                       (* an imported file *)
+block      = header NL [ INDENT { entry } DEDENT ] ;
+header     = Name [ "(" [ "@" ] Id ")" ] [ ":" type ] ;
+entry      = attribute | object | block | property | import ;
+attribute  = Name "=" value NL ;
+object     = Name NL [ INDENT ( { pair } | { item } ) DEDENT ] ;
+pair       = Key "=" value NL | Key NL [ INDENT ( { pair } | { item } ) DEDENT ] ;
+item       = "- " ( value NL | pair { pair } ) ;
+import     = "import" String NL ;
+
+property   = Key [ "?" ] ":" [ type ] [ "=" value ] NL [ INDENT { entry } DEDENT ] ;
+type       = Name | Reference | "[" type "]" | "map(" type ")"
+           | literal { "|" literal } ;
+
+value      = String | Number | Boolean | Null | list | Reference
            | EnvPlaceholder | SecretPlaceholder | FilePlaceholder | Expression ;
 list       = "[" [ value { "," value } ] "]" ;
-object     = "{" [ pair { NL pair } ] "}" ;
-pair       = ( Key | String ) "=" value ;
+Key        = Id | String ;
 ```
 
-| Terminal            | Form                                                                            |
-| ------------------- | ------------------------------------------------------------------------------- |
-| `NL`                | One or more newlines                                                            |
-| `Name`              | A letter or `_`, then letters, digits or `_`                                    |
-| `Id`, `Key`         | A `Name` that may also contain `-` after the first character                    |
-| `String`            | `" ... "` or `' ... '`                                                          |
-| `Number`            | Integer, float or exponent, optionally negative, or `0x`, `0b` or `0o` prefixed |
-| `Boolean`           | `true` or `false`                                                               |
-| `Null`              | `null`                                                                          |
-| `Reference`         | `@` followed by an `Id`                                                         |
-| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                 |
-| `SecretPlaceholder` | `%secret(` `Id` `)%`                                                            |
-| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                 |
-| `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                        |
+A `property` is written only in a schema block, such as a workflow's `Params`,
+where the entries below it are its keywords and, for a list, its `- ` item.
+
+| Terminal            | Form                                                                                         |
+| ------------------- | -------------------------------------------------------------------------------------------- |
+| `NL`                | The end of a line                                                                            |
+| `INDENT`, `DEDENT`  | The start of the lines indented by two more spaces, and of the line indented less after them |
+| `Name`              | A letter or `_`, then letters, digits or `_`                                                 |
+| `Id`, `Key`         | A `Name` that may also contain `-` after the first character                                 |
+| `String`            | `" ... "` or `' ... '`                                                                       |
+| `Number`            | Integer, float or exponent, optionally negative, or `0x`, `0b` or `0o` prefixed              |
+| `Boolean`           | `true` or `false`                                                                            |
+| `Null`              | `null`                                                                                       |
+| `Reference`         | `@` followed by an `Id`                                                                      |
+| `EnvPlaceholder`    | `%env(` `Id` [ `,` `String` ] `)%`, on one line                                              |
+| `SecretPlaceholder` | `%secret(` `Id` `)%`                                                                         |
+| `FilePlaceholder`   | `%file(`, `%json(` or `%yaml(`, then `String` `)%`, on one line                              |
+| `Expression`        | `{{ ... }}` or `(engine){{ ... }}`, which may span lines                                     |
+
+A name that starts with a capital letter is a block, and one that starts with a
+lower-case letter or `_` an attribute. A line indented by an odd number of
+spaces, with a tab, or more than one level deeper than its entries is an error,
+and so is a `{` or `}` outside an expression. Blank lines and lines that hold
+only a comment don't count. Inside an expression, a string, a block comment and
+a list in brackets, indentation and newlines are not significant.
 
 Line comments (`// ...`) and block comments (`/* ... */`) may appear between any
-tokens. Newlines may also follow `=` or an opening `{` or `[`, and precede a
-closing `}` or `]`. Commas are used only in lists, where they alone separate
-items and newlines are just whitespace. A comma must always be followed by
-another item, so trailing commas are not valid. `true`, `false` and `null` are
-reserved and cannot be used as names, ids or keys.
+tokens. Commas are used only in lists in brackets, where they alone separate
+items. A comma must always be followed by another item, so trailing commas are
+not valid. `true`, `false` and `null` are reserved and cannot be used as names,
+ids or keys.
 
-A key in an object can be quoted to hold any other text, such as `"$ref"`,
-`"application/json"` or `"null"`. `Content-Type` needs no quotes. A quoted key
-cannot contain an expression; write `\{{` for a literal `{{`. The key
-`"$__value__"` is reserved by Tessere.
+A key in an object, and the name of a property, can be quoted to hold any other
+text, such as `"$ref"`, `"application/json"` or `"null"`. `Content-Type` needs
+no quotes. A quoted key cannot contain an expression; write `\{{` for a literal
+`{{`. The key `"$__value__"` is reserved by Tessere.
 
 ## Syntax
 
 A complete service, [examples/hello/index.tess](../../../examples/hello/index.tess):
 
-```hcl
+```text
 // The smallest service that does something: an HTTP route whose handler
 // runs a workflow and turns its result into a response.
 //
 // Run it with:   tessere run --script examples/hello/index.tess
 // Then call it:  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
-Project {
+Project
   title = "Hello"
 
   // Every expression can read these as config.
-  Config {
+  Config
     port = %env(PORT, "8080")%
     greeting = "Hello"
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(hello) {
+    Routes
+      Route(hello)
         method = "POST"
         path = "/hello"
 
         // Handlers run in order, until one of them answers. This one calls
         // the workflow, with parameters mapped from the request.
-        Handlers [
-          Handler {
-            Workflow(@greet) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
                 name = {{ request.body?.name }}
-              }
-            }
 
             // Turns the workflow's result, `workflow`, into the response.
-            Responders [
-              Responder(greeting) {
-                body = {
+            Responders
+              Responder(greeting)
+                body
                   message = {{ workflow.message }}
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(greet) {
-    // Workflow params and results are schemas: an object's properties are
-    // Property blocks, optional unless they say required = true.
-    Params {
-      Properties [
-        Property(name) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+  Workflow(greet)
+    // Params and Result are schemas: each property is its name and its type,
+    // and must be given unless its name ends in ?.
+    Params
+      name: string
 
-    Result {
-      Properties [
-        Property(message) {
-          type = "string"
-          required = true
-        }
-      ]
-    }
+    Result
+      message: string
 
     // The result is the value of the last step.
-    Steps [
-      DataStep(message) {
+    Steps
+      DataStep(message)
         resolver = {{
           return {
             message: `${config.greeting}, ${params.name}!`
           }
         }}
-      }
-    ]
-  }
-}
 ```
 
 [examples/extended/index.tess](../../../examples/extended/index.tess) shows every part of the syntax, with comments on each: the execution flow of a request, reusable handlers and the aliases routes run them with, the calls of workflows, responders that replace the listener's own responses, workflows with schemas of their parameters and results, rules and named schemas, and the app log's layout.

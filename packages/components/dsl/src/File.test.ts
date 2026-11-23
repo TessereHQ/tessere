@@ -54,14 +54,19 @@ const manifest: Manifest = {
 };
 
 function parseValue(source: string): unknown {
-  const [root] = new Parser(`Project {\n page = ${source}\n}`).parse();
+  const [root] = new Parser(`Project
+  page = ${source}`).parse();
   return root?.attributes[0]?.value;
 }
 
 // Processes a script in `scripts/main.tess` that reads `page`, with the
 // files there are.
 function process(page: string, files: Record<string, string> = {}, attribute = 'page') {
-  return processScript(`Project {\n ${attribute} = ${page}\n}`, files);
+  return processScript(
+    `Project
+  ${attribute} = ${page}`,
+    files,
+  );
 }
 
 function processScript(script: string, files: Record<string, string> = {}, projectRoot?: string) {
@@ -83,7 +88,7 @@ describe('%file(path)%', () => {
   it('is parsed with its path, where it is written, and written back as it reads', () => {
     const value = parseValue('%file( "chat.html" )%');
     expect(value).toBeInstanceOf(FilePlaceholder);
-    expect(value).toMatchObject({ path: 'chat.html', location: { line: 1, column: 8 } });
+    expect(value).toMatchObject({ path: 'chat.html', location: { line: 1, column: 9 } });
     expect(String(value)).toBe('%file("chat.html")%');
     expect(parseValue("%file('a \\{{ b }}.md')%")).toMatchObject({ path: 'a {{ b }}.md' });
   });
@@ -117,9 +122,18 @@ describe('%file(path)%', () => {
 
     const files = { 'data/page.html': '<h1>Chat</h1>' };
     const page = '%file("../data/page.html")%';
-    expect((await processScript(`Project {\n page = ${page}\n}`, files, '.')).diagnostics).toEqual([]);
+    expect(
+      (
+        await processScript(
+          `Project
+  page = ${page}`,
+          files,
+          '.',
+        )
+      ).diagnostics,
+    ).toEqual([]);
     expect((await process(page, files)).diagnostics.map(String)).toEqual([
-      "scripts/main.tess:2:9: error DSL_INVALID_VALUE: 'page' reads '../data/page.html', which is outside the project root",
+      "scripts/main.tess:2:10: error DSL_INVALID_VALUE: 'page' reads '../data/page.html', which is outside the project root",
     ]);
   });
 
@@ -128,10 +142,10 @@ describe('%file(path)%', () => {
     expect(filePathProblem(`data:application/yaml;base64,${base64}`)).toBeUndefined();
     expect((await process(`%yaml("data:application/yaml;base64,${base64}")%`)).diagnostics).toEqual([]);
     expect((await process('%file("data:,%3Ch1%3EChat%3C%2Fh1%3E")%')).diagnostics).toEqual([]);
-    expect(await problems('Project {\n page = %json("data:application/json,%7Bnope")%\n}')).toEqual([
+    expect(await problems('Project\n  page = %json("data:application/json,%7Bnope")%')).toEqual([
       expect.stringContaining("DSL_INVALID_FILE: The file 'data:application/json,%7Bnope' is not valid JSON"),
     ]);
-    expect(await problems('Project {\n page = %file("data:;base64,@@@")%\n}')).toEqual([
+    expect(await problems('Project\n  page = %file("data:;base64,@@@")%')).toEqual([
       "DSL_INVALID_VALUE: 'page' reads a data URL that is not valid: The data of a base64 data URL is not valid base64",
     ]);
   });
@@ -144,7 +158,7 @@ describe('%file(path)%', () => {
       source: 'file',
       name: 'chat.html',
       secret: false,
-      location: { file: 'scripts/main.tess', importChain: [], line: 1, column: 8 },
+      location: { file: 'scripts/main.tess', importChain: [], line: 1, column: 9 },
     });
   });
 
@@ -165,7 +179,7 @@ describe('%json(path)% and %yaml(path)%', () => {
     for (const source of ['json', 'yaml'] as const) {
       const value = parseValue(`%${source}( "rates.${source}" )%`);
       expect(value).toBeInstanceOf(FilePlaceholder);
-      expect(value).toMatchObject({ source, path: `rates.${source}`, location: { line: 1, column: 8 } });
+      expect(value).toMatchObject({ source, path: `rates.${source}`, location: { line: 1, column: 9 } });
       expect(String(value)).toBe(`%${source}("rates.${source}")%`);
     }
     expect(parseValue('%file("chat.html")%')).toMatchObject({ source: 'file' });
@@ -189,7 +203,7 @@ describe('%json(path)% and %yaml(path)%', () => {
         source,
         name: `rates.${source}`,
         secret: false,
-        location: { file: 'scripts/main.tess', importChain: [], line: 1, column: 8 },
+        location: { file: 'scripts/main.tess', importChain: [], line: 1, column: 9 },
       });
     }
   });
@@ -221,21 +235,19 @@ describe('where a file can be read', () => {
   it('is any place that takes a literal, unlike the environment', async () => {
     expect(
       await problems(
-        `Project {
-  other = { nested = [%file("a.txt")%, %json("a.json")%] }
+        `Project
+  other
+    nested = [%file("a.txt")%, %json("a.json")%]
   count = %json("a.json")%
-  Steps [
-    Log(log) {
+  Steps
+    Log(log)
       level = "info"
       message = "Logged"
-      data = %json("a.json")%
-    }
-  ]
-}`,
+      data = %json("a.json")%`,
         files,
       ),
     ).toEqual([]);
-    expect(await problems('Project {\n other = %env(PAGE)%\n}')).toEqual([
+    expect(await problems('Project\n  other = %env(PAGE)%')).toEqual([
       "DSL_NOT_ALLOWED: A placeholder is not allowed in 'other'. Set it in Config and read it with {{ config.name }}",
     ]);
   });
@@ -243,16 +255,13 @@ describe('where a file can be read', () => {
   it('is not a reference, nor a value that must be known when the script is validated', async () => {
     expect(
       await problems(
-        `Project {
+        `Project
   target = %file("a.txt")%
   follow = ["outcome.logged", %file("a.txt")%]
-  Steps [
-    Log(log) {
+  Steps
+    Log(log)
       level = %file("a.txt")%
-      message = %file("a.txt")%
-    }
-  ]
-}`,
+      message = %file("a.txt")%`,
         files,
       ),
     ).toEqual([

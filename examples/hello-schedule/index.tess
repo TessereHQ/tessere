@@ -12,46 +12,41 @@ Each run is written to the terminal: the heartbeat's own record, "Still here",
 and the listener's "A scheduled run completed". APP_LOG_LEVEL=debug shows
 more, such as when each run started, and how late.
 */
-Project {
+Project
   title = "Hello, schedule"
 
-  Config {
+  Config
     // A cron expression from the environment, so that each environment can
     // run the heartbeat as often as it needs, typically every minute.
     heartbeat = %env(HEARTBEAT, "* * * * *")%
     // The app log's level. The system log has its own, LOG_LEVEL, which the
     // script cannot change.
     app_log_level = %env(APP_LOG_LEVEL, "info")%
-  }
 
   // The app log: what the schedules and their workflows do. Without this
   // block, it goes with the system log, to stdout as JSON lines. Here it goes
   // to stderr, in a format for reading in a terminal, so that you can watch
   // the heartbeat.
-  Logger {
+  Logger
     level = {{ config.app_log_level }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
 
   // A ScheduleListener is the service's crontab. Each Schedule is one line
   // of it: a cron expression, and the workflow or agent to run when it is
   // due.
-  ScheduleListener(jobs) {
+  ScheduleListener(jobs)
     description = "Jobs that run on a timetable"
 
     // The time zone of the schedules that name none. Without it, UTC.
-    Config {
+    Config
       timezone = "Europe/Amsterdam"
-    }
 
-    Schedules [
-      Schedule(heartbeat) {
+    Schedules
+      Schedule(heartbeat)
         description = "A sign of life, every minute"
         cron = {{ config.heartbeat }}
         // UTC has no daylight saving time, so a schedule that runs at an
@@ -60,84 +55,51 @@ Project {
 
         // The schedule passes when it was due, which is the same every
         // time the run is replayed, unlike the time it happens to start.
-        Workflow(@heartbeat) {
-          params = {
+        Workflow(@heartbeat)
+          params
             time = {{ schedule.time }}
-          }
-        }
-      }
 
-      Schedule(good-morning) {
+      Schedule(good-morning)
         description = "A greeting, every weekday at 9, Amsterdam time"
         // Minute, hour, day of month, month and day of week.
         cron = "0 9 * * MON-FRI"
 
         // schedule.date is the day it was due in the schedule's time zone,
         // Europe/Amsterdam, which can differ from the day in UTC.
-        Workflow(@greet) {
-          params = {
+        Workflow(@greet)
+          params
             day = {{ schedule.date }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(heartbeat) {
+  Workflow(heartbeat)
     description = "Says that the service is still running"
 
-    Params {
-      Properties [
-        Property(time) {
-          format = "date-time"
-          description = "When the heartbeat was due"
-          required = true
-        }
-      ]
-    }
+    Params
+      time: date-time
+        description = "When the heartbeat was due"
 
-    Result {
-      format = "date-time"
+    Result: date-time
       resolver = {{ params.time }}
-    }
 
-    Steps [
-      LogStep(beat) {
+    Steps
+      LogStep(beat)
         level = "info"
         message = "Still here"
-        data = {
+        data
           time = {{ params.time }}
-        }
-      }
-    ]
-  }
 
-  Workflow(greet) {
+  Workflow(greet)
     description = "Wishes a good morning"
 
-    Params {
-      Properties [
-        Property(day) {
-          format = "date"
-          description = "The day, in Amsterdam"
-          required = true
-        }
-      ]
-    }
+    Params
+      day: date
+        description = "The day, in Amsterdam"
 
-    Result {
-      type = "string"
+    Result: string
       resolver = {{ `Good morning! It is ${params.day}.` }}
-    }
 
-    Steps [
-      LogStep(greeting) {
+    Steps
+      LogStep(greeting)
         level = "info"
         message = "Good morning"
-        data = {
+        data
           day = {{ params.day }}
-        }
-      }
-    ]
-  }
-}

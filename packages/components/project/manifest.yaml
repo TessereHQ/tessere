@@ -8,7 +8,7 @@ types:
     # One JSON Schema for the whole block. Lower-case properties are
     # attributes; upper-case properties are children and collections.
     # The collections are inline (DSL-126): a script writes their blocks
-    # directly in Project, as HttpListener(api) { ... }, and each goes to the
+    # directly in Project, as HttpListener(api), and each goes to the
     # collection that accepts its kind. The names, such as Listeners, are
     # those of the service model and of the construct calls below.
     schema:
@@ -59,8 +59,8 @@ types:
           type: array
           items: { x-tessere: { component: { kind: agent } } }
           x-tessere: { inline: true }
-        # Named schemas, written Schema(name) { ... }, which schemas anywhere
-        # in the project refer to as type = @name (DSL-120).
+        # Named schemas, written Schema(name), which schemas anywhere in the
+        # project refer to as a type, as in to: @name (DSL-120).
         Schemas:
           type: array
           items: { x-tessere: { schema: true, id: required } }

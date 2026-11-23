@@ -14,65 +14,43 @@ Or try it with the MCP Inspector:
 
 Or send the JSON-RPC requests in the RESTClient script in this directory.
 */
-Project {
+Project
   title = "Shipping tools"
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
-  }
 
-  McpListener(shipping) {
+  McpListener(shipping)
     description = "Shipping costs and delivery times"
 
-    Config {
+    Config
       port = {{ config.port }}
-    }
 
     // The tools clients may call. A tool's name is the workflow's id, its
     // description the workflow's, and its input the workflow's Params
     // schema. Agent(@id) offers an agent the same way.
-    Tools [
+    Tools
       Workflow(@shipping-cost)
 
       // A tool can describe itself to clients in its own words.
-      Workflow(@delivery-time) {
+      Workflow(@delivery-time)
         description = "Tells how many working days a parcel takes to arrive"
-      }
-    ]
-  }
 
-  Workflow(shipping-cost) {
+  Workflow(shipping-cost)
     description = "Calculates the cost of shipping a parcel, in euros"
 
-    Params {
-      Properties [
-        Property(weight) {
-          type = "number"
-          exclusiveMinimum = 0
-          description = "The parcel's weight in kilograms"
-          required = true
-        }
-        Property(country) {
-          enum = ["NL", "DE", "FR"]
-          description = "The destination, as an ISO country code"
-          required = true
-        }
-      ]
-    }
+    Params
+      weight: number
+        exclusiveMinimum = 0
+        description = "The parcel's weight in kilograms"
+      country: "NL" | "DE" | "FR"
+        description = "The destination, as an ISO country code"
 
     // A result that is an object is also given to clients as structured
     // content, with this schema as the tool's output schema.
-    Result {
-      Properties [
-        Property(cost) {
-          type = "number"
-          required = true
-        }
-        Property(currency) {
-          enum = ["EUR"]
-          required = true
-        }
-      ]
+    Result
+      cost: number
+      currency: "EUR"
 
       resolver = {{
         const rates = {
@@ -84,35 +62,19 @@ Project {
 
         return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
       }}
-    }
-  }
 
-  Workflow(delivery-time) {
+  Workflow(delivery-time)
     description = "The delivery time to a country"
 
-    Params {
-      Properties [
-        Property(country) {
-          enum = ["NL", "DE", "FR"]
-          description = "The destination, as an ISO country code"
-          required = true
-        }
-      ]
-    }
+    Params
+      country: "NL" | "DE" | "FR"
+        description = "The destination, as an ISO country code"
 
-    Result {
-      Properties [
-        Property(days) {
-          type = "integer"
-          required = true
-        }
-      ]
+    Result
+      days: integer
 
       resolver = {{
         const days = { NL: 1, DE: 2, FR: 3 }
 
         return { days: days[params.country] }
       }}
-    }
-  }
-}

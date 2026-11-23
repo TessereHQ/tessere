@@ -205,73 +205,58 @@ This section builds a second script, [`docs/index.tess`](index.tess), a piece at
 
 ### 4.1 Blocks, attributes and lists
 
-A script is made of blocks. A block's type starts with a capital letter, and its id, if it has one, goes in parentheses: `Workflow(greet) { ... }`. Inside, `name = value` sets an attribute, and a capitalized name is a child block (`Config { ... }`) or a list of them (`Routes [ ... ]`). The manifest says which are allowed. `tessere validate` names what the block accepts when you get one wrong.
+A script is made of blocks. A block's type starts with a capital letter, and its id, if it has one, goes in parentheses: `Workflow(greet)`. What a block holds is on the lines below it, indented by two more spaces: there are no braces. There, `name = value` sets an attribute, and a capitalized name is a child block, such as `Config`, or a collection of them, such as `Steps`, with its blocks indented below it. The manifest says which are allowed. `tessere validate` names what the block accepts when you get one wrong, and says how far a line should be indented when it isn't.
 
 Start with the project, its config and a listener. The listener goes directly in `Project`, and so will the workflow: their types, `HttpListener` and `Workflow`, say what they are.
 
-```hcl
-Project {
+```text
+Project
   title = "Tutorial"
 
-  Config {
+  Config
     greeting = %env(GREETING, "Hello")%
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = 8080
-    }
-    Routes [
-      // next section
-    ]
-  }
+    // next section
 
   // The workflow, section 4.4
-}
 ```
 
 `%env(GREETING, "Hello")%` reads an environment variable when the service starts, and gives `"Hello"` if it is not set. Without a default, as in `%env(GREETING)%`, the start fails if the variable is not set, which is what you want for a value the service can't do without. A variable that is set but empty is a value, so `GREETING=` gives an empty greeting. The default is always a string, like the environment variables themselves. Only the project's `Config` may read the environment. Other blocks read `config.greeting` instead, so the values a service depends on are in one place. `%secret(NAME)%` works the same way and also reads an environment variable for now, but it can't have a default: that would put the secret in the script.
 
 A block's own configuration can read the project's config too, wherever its manifest allows an expression. To take the listener's port from the environment:
 
-```hcl
-Config {
+```text
+Config
   greeting = %env(GREETING, "Hello")%
   port = %env(PORT, "8080")%
-}
-...
-HttpListener(api) {
-  Config {
+…
+HttpListener(api)
+  Config
     port = {{ Number(config.port) }}
-  }
-  ...
-}
+  …
 ```
 
 Environment variables are always strings, so convert one where the block expects a number. These expressions are evaluated once, when the service starts. Only `config` is in scope, because there is no request yet.
 
 ### 4.2 A route and its handlers
 
-```hcl
-Route(greet) {
+```text
+Route(greet)
   method = "GET"
   path = "/greet/{name}"
 
-  Handlers [
-    Handler {
-      Workflow(@greet) {
-        params = {
+  Handlers
+    Handler
+      Workflow(@greet)
+        params
           name = {{ request.params.name }}
           shout = {{ request.query.shout === "true" }}
-        }
-      }
 
-      Responders [
+      Responders
         // section 4.5
-      ]
-    }
-  ]
-}
 ```
 
 `{name}` in the path is a path parameter, available as `request.params.name`. The request also has `query`, `headers`, `body`, `method` and `path`.
@@ -291,66 +276,42 @@ A route runs its handlers in order, until one answers. Here there is one. `Workf
 
 ### 4.3 A workflow's parameters and result
 
-```hcl
-Workflow(greet) {
+```text
+Workflow(greet)
   description = "Greets someone by name."
 
-  Params {
-    Properties [
-      Property(name) {
-        type = "string"
-        required = true
-      }
-      Property(shout) {
-        type = "boolean"
-        default = false
-      }
-    ]
-  }
+  Params
+    name: string
+    shout: boolean = false
 
-  Result {
-    Properties [
-      Property(message) {
-        type = "string"
-        required = true
-      }
-      Property(refused) {
-        type = "boolean"
-        required = true
-      }
-    ]
-  }
+  Result
+    message: string
+    refused: boolean
 
-  Steps [
+  Steps
     // next section
-  ]
-}
 ```
 
-`Params` and `Result` are each a schema: here an object, with a `Property` block for each of its properties. A property may be left out unless it says `required = true`, and `default` fills in one that is not given. The workflow checks its parameters against `Params` before it runs any step. A missing, mistyped or unknown parameter is rejected, and the HTTP listener answers 400. The result is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500. The [Reference](reference.md#schemas) lists everything a schema can say.
+`Params` and `Result` are each a schema: here an object, with a line for each of its properties, its name, a colon and its type. A property must be given unless a `?` follows its name, as in `note?: string`, or it has a default, written after its type, which fills it in when it is not given, as `shout` does. The workflow checks its parameters against `Params` before it runs any step. A missing, mistyped or unknown parameter is rejected, and the HTTP listener answers 400. The result is checked the same way when the workflow ends. A wrong result is a bug in the script, so it gives a 500. The [Reference](reference.md#schemas) lists everything a schema can say.
 
 ### 4.4 Steps and state
 
-```hcl
-Steps [
-  HaltStep(stranger) {
+```text
+Steps
+  HaltStep(stranger)
     condition = {{ params.name === "stranger" }}
     resolver = {{
       return { message: "I don't talk to strangers", refused: true }
     }}
-  }
-  DataStep(text) {
+  DataStep(text)
     resolver = {{ `${config.greeting}, ${params.name}!` }}
-  }
-  DataStep(reply) {
+  DataStep(reply)
     resolver = {{
       return {
         message: params.shout ? state.text.toUpperCase() : state.text,
         refused: false
       }
     }}
-  }
-]
 ```
 
 The steps run in order:
@@ -362,24 +323,19 @@ The workflow's result is the value of the last step that ran: `reply`'s object, 
 
 ### 4.5 Responders
 
-```hcl
-Responders [
-  Responder(refused) {
+```text
+Responders
+  Responder(refused)
     condition = {{ workflow.refused }}
     statusCode = 403
-    body = {
+    body
       message = {{ workflow.message }}
-    }
-  }
-  Responder(greeting) {
-    body = {
+  Responder(greeting)
+    body
       message = {{ workflow.message }}
-    }
-  }
-]
 ```
 
-When the workflow has run, the handler tries its responders, and the first whose `condition` holds sends the response, so put the most specific one first. `workflow` is the workflow's result. `statusCode` defaults to 200. A `body` that is an object or a list is sent as JSON, and a string as text. `headers` takes an object of header names and values, such as `headers = { x-greeting = "yes" }`. If no responder matched, the route's next handler would run.
+When the workflow has run, the handler tries its responders, and the first whose `condition` holds sends the response, so put the most specific one first. `workflow` is the workflow's result. `statusCode` defaults to 200. A `body` that is an object or a list is sent as JSON, and a string as text. `headers` takes an object of header names and values, such as `x-greeting = "yes"` below it. If no responder matched, the route's next handler would run.
 
 ### 4.6 Run it
 
@@ -463,29 +419,25 @@ The script can do more:
 - **A level for one workflow or step.** `logLevel = "debug"` on a `Workflow` or a step shows everything it does, including the calls its connectors make, while the rest of the service stays at `info`.
 - **A record of your own.** A `LogStep` writes one record with your level, message and data, if its `condition` holds:
 
-  ```hcl
-  LogStep(greeted) {
+  ```text
+  LogStep(greeted)
     level = "info"
     message = "Greeted someone"
     data = {{ params.name }}
-  }
   ```
 
   It doesn't change the state or the workflow's result.
 
 - **An app log of its own.** A `Logger` block that says from which level the app log is written, and in its `Sinks` collection, where to. What it leaves out stays as the system log's:
 
-  ```hcl
-  Logger {
+  ```text
+  Logger
     level = "debug"
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
   ```
 
 The system log keeps its own level and sinks: a script can't change them.

@@ -16,39 +16,32 @@ Requires Node.js 24 or later.
 
 Declare an `McpConnector` once, directly in `Project`, with the server's Streamable HTTP endpoint:
 
-```hcl
-Config {
+```text
+Config
   github_token = %env(GITHUB_TOKEN)%
-}
 
-McpConnector(github) {
+McpConnector(github)
   description = "GitHub's MCP server"
 
-  Config {
+  Config
     url = "https://api.githubcopilot.com/mcp/"
-    headers = {
+    headers
       Authorization = "Bearer {{ config.github_token }}"
-    }
-  }
-}
 ```
 
 ### From a workflow
 
 A `ConnectorStep` calls one tool. Its `options` name the tool and give its arguments:
 
-```hcl
-ConnectorStep(issue) {
+```text
+ConnectorStep(issue)
   connector = @github
-  options = {
+  options
     tool = "get_issue"
-    arguments = {
+    arguments
       owner = "TessereHQ"
       repo = "tessere"
       issue_number = {{ params.number }}
-    }
-  }
-}
 ```
 
 The step stores what the tool gave, so the steps after it read it as `state.issue`:
@@ -66,16 +59,13 @@ A tool that reports a failure is an answer, like an HTTP response with status 50
 
 `Connector(@id)` in an agent's `Tools` offers the model the server's tools, beside its workflows and agents:
 
-```hcl
-Agent(triage) {
-  Tools [
+```text
+Agent(triage)
+  Tools
     Workflow(@lookup-customer)
-    Connector(@github) {
+    Connector(@github)
       include = ["get_issue", "search_issues"]
       prefix = "gh_"
-    }
-  ]
-}
 ```
 
 The agent lists the server's tools when a run starts, and the model sees each one with its own description and input schema. `include` names the tools to offer; without it, the model gets all of them, which change when the server changes. `prefix` is put before each name the model sees, so that tools of different servers keep apart.

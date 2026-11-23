@@ -325,3 +325,21 @@ describe('numeric separators', () => {
     ]);
   });
 });
+
+describe('the notation of schemas, and items', () => {
+  it('reads a colon, a question mark, a pipe and the dash of an item, but not a minus sign', () => {
+    assertTokens('a?: "x" |\n- b = -1', [
+      [id, 'a'],
+      [TokenType.QUESTION, '?'],
+      [TokenType.COLON, ':'],
+      [TokenType.LITERAL_STRING, '"x"'],
+      [TokenType.PIPE, '|'],
+      [newline, '\n'],
+      [TokenType.ITEM, '-'],
+      [id, 'b'],
+      [TokenType.OPERATOR_ASSIGN, '='],
+      [TokenType.LITERAL_NUMBER_INTEGER, '-1'],
+      end,
+    ]);
+  });
+});

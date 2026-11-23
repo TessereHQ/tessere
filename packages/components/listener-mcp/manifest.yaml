@@ -149,11 +149,12 @@ types:
               x-tessere: { events: true }
             # Also the events of the workflows and agents the call runs.
             nested: { type: boolean, default: false }
-            # Events sent in the script's own form.
+            # Events sent in the script's own form: each event in that of the
+            # first block that takes it and whose condition holds.
             Events:
               type: array
               items: { x-tessere: { component: { type: Event } } }
-              x-tessere: { scope: [event] }
+              x-tessere: { scope: [event], firstMatch: { attribute: condition, per: 'on' } }
           additionalProperties: false
         construct:
           # nestedText is not offered over MCP, so it is always false.

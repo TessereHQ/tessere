@@ -2,23 +2,18 @@
 
 Lets agents elsewhere, such as Claude, ChatGPT or an organization's own, use a project's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io).
 
-```hcl
-McpListener(shipping-tools) {
-  Config {
+```text
+McpListener(shipping-tools)
+  Config
     port = 8090
-  }
 
-  Session {
+  Session
     clientId = {{ request.headers['x-client-id'] }}
-  }
 
-  Tools [
+  Tools
     Workflow(@shipping-cost)
-    Agent(@packaging-advisor) {
+    Agent(@packaging-advisor)
       description = "Advises how to pack an item so that it arrives undamaged."
-    }
-  ]
-}
 ```
 
 A tool's name, description and input are those of the workflow or agent it calls: its id, its description and its `Params` schema. A tool's `description` replaces the one clients see, and its `params` fix values clients neither choose nor see, from `request` and `session`.
@@ -42,12 +37,10 @@ Each MCP request is handled in an execution of its own, with `request` holding i
 
 A tool's `Progress` block tells a client that asks for progress on a call, with a progress token, of the run's events, as progress notifications before the result. It names them as a listener-http `Stream` does, with `events`, `nested` and `Event` blocks; an agent's text is not sent.
 
-```hcl
-Agent(@packaging-advisor) {
-  Progress {
+```text
+Agent(@packaging-advisor)
+  Progress
     events = ["tool.started", "tool.completed"]
-  }
-}
 ```
 
 The listener does not authorize clients yet: put it behind a gateway that does, or bind it to a private address.

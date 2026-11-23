@@ -83,7 +83,7 @@ describe('examples/extended', () => {
     ['Workflow(@my-workflow)', 'Workflow(@my-http-api-connector)', 'DSL_UNRESOLVED_REFERENCE'],
     ['workflow = @my-workflow', 'workflow = @nope', 'DSL_UNRESOLVED_REFERENCE'],
     ['Handler(@validate-request-id)', 'Handler(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
-    ['Responder(bad-request) {', 'Responder {', 'DSL_ID_REQUIRED'],
+    ['Responder(bad-request)\n', 'Responder\n', 'DSL_ID_REQUIRED'],
     ['{{ state.new_data }}', '{{ request.body }}', 'DSL_UNKNOWN_NAME'],
     ['{{ state.resource_data.status }}', '{{ session.id }}', 'DSL_UNKNOWN_NAME'],
     ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
@@ -101,8 +101,8 @@ describe('examples/extended', () => {
       'DSL_NOT_ALLOWED',
     ],
     // So is a document of MongoDB: a value a run gives is a parameter.
-    ['filter = { order = ":order" }', 'filter = { order = {{ params.id }} }', 'DSL_NOT_ALLOWED'],
-    ['filter = { order = ":order" }', 'filter = {{ ({ order: params.id }) }}', 'DSL_NOT_ALLOWED'],
+    ['filter\n            order = ":order"', 'filter\n            order = {{ params.id }}', 'DSL_NOT_ALLOWED'],
+    ['filter\n            order = ":order"', 'filter = {{ ({ order: params.id }) }}', 'DSL_NOT_ALLOWED'],
     ['query = @record-event', 'query = @record-evnt', 'DSL_UNRESOLVED_REFERENCE'],
     ['operation = "find"', 'operation = "findAll"', 'DSL_INVALID_VALUE'],
   ])('rejects %s changed to %s', async (from, to, code) => {

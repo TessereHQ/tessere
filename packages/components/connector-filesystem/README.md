@@ -10,29 +10,24 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 Declare a `FilesystemConnector` once, directly in `Project`, with its root: a directory anywhere on the host, such as a mounted volume or `/tmp`.
 
-```hcl
-Config {
+```text
+Config
   orders_dir = %env(ORDERS_DIR, "/var/spool/orders")%
-}
 
-FilesystemConnector(files) {
-  Config {
+FilesystemConnector(files)
+  Config
     root = {{ config.orders_dir }}
-  }
-}
 ```
 
 A `ConnectorStep`'s `options` name the operation and give its arguments. Paths are relative to the root:
 
-```hcl
-ConnectorStep(order) {
+```text
+ConnectorStep(order)
   connector = @files
-  options = {
+  options
     operation = "read"
     path = {{ params.path }}
     format = "json"
-  }
-}
 ```
 
 The step stores what the operation gives, so the steps after it read the order as `state.order.content`. [examples/hello-files](../../../examples/hello-files/index.tess) is a small service to try, with a `FilesystemListener` that runs a workflow for each file dropped into an inbox.

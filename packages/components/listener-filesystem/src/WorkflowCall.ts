@@ -3,7 +3,7 @@ import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/cor
 /**
  * A watcher's call of a workflow, with the parameters to pass it (LSN-008):
  * the script type `FilesystemListener/Watcher/Workflow`, written
- * `Workflow(@my-workflow) { params = ... }`. It is not the workflow itself.
+ * `Workflow(@my-workflow)`, with its `params` below it. It is not the workflow itself.
  */
 export class WorkflowCall {
   /** What the call starts, which also names the value its result is kept as. */
@@ -31,7 +31,7 @@ export class WorkflowCall {
 
 /**
  * A watcher's call of an agent: the script type
- * `FilesystemListener/Watcher/Agent`, written `Agent(@my-agent) { params = ... }`.
+ * `FilesystemListener/Watcher/Agent`, written `Agent(@my-agent)`, with its `params` below it.
  * The listener starts it as it does a workflow, and keeps its result as
  * `agent`.
  */

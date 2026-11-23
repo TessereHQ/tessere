@@ -14,7 +14,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-```hcl
+```text
 names = (pour){{ (u.name for u in params.users when u.age >= 18).join ", " }}
 
 summary = (pour){{

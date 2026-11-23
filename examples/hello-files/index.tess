@@ -19,10 +19,10 @@ A name that tries to leave the root is refused. The request is answered with
 500, without details, and the app log says what was refused, as call.refused:
   curl 'localhost:8080/receipt?name=../../../etc/passwd'
 */
-Project {
+Project
   title = "Hello, files"
 
-  Config {
+  Config
     // Where the files are: any directory, here one under /tmp. The listener
     // and the connector are both given it as their root.
     files_root = %env(FILES_ROOT, "/tmp/tessere-hello-files")%
@@ -30,47 +30,40 @@ Project {
     // The app log's level. The system log has its own, LOG_LEVEL, which the
     // script cannot change.
     app_log_level = %env(APP_LOG_LEVEL, "info")%
-  }
 
   // The app log, in a format for reading in a terminal, on stderr: what the
   // listener, the workflows and the connector do.
-  Logger {
+  Logger
     level = {{ config.app_log_level }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
 
   // Reads and writes files under its root. No path a step gives it can
   // leave the root: not with .., not as an absolute path, and not through
   // a link.
-  FilesystemConnector(files) {
+  FilesystemConnector(files)
     description = "The orders and their receipts"
 
-    Config {
+    Config
       root = {{ config.files_root }}
       createRoot = true
-    }
-  }
 
   // Runs a workflow for each order that arrives in the inbox.
-  FilesystemListener(inbox) {
+  FilesystemListener(inbox)
     description = "Orders dropped into the inbox"
 
-    Config {
+    Config
       root = {{ config.files_root }}
       createRoot = true
       // An order is handled once its size has stayed the same for half a
       // second, so that one still being copied isn't.
       settle = 500
-    }
 
-    Watchers [
-      Watcher(orders) {
+    Watchers
+      Watcher(orders)
         // Patterns relative to the root: the JSON files directly in inbox/.
         paths = ["inbox/*.json"]
         on = ["created"]
@@ -81,233 +74,152 @@ Project {
 
         // A change gives its file as `file`, with its path relative to the
         // root, which the connector takes as it is.
-        Workflow(@process-order) {
-          params = {
+        Workflow(@process-order)
+          params
             path = {{ file.path }}
             name = {{ file.name }}
-          }
-        }
-      }
-    ]
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(receipts) {
+    Routes
+      Route(receipts)
         method = "GET"
         path = "/receipts"
 
-        Handlers [
-          Handler {
+        Handlers
+          Handler
             Workflow(@list-receipts)
 
-            Responders [
-              Responder(list) {
+            Responders
+              Responder(list)
                 body = {{ workflow }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(receipt) {
+      Route(receipt)
         method = "GET"
         path = "/receipt"
 
-        Handlers [
-          Handler {
+        Handlers
+          Handler
             // The name comes from the request, and is deliberately not
             // checked here, so that you can see the connector refuse one
             // that leaves the root. A real service would also give the
             // workflow's Params a pattern, such as "^[\\w.-]+$".
-            Workflow(@get-receipt) {
-              params = {
+            Workflow(@get-receipt)
+              params
                 name = {{ request.query.name }}
-              }
-            }
 
-            Responders [
-              Responder(found) {
+            Responders
+              Responder(found)
                 condition = {{ workflow.found }}
                 body = {{ workflow.receipt }}
-              }
-              Responder(missing) {
+              Responder(missing)
                 statusCode = 404
-                body = {
+                body
                   message = "No such receipt"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(process-order) {
+  Workflow(process-order)
     description = "Writes the receipt of an order, and moves the order to done"
 
-    Params {
-      Properties [
-        Property(path) {
-          type = "string"
-          description = "The order's file, relative to the root"
-          required = true
-        }
-        Property(name) {
-          type = "string"
-          description = "The order's file name"
-          required = true
-        }
-      ]
-    }
+    Params
+      path: string
+        description = "The order's file, relative to the root"
+      name: string
+        description = "The order's file name"
 
-    Result {
-      Properties [
-        Property(receipt) {
-          type = "string"
-          description = "Where the receipt was written"
-          required = true
-        }
-      ]
+    Result
+      receipt: string
+        description = "Where the receipt was written"
 
       resolver = {{ ({ receipt: state.receipt.path }) }}
-    }
 
-    Steps [
+    Steps
       // Reads the order as JSON: what it holds is state.order.content.
-      ConnectorStep(order) {
+      ConnectorStep(order)
         connector = @files
-        options = {
+        options
           operation = "read"
           path = {{ params.path }}
           format = "json"
-        }
-      }
 
-      DataStep(total) {
+      DataStep(total)
         resolver = {{ state.order.content.items.reduce((sum, item) => sum + item.quantity * item.price, 0) }}
-      }
 
       // Content that isn't a string is written as JSON. The file is written
       // under a hidden name and then renamed, so that a reader never sees
       // half of it.
-      ConnectorStep(receipt) {
+      ConnectorStep(receipt)
         connector = @files
-        options = {
+        options
           operation = "write"
           path = {{ `outbox/${params.name}` }}
           content = {{ ({ order: state.order.content.id, customer: state.order.content.customer, total: state.total }) }}
-        }
-      }
 
       // Out of the inbox, so that a restart doesn't handle it again. The
       // directories a move needs are created.
-      ConnectorStep(archive) {
+      ConnectorStep(archive)
         connector = @files
-        options = {
+        options
           operation = "move"
           from = {{ params.path }}
           to = {{ `done/${params.name}` }}
           overwrite = true
-        }
-      }
-    ]
-  }
 
-  Workflow(list-receipts) {
+  Workflow(list-receipts)
     description = "Lists the receipts in the outbox"
 
-    Result {
-      Properties [
-        Property(receipts) {
-          Items {
-            type = "string"
-          }
-          required = true
-        }
-      ]
+    Result
+      receipts: [string]
 
       resolver = {{ ({ receipts: (state.listing?.entries ?? []).map((entry) => entry.name) }) }}
-    }
 
-    Steps [
+    Steps
       // Asking whether a path exists answers, rather than fails, so that a
       // condition can use it: the outbox is there only after the first
       // order.
-      ConnectorStep(outbox) {
+      ConnectorStep(outbox)
         connector = @files
-        options = {
+        options
           operation = "stat"
           path = "outbox"
-        }
-      }
 
-      ConnectorStep(listing) {
+      ConnectorStep(listing)
         condition = {{ state.outbox.exists }}
         connector = @files
-        options = {
+        options
           operation = "list"
           path = "outbox"
           pattern = "*.json"
           type = "file"
-        }
-      }
-    ]
-  }
 
-  Workflow(get-receipt) {
+  Workflow(get-receipt)
     description = "Reads one receipt from the outbox"
 
-    Params {
-      Properties [
-        Property(name) {
-          type = "string"
-          description = "The receipt's file name"
-          required = true
-        }
-      ]
-    }
+    Params
+      name: string
+        description = "The receipt's file name"
 
-    Result {
-      Properties [
-        Property(found) {
-          type = "boolean"
-          required = true
-        }
-        Property(receipt) {
-          type = "any"
-        }
-      ]
+    Result
+      found: boolean
+      receipt?: any
 
       resolver = {{ state.receipt === null ? { found: false } : { found: true, receipt: state.receipt.content } }}
-    }
 
-    Steps [
+    Steps
       // A name such as ../../../etc/passwd makes a path that leaves the
       // root, which the connector refuses here: the step fails, and with it
       // the workflow and the request.
-      ConnectorStep(receipt_file) {
+      ConnectorStep(receipt_file)
         connector = @files
-        options = {
+        options
           operation = "stat"
           path = {{ `outbox/${params.name}` }}
-        }
-      }
 
-      ConnectorStep(receipt) {
+      ConnectorStep(receipt)
         condition = {{ state.receipt_file.exists && state.receipt_file.type === 'file' }}
         connector = @files
-        options = {
+        options
           operation = "read"
           path = {{ `outbox/${params.name}` }}
           format = "json"
-        }
-      }
-    ]
-  }
-}

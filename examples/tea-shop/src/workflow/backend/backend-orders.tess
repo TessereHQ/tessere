@@ -1,27 +1,10 @@
-Workflow(backend-orders) {
-  Params {
-    type = "string"
-  }
-  Result {
-    Items {
-      Properties [
-        Property(id) {
-          type = "string"
-          required = true
-        }
-        Property(total) {
-          type = "number"
-          required = true
-        }
-      ]
-    }
-  }
-  Steps [
-    DelayStep(orders-latency) {
+Workflow(backend-orders)
+  Params: string
+  Result
+    - id: string
+      total: number
+  Steps
+    DelayStep(orders-latency)
       duration = {{ config.shop.latency.orders }}
-    }
-    DataStep(found) {
+    DataStep(found)
       resolver = {{ config.shop.orders[params] ?? [] }}
-    }
-  ]
-}

@@ -23,428 +23,259 @@ And try it, or use the RESTClient script in this directory:
 The service connects as shop_service, which may only read customers, and
 read, add and update orders: what its workflows need.
 */
-Project {
+Project
   title = "Hello, Postgres"
 
-  Config {
+  Config
     port = %env(PORT, "8080")%
     app_log_level = %env(APP_LOG_LEVEL, "info")%
 
     // Where the database is, by default the one compose.yaml starts. The
     // password is a secret: it is read from the environment, and never
     // logged.
-    pg = {
+    pg
       host = %env(PG_HOST, "localhost")%
       port = %env(PG_PORT, "5432")%
       database = %env(PG_DATABASE, "shop")%
       user = %env(PG_USER, "shop_service")%
       password = %secret(PG_PASSWORD)%
-    }
-  }
 
   // The app log, in a format for reading in a terminal, on stderr: what the
   // listener, the workflows and the connector do. At debug, each statement
   // the connector runs, without the values it was given.
-  Logger {
+  Logger
     level = {{ config.app_log_level }}
 
-    Sinks [
-      ConsoleSink {
+    Sinks
+      ConsoleSink
         output = "stderr"
         format = "pretty"
-      }
-    ]
-  }
 
   // Runs SQL against the shop's database. The SQL is written here, as
   // queries, or in a step's options, and is never an expression, so data
   // can't change a statement. The values a step gives go in params, by name,
   // as :id in the SQL, and are sent apart from it.
-  PostgresConnector(shop) {
+  PostgresConnector(shop)
     description = "The shop's orders and customers"
 
-    Config {
+    Config
       host = {{ config.pg.host }}
       port = {{ config.pg.port }}
       database = {{ config.pg.database }}
       user = {{ config.pg.user }}
       password = {{ config.pg.password }}
-    }
 
-    Queries [
-      Query(customers-all) {
+    Queries
+      Query(customers-all)
         description = "Retrieve all customers"
         sql = "SELECT * FROM customers"
-      }
 
-      Query(order-by-id) {
+      Query(order-by-id)
         description = "One order, with its customer's name"
         sql = "SELECT o.id, o.status, o.total, o.created_at, c.name AS customer FROM orders o JOIN customers c ON c.id = o.customer_id WHERE o.id = :id"
-      }
 
-      Query(add-order) {
+      Query(add-order)
         sql = "INSERT INTO orders (customer_id, total) VALUES (:customer, :total) RETURNING id, status, created_at"
-      }
 
       // Only an open order is cancelled. One that isn't gives no row, an
       // answer rather than a failure.
-      Query(cancel-order) {
+      Query(cancel-order)
         sql = "UPDATE orders SET status = 'cancelled' WHERE id = :id AND status = 'open' RETURNING id, status"
-      }
-    ]
-  }
 
-  HttpListener(api) {
-    Config {
+  HttpListener(api)
+    Config
       port = {{ config.port }}
-    }
 
-    Routes [
-      Route(get-customers) {
+    Routes
+      Route(get-customers)
         method = "GET"
         path = "/customers"
 
-        Handlers [
-          Handler {
+        Handlers
+          Handler
             Workflow(@list-customers)
 
-            Responders [
-              Responder {
+            Responders
+              Responder
                 body = {{ workflow.customers }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(order) {
+      Route(order)
         method = "GET"
         path = "/orders/{id}"
 
-        Handlers [
-          Handler {
-            Workflow(@get-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@get-order)
+              params
                 id = {{ Number(request.params.id) }}
-              }
-            }
 
-            Responders [
-              Responder(found) {
+            Responders
+              Responder(found)
                 condition = {{ workflow.found }}
                 body = {{ workflow.order }}
-              }
-              Responder(missing) {
+              Responder(missing)
                 statusCode = 404
-                body = {
+                body
                   message = "No such order"
-                }
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(orders) {
+      Route(orders)
         method = "GET"
         path = "/orders"
 
-        Handlers [
-          Handler {
-            Workflow(@list-orders) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@list-orders)
+              params
                 status = {{ request.query.status }}
-              }
-            }
 
-            Responders [
-              Responder(list) {
+            Responders
+              Responder(list)
                 body = {{ workflow }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(new-order) {
+      Route(new-order)
         method = "POST"
         path = "/orders"
 
-        Handlers [
-          Handler {
-            Workflow(@add-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@add-order)
+              params
                 customer = {{ request.body?.customer }}
                 total = {{ request.body?.total }}
-              }
-            }
 
-            Responders [
-              Responder(created) {
+            Responders
+              Responder(created)
                 statusCode = 201
                 body = {{ workflow }}
-              }
-            ]
-          }
-        ]
-      }
 
-      Route(cancel) {
+      Route(cancel)
         method = "POST"
         path = "/orders/{id}/cancel"
 
-        Handlers [
-          Handler {
-            Workflow(@cancel-order) {
-              params = {
+        Handlers
+          Handler
+            Workflow(@cancel-order)
+              params
                 id = {{ Number(request.params.id) }}
-              }
-            }
 
-            Responders [
-              Responder(cancelled) {
+            Responders
+              Responder(cancelled)
                 condition = {{ workflow.cancelled }}
-                body = {
+                body
                   cancelled = true
-                }
-              }
-              Responder(not-open) {
+              Responder(not-open)
                 statusCode = 409
-                body = {
+                body
                   message = "The order is not open"
-                }
-              }
-            ]
-          }
-        ]
-      }
-    ]
-  }
 
-  Workflow(list-customers) {
+  Workflow(list-customers)
     description = "Return all customers"
 
-    Result {
-      Properties [
-        Property(customers) {
-          type = "array"
-          Items {
-            Properties [
-              Property(id) {
-                type = "integer"
-                required = true
-              }
-              Property(name) {
-                type = "string"
-                required = true
-              }
-              Property(email) {
-                format = "email"
-                required = true
-              }
-            ]
-          }
-          required = true
-        }
-      ]
+    Result
+      customers:
+        - id: integer
+          name: string
+          email: email
 
       resolver = {{ ({ customers: state.customers.rows }) }}
-    }
 
-    Steps [
-      ConnectorStep(customers) {
+    Steps
+      ConnectorStep(customers)
         connector = @shop
-        options = {
+        options
           query = @customers-all
-        }
-      }
-    ]
-  }
 
-
-  Workflow(get-order) {
+  Workflow(get-order)
     description = "One order, by its id"
 
-    Params {
-      Properties [
-        Property(id) {
-          type = "integer"
-          required = true
-        }
-      ]
-    }
+    Params
+      id: integer
 
-    Result {
-      Properties [
-        Property(found) {
-          type = "boolean"
-          required = true
-        }
-        Property(order) {
-          type = "object"
-          additionalProperties = true
-        }
-      ]
+    Result
+      found: boolean
+      order?: object
+        additionalProperties = true
 
       // A lookup that finds nothing gives row = null. A numeric column is a
       // number when it is exact, and a timestamptz is ISO 8601 in UTC.
       resolver = {{ ({ found: state.order.row !== null, order: state.order.row ?? undefined }) }}
-    }
 
-    Steps [
+    Steps
       // query refers to one of the connector's queries: tessere validate
       // checks that shop has one with this id.
-      ConnectorStep(order) {
+      ConnectorStep(order)
         connector = @shop
-        options = {
+        options
           query = @order-by-id
-          params = {
+          params
             id = {{ params.id }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(list-orders) {
+  Workflow(list-orders)
     description = "The orders, the latest first, of a status if one is given"
 
-    Params {
-      Properties [
-        Property(status) {
-          enum = ["open", "paid", "cancelled"]
-        }
-      ]
-    }
+    Params
+      status?: "open" | "paid" | "cancelled"
 
-    Result {
-      Properties [
-        Property(orders) {
-          type = "array"
-          Items {
-            Properties [
-              Property(id) {
-                type = "integer"
-                required = true
-              }
-              Property(status) {
-                type = "string"
-                required = true
-              }
-              Property(total) {
-                type = "number"
-                required = true
-              }
-            ]
-          }
-          required = true
-        }
-      ]
+    Result
+      orders:
+        - id: integer
+          status: string
+          total: number
 
       resolver = {{ ({ orders: state.orders.rows }) }}
-    }
 
-    Steps [
+    Steps
       // SQL of the step's own: a string, never an expression. A parameter
       // that may be null is cast, so that Postgres knows its type.
-      ConnectorStep(orders) {
+      ConnectorStep(orders)
         connector = @shop
-        options = {
+        options
           sql = "SELECT id, status, total FROM orders WHERE :status::text IS NULL OR status = :status ORDER BY id DESC LIMIT 50"
-          params = {
+          params
             status = {{ params.status ?? null }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(add-order) {
+  Workflow(add-order)
     description = "Adds an open order for a customer"
 
-    Params {
-      Properties [
-        Property(customer) {
-          type = "integer"
-          required = true
-        }
-        Property(total) {
-          type = "number"
-          minimum = 0
-          required = true
-        }
-      ]
-    }
+    Params
+      customer: integer
+      total: number
+        minimum = 0
 
-    Result {
-      Properties [
-        Property(id) {
-          type = "integer"
-          required = true
-        }
-        Property(status) {
-          type = "string"
-          required = true
-        }
-        Property(created_at) {
-          type = "string"
-          required = true
-        }
-      ]
+    Result
+      id: integer
+      status: string
+      created_at: string
 
       resolver = {{ state.order.row }}
-    }
 
-    Steps [
+    Steps
       // RETURNING gives back what the database filled in. A customer that
       // doesn't exist fails the step with PG_CONSTRAINT, and the change is
       // rolled back.
-      ConnectorStep(order) {
+      ConnectorStep(order)
         connector = @shop
-        options = {
+        options
           query = @add-order
-          params = {
+          params
             customer = {{ params.customer }}
             total = {{ params.total }}
-          }
-        }
-      }
-    ]
-  }
 
-  Workflow(cancel-order) {
+  Workflow(cancel-order)
     description = "Cancels an order, if it is open"
 
-    Params {
-      Properties [
-        Property(id) {
-          type = "integer"
-          required = true
-        }
-      ]
-    }
+    Params
+      id: integer
 
-    Result {
-      Properties [
-        Property(cancelled) {
-          type = "boolean"
-          required = true
-        }
-      ]
+    Result
+      cancelled: boolean
 
       resolver = {{ ({ cancelled: state.cancel.row !== null }) }}
-    }
 
-    Steps [
-      ConnectorStep(cancel) {
+    Steps
+      ConnectorStep(cancel)
         connector = @shop
-        options = {
+        options
           query = @cancel-order
-          params = {
+          params
             id = {{ params.id }}
-          }
-        }
-      }
-    ]
-  }
-}

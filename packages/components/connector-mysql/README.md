@@ -10,43 +10,34 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 Declare a `MysqlConnector` once, directly in `Project`, with where the database is and the statements the service runs:
 
-```hcl
-Config {
-  mysql = {
+```text
+Config
+  mysql
     host = %env(MYSQL_HOST, "localhost")%
     user = %env(MYSQL_USER, "shop")%
     password = %secret(MYSQL_PASSWORD)%
-  }
-}
 
-MysqlConnector(shop) {
-  Config {
+MysqlConnector(shop)
+  Config
     host = {{ config.mysql.host }}
     database = "shop"
     user = {{ config.mysql.user }}
     password = {{ config.mysql.password }}
-  }
 
-  Queries [
-    Query(order-by-id) {
+  Queries
+    Query(order-by-id)
       sql = "SELECT id, status, total, customer_id FROM orders WHERE id = :id"
-    }
-  ]
-}
 ```
 
 A `ConnectorStep`'s `options` name one of the connector's queries, or give SQL of the step's own, and give the values of its parameters by name:
 
-```hcl
-ConnectorStep(order) {
+```text
+ConnectorStep(order)
   connector = @shop
-  options = {
+  options
     query = @order-by-id
-    params = {
+    params
       id = {{ params.id }}
-    }
-  }
-}
 ```
 
 The step stores `rows`, as objects keyed by column name; `rowCount`, the rows returned, or for a write the rows it matched; `row`, the first row or `null`; and `insertId`, the id a statement gave a row it inserted, or `null`. [examples/hello-mysql](../../../examples/hello-mysql/index.tess) is a small service to try, with a Compose file that starts its database.

@@ -19,17 +19,29 @@ function parse(source: string) {
 }
 
 function parseValue(source: string): AttributeValue | undefined {
-  return parse(`Project {\n  value = ${source}\n}`)[0]?.attributes[0]?.value;
+  return parse(`Project
+  value = ${source}`)[0]?.attributes[0]?.value;
+}
+
+// The value of `value`, written alone on its line with these lines below it.
+function parseNested(lines: string): AttributeValue | undefined {
+  const below = lines
+    .split('\n')
+    .map((line) => (line === '' ? line : `    ${line}`))
+    .join('\n');
+  return parse(`Project
+  value
+${below}`)[0]?.attributes[0]?.value;
 }
 
 describe('Parser blocks', () => {
   it('parses instances with and without ids', () => {
     expect(
-      parse(`Person { name = "John" }
-Person(john) {
+      parse(`Person
   name = "John"
-  age = 30
-}`),
+Person(john)
+  name = "John"
+  age = 30`),
     ).toMatchObject([
       {
         kind: NodeKind.Instance,
@@ -50,7 +62,7 @@ Person(john) {
   });
 
   it('parses a CRLF document', () => {
-    expect(parse('Person(john) {\r\n  name = "John"\r\n}\r\n')).toMatchObject([
+    expect(parse('Person(john)\r\n  name = "John"\r\n')).toMatchObject([
       {
         kind: NodeKind.Instance,
         name: 'Person',
@@ -62,13 +74,12 @@ Person(john) {
 
   it('preserves string, numeric and boolean literals', () => {
     expect(
-      parse(`Settings(settings) {
+      parse(`Settings(settings)
   title = "My App"
   description = 'A simple application'
   count = 42
   ratio = 3.14
-  enabled = true
-}`),
+  enabled = true`),
     ).toMatchObject([
       {
         attributes: [
@@ -84,16 +95,15 @@ Person(john) {
 
   it('parses deeply nested instances', () => {
     expect(
-      parse(`Organization(org) {
+      parse(`Organization(org)
   name = "Tech Corp"
-  Department(engineering) {
-    Team(backend) {
-      Employee(dev1) { name = "Developer One" }
+  Department(engineering)
+    Team(backend)
+      Employee(dev1)
+        name = "Developer One"
 
-      Employee(dev2) { name = "Developer Two" }
-    }
-  }
-}`),
+      Employee(dev2)
+        name = "Developer Two"`),
     ).toMatchObject([
       {
         name: 'Organization',
@@ -117,8 +127,11 @@ Person(john) {
     ]);
   });
 
-  it('allows a newline after the assignment operator', () => {
-    expect(parse('Foo {\n  a =\n    1\n}')).toMatchObject([{ attributes: [{ name: 'a', value: '1' }] }]);
+  it('reads a block with nothing below it as one without entries', () => {
+    expect(parse('Foo\n  Bar\nBaz(b)')).toMatchObject([
+      { name: 'Foo', children: [{ name: 'Bar', attributes: [], children: [], hasBody: true }] },
+      { name: 'Baz', id: 'b', attributes: [], children: [] },
+    ]);
   });
 
   it.each(['', '   \n  \t  \n  '])('parses empty or whitespace-only input', (source) => {
@@ -127,61 +140,72 @@ Person(john) {
 
   it('ignores comments', () => {
     expect(
-      parse(`
-// This is a comment
+      parse(`// This is a comment
 /* Multi-line
    comment */
-Person(john) {
+Person(john)
   // Another comment
-  name = "John" // inline comment
-}`),
+  name = "John" // inline comment`),
     ).toMatchObject([{ kind: NodeKind.Instance, name: 'Person', id: 'john' }]);
   });
 
   it.each([
-    'Person(john { name = "John" }',
-    'Component("string-id") { name = "test" }',
-    'Service(\'single-quoted\') { version = "1.0" }',
-    'Foo { a }',
+    'Person(john\n  name = "John"',
+    'Component("string-id")',
+    "Service('single-quoted')",
+    'Foo\n  a b',
     'Foo {',
+    'Foo\n  a =\n    1',
   ])('rejects invalid syntax: %s', (source) => {
     expect(() => parse(source)).toThrow(UnexpectedTokenException);
   });
+
+  it('asks for a value on the line of its name', () => {
+    expect(() => parse('Foo\n  a =\n  b = 1')).toThrow('Expected a value after =: write it on the same line');
+  });
 });
 
-describe('Parser separators', () => {
-  it('separates root blocks with newlines', () => {
-    expect(parse('A {}\n\nB {}\n')).toMatchObject([{ name: 'A' }, { name: 'B' }]);
+describe('Parser indentation', () => {
+  it('reads the entries of a block from the lines below it, two spaces deeper, up to a line indented less', () => {
+    expect(parse('A\n  B\n    x = 1\n  y = 2\nC\n\nD')).toMatchObject([
+      { name: 'A', attributes: [{ name: 'y' }], children: [{ name: 'B', attributes: [{ name: 'x' }] }] },
+      { name: 'C' },
+      { name: 'D' },
+    ]);
   });
 
-  it('separates block entries with newlines', () => {
-    expect(parse('Foo {\n  a = 1\n\n  b = "x"\n  Child {}\n  Items []\n}')).toMatchObject([
+  it('does not count blank lines and comment lines, however they are indented', () => {
+    expect(
+      parse('Foo\n\n      // a comment\n  a = 1\n// another\n\n  b = 2\n   /* a\n  block */\n  c = 3'),
+    ).toMatchObject([{ attributes: [{ name: 'a' }, { name: 'b' }, { name: 'c' }] }]);
+  });
+
+  it('lets an expression and a list of values span lines, whatever their indentation', () => {
+    expect(parse('Foo\n  a = {{\nreturn 1\n        }}\n  b = [1,\n2]\n  c = 3')).toMatchObject([
       {
-        attributes: [{ name: 'a' }, { name: 'b' }],
-        children: [{ name: 'Child' }, { name: 'Items' }],
+        attributes: [
+          { name: 'a', value: { source: 'return 1' } },
+          { name: 'b', value: { items: ['1', '2'] } },
+          { name: 'c' },
+        ],
       },
     ]);
   });
 
-  it('allows a single entry on the same line as its braces', () => {
-    expect(parse('Foo { a = 1 }')).toMatchObject([{ attributes: [{ name: 'a' }] }]);
-  });
-
   it.each([
-    'A {} B {}',
-    'A {},\nB {}',
-    'Foo { a = 1 b = 2 }',
-    'Foo { a = 1, b = 2 }',
-    'Foo { a = 1, }',
-    'Foo {\n  a = 1,\n  b = 2\n}',
-    'Foo {\n  a = 1\n  , b = 2\n}',
-    'Foo { Bar {} Baz {} }',
-    'Foo { A [ X(x) {} Y(y) {} ] }',
-    'Foo { A [ X(x) {}, Y(y) {} ] }',
-    'Foo { A [ X(x) {}, ] }',
-    'Foo { A [\n  X(x) {},\n  Y(y) {}\n] }',
-  ])('rejects %j', (source) => {
-    expect(() => parse(source)).toThrow(UnexpectedTokenException);
+    ['Foo\n   a = 1', 'This line is indented by 3 spaces: each level of indentation is 2 spaces at line 2'],
+    ['Foo\n\ta = 1', 'Indent with spaces, not tabs: each level of indentation is 2 spaces'],
+    ['Foo\n    a = 1', 'This line is indented by 4 spaces, but the entries of Foo are indented by 2'],
+    ['Foo(f)\n  A\n      a = 1', 'This line is indented by 6 spaces, but the entries of A are indented by 4'],
+    ['  Foo', 'This line is indented by 2 spaces, but the entries of the file start at column 1'],
+    ['Foo\n  a = 1\n    b = 2', 'A value written after = has nothing below it'],
+    ['Foo {\n  a = 1\n}', 'Blocks and objects are written by indentation, without braces'],
+    ['Foo\n  a = { b = 1 }', 'Blocks and objects are written by indentation, without braces'],
+    ['Foo\n  a = 1 b = 2', "Unexpected 'b': each entry is on a line of its own"],
+    ['Foo\n  a = 1, b = 2', "Unexpected ',': each entry is on a line of its own"],
+    ['Foo\nBar }', 'Blocks and objects are written by indentation, without braces'],
+  ])('rejects %j', (source, message) => {
+    expect(() => parse(source)).toThrow(message);
   });
 });
 
@@ -263,9 +287,7 @@ describe('Parser values', () => {
   it('parses null, distinct from the string "null"', () => {
     expect(parseValue('null')).toBe('null');
     expect(parseValue('"null"')).toBe('"null"');
-    expect(parseValue('{ a = null }')).toMatchObject({
-      entries: [{ name: 'a', value: 'null' }],
-    });
+    expect(parseNested('a = null')).toMatchObject({ entries: [{ name: 'a', value: 'null' }] });
   });
 
   it('parses a string containing an expression as a template', () => {
@@ -284,44 +306,34 @@ describe('Parser values', () => {
     ['[\n  1\n  ,\n\n  2\n\n]', ['1', '2']],
     ['[1, true]', ['1', 'true']],
     ['[null, 1]', ['null', '1']],
+    ['[@a, @b-c]', [{ id: 'a' }, { id: 'b-c' }]],
   ])('parses the list %j', (source, items) => {
     const value = parseValue(source);
     expect(value).toBeInstanceOf(ListValue);
     expect(value).toMatchObject({ items });
   });
 
-  it('parses a list of references and of objects', () => {
-    expect(parseValue('[@a, @b-c]')).toMatchObject({
-      items: [{ id: 'a' }, { id: 'b-c' }],
-    });
-    expect(parseValue('[\n{\n a = 1\n},\n{ a = 2 }\n]')).toMatchObject({
-      items: [{ entries: [{ name: 'a', value: '1' }] }, { entries: [{ name: 'a', value: '2' }] }],
-    });
-  });
-
   it.each([
-    ['{}', []],
-    ['{ a = 1 }', ['a']],
-    ['{ a = "x"\nb = "y" }', ['a', 'b']],
-    ['{\n  a = "x"\n\n  b = "y"\n}', ['a', 'b']],
-    ['{\n  x-custom = 1\n  Authorization = 2\n  type = 3\n}', ['x-custom', 'Authorization', 'type']],
-  ])('parses the object %j', (source, keys) => {
-    const value = parseValue(source);
+    ['', []],
+    ['// only a comment', []],
+    ['a = 1', ['a']],
+    ['a = "x"\n\nb = "y"', ['a', 'b']],
+    ['x-custom = 1\nAuthorization = 2\ntype = 3', ['x-custom', 'Authorization', 'type']],
+  ])('parses the object %j, written below its name', (lines, keys) => {
+    const value = parseNested(lines);
     expect(value).toBeInstanceOf(ObjectValue);
     expect((value as ObjectValue).entries.map(({ name }) => name)).toEqual(keys);
   });
 
   it('parses quoted keys as the text they stand for', () => {
-    const value = parseValue(
-      `{
-  "$ref" = 1
-  'application/json' = 2
-  "200" = 3
-  "null" = 4
-  "a\\u0062" = 5
-  "a \\{{ b }}" = 6
-  Content-Type = 7
-}`,
+    const value = parseNested(
+      `"$ref" = 1
+'application/json' = 2
+"200" = 3
+"null" = 4
+"a\\u0062" = 5
+"a \\{{ b }}" = 6
+Content-Type = 7`,
     );
     expect((value as ObjectValue).entries.map(({ name }) => name)).toEqual([
       '$ref',
@@ -335,26 +347,25 @@ describe('Parser values', () => {
   });
 
   it('rejects an expression in a quoted key', () => {
-    expect(() => parseValue('{\n  "a {{ b }}" = 1\n}')).toThrow(
-      'A key cannot contain an expression: write \\{{ for a literal {{ at line 3, position 6',
+    expect(() => parseNested('"a {{ b }}" = 1')).toThrow(
+      'A key cannot contain an expression: write \\{{ for a literal {{ at line 3, position 8',
     );
   });
 
   it('rejects $ in an unquoted key', () => {
-    expect(() => parseValue('{\n  $ref = 1\n}')).toThrow(UnexpectedTokenException);
+    expect(() => parseNested('$ref = 1')).toThrow(UnexpectedTokenException);
   });
 
-  it('tells the author to use a new line instead of a comma', () => {
-    expect(() => parseValue('{ a = 1, b = 2 }')).toThrow("Unexpected ',': put each entry on its own line");
-  });
-
-  it('parses nested objects', () => {
-    expect(parseValue('{ a = { b = { c = 1 }} }')).toMatchObject({
+  it('parses nested objects, each key alone on its line with its entries below it', () => {
+    expect(parseNested('a\n  b\n    c = 1\n  d = 2')).toMatchObject({
       entries: [
         {
           name: 'a',
           value: {
-            entries: [{ name: 'b', value: { entries: [{ name: 'c', value: '1' }] } }],
+            entries: [
+              { name: 'b', value: { entries: [{ name: 'c', value: '1' }] } },
+              { name: 'd', value: '2' },
+            ],
           },
         },
       ],
@@ -370,15 +381,8 @@ describe('Parser values', () => {
     '["a" "b"]',
     '[\n"a"\n"b"\n]',
     '[1',
-    '{ a = 1 b = 2 }',
-    '{ a = 1, b = 2 }',
-    '{ a = 1, }',
-    '{ a = 1,\n}',
-    '{\n  a = 1,\n  b = 2\n}',
-    '{ a = 1\n, b = 2 }',
-    '{ a }',
-    '{ a = "x" "y" }',
-    '{ a = 1',
+    '[{ a = 1 }]',
+    '{}',
     '%env()%',
     '%other(A)%',
     '@',
@@ -386,57 +390,193 @@ describe('Parser values', () => {
     'A.b',
     'A(x).B',
     '"x"\n"y"',
+    '- 1',
   ])('rejects the value %j', (source) => {
     expect(() => parseValue(source)).toThrow(UnexpectedTokenException);
+  });
+
+  it('asks for a list of objects to be written with items', () => {
+    expect(() => parseValue('[{ a = 1 }]')).toThrow('A list of objects is written with - items');
+  });
+
+  it.each([
+    ['a = 1 b = 2', "Unexpected 'b': each entry is on a line of its own"],
+    ['a = 1, b = 2', "Unexpected ',': each entry is on a line of its own"],
+    ['a: string', 'In an object, write a = value'],
+    ['a = 1\n- b = 2', 'value is an object, so its entries are written as key = value, not as - items'],
+  ])('rejects the object entries %j', (lines, message) => {
+    expect(() => parseNested(lines)).toThrow(message);
+  });
+});
+
+describe('Parser items', () => {
+  it('parses a list of values written as items', () => {
+    expect(parseNested('- "a"\n- 1\n- {{ x }}\n- @b\n- [1, 2]')).toMatchObject({
+      items: ['"a"', '1', { source: 'x' }, { id: 'b' }, { items: ['1', '2'] }],
+    });
+  });
+
+  it('parses a list of objects, whose first entry follows the dash and the rest align with it', () => {
+    expect(parseNested('- name = "Ada"\n  email = "a"\n- name = "Grace"')).toMatchObject({
+      items: [{ entries: [{ name: 'name' }, { name: 'email' }] }, { entries: [{ name: 'name', value: '"Grace"' }] }],
+    });
+  });
+
+  it('parses an item whose first key has an object or a list below it, as MongoDB documents do', () => {
+    const value = parseNested(`- "$match"
+    _id
+      "$oid" = ":id"
+- "$or"
+    - "$expr"
+        "$eq" = [":status", null]
+    - status = ":status"
+- "$unset" = "buyer"`);
+    expect(value).toMatchObject({
+      items: [
+        {
+          entries: [{ name: '$match', value: { entries: [{ name: '_id', value: { entries: [{ name: '$oid' }] } }] } }],
+        },
+        {
+          entries: [
+            {
+              name: '$or',
+              value: {
+                items: [
+                  {
+                    entries: [
+                      { name: '$expr', value: { entries: [{ name: '$eq', value: { items: ['":status"', 'null'] } }] } },
+                    ],
+                  },
+                  { entries: [{ name: 'status' }] },
+                ],
+              },
+            },
+          ],
+        },
+        { entries: [{ name: '$unset', value: '"buyer"' }] },
+      ],
+    });
+  });
+
+  it.each([
+    ['- a = 1\nb = 2', 'value is a list, so each of its entries is an item, starting with -'],
+    ['-  a = 1', 'Write an item on the line of its dash, after one space'],
+    ['- word', "'word' is not a value: quote a string"],
+    ['- "a"\n  b = 1', 'A value written after = has nothing below it'],
+  ])('rejects the items %j', (lines, message) => {
+    expect(() => parseNested(lines)).toThrow(message);
+  });
+});
+
+describe('Parser declarations', () => {
+  const declared = (lines: string): Node[] =>
+    parse(
+      `Params\n${lines
+        .split('\n')
+        .map((line) => (line === '' ? line : `  ${line}`))
+        .join('\n')}`,
+    )[0]?.children ?? [];
+
+  it('reads a property as its name, ? if it may be left out, its type and its default', () => {
+    expect(declared('name: string\nlastname?: string\nshout: boolean = false\n"@type": string')).toMatchObject([
+      { name: 'name', declaration: { optional: false, type: { kind: 'word', name: 'string' } } },
+      { name: 'lastname', declaration: { optional: true, type: { kind: 'word', name: 'string' } } },
+      { name: 'shout', declaration: { optional: false, defaultValue: 'false' } },
+      { name: '@type', declaration: { type: { kind: 'word', name: 'string' } } },
+    ]);
+  });
+
+  it('reads the types of the notation', () => {
+    const [a, b, c, d, e, f] = declared(
+      'a: @address\nb: [string]\nc: map(number)\nd: "NL" | "DE" |\n  "FR"\ne: date-time\nf: [@error]',
+    );
+    expect(a?.declaration?.type).toMatchObject({ kind: 'reference', reference: { id: 'address' } });
+    expect(b?.declaration?.type).toMatchObject({ kind: 'list', items: { kind: 'word', name: 'string' } });
+    expect(c?.declaration?.type).toMatchObject({ kind: 'map', values: { kind: 'word', name: 'number' } });
+    expect(d?.declaration?.type).toMatchObject({ kind: 'enum', values: ['"NL"', '"DE"', '"FR"'] });
+    expect(e?.declaration?.type).toMatchObject({ kind: 'word', name: 'date-time' });
+    expect(f?.declaration?.type).toMatchObject({ kind: 'list', items: { kind: 'reference' } });
+  });
+
+  it('reads the keywords and properties below a property, and leaves out its type when they give it', () => {
+    expect(declared('weight: number\n  exclusiveMinimum = 0\npayment?:\n  id: string')).toMatchObject([
+      { name: 'weight', attributes: [{ name: 'exclusiveMinimum' }] },
+      { name: 'payment', declaration: { optional: true, type: undefined }, children: [{ name: 'id' }] },
+    ]);
+  });
+
+  it('reads the item of a list, a type with keywords below it, or the properties of an object', () => {
+    const [tags, items] = declared(
+      'tags:\n  - string\n    minLength = 1\nitems:\n  minItems = 1\n  - sku: string\n    quantity: integer',
+    );
+    expect(tags?.children).toMatchObject([
+      { item: true, declaration: { type: { kind: 'word', name: 'string' } }, attributes: [{ name: 'minLength' }] },
+    ]);
+    expect(items).toMatchObject({
+      attributes: [{ name: 'minItems' }],
+      children: [{ item: true, children: [{ name: 'sku' }, { name: 'quantity' }] }],
+    });
+  });
+
+  it('reads a type after the header of a block', () => {
+    expect(parse('Workflow(w)\n  Params: string\n    description = "x"\nSchema(code): string')).toMatchObject([
+      { children: [{ name: 'Params', declaration: { type: { kind: 'word', name: 'string' } } }] },
+      { name: 'Schema', id: 'code', declaration: { type: { kind: 'word', name: 'string' } } },
+    ]);
+  });
+
+  it.each([
+    ['a: string | integer', "'|' lists the values a property may take"],
+    ['a: "x" | string', "'|' lists the values a property may take"],
+    ['a? string', "Expected ':' after a?, as in a?: string"],
+    ['a: map(', 'Expected a type'],
+    ['a: [string', 'Unexpected token'],
+    ['a: =', 'Expected a value after ='],
+    ['"a" = 1', 'A quoted name is the name of a property'],
+  ])('rejects %j', (lines, message) => {
+    expect(() => declared(lines)).toThrow(message);
   });
 });
 
 describe('Parser ids', () => {
-  it.each([
-    'null { }',
-    'Foo(null) { }',
-    'Foo { null = 1 }',
-    'Foo { null { } }',
-    'Foo { a = { null = 1 } }',
-    'Foo { A [ null { } ] }',
-  ])('rejects the reserved word null as a name: %s', (source) => {
-    expect(() => parse(source)).toThrow(UnexpectedTokenException);
-  });
+  it.each(['null', 'Foo(null)', 'Foo\n  null = 1', 'Foo\n  null', 'Foo\n  a\n    null = 1', 'Foo\n  A\n    null'])(
+    'rejects the reserved word null as a name: %s',
+    (source) => {
+      expect(() => parse(source)).toThrow(UnexpectedTokenException);
+    },
+  );
 
   it('accepts names that only start with null', () => {
-    expect(parse('Foo(nullable) { null_value = 1 }')).toMatchObject([
+    expect(parse('Foo(nullable)\n  null_value = 1')).toMatchObject([
       { id: 'nullable', attributes: [{ name: 'null_value', value: '1' }] },
     ]);
   });
 
   it.each(['my-http-api', 'a_b-c', 'trailing-', 'true-x', 'null-x'])('accepts the hyphenated id %s', (id) => {
-    expect(parse(`Foo(${id}) {}`)).toMatchObject([{ id }]);
+    expect(parse(`Foo(${id})`)).toMatchObject([{ id }]);
   });
 
-  it.each([
-    'Foo-Bar { }',
-    'Foo { Bar-Baz { } }',
-    'Foo { my-attr = 1 }',
-    'Foo { my-list [ ] }',
-    'Foo(-a) { }',
-    'Foo { a = some-word }',
-  ])('rejects a hyphen outside an id or object key: %s', (source) => {
-    expect(() => parse(source)).toThrow(UnexpectedTokenException);
-  });
+  it.each(['Foo-Bar', 'Foo\n  Bar-Baz', 'Foo\n  my-attr = 1', 'Foo\n  my-list', 'Foo(-a)', 'Foo\n  a = some-word'])(
+    'rejects a hyphen outside an id or object key: %s',
+    (source) => {
+      expect(() => parse(source)).toThrow(UnexpectedTokenException);
+    },
+  );
 });
 
-describe('Parser collections and imports', () => {
-  it('parses a collection of blocks in order', () => {
-    const [root] = parse(`Project {
-  Items [
-    A(a) { x = 1 }
+describe('Parser blocks below blocks, and imports', () => {
+  it('parses the blocks below a block in order, as blocks', () => {
+    const [root] = parse(`Project
+  Items
+    A(a)
+      x = 1
 
-    B(b-c) {}
-  ]
-}`);
+    B(b-c)`);
+    // Whether Items is a collection or a child, the DSL learns from the
+    // manifests (DSL-043).
     expect(root?.children).toMatchObject([
       {
-        kind: NodeKind.Collection,
+        kind: NodeKind.Instance,
         name: 'Items',
         children: [
           { kind: NodeKind.Instance, name: 'A', id: 'a' },
@@ -446,18 +586,12 @@ describe('Parser collections and imports', () => {
     ]);
   });
 
-  it('parses an empty collection', () => {
-    expect(parse('P { A [] }')[0]?.children).toMatchObject([{ kind: NodeKind.Collection, name: 'A', children: [] }]);
-  });
-
   it('parses an import in its position', () => {
-    const [root] = parse(`Project {
-  Items [
-    A(a) {}
+    const [root] = parse(`Project
+  Items
+    A(a)
     import "./b.tess"
-    import './c.tess'
-  ]
-}`);
+    import './c.tess'`);
     expect(root?.children[0]?.children).toMatchObject([
       { kind: NodeKind.Instance, name: 'A' },
       { kind: NodeKind.Import, path: './b.tess' },
@@ -466,33 +600,29 @@ describe('Parser collections and imports', () => {
   });
 
   it('parses an import as an entry of a block body, in order with its other entries', () => {
-    const [root] = parse(`P {
+    const [root] = parse(`P
   x = 1
-  A(a) {}
+  A(a)
   import "./b.tess"
-  Items [
-    import "./c.tess"
-  ]
-}`);
+  Items
+    import "./c.tess"`);
     expect(root?.children).toMatchObject([
       { kind: NodeKind.Instance, name: 'A' },
       { kind: NodeKind.Import, path: './b.tess' },
-      { kind: NodeKind.Collection, name: 'Items', children: [{ kind: NodeKind.Import, path: './c.tess' }] },
+      { kind: NodeKind.Instance, name: 'Items', children: [{ kind: NodeKind.Import, path: './c.tess' }] },
     ]);
   });
 
   it.each([
-    'import "./a.tess"',
-    'P { import }',
-    'P { import foo }',
-    'P { import = "./a.tess" }',
-    'P { A [ import ] }',
-    'P { A [ import foo ] }',
-    'P { A [ x = 1 ] }',
-    'P { A [ "x" ] }',
-    'P { A [ X(x) {}',
-  ])('rejects %s', (source) => {
-    expect(() => parse(source)).toThrow(UnexpectedTokenException);
+    ['import "./a.tess"', 'A file holds blocks'],
+    ['P\n  import', 'An import names the file it brings in'],
+    ['P\n  import foo', 'An import names the file it brings in'],
+    ['P\n  import = "./a.tess"', 'An import names the file it brings in'],
+    ['P\n  A\n    import foo', 'An import names the file it brings in'],
+    ['P\n  import "./a.tess"\n    x = 1', 'A value written after = has nothing below it'],
+    ['P\n  A\n    "x"', 'A quoted name is the name of a property'],
+  ])('rejects %j', (source, message) => {
+    expect(() => parse(source)).toThrow(message);
   });
 });
 
@@ -501,9 +631,11 @@ describe('Parser removed syntax', () => {
     'type Person { name: string }',
     'type Person { name?: string }',
     'type Person { items: Item[] }',
-    'Foo { a = Actor(customer) }',
-    'Foo { a = System.main }',
-    'Foo { a = word }',
+    'Foo\n  a = Actor(customer)',
+    'Foo\n  a = System.main',
+    'Foo\n  a = word',
+    'Foo { a = 1 }',
+    'Foo\n  Items [\n    A(a)\n  ]',
   ])('rejects %s', (source) => {
     expect(() => parse(source)).toThrow(UnexpectedTokenException);
   });
@@ -549,9 +681,8 @@ describe('Parser examples', () => {
       kind: NodeKind.Instance,
       name: 'Project',
     });
-    expect(collect(nodes, NodeKind.Collection).map(({ name }) => name)).toEqual(
-      expect.arrayContaining(['Sinks', 'Routes', 'Handlers', 'Responders', 'Steps']),
-    );
+    const instances = collect(nodes, NodeKind.Instance);
+    expect(instances.map(({ name }) => name)).toEqual(expect.arrayContaining(['Handlers', 'Responders', 'Steps']));
     // The project's definitions are written directly in it.
     expect(nodes[0]?.children.map(({ name }) => name)).toEqual(
       expect.arrayContaining(['Config', 'Logger', 'AnthropicModel', 'HttpConnector', 'HttpListener', 'Workflow']),
@@ -578,14 +709,15 @@ describe('Parser examples', () => {
       ObjectValue,
       ObjectValue,
     ]);
-    const sinks = find(nodes, 'Logger')?.children.find(({ name }) => name === 'Sinks');
-    expect(sinks?.kind).toBe(NodeKind.Collection);
+    // The sinks are written below Sinks, which the parser reads as a block:
+    // only the manifests say it is a collection (DSL-043).
+    const sinks = find(nodes, 'Sinks');
     expect(sinks?.children.map(({ name, id }) => [name, id])).toEqual([
       ['ConsoleSink', null],
       ['SplunkSink', null],
     ]);
     // The listener's handlers, and the aliases of them in a route.
-    const handlers = collect(nodes, NodeKind.Instance).filter(({ name }) => name === 'Handler');
+    const handlers = instances.filter(({ name }) => name === 'Handler');
     expect(handlers.slice(0, 4).map(({ id, reference, hasBody }) => [id, reference, hasBody])).toEqual([
       ['validate-auth-header', false, true],
       ['validate-request-id', false, true],

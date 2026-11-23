@@ -60,14 +60,15 @@ A workflow knows nothing about HTTP: it takes parameters and returns a result. T
 
 A script is a text file, by convention `index.tess`, made of nested **blocks**:
 
-```hcl
-Project {
+```text
+Project
   title = "Hello"
 
-  HttpListener(api) { ... }
+  HttpListener(api)
+    …
 
-  Workflow(greet) { ... }
-}
+  Workflow(greet)
+    …
 ```
 
 Here `...` stands for content that the example leaves out. Each block has a **type**, such as `HttpListener`, and the type decides what the block accepts: its attributes, the blocks it can hold, and where expressions may appear. This is what lets `tessere validate` check a whole script before anything runs.
@@ -147,37 +148,30 @@ This section covers how a script is written: its blocks, ids and values, how blo
 
 ### Blocks
 
-Every script is a single `Project` block with other blocks nested inside it. A block has a type, an id in parentheses if its type takes one, and a body in braces:
+Every script is a single `Project` block with other blocks nested inside it. A block has a type, and an id in parentheses if its type takes one. Its entries are the lines below it, indented by two more spaces:
 
-```hcl
-Workflow(greet) {
+```text
+Workflow(greet)
   description = "Greets someone by name."
 
-  Params {
-    Properties [
-      Property(name) {
-        type = "string"
-      }
-    ]
-  }
+  Params
+    name?: string
 
-  Result {
-    type = "string"
-  }
+  Result: string
 
-  Steps [
-    DataStep(message) {
+  Steps
+    DataStep(message)
       resolver = {{ `Hello, ${params.name}!` }}
-    }
-  ]
-}
 ```
 
 Inside a block, each entry goes on a line of its own:
 
 - `name = value` sets an **attribute**. Attribute names start with a lower-case letter or `_`.
-- A capitalized name with braces is a **child block**, such as `Config { ... }` or a handler's `Workflow(@greet) { ... }`.
-- A capitalized name with brackets is a **collection** of blocks, such as `Routes [ ... ]` or `Steps [ ... ]`.
+- A capitalized name with entries below it is a **child block**, such as `Config` or a handler's `Workflow(@greet)`.
+- A capitalized name with blocks below it is a **collection**, such as `Routes` or `Steps`.
+- In a schema, such as `Params` or `Result`, `name: type` declares a property ([Parameters and result](#parameters-and-result)).
+
+Indentation is exactly two spaces per level, never a tab, and a line that is indented differently is an error that says how far it should be. When a line is indented one level too deep, so that it lands in a block that doesn't take it, `tessere validate` names the block one level up that does. Blank lines and comments can go anywhere. There are no braces: what a block holds is what is indented below it.
 
 The blocks written directly in `Project` are its `Config`, its `Logger` and the project's **definitions**: its models, connectors, listeners, agents, workflows and named schemas. They go in any order, with no collection around them, because each one's type says what it is: `HttpListener` is a listener and `Workflow` is a workflow.
 
@@ -201,8 +195,8 @@ Expressions read a step's value by its id, as `state.<id>`, so use `_` rather th
 | Number               | `8080`, `-1.5`, `1e3`, `0x1F`, `30_000`                       |
 | Boolean              | `true`, `false`                                               |
 | Null                 | `null`                                                        |
-| List                 | `["a", "b"]`                                                  |
-| Object               | `{ key = value }`, one pair per line                          |
+| List                 | `["a", "b"]`, or `- ` items below its name                    |
+| Object               | Its name, with one `key = value` below it per line            |
 | Reference            | `@greet`                                                      |
 | Environment variable | `%env(PORT, "8080")%` (only available in `Config`)            |
 | Secret from a vault  | `%secret(API_TOKEN)%` (only available in `Config`)            |
@@ -213,14 +207,22 @@ References are described [below](#references), enviroment variables and secrets 
 
 A number can group its digits with underscores, as in JavaScript: `30_000` is the same as `30000`. Every amount of time in a script is in milliseconds, so `timeout = 30_000` waits 30 seconds.
 
-Items in a list are separated by commas, with no comma after the last. An object is written like a block's body, with one `key = value` per line:
+An object is its name alone on a line, with one `key = value` below it per line, and an object inside it is a key with its own entries below it. A name with nothing below it is an empty object. Items in brackets are separated by commas, with no comma after the last; a list can also be written as items below its name, each starting with `- `, which suits a list of objects:
 
-```hcl
-body = {
+```text
+body
   message = {{ workflow.message }}
   tags = ["new", "priority"]
-}
+  customer
+    name = "Ada"
+  lines
+    - sku = "T-01"
+      quantity = 2
+    - sku = "T-02"
+      quantity = 1
 ```
+
+An item that is an object has its first entry after the dash, and its other entries aligned with that one.
 
 A key can contain `-`, as in `Content-Type`. Quote a key that holds anything else, such as `"@timestamp"` or `"application/json"`.
 
@@ -233,31 +235,28 @@ A key can contain `-`, as in `Content-Type`. Quote a key that holds anything els
 A reference, written `@id`, points to one of the project's definitions by its id. It stands for the block itself, not for a copy of it. A reference takes one of three forms:
 
 - **An attribute's value.** In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a step's `connector` must point to a connector.
-- **The id of a call.** In a handler, `Workflow(@greet) { params = ... }` calls the workflow `greet` with those parameters.
+- **The id of a call.** In a handler, `Workflow(@greet)`, with `params` below it, calls the workflow `greet` with those parameters.
 - **An alias.** A block written with a reference and no body is an **alias**: it stands for the block of the same type and id in a collection of one of the blocks around it. In a route's `Handlers`, `Handler(@check-token)` runs the listener's handler `check-token`, which is written once and used by several routes.
 
 ### Splitting a script into files
 
-An `import` brings in the blocks of another file. It can stand wherever a block can: directly in `Project`, which is how a large project keeps each listener or workflow in a file of its own, or in a collection:
+An `import` brings in the blocks of another file. It can stand wherever a block can: directly in `Project`, which is how a large project keeps each listener or workflow in a file of its own, or in a collection. Its blocks start at the first column of the imported file, and are indented to where the import stands:
 
-```hcl
-Project {
+```text
+Project
   title = "Shop"
 
   import "./listener/web-listener.tess"
   import "./workflow/checkout.tess"
-}
 ```
 
 In a collection, the imported blocks are entries of the collection, such as the responders of a handler:
 
-```hcl
-Responders [
-  Responder(ok) {
+```text
+Responders
+  Responder(ok)
     body = {{ workflow }}
-  }
   import "./server-error.responder.tess"
-]
 ```
 
 The blocks of the imported file are inserted at that position and checked as if you had written them there. An import path is relative to the file that contains it. An imported file holds one or more blocks and may import other files, but not in a cycle.
@@ -321,14 +320,13 @@ Some problems only show when the service starts, such as an environment variable
 
 The project's `Config` block holds the values a service depends on, such as ports, addresses and tokens. It is the only block that can read environment variables and secrets. Every other block reads `config`, so the values a service depends on are in one place:
 
-```hcl
-Config {
+```text
+Config
   port = %env(PORT, "8080")%
   api_url = %env(API_URL)%
   api_token = %secret(API_TOKEN)%
   region = "eu-west-1"
   auth = "Bearer {{ config.api_token }}"
-}
 ```
 
 - **`%env(NAME)%`** reads the environment variable `NAME` when the service starts. If it isn't set, the service doesn't start, and the error names the variable and where the script reads it. Use this for a value the service can't do without.
@@ -346,12 +344,10 @@ Some blocks have a `Config` child of their own, such as `HttpListener` and `Http
 
 Environment variables are strings. Where a block expects a number or a boolean, a string written exactly as one, such as `"8080"` or `"true"`, is converted when the service starts. Anything else stops the start, with an error such as `Config.port must be an integer, not 'abc'`. To compute with a value, convert it yourself, as `Number(config.port)` does here:
 
-```hcl
-HttpListener(api) {
-  Config {
+```text
+HttpListener(api)
+  Config
     port = {{ Number(config.port) }}
-  }
-}
 ```
 
 ### Values from files
@@ -364,24 +360,22 @@ A page to serve, an agent's long instructions or a table of rates is easier to w
 
 Unlike the environment, files belong to the project, so you can read one where it is used, anywhere you could write the value itself:
 
-```hcl
-Responder(page) {
-  headers = { "content-type" = "text/html; charset=utf-8" }
+```text
+Responder(page)
+  headers
+    "content-type" = "text/html; charset=utf-8"
   body = %file("chat.html")%
-}
 
-Agent(packaging-advisor) {
+Agent(packaging-advisor)
   instructions = %file("prompts/packaging-advisor.md")%
-  ...
-}
+  …
 ```
 
 An expression can't read a file. When one needs the data, read the file into `Config`, and let the expression read it from there:
 
-```hcl
-Config {
+```text
+Config
   shipping_rates = %yaml("data/shipping-rates.yaml")%
-}
 
 resolver = {{
   const rate = config.shipping_rates[params.country]
@@ -395,16 +389,15 @@ The path is relative to the script that reads it, and it can't leave the [projec
 
 An expression, written between `{{` and `}}`, computes a value:
 
-```hcl
-params = {
+```text
+params
   name = {{ request.params.name }}
   shout = {{ request.query.shout === "true" }}
-}
 ```
 
 Expressions are JavaScript by default. An expression is either a single JavaScript expression, whose result is the value, or several statements, whose `return` gives the value:
 
-```hcl
+```text
 resolver = {{
   const adults = params.people.filter((person) => person.age >= 18)
   return { count: adults.length, names: adults.map((person) => person.name) }
@@ -479,7 +472,7 @@ The expressions of a workflow must give the same result for the same input, so t
 
 A string with expressions inside it is a template, and it always gives a string:
 
-```hcl
+```text
 Authorization = "Bearer {{ config.api_token }}"
 ```
 
@@ -489,7 +482,7 @@ Inside a template, use the other kind of quote from the string's own: `"Hello, {
 
 For documents such as HTML or XML, choose the Mustache engine by writing `(mus)` before the braces. A Mustache expression always gives a string:
 
-```hcl
+```text
 body = (mus){{
   <ul>
     {{#workflow.items}}<li>{{name}}</li>{{/workflow.items}}
@@ -503,75 +496,64 @@ body = (mus){{
 
 A workflow takes parameters, runs its steps in order and returns a result. It knows nothing about what started it, so a request, a schedule or a file change can all run the same workflow:
 
-```hcl
-Workflow(place-order) {
+```text
+Workflow(place-order)
   description = "Accepts an order if there is enough stock."
 
-  Params {
-    Properties [
-      Property(item) {
-        type = "string"
-        required = true
-      }
-      Property(quantity) {
-        type = "integer"
-        minimum = 1
-        default = 1
-      }
-    ]
-  }
+  Params
+    item: string
+    quantity: integer = 1
+      minimum = 1
 
-  Result {
-    Properties [
-      Property(accepted) {
-        type = "boolean"
-      }
-    ]
-  }
+  Result
+    accepted?: boolean
 
-  Steps [
-    ...
-  ]
-}
+  Steps
+    …
 ```
 
 ### Parameters and result
 
-`Params` declares the parameters, and `Result` the result. Each is a **schema**: usually an object, with a `Property` block in its `Properties` for each parameter or field.
+`Params` declares the parameters, and `Result` the result. Each is a **schema**: usually an object, with a line for each parameter or field, its name, a colon and its type, as in `item: string`. The keywords that constrain a property, such as `minimum`, go on the lines below it.
 
-- A property may be left out unless it says `required = true`. `default` gives the value to use when it is left out.
+- A property must be given, unless a `?` follows its name, as in `note?: string`, or it has a default, written after its type, as in `quantity: integer = 1`.
 - An object takes only the properties it declares.
-- The parameters can also be a single value, such as a string, with `type = "string"`.
+- A type is a word, such as `string`, `integer`, `boolean` or `any`; a format, such as `email` or `date`, which is a string of that form; the values a property may take, as in `"NL" | "DE" | "FR"`; a list, as in `[string]`; or a map, as in `map(number)`.
+- A list whose items are objects, or need keywords of their own, has its item below it as a `- ` line, with the item's properties after the dash, as in `- sku: string`.
+- The parameters can also be a single value, with the type after the block's name, as in `Params: string`.
 - A workflow without `Params` takes no parameters.
-- Every workflow has a `Result`, so that whoever calls it knows what it gets. A workflow whose result shouldn't be checked says so with `type = "any"`.
+- Every workflow has a `Result`, so that whoever calls it knows what it gets. A workflow whose result shouldn't be checked says so with `Result: any`.
 
-Each keyword implies its type, so you need `type` only where nothing else says it: `Properties` makes an object, `Items` a list, `minLength` or `format = "email"` a string. `tessere validate` reports a keyword the language doesn't have, or one that belongs to another type, such as `maxLength` on a number. The [Reference](reference.md#schemas) lists every type, keyword and format.
+```text
+Result
+  total: integer
+  customers:
+    - name: string
+      email?: email
+      tier: "gold" | "silver" = "silver"
+```
+
+`tessere validate` reports a type or a keyword the language doesn't have, or a keyword that belongs to another type, such as `maxLength` on a number. The [Reference](reference.md#schemas) lists every type, keyword and format.
 
 The workflow checks its parameters before it runs any step, and applies their defaults. Parameters that don't match are rejected, and an HTTP listener answers 400. When the workflow ends, it checks its result the same way. A result that doesn't match is a mistake in the script, so the listener answers 500.
 
 `Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one; a skipped step doesn't count. A workflow can have a resolver and no steps at all.
 
-A shape that several workflows share, such as an address, can be written once in `Project` as `Schema(address) { ... }` and used as `type = @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
+A shape that several workflows share, such as an address, can be written once in `Project` as `Schema(address)`, with its properties below it, and used as a type, as in `to: @address`. A property that holds a secret, such as a password or a token, says `sensitive = true`, so that it is left out of the log.
 
 ### Rules for parameters
 
 A schema can't state everything, such as that a quantity must be a multiple of 24, or that one date must come after another. For that, `Params` can have `Rules`. Each rule has a `condition`, which reads `params`, and an `error` to report when the condition doesn't hold. The attributes of `error` are yours to choose:
 
-```hcl
-Params {
-  Properties [
-    ...
-  ]
-  Rules [
-    Rule(whole-boxes) {
+```text
+Params
+  …
+  Rules
+    Rule(whole-boxes)
       path = "quantity"
       condition = {{ params.quantity % 24 === 0 }}
-      error = {
+      error
         message = "quantity must be a multiple of 24"
-      }
-    }
-  ]
-}
 ```
 
 `path` names the parameter the rule is about. It is reported with the rule's name and its error, and `tessere validate` checks that it names a parameter. A rule that reads an optional parameter can say `when = "account"`, so that it runs only when `account` is given, and its condition needn't check for that.
@@ -592,19 +574,15 @@ The steps run one after another. A step that produces a value stores it in the s
 
 Agents add two more steps, `AgentStep` and `PromptStep` ([Calling an agent](#calling-an-agent)). A short example:
 
-```hcl
-Steps [
-  HaltStep(stranger) {
+```text
+Steps
+  HaltStep(stranger)
     condition = {{ params.name === "stranger" }}
     resolver = {{ ({ message: "I don't talk to strangers", refused: true }) }}
-  }
-  DataStep(text) {
+  DataStep(text)
     resolver = {{ `${config.greeting}, ${params.name}!` }}
-  }
-  DataStep(reply) {
+  DataStep(reply)
     resolver = {{ ({ message: state.text, refused: false }) }}
-  }
-]
 ```
 
 Steps read `config`, `params` and `state`, and nothing about the request that started the workflow. Whatever a workflow needs from the request, the handler passes as a parameter.
@@ -613,20 +591,16 @@ Steps read `config`, `params` and `state`, and nothing about the request that st
 
 Every step takes a `condition`, and runs only when it gives `true`. A step that is skipped stores `null`, so the steps after it can tell:
 
-```hcl
-Steps [
-  ConnectorStep(loyalty) {
+```text
+Steps
+  ConnectorStep(loyalty)
     condition = {{ state.customer.data.loyaltyId !== null }}
     connector = @loyalty
-    options = {
+    options
       method = "GET"
       path = {{ `/accounts/${state.customer.data.loyaltyId}` }}
-    }
-  }
-  DataStep(points) {
+  DataStep(points)
     resolver = {{ state.loyalty?.data.points ?? 0 }}
-  }
-]
 ```
 
 A condition must give `true` or `false`: write `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. Anything else fails the step. A condition on a `BundleStep` skips all of its steps. A `HaltStep` halts whenever it runs, so its condition says when.
@@ -635,29 +609,17 @@ A condition must give `true` or `false`: write `{{ state.order.items.length > 0 
 
 A step that stores a value can say what the value is, with a `Result`: a schema, like a workflow's. It tells whoever reads the script what `state.<id>` holds, and the value is checked once the step has run, with the schema's defaults applied. That is most useful for a value from another system, which is then checked as it arrives:
 
-```hcl
-ConnectorStep(stock) {
+```text
+ConnectorStep(stock)
   connector = @warehouse
-  options = {
+  options
     method = "GET"
     path = {{ `/stock/${params.item}` }}
-  }
   // The response has other keys too, which this workflow doesn't read.
-  Result {
+  Result
     additionalProperties = true
-    Properties [
-      Property(data) {
-        required = true
-        Properties [
-          Property(available) {
-            type = "integer"
-            required = true
-          }
-        ]
-      }
-    ]
-  }
-}
+    data:
+      available: integer
 ```
 
 A value that doesn't match fails the step, and so the workflow, with the error `WORKFLOW_STEP_INVALID_RESULT`, whose message says what is wrong. A step's `Result` is optional. A `HaltStep` and a `LogStep` store no value, so they have none. A `PromptStep`'s `Result` is also the shape the model is asked for.
@@ -666,18 +628,14 @@ A value that doesn't match fails the step, and so the workflow, with the error `
 
 A `WorkflowStep` runs another workflow, so that one workflow can serve several. Its `params` are checked against the other workflow's `Params`, as a handler's are:
 
-```hcl
-Steps [
-  WorkflowStep(address) {
+```text
+Steps
+  WorkflowStep(address)
     workflow = @lookup-address
-    params = {
+    params
       customerId = {{ params.customerId }}
-    }
-  }
-  DataStep(price) {
+  DataStep(price)
     resolver = {{ state.address.country === "NL" ? 10 : 25 }}
-  }
-]
 ```
 
 If the other workflow rejects the parameters it is given, the workflow that called it fails, and the HTTP listener answers 500: the mistake is in the script, not in the request. Workflows can't call each other in a cycle, and `tessere validate` reports it.
@@ -686,32 +644,24 @@ If the other workflow rejects the parameters it is given, the workflow that call
 
 A `BundleStep` groups steps, and builds one value from theirs with its `resolver`. With `concurrent = true`, its steps run at the same time, so a workflow that needs two systems doesn't wait for one before it asks the other:
 
-```hcl
-Steps [
-  BundleStep(profile) {
+```text
+Steps
+  BundleStep(profile)
     concurrent = true
-    Steps [
-      ConnectorStep(user) {
+    Steps
+      ConnectorStep(user)
         connector = @users
-        options = {
+        options
           method = "GET"
           path = {{ `/users/${params.userId}` }}
-        }
-      }
-      ConnectorStep(orders) {
+      ConnectorStep(orders)
         connector = @orders
-        options = {
+        options
           method = "GET"
           path = {{ `/orders?user=${params.userId}` }}
-        }
-      }
-    ]
     resolver = {{ ({ name: state.user.data.name, orders: state.orders.data }) }}
-  }
-  DataStep(summary) {
+  DataStep(summary)
     resolver = {{ `${state.profile.name} has ${state.profile.orders.length} orders` }}
-  }
-]
 ```
 
 What a step or resolver can read of `state` depends on where it is:
@@ -746,42 +696,30 @@ A **listener** receives requests from outside and starts workflows. This section
 
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
-```hcl
-HttpListener(api) {
-  Config {
+```text
+HttpListener(api)
+  Config
     port = {{ Number(config.port) }}
-  }
 
-  Routes [
-    Route(get-customer) {
+  Routes
+    Route(get-customer)
       method = "GET"
       path = "/customers/{customerId}"
 
-      Handlers [
-        Handler {
-          Workflow(@get-customer) {
-            params = {
+      Handlers
+        Handler
+          Workflow(@get-customer)
+            params
               customerId = {{ request.params.customerId }}
-            }
-          }
 
-          Responders [
-            Responder(found) {
+          Responders
+            Responder(found)
               condition = {{ workflow.found }}
               body = {{ workflow.customer }}
-            }
-            Responder(not-found) {
+            Responder(not-found)
               statusCode = 404
-              body = {
+              body
                 message = "No such customer"
-              }
-            }
-          ]
-        }
-      ]
-    }
-  ]
-}
 ```
 
 The listener's `Config` sets its `port`. It can also set its `host` (`0.0.0.0` by default) and its `drainTimeout`, the number of milliseconds that requests in progress get to finish when the service stops (10000 by default, or 10 seconds).
@@ -818,77 +756,57 @@ The handler then proceeds as follows:
 
 So a first handler can check a request, such as its token, and answer only when the check fails. A handler's `store` keeps values in `vars` for the handlers after it:
 
-```hcl
-HttpListener(api) {
+```text
+HttpListener(api)
   // Written once, with an id, and run where a route refers to it.
-  Handlers [
-    Handler(check-token) {
-      Workflow(@check-token) {
-        params = {
+  Handlers
+    Handler(check-token)
+      Workflow(@check-token)
+        params
           token = {{ request.headers.authorization }}
-        }
-      }
       // What the handlers after this one need, kept in vars.
-      store = {
+      store
         customerId = {{ workflow.customerId }}
-      }
-      Responders [
-        Responder {
+      Responders
+        Responder
           condition = {{ !workflow.valid }}
           statusCode = 401
-        }
-      ]
-    }
-  ]
 
-  Routes [
-    Route(get-orders) {
+  Routes
+    Route(get-orders)
       method = "GET"
       path = "/orders"
-      Handlers [
+      Handlers
         Handler(@check-token)
-        Handler {
-          Workflow(@list-orders) {
-            params = {
+        Handler
+          Workflow(@list-orders)
+            params
               customerId = {{ vars.customerId }}
-            }
-          }
-          Responders [
-            Responder {
+          Responders
+            Responder
               body = {{ workflow }}
-            }
-          ]
-        }
-      ]
-    }
-  ]
   // ...
-}
 ```
 
 When no handler answers, the listener answers 500.
 
 A handler can also call nothing and only respond, as for a health check, a redirect or a page:
 
-```hcl
-Route(health) {
+```text
+Route(health)
   method = "GET"
   path = "/health"
-  Handlers [
-    Handler {
-      Responders [
-        Responder {
-          body = { status = "ok" }
-        }
-      ]
-    }
-  ]
-}
+  Handlers
+    Handler
+      Responders
+        Responder
+          body
+            status = "ok"
 ```
 
 ### Responders
 
-A handler tries its `Responders` from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put one last as a fallback.
+A handler tries its `Responders` from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put one last as a fallback. `tessere validate` warns about a responder after it, since that one is never reached.
 
 A responder sets the response's `statusCode` (200 by default), its `headers` and its `body`. A body that is an object or a list is sent as JSON, and a string as plain text.
 
@@ -909,17 +827,13 @@ In some cases the listener answers on its own, with a body such as `{ "message":
 
 To answer with your own response instead, give the listener a responder whose id is the response's: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status:
 
-```hcl
-HttpListener(api) {
-  Responders [
-    Responder(not-found) {
-      body = {
+```text
+HttpListener(api)
+  Responders
+    Responder(not-found)
+      body
         message = "There is nothing at this address"
-      }
-    }
-  ]
   // ...
-}
 ```
 
 ## Calling other systems
@@ -940,32 +854,26 @@ A step always gives its connector's request in `options`. What `options` may hol
 
 Declare an `HttpConnector` with the address to call:
 
-```hcl
-HttpConnector(warehouse) {
-  Config {
+```text
+HttpConnector(warehouse)
+  Config
     baseUrl = {{ config.warehouse_url }}
-    headers = {
+    headers
       Authorization = "Bearer {{ config.warehouse_token }}"
-    }
-  }
-}
 ```
 
 `baseUrl` is the address that every call's path is added to, and `headers` are sent with every call. `timeout`, which isn't shown, is how many milliseconds a call may take, 30 seconds by default. These settings are evaluated when the service starts.
 
 A `ConnectorStep` names the connector, and gives the request in `options`:
 
-```hcl
-ConnectorStep(stock) {
+```text
+ConnectorStep(stock)
   connector = @warehouse
-  options = {
+  options
     method = "GET"
     path = "/stock/{{ params.item }}"
-    query = {
+    query
       warehouse = "north"
-    }
-  }
-}
 ```
 
 ### The response
@@ -981,23 +889,21 @@ The step stores the response under its id:
 
 A response with an error status, such as 404, doesn't fail the step, so check the status where it matters:
 
-```hcl
-HaltStep(unknown_item) {
+```text
+HaltStep(unknown_item)
   condition = {{ state.stock.status === 404 }}
   resolver = {{ ({ accepted: false, message: "No such item" }) }}
-}
 ```
 
 ### Retrying calls
 
 A call that can't be completed, such as one to an address that doesn't answer, fails the step, and so the workflow. To try such calls again, give the connector's `Config` a `retryCount`, how many times to try again, and a `retryDelay`, how many milliseconds to wait before each retry:
 
-```hcl
-Config {
+```text
+Config
   baseUrl = {{ config.warehouse_url }}
   retryCount = 2
   retryDelay = 500
-}
 ```
 
 Only calls whose method is safe to repeat are tried again: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT` and `DELETE`. A `POST` or a `PATCH` never is, since repeating one could, for example, place an order twice. A response, whatever its status, is never tried again.
@@ -1015,32 +921,25 @@ To send a body, give `body` in `options`. How it is sent depends on the content 
 
 A `ScheduleListener` starts workflows when it's time, rather than when a request arrives: a report every night, or a sync every 15 minutes. Think of it as your service's crontab. Each `Schedule` is one line of it: a cron expression that says when it is due, and the workflow or agent to run then.
 
-```hcl
-ScheduleListener(jobs) {
-  Config {
+```text
+ScheduleListener(jobs)
+  Config
     timezone = "Europe/Amsterdam"
-  }
 
-  Schedules [
-    Schedule(daily-report) {
+  Schedules
+    Schedule(daily-report)
       description = "Yesterday's sales, every weekday at 7"
       cron = "0 7 * * MON-FRI"
 
-      Workflow(@send-sales-report) {
-        params = {
+      Workflow(@send-sales-report)
+        params
           day = {{ util.date(schedule.date).subtract(1, 'day').format('YYYY-MM-DD') }}
-        }
-      }
-    }
 
-    Schedule(weekly-digest) {
+    Schedule(weekly-digest)
       cron = "0 9 * * MON"
-      Agent(@digest-writer) {
-        params = { week = {{ schedule.date }} }
-      }
-    }
-  ]
-}
+      Agent(@digest-writer)
+        params
+          week = {{ schedule.date }}
 ```
 
 A schedule runs exactly one workflow or agent, written as in a handler, with `params` checked against its `Params`. A job of several steps is a workflow, which can run other workflows with `WorkflowStep`s. To try one, run [examples/hello-schedule](../examples/hello-schedule/index.tess) with `HEARTBEAT="* * * * * *"`, and watch its heartbeat every second.
@@ -1077,7 +976,7 @@ Each time a schedule is due, the listener runs it in an execution of its own, as
 | `time`      | When the run was due, in UTC, such as `2026-11-23T06:00:00.000Z`      |
 | `date`      | The day the run was due, in the schedule's time zone, as `YYYY-MM-DD` |
 
-The listener's `Session` can read `schedule` too, such as `Session { job = {{ schedule.id }} }`.
+The listener's `Session` can read `schedule` too, such as `job = {{ schedule.id }}` below it.
 
 A workflow can't read the clock, so give it the time as a parameter. Use `schedule.time` or `schedule.date`, which say when the run was due, not when it happened to start. That makes a run repeatable: to run a workflow again for a day that went wrong, call it with that day. For the day, use `schedule.date` rather than formatting `schedule.time`, because `util.date` works in UTC, where 00:30 in Amsterdam is still the day before.
 
@@ -1108,15 +1007,13 @@ Nobody waits for a scheduled run, so there is no responder. Instead, each run's 
 
 Every instance of a service runs every schedule, so three replicas send a nightly report three times. Run a service with schedules on one instance, or turn the schedules off on the others with `enabled`:
 
-```hcl
-Config {
+```text
+Config
   run_schedules = %env(RUN_SCHEDULES, "true")%
-}
 
-ScheduleListener(jobs) {
+ScheduleListener(jobs)
   enabled = {{ config.run_schedules }}
   // ...
-}
 ```
 
 A single schedule can be turned off the same way, such as `enabled = {{ config.env === "PROD" }}`.
@@ -1127,37 +1024,28 @@ Two blocks work with files at run time: a `FilesystemListener` runs a workflow w
 
 Files that belong to the project itself, such as a page or a prompt, are a different matter: see [Values from files](#values-from-files).
 
-```hcl
-Config {
+```text
+Config
   orders_dir = %env(ORDERS_DIR, "/var/spool/orders")%
-}
 
-FilesystemConnector(files) {
-  Config {
+FilesystemConnector(files)
+  Config
     root = {{ config.orders_dir }}
-  }
-}
 
-FilesystemListener(orders) {
-  Config {
+FilesystemListener(orders)
+  Config
     root = {{ config.orders_dir }}
-  }
 
-  Watchers [
-    Watcher(new-orders) {
+  Watchers
+    Watcher(new-orders)
       paths = ["inbox/*.json"]
       on = ["created"]
       existing = true
 
-      Workflow(@import-order) {
-        params = {
+      Workflow(@import-order)
+        params
           path = {{ file.path }}
           name = {{ file.name }}
-        }
-      }
-    }
-  ]
-}
 ```
 
 To try them, run [examples/hello-files](../examples/hello-files/index.tess), drop its sample order into `/tmp/tessere-hello-files/inbox/`, and read the receipt it writes.
@@ -1192,7 +1080,7 @@ A run reads the change as `file`:
 | `modified` | When it was last modified, unless it was deleted             |
 | `time`     | When the listener saw the change                             |
 
-The listener's `Session` can read `file` too, such as `Session { file = {{ file.path }} }`. The listener doesn't read the file itself. Your workflow reads it, if it needs to, with a connector that has the same root, which takes `file.path` as it is.
+The listener's `Session` can read `file` too, such as `file = {{ file.path }}` below it. The listener doesn't read the file itself. Your workflow reads it, if it needs to, with a connector that has the same root, which takes `file.path` as it is.
 
 How changes are handled:
 
@@ -1210,33 +1098,27 @@ As with a schedule, nobody waits for the run, so each change ends with an event 
 
 A `ConnectorStep`'s `options` name the `operation` and give its arguments, with paths relative to the root:
 
-```hcl
-ConnectorStep(order) {
+```text
+ConnectorStep(order)
   connector = @files
-  options = {
+  options
     operation = "read"
     path = {{ params.path }}
     format = "json"
-  }
-}
 
-ConnectorStep(receipt) {
+ConnectorStep(receipt)
   connector = @files
-  options = {
+  options
     operation = "write"
     path = {{ `outbox/${params.name}` }}
     content = {{ ({ order: state.order.content.id }) }}
-  }
-}
 
-ConnectorStep(archive) {
+ConnectorStep(archive)
   connector = @files
-  options = {
+  options
     operation = "move"
     from = {{ params.path }}
     to = {{ `done/${params.name}` }}
-  }
-}
 ```
 
 The operations are `read`, `write`, `list`, `stat`, `move`, `copy`, `delete` and `mkdir`. Two of them have behavior worth knowing:
@@ -1248,24 +1130,20 @@ Writes, copies and moves are atomic, except for appends: a reader, such as a lis
 
 A step that fails ends the workflow, and a workflow can't catch the failure. So a question about a file is answered rather than failed: `stat` gives `exists: false` for a file that isn't there, and `delete` gives `deleted: false`. Ask first, and put a condition on the steps that need the file:
 
-```hcl
-ConnectorStep(existing) {
+```text
+ConnectorStep(existing)
   connector = @files
-  options = {
+  options
     operation = "stat"
     path = {{ `outbox/${params.name}` }}
-  }
-}
 
-ConnectorStep(receipt) {
+ConnectorStep(receipt)
   condition = {{ state.existing.exists }}
   connector = @files
-  options = {
+  options
     operation = "read"
     path = {{ `outbox/${params.name}` }}
     format = "json"
-  }
-}
 ```
 
 The [Reference](reference.md#filesystemconnector) lists every operation, argument and error code.
@@ -1286,33 +1164,26 @@ Every instance of a service that watches a shared directory sees every change, s
 
 A `PostgresConnector` reads and writes a PostgreSQL database whose tables already exist, and a `MysqlConnector` a MySQL database, as [MySQL](#mysql) describes. Neither creates or changes tables: each runs the statements you write, against the database as it is. This section uses Postgres; what it says holds for MySQL too, except where [MySQL](#mysql) says otherwise. A `MongodbConnector` reads and writes the documents of a MongoDB database, with documents where these have SQL, as [MongoDB](#mongodb) describes.
 
-```hcl
-Config {
-  pg = {
+```text
+Config
+  pg
     host = %env(PG_HOST, "localhost")%
     user = %env(PG_USER, "shop")%
     password = %secret(PG_PASSWORD)%
-  }
-}
 
-PostgresConnector(shop) {
-  Config {
+PostgresConnector(shop)
+  Config
     host = {{ config.pg.host }}
     database = "shop"
     user = {{ config.pg.user }}
     password = {{ config.pg.password }}
-  }
 
-  Queries [
-    Query(order-by-id) {
+  Queries
+    Query(order-by-id)
       sql = "SELECT id, status, total, customer_id FROM orders WHERE id = :id"
-    }
 
-    Query(monthly-sales) {
+    Query(monthly-sales)
       sql = %file("sql/monthly-sales.sql")%
-    }
-  ]
-}
 ```
 
 `Queries` holds the statements that steps run by name. Each `Query` has an id, and its `sql`: a string, or a file of the project read with `%file(...)%`, which suits a statement that spans lines.
@@ -1325,29 +1196,22 @@ To try it, start the database of [examples/hello-postgres](../examples/hello-pos
 
 A `ConnectorStep` names one of its connector's queries, or gives SQL of its own, and gives the values of the statement's parameters in `params`:
 
-```hcl
-Steps [
-  ConnectorStep(order) {
+```text
+Steps
+  ConnectorStep(order)
     connector = @shop
-    options = {
+    options
       query = @order-by-id
-      params = {
+      params
         id = {{ params.id }}
-      }
-    }
-  }
 
-  ConnectorStep(customer) {
+  ConnectorStep(customer)
     condition = {{ state.order.row !== null }}
     connector = @shop
-    options = {
+    options
       sql = "SELECT name, email FROM customers WHERE id = :id"
-      params = {
+      params
         id = {{ state.order.row.customer_id }}
-      }
-    }
-  }
-]
 ```
 
 `query = @order-by-id` refers to a query of the step's own connector, and `tessere validate` checks that `shop` has one with that id. Put SQL that several steps run, or that should be checked when the service starts, in a `Query`; SQL that one step runs can stay in the step.
@@ -1366,17 +1230,14 @@ A step gets at most 1000 rows, or the connector's `maxRows`, and fails if a stat
 
 A write is a statement like any other. `RETURNING` gives back what the database filled in:
 
-```hcl
-ConnectorStep(new_order) {
+```text
+ConnectorStep(new_order)
   connector = @shop
-  options = {
+  options
     sql = "INSERT INTO orders (customer_id, total) VALUES (:customer, :total) RETURNING id"
-    params = {
+    params
       customer = {{ params.customer }}
       total = {{ params.total }}
-    }
-  }
-}
 ```
 
 Each step runs in a transaction of its own, which is committed only once its rows are read. So a step that fails has changed nothing. A text with several statements, separated by `;`, runs them in that one transaction: they all happen, or none does, and the step stores the last one's result.
@@ -1410,21 +1271,17 @@ A step that fails has an error code, such as `PG_CONSTRAINT` for a unique or for
 
 A `MysqlConnector` is written as a `PostgresConnector` is, for MySQL 8.0 or later, with the same `Config`, `Queries` and `options`, and the same guarantees: SQL that is never an expression, values sent apart from it, statements checked when the service starts, and a step that fails having changed nothing.
 
-```hcl
-MysqlConnector(loyalty) {
-  Config {
+```text
+MysqlConnector(loyalty)
+  Config
     host = {{ config.mysql.host }}
     database = "loyalty"
     user = {{ config.mysql.user }}
     password = {{ config.mysql.password }}
-  }
 
-  Queries [
-    Query(add-account) {
+  Queries
+    Query(add-account)
       sql = "INSERT INTO accounts (customer_id) VALUES (:customer); SELECT id, points FROM accounts WHERE id = LAST_INSERT_ID()"
-    }
-  ]
-}
 ```
 
 Where MySQL differs:
@@ -1443,57 +1300,53 @@ To try it, start the database of [examples/hello-mysql](../examples/hello-mysql/
 
 A `MongodbConnector` reads and writes the documents of a MongoDB database. It keeps the guarantees of the SQL connectors, with documents where they have SQL: the documents of an operation are written in the script and are never an expression, and the values a run gives are parameters, which MongoDB can only read as values.
 
-```hcl
-Config {
-  mongodb = {
+```text
+Config
+  mongodb
     uri = %secret(MONGODB_URI)%
-  }
-}
 
-MongodbConnector(shop) {
-  Config {
+MongodbConnector(shop)
+  Config
     uri = {{ config.mongodb.uri }}
     database = "shop"
-  }
 
-  Queries [
-    Query(order-by-id) {
+  Queries
+    Query(order-by-id)
       collection = "orders"
       operation = "find"
-      filter = { _id = { "$oid" = ":id" } }
-    }
+      filter
+        _id
+          "$oid" = ":id"
 
-    Query(cancel-order) {
+    Query(cancel-order)
       collection = "orders"
       operation = "updateOne"
-      filter = {
-        _id = { "$oid" = ":id" }
+      filter
+        _id
+          "$oid" = ":id"
         status = "open"
-      }
-      update = { "$set" = { status = "cancelled" } }
-    }
-  ]
-}
+      update
+        "$set"
+          status = "cancelled"
 ```
 
 A query names its collection, its operation, such as `find`, `aggregate`, `insertOne` or `updateMany`, and the documents the operation takes: a `filter` for both of these, and an `update` for the second. A document is an object of the script, and a key that starts with `$`, as MongoDB's operators do, is quoted. A long pipeline can live in a file of the project, as `pipeline = %json("queries/sales.json")%`. A uri can hold the password it signs in with, so it is a secret as a whole; or give `user` and `password` as settings of their own.
 
 A step runs one of the queries, or an operation of its own, as it runs SQL:
 
-```hcl
-ConnectorStep(orders) {
+```text
+ConnectorStep(orders)
   connector = @shop
-  options = {
+  options
     collection = "orders"
     operation = "find"
-    filter = { customer = ":customer" }
-    sort = { _id = -1 }
+    filter
+      customer = ":customer"
+    sort
+      _id = -1
     limit = 20
-    params = {
+    params
       customer = {{ params.customer }}
-    }
-  }
-}
 ```
 
 **Parameters.** A value the run gives is written where it goes, as the whole string `":customer"`, and given in `params` under that name. As for SQL, `params` gives exactly the names the documents use, and an optional value is written `{{ params.status ?? null }}`. JSON has no ObjectId, date or decimal, so the document says which type a value is: `{ "$oid" = ":id" }` takes the 24 hexadecimal digits of an ObjectId, `{ "$date" = ":at" }` ISO 8601 text such as `"2026-11-23T10:00:00Z"`, and `{ "$numberDecimal" = ":total" }` a number. These are MongoDB's own Extended JSON.
@@ -1524,17 +1377,14 @@ A workflow's steps are written by its author. An **agent** is a workflow whose s
 
 An agent thinks with a model: a connection to an LLM provider, written in `Project`. Each provider has a block of its own, with the settings it needs:
 
-```hcl
-Config {
+```text
+Config
   anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
-}
 
-AnthropicModel(claude) {
-  Config {
+AnthropicModel(claude)
+  Config
     apiKey = {{ config.anthropic_api_key }}
     model = "claude-opus-5-5"
-  }
-}
 ```
 
 Tessere also has `OpenAIModel` and `BedrockModel`, for models on Amazon Bedrock. See the [Reference](reference.md#anthropicmodel) for the settings of all three. Agents refer to a model by its id, so moving an agent to another provider changes `model = @claude` and nothing else.
@@ -1543,35 +1393,21 @@ Tessere also has `OpenAIModel` and `BedrockModel`, for models on Amazon Bedrock.
 
 Agents are written in `Project`, as workflows are:
 
-```hcl
-Agent(shipping-assistant) {
+```text
+Agent(shipping-assistant)
   description = "Answers questions about shipping costs"
   model = @claude
   instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price, and never guess one."
   prompt = {{ params.question }}
 
-  Params {
-    Properties [
-      Property(question) {
-        type = "string"
-        required = true
-      }
-    ]
-  }
+  Params
+    question: string
 
-  Result {
-    Properties [
-      Property(answer) {
-        type = "string"
-        required = true
-      }
-    ]
-  }
+  Result
+    answer: string
 
-  Tools [
+  Tools
     Workflow(@shipping-cost)
-  ]
-}
 ```
 
 - `instructions` tell the model what it is and what it does. They are the same on every run, which lets the provider cache them, so anything that differs per run goes in the `prompt`. Long instructions can be written as Mustache text, `(mus){{ ... }}`, which can span lines, or kept in a [file](#values-from-files).
@@ -1584,22 +1420,16 @@ A run stops after `maxTurns` turns (10 by default) or `timeout` milliseconds (12
 
 A handler calls an agent as it calls a workflow, with `Agent(@id)` instead of `Workflow(@id)`, and its responders read the result as `agent`:
 
-```hcl
-Handler {
-  Agent(@shipping-assistant) {
-    params = {
+```text
+Handler
+  Agent(@shipping-assistant)
+    params
       question = {{ request.body?.question }}
-    }
-  }
 
-  Responders [
-    Responder {
-      body = {
+  Responders
+    Responder
+      body
         answer = {{ agent.answer }}
-      }
-    }
-  ]
-}
 ```
 
 A workflow can run an agent with an `AgentStep`, or ask a model a single question, such as to classify or summarize something, with a `PromptStep`. Both store what they get in the state. See the [Reference](reference.md#agentstep).
@@ -1611,14 +1441,11 @@ A model decides what to call and with what. Three things keep it to what the scr
 - **It can only call its tools.** An agent has no other way to reach a system.
 - **The script can fix a tool's parameters.** A tool's `params` are values that the model neither chooses nor sees, such as the customer a request is for, so that it can only look up that customer's orders:
 
-  ```hcl
-  Tools [
-    Workflow(@find-orders) {
-      params = {
+  ```text
+  Tools
+    Workflow(@find-orders)
+      params
         customerId = {{ params.customerId }}
-      }
-    }
-  ]
   ```
 
 - **Every tool checks its arguments.** A workflow rejects parameters that don't match its `Params`, and the model is told what is wrong.
@@ -1633,16 +1460,13 @@ An agent can be another agent's tool, as `Agent(@id)` in its `Tools`: a speciali
 
 A run of an agent takes seconds, and a chat page shouldn't show nothing until it ends. Give the call a `Stream` block, and a client that asks for server-sent events, with `Accept: text/event-stream`, gets the answer as the model writes it:
 
-```hcl
-Agent(@shipping-assistant) {
-  params = {
+```text
+Agent(@shipping-assistant)
+  params
     question = {{ request.body?.question }}
-  }
 
-  Stream {
+  Stream
     events = ["tool.started", "tool.completed"]
-  }
-}
 ```
 
 The client receives these events, in this order:
@@ -1659,17 +1483,13 @@ Nothing about the run itself is sent unless you name it. `events` lists the even
 - **`nestedText = true`** adds what the models of those agents write. Leave it off unless the client may see everything they see: a nested agent's text can quote what its tools returned and its instructions, and nothing checks it on its way.
 - **`Event` blocks** send an event in your own form, under the block's id. Their `data` reads `event`, with all of its data, so a field you send there is your decision:
 
-  ```hcl
-  Stream {
-    Events [
-      Event(status) {
+  ```text
+  Stream
+    Events
+      Event(status)
         on = "tool.started"
-        data = {
+        data
           text = "Looking up the price…"
-        }
-      }
-    ]
-  }
   ```
 
 If the client goes away, the agent stops, and the request is logged as `request.cancelled`. [examples/hello-agent](../examples/hello-agent/index.tess) serves a chat page, [chat.html](../examples/hello-agent/chat.html), which reads the stream with `fetch`.
@@ -1682,21 +1502,17 @@ An `McpListener` offers workflows and agents as tools to agents elsewhere, such 
 
 An `McpConnector` goes the other way: it calls the tools of an MCP server elsewhere. A workflow calls one of them with a `ConnectorStep`, whose `options` name the tool and give its `arguments`. An agent offers them to its model with `Connector(@id)` in its `Tools`, beside its workflows:
 
-```hcl
-McpConnector(shipping) {
-  Config {
+```text
+McpConnector(shipping)
+  Config
     url = "https://shipping.example.com/mcp"
-    headers = { Authorization = "Bearer %env(SHIPPING_TOKEN)%" }
-  }
-}
+    headers
+      Authorization = "Bearer %env(SHIPPING_TOKEN)%"
 
-Agent(shipping-assistant) {
-  Tools [
-    Connector(@shipping) {
+Agent(shipping-assistant)
+  Tools
+    Connector(@shipping)
       include = ["shipping-cost", "delivery-time"]
-    }
-  ]
-}
 ```
 
 The agent lists the server's tools when a run starts, and the model sees each one as the server describes it. Name the tools the model may use with `include`. Without it, the model gets every tool the server offers, which can change when the server does. A `prefix`, such as `prefix = "shipping_"`, keeps the tools of different servers apart.
@@ -1737,13 +1553,11 @@ Written as JSON, an app record looks like this:
 
 Tessere gives each request's session only its `id`. To find a request's records by something you know, such as the id it came in with or the tenant it belongs to, give the listener a `Session` block, which takes those values from the request:
 
-```hcl
-HttpListener(api) {
-  Session {
+```text
+HttpListener(api)
+  Session
     requestId = {{ request.headers["x-request-id"] }}
-  }
   // ...
-}
 ```
 
 Every record of the request then holds them in its `session`, beside the `id`, as in `"session": { "id": "…", "requestId": "…" }`. Nothing else of the request reaches the log, so leave out anything that shouldn't be logged, such as an `authorization` header. Workflows can't read the session: pass what a workflow needs through the handler's `params`.
@@ -1763,17 +1577,14 @@ Until a script sets up its app log, both logs go to the same place, at the same 
 
 To give the app log a level and a destination of its own, add a `Logger` block to the project:
 
-```hcl
-Logger {
+```text
+Logger
   level = {{ config.app_log_level }}
 
-  Sinks [
-    ConsoleSink {
+  Sinks
+    ConsoleSink
       output = "stderr"
       format = "pretty"
-    }
-  ]
-}
 ```
 
 `level` is the app log's level, and `Sinks` lists where its records go. A `ConsoleSink` writes them to stdout or stderr, as JSON lines (`format = "json"`) or in a format for reading in a terminal (`format = "pretty"`). Leave out `level` to keep the system log's, or `Sinks` to keep its sinks. A script can't change the system log.
@@ -1782,12 +1593,12 @@ Logger {
 
 `logLevel` on a `Workflow` or a step replaces the app log's level while it runs, for everything it does, including the calls its connectors make. Set it to `debug` on a step you are investigating, and the step's records show even when the app log is at `info`:
 
-```hcl
-ConnectorStep(stock) {
+```text
+ConnectorStep(stock)
   logLevel = "debug"
   connector = @warehouse
-  options = { ... }
-}
+  options
+    …
 ```
 
 If both the workflow and the step set a level, the step's wins.
@@ -1796,16 +1607,14 @@ If both the workflow and the step set a level, the step's wins.
 
 A `LogStep` writes one record, with a level, a message and data that you choose. With a `condition`, it writes only when the condition holds:
 
-```hcl
-LogStep(order_refused) {
+```text
+LogStep(order_refused)
   condition = {{ params.quantity > state.stock }}
   level = "warn"
   message = "An order was refused: not enough stock"
-  data = {
+  data
     item = {{ params.item }}
     wanted = {{ params.quantity }}
-  }
-}
 ```
 
 The record is written if its level is at or above the level that applies where the step runs. A log step produces no value: it leaves the state and the workflow's result as they were.
@@ -1814,15 +1623,13 @@ The record is written if its level is at or above the level that applies where t
 
 A `Logger` block's `layout` shapes each app record into the fields your organization's logging standard asks for. Its values are evaluated for each record. They can read `log`, the record itself (`log.workflow` names the workflow and step it belongs to), and also `session`, `workflow`, `vars` and `config`. A field whose value is undefined is left out:
 
-```hcl
-Logger {
-  layout = {
+```text
+Logger
+  layout
     "@timestamp" = {{ log.timestamp }}
     message = {{ log.message }}
     request_id = {{ session?.requestId }}
     step = {{ log.workflow?.stepId }}
-  }
-}
 ```
 
 A layout can't read the request itself: take what the log needs from it in the listener's `Session` block. A script can't change the system log's layout.

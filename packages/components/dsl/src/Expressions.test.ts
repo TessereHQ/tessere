@@ -47,7 +47,16 @@ const engines: ExpressionEngines = {
 };
 
 function value(source: string, withEngines = engines): unknown {
-  return new Parser(`P {\n  a = ${source}\n}`, withEngines).parse()[0]?.attributes[0]?.value;
+  return new Parser(
+    `P
+  a = ${source}`,
+    withEngines,
+  ).parse()[0]?.attributes[0]?.value;
+}
+
+// The object `a` holds, whose one entry `k` has the value `source`.
+function inObject(source: string, withEngines = engines): unknown {
+  return new Parser(`P\n  a\n    k = ${source}`, withEngines).parse()[0]?.attributes[0]?.value;
 }
 
 function token(source: string) {
@@ -67,7 +76,7 @@ describe('engine selector', () => {
   });
 
   it('allows an engine without being given any engines', () => {
-    expect(new Parser('P { a = (x){{ b }} }').parse()[0]?.attributes[0]).toMatchObject({
+    expect(new Parser('P\n  a = (x){{ b }}').parse()[0]?.attributes[0]).toMatchObject({
       name: 'a',
       value: { source: 'b', engine: 'x' },
     });
@@ -82,7 +91,7 @@ describe('engine selector', () => {
     expect(value('[(mus){{ a }}, {{ b }}]')).toMatchObject({
       items: [{ engine: 'mus' }, { engine: null }],
     });
-    expect(value('{ k = (mus){{ a }} }')).toMatchObject({
+    expect(inObject('(mus){{ a }}')).toMatchObject({
       entries: [{ name: 'k', value: { engine: 'mus' } }],
     });
   });
@@ -102,7 +111,7 @@ describe('engine selector', () => {
   });
 
   it('does not change how a block id is read', () => {
-    expect(new Parser('A(b) { c = 1 }', engines).parse()[0]).toMatchObject({
+    expect(new Parser('A(b)\n  c = 1', engines).parse()[0]).toMatchObject({
       name: 'A',
       id: 'b',
     });
@@ -177,12 +186,12 @@ describe('checking expressions', () => {
   }
 
   it.each([
-    ['P {\n  a = {{ x! }}\n}', 1, 10],
-    ['P {\n  a = "x {{ b! }}"\n}', 1, 13],
-    ['P {\n  a = (mus){{ x! }}\n}', 1, 15],
-    ['P {\n  a = {{\n    x\n    y!\n  }}\n}', 3, 5],
-    ['P {\n  a = {{\n    x!\n  }}\n}', 2, 5],
-    ['P {\r\n  a = {{\r\n    x!\r\n  }}\r\n}', 2, 5],
+    ['P\n  a = {{ x! }}', 1, 10],
+    ['P\n  a = "x {{ b! }}"', 1, 13],
+    ['P\n  a = (mus){{ x! }}', 1, 15],
+    ['P\n  a = {{\n    x\n    y!\n  }}', 3, 5],
+    ['P\n  a = {{\n    x!\n  }}', 2, 5],
+    ['P\r\n  a = {{\r\n    x!\r\n  }}', 2, 5],
   ])('reports the error at its place in the script: %j', (source, line, cursor) => {
     const error = failure(source);
     expect(error.message).toContain('Invalid expression: bad');
@@ -190,21 +199,21 @@ describe('checking expressions', () => {
   });
 
   it('points at the offending character', () => {
-    expect(failure('P {\n  a = {{ x! }}\n}').getSnippet()).toBe('\n  a = {{ x! }}\n          ^');
+    expect(failure('P\n  a = {{ x! }}').getSnippet()).toBe('\n  a = {{ x! }}\n          ^');
   });
 
   it('does not check without engines', () => {
-    expect(new Parser('P { a = {{ x! }} }').parse()).toHaveLength(1);
+    expect(new Parser('P\n  a = {{ x! }}').parse()).toHaveLength(1);
   });
 
   it('checks an expression nested in a list or object', () => {
     expect(() => value('[{{ x! }}]')).toThrow('Invalid expression');
-    expect(() => value('{ k = {{ x! }} }')).toThrow('Invalid expression');
+    expect(() => inObject('{{ x! }}')).toThrow('Invalid expression');
   });
 
   it('names the file through ParserLoader', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'P {\n  a = {{ x! }}\n}',
+      'main.tess': 'P\n  a = {{ x! }}',
     };
     const loader = new ParserLoader((path) => Promise.resolve(files[path] ?? ''), engines);
     await expect(loader.load('main.tess')).rejects.toThrow(ParserLoaderException);
@@ -271,13 +280,13 @@ describe('template strings', () => {
     expect(value('["{{ a }}"]')).toMatchObject({
       items: [{ parts: [{ source: 'a' }] }],
     });
-    expect(value('{ k = "{{ a }}" }')).toMatchObject({
+    expect(inObject('"{{ a }}"')).toMatchObject({
       entries: [{ value: { parts: [{ source: 'a' }] } }],
     });
   });
 
   it('leaves import paths alone', () => {
-    const [root] = new Parser('P {\n  A [\n    import "./{{a}}.tess"\n  ]\n}').parse();
+    const [root] = new Parser('P\n  A\n    import "./{{a}}.tess"').parse();
     expect(root?.children[0]?.children[0]?.path).toBe('./{{a}}.tess');
   });
 });

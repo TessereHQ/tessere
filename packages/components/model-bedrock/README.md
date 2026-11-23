@@ -2,14 +2,12 @@
 
 Models on Amazon Bedrock, such as Claude, Amazon Nova or Llama, through the Converse API, for Tessere's agents and prompt steps.
 
-```hcl
-BedrockModel(claude) {
-  Config {
+```text
+BedrockModel(claude)
+  Config
     region = "us-east-1"
     model = "anthropic.claude-opus-5-5"
     effort = "medium"
-  }
-}
 ```
 
 Without `apiKey` or `accessKeyId`, the calls are signed with the default AWS credentials: the environment, a shared profile, or the role of the instance, task or function the service runs as.

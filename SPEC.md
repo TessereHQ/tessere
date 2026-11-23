@@ -670,7 +670,7 @@ The DSL is implemented by the DSL component, `@tessere/dsl` ([3.5](#35-dsl-and-c
 - **A3.** A script defines component instances (such as connectors) and their configuration; workflows with their parameters, result and steps; and listeners with their routes and mappings.
 - **A4.** Each block in a script names a component type from the manifests of the distribution's components, and is validated against that manifest. The DSL itself knows no component types (DSL-020).
 - **A5.** Mappings and steps use an expression language to read the state and compute values ([OQ-2](#oq-2-expression-language)).
-- **A6.** A script has a structural part, blocks that configure and group components, and a logic part, expressions between `{{ }}`. The structural syntax is drafted in the DSL component's `SPEC.md` ([OQ-1](#oq-1-dsl-syntax)); expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
+- **A6.** A script has a structural part, blocks that configure and group components, and a logic part, expressions between `{{ }}`. The structural syntax, whose structure is its indentation, is specified in the DSL component's `SPEC.md` ([OQ-1](#oq-1-dsl-syntax)); expressions are written in the language of a registered engine, JavaScript by default ([OQ-2](#oq-2-expression-language)).
 
 ### 7.3 Content
 
@@ -713,7 +713,9 @@ Proposed phases. Each phase is complete when its listed requirements' MUSTs are 
 
 ### OQ-1. DSL syntax
 
-Which concrete syntax does the DSL use? Options:
+_Resolved._ Scripts are written in a custom textual language of blocks, attributes and schemas, whose structure is its indentation, two spaces for each level, with `-` for the items of a list and expressions between `{{ }}` (DSL-032). It is validated entirely from component manifests (DSL-020), so the cost of the parser and language server does not grow with the number of components, and it can tell an author where a line belongs, which a YAML parser cannot, since it knows no manifest. Schemas have a notation of their own, `name: type` (DSL-116). The syntax is specified in [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md), and the design, with the alternatives considered, among them YAML itself, braces and closing keywords, is in [the proposal for scripts without braces](docs/proposals/indented-syntax.md).
+
+The options considered at first were:
 
 - **YAML (or JSON) with a JSON Schema**, with expressions embedded as strings. Familiar to many BAs and EAs, with existing parsers, editors and schema-based validation and completion in VS Code. Drawbacks: indentation errors, awkward multi-line expressions, and the line numbers needed for the debugger come from the YAML parser rather than a dedicated grammar.
 - **A custom textual language** with its own grammar. Can be the most readable for non-engineers and give the best errors. Drawbacks: a parser, formatter and language server must be built from scratch, and authors learn a new syntax.
@@ -721,7 +723,7 @@ Which concrete syntax does the DSL use? Options:
 
 The decision should weigh DSL-010 to DSL-016 and the cost of DBG-010.
 
-**Current proposal:** a custom textual language of blocks, attributes and collections, drafted in [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md) from [examples/extended/index.tess](examples/extended/index.tess). Because it is validated entirely from component manifests (DSL-020), the cost of the parser and language server does not grow with the number of components. Not yet resolved.
+A first draft used braces for blocks and brackets for collections, before the syntax by indentation replaced it.
 
 ### OQ-2. Expression language
 
@@ -999,7 +1001,7 @@ Until this is decided, a value that must match live data is checked in a step, w
 | **Workflow parameters**   | The values a workflow declares it expects as input, each with a name and type. They are the workflow's only input.                                                                                                                                                                                                                  |
 | **Workflow result**       | The output a workflow declares it returns. It tells a listener what to expect, so the listener can map it to a response.                                                                                                                                                                                                            |
 | **Schema**                | The shape of a value, written in a script's `Params`, `Result` and `Output` blocks in the schema language of scripts: its type, its properties and the limits on it. Tessere checks values against it, and exports it as JSON Schema for MCP clients and models.                                                                    |
-| **Property**              | One entry of an object schema, written `Property(name) { ... }` in its `Properties`: optional unless it is `required`, with an optional `default`.                                                                                                                                                                                  |
+| **Property**              | One entry of an object schema, written `name: type` below its schema: required unless a `?` follows its name, with an optional default, `= value`.                                                                                                                                                                                  |
 | **Format**                | A named kind of string a schema can require, such as `email` or `date`: built in, or added by a distribution.                                                                                                                                                                                                                       |
 | **Rule**                  | A condition that a workflow's or an agent's parameters must meet besides their schema, written in its `Params`' `Rules`, with the error to report when it doesn't hold.                                                                                                                                                             |
 | **Step**                  | One unit of work in a workflow. Each step has a type (connector, branch, loop, ...) with its own behavior. Implements `IStep`.                                                                                                                                                                                                      |

@@ -10,51 +10,44 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 Declare a `MongodbConnector` once, directly in `Project`, with where the deployment is and the operations the service runs:
 
-```hcl
-Config {
-  mongodb = {
+```text
+Config
+  mongodb
     uri = %secret(MONGODB_URI)%
-  }
-}
 
-MongodbConnector(shop) {
-  Config {
+MongodbConnector(shop)
+  Config
     uri = {{ config.mongodb.uri }}
     database = "shop"
-  }
 
-  Queries [
-    Query(order-by-id) {
+  Queries
+    Query(order-by-id)
       collection = "orders"
       operation = "find"
-      filter = { _id = { "$oid" = ":id" } }
-    }
-  ]
-}
+      filter
+        _id
+          "$oid" = ":id"
 ```
 
 A `ConnectorStep`'s `options` name one of the connector's queries, or give an operation of the step's own, with `collection`, `operation` and its documents, and give the values of the parameters by name:
 
-```hcl
-ConnectorStep(order) {
+```text
+ConnectorStep(order)
   connector = @shop
-  options = {
+  options
     query = @order-by-id
-    params = {
+    params
       id = {{ params.id }}
-    }
-  }
-}
 ```
 
 The step stores `documents`, the documents found; `document`, the first or `null`; `count`, the documents found, counted, inserted, matched or deleted; and `insertedIds` and `insertedId`, the `_id` of each document inserted. [examples/hello-mongodb](../../../examples/hello-mongodb/index.tess) is a small service to try, with a Compose file that starts its database.
 
 ## Operations and parameters
 
-- **Operations**: `find`, `count`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, `findOneAndUpdate`, `findOneAndReplace` and `findOneAndDelete`, each with the documents it takes: `filter`, `projection`, `sort`, `skip`, `limit`, `pipeline`, `document`, `documents`, `update`, `replacement` and `upsert`. A write needs a `filter`; `{}` matches every document.
-- **A document** is an object of the script, with quoted keys for operators, as `{ "$set" = { status = "paid" } }`, or a file of the project, as `%json("queries/sales.json")%`. It is never an expression.
+- **Operations**: `find`, `count`, `aggregate`, `insertOne`, `insertMany`, `updateOne`, `updateMany`, `replaceOne`, `deleteOne`, `deleteMany`, `findOneAndUpdate`, `findOneAndReplace` and `findOneAndDelete`, each with the documents it takes: `filter`, `projection`, `sort`, `skip`, `limit`, `pipeline`, `document`, `documents`, `update`, `replacement` and `upsert`. A write needs a `filter`; an empty one, its name with nothing below it, matches every document.
+- **A document** is an object of the script, with quoted keys for operators, as `"$set"` with `status = "paid"` below it, or a file of the project, as `%json("queries/sales.json")%`. It is never an expression.
 - **A parameter** is a whole string, `":name"`, where its value goes, and `params` gives the value under that name. `params` must give exactly the names the documents use; `null` is MongoDB's `null`, and `undefined` is refused, so write an optional value as `{{ params.status ?? null }}`.
-- **Types JSON lacks** are named around a parameter, or a literal, in MongoDB's Extended JSON: `{ "$oid" = ":id" }` for an ObjectId of its 24 hexadecimal digits, `{ "$date" = ":at" }` for a date of ISO 8601 text with its offset, `{ "$numberLong" = ":n" }`, `{ "$numberDecimal" = ":total" }` and `{ "$uuid" = ":key" }`.
+- **Types JSON lacks** are named around a parameter, or a literal, in MongoDB's Extended JSON, as an object whose one key names the type, such as `_id` with `"$oid" = ":id"` below it: `"$oid"` for an ObjectId of its 24 hexadecimal digits, `"$date"` for a date of ISO 8601 text with its offset, `"$numberLong"`, `"$numberDecimal"` and `"$uuid"`.
 
 ## Safety
 

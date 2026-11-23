@@ -164,30 +164,33 @@ The kinds are `project`, `config`, `connector`, `listener`, `route`, `handler`, 
 
 The schema describes a block as an object, and each of its properties is one entry of the block. The property's name decides how the entry is written in a script (CORE-028):
 
-| Property                                                | Written as                       | Example                       |
-| ------------------------------------------------------- | -------------------------------- | ----------------------------- |
-| Lower-case name, any schema                             | An attribute                     | `timeout = 30_000`            |
-| Upper-case name, `type: object`                         | A data child, holding attributes | `Config { port = 8080 }`      |
-| Upper-case name, `x-tessere.component`                  | A component child                | `Handler { ... }`             |
-| Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes [ Route(a) { ... } ]` |
+| Property                                                | Written as                       | Example                                    |
+| ------------------------------------------------------- | -------------------------------- | ------------------------------------------ |
+| Lower-case name, any schema                             | An attribute                     | `timeout = 30_000`                         |
+| Upper-case name, `type: object`                         | A data child, holding attributes | `Config`, with `port = 8080` below it      |
+| Upper-case name, `x-tessere.component`                  | A component child                | `Handler`, with its entries below it       |
+| Upper-case name, `type: array` of `x-tessere.component` | A collection of components       | `Routes`, with `Route(a)` below it         |
+| The same, with `x-tessere.inline`                       | The blocks it holds              | `HttpListener(api)`, directly in `Project` |
 
 `x-tessere` says how a value may be written (CORE-018):
 
-| Option         | Value                                                       | Meaning                                                                                                                                                                            |
-| -------------- | ----------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `component`    | `{ kind: <kind> }` or `{ type: <Type> }`, or a list of them | The value is a block of that kind or type                                                                                                                                          |
-| `reference`    | A kind, such as `connector`                                 | The value is a reference, `@id`, to a block of that kind                                                                                                                           |
-| `expression`   | `instantiation` or `runtime`                                | The value, and any value inside it, may be an expression or a template, evaluated at that time                                                                                     |
-| `scope`        | A list of names, such as `[request]`                        | Names in scope for run-time expressions anywhere inside the value, besides `config` and those of enclosing properties                                                              |
-| `placeholders` | `true`                                                      | The value may be a placeholder, such as `%env(NAME)%`. Only `Config` uses it, so that a script reads its environment in one place                                                  |
-| `keysOf`       | `{ reference, schema, partial? }`                           | The keys of this object must be parameters of the schema block, such as `Params`, of the definition a reference points to; with `partial`, they needn't include the required ones  |
-| `schema`       | `true`, or `{ rules?, optional? }`                          | The child, or each block of the collection, is written in the schema language of scripts, such as a workflow's `Params`; `rules` lets it give `Rules`, `optional` no schema at all |
-| `schemas`      | `{ <name>: { child, of? } }`                                | Inside the block or property, the name has the shape of a schema block, such as `params` of `Params`, so that what an expression reads of it is checked                            |
-| `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries                                                                                                                                         |
-| `atMostOne`    | A list of entry names, on a type's schema                   | A block gives one of these entries or none, such as a handler's `Workflow` or `Agent`                                                                                              |
-| `events`       | `true`                                                      | The value names events, with `*` for a word; each must match an event a type declares                                                                                              |
-| `reservedIds`  | A list of ids, on a type's schema                           | Ids a block of the type can't have, such as the names a stream uses itself                                                                                                         |
-| `public`       | `true`, on a property of an event's `data`                  | The field is safe to show to a client that follows a run                                                                                                                           |
+| Option         | Value                                                       | Meaning                                                                                                                                                                                                                                                                                                        |
+| -------------- | ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `component`    | `{ kind: <kind> }` or `{ type: <Type> }`, or a list of them | The value is a block of that kind or type                                                                                                                                                                                                                                                                      |
+| `reference`    | A kind, such as `connector`                                 | The value is a reference, `@id`, to a block of that kind                                                                                                                                                                                                                                                       |
+| `expression`   | `instantiation` or `runtime`                                | The value, and any value inside it, may be an expression or a template, evaluated at that time                                                                                                                                                                                                                 |
+| `scope`        | A list of names, such as `[request]`                        | Names in scope for run-time expressions anywhere inside the value, besides `config` and those of enclosing properties                                                                                                                                                                                          |
+| `placeholders` | `true`                                                      | The value may be a placeholder, such as `%env(NAME)%`. Only `Config` uses it, so that a script reads its environment in one place                                                                                                                                                                              |
+| `keysOf`       | `{ reference, schema, partial? }`                           | The keys of this object must be parameters of the schema block, such as `Params`, of the definition a reference points to; with `partial`, they needn't include the required ones                                                                                                                              |
+| `schema`       | `true`, or `{ rules?, optional? }`                          | The child, or each block of the collection, is written in the schema language of scripts, such as a workflow's `Params`; `rules` lets it give `Rules`, `optional` no schema at all                                                                                                                             |
+| `schemas`      | `{ <name>: { child, of? } }`                                | Inside the block or property, the name has the shape of a schema block, such as `params` of `Params`, so that what an expression reads of it is checked                                                                                                                                                        |
+| `inline`       | `true`, on a collection                                     | The collection's blocks are written directly in the block that holds it, without the collection's name. Only the project uses it, for its definitions, such as its listeners, since their types say what they are                                                                                              |
+| `exactlyOne`   | A list of entry names, on a type's schema                   | A block gives exactly one of these entries                                                                                                                                                                                                                                                                     |
+| `atMostOne`    | A list of entry names, on a type's schema                   | A block gives one of these entries or none, such as a handler's `Workflow` or `Agent`                                                                                                                                                                                                                          |
+| `firstMatch`   | `{ attribute, per? }`, on a collection                      | The blocks are tried in order and the first whose `attribute` holds is used, such as a handler's responders; `tessere validate` warns about a block that one above it, without the attribute, always takes first. With `per`, blocks compete only for what that attribute takes, such as the events of an `on` |
+| `events`       | `true`                                                      | The value names events, with `*` for a word; each must match an event a type declares                                                                                                                                                                                                                          |
+| `reservedIds`  | A list of ids, on a type's schema                           | Ids a block of the type can't have, such as the names a stream uses itself                                                                                                                                                                                                                                     |
+| `public`       | `true`, on a property of an event's `data`                  | The field is safe to show to a client that follows a run                                                                                                                                                                                                                                                       |
 
 A manifest's schemas use a profile of JSON Schema 2020-12 (CORE-029): `type`, `properties`, `required`, `additionalProperties`, `items`, `minItems`, `maxItems`, `enum`, `const`, `default`, `format`, `pattern`, `minimum`, `maximum`, `minLength`, `maxLength`, `title`, `description`, `examples`, and `$defs` with `$ref` at the top level. Combinators and conditionals, such as `oneOf` and `if`, are not allowed: the DSL checks schemas itself, at a precise place in the script, and this profile keeps every rule one it can explain.
 
@@ -261,21 +264,17 @@ export class SmsConnector implements IConnector {
 
 A script can then use it like any other connector:
 
-```hcl
-SmsConnector(sms) {
-  Config {
+```text
+SmsConnector(sms)
+  Config
     apiUrl = {{ config.sms_url }}
     apiKey = {{ config.sms_key }}
-  }
-}
-...
-ConnectorStep(notify) {
+…
+ConnectorStep(notify)
   connector = @sms
-  options = {
+  options
     to = {{ params.phone }}
     text = "Your order has shipped"
-  }
-}
 ```
 
 ### The values a component receives
@@ -295,7 +294,7 @@ By the time the constructor runs:
 
 - Every value has been checked against the schema, so the component gets what its manifest declares. In a script, the DSL has applied the schema's defaults. A component created in code gets only the values it is given, so treat a missing value as its default too, as `ConsoleSink` does with `enabled ?? true`.
 - A value marked `instantiation` has been evaluated.
-- A value marked `runtime` is one `IResolver` for the whole value, whether or not it holds an expression, so `body = { message = "ok" }` arrives as a resolver too (CORE-037). Call `resolve(context)` each time, with `config` and exactly the names the manifest puts in scope there, and nothing else (DSL-103).
+- A value marked `runtime` is one `IResolver` for the whole value, whether or not it holds an expression, so a `body` with `message = "ok"` below it arrives as a resolver too (CORE-037). Call `resolve(context)` each time, with `config` and exactly the names the manifest puts in scope there, and nothing else (DSL-103).
 - A child block is an instance, built before its parent, and a collection is an array of instances.
 - A reference is the instance of the block it points to.
 

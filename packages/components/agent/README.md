@@ -6,36 +6,22 @@ The package also provides `PromptStep`, which asks a model once inside a workflo
 
 ## An agent
 
-```hcl
-Agent(shipping-assistant) {
+```text
+Agent(shipping-assistant)
   description = "Answers questions about shipping costs"
   model = @claude
   instructions = "You answer questions about the cost of shipping parcels. Use the shipping-cost tool for every price."
   prompt = {{ params.question }}
 
-  Params {
-    Properties [
-      Property(question) {
-        type = "string"
-        required = true
-      }
-    ]
-  }
+  Params
+    question: string
 
-  Result {
-    Properties [
-      Property(answer) {
-        type = "string"
-        required = true
-      }
-    ]
-  }
+  Result
+    answer: string
 
-  Tools [
+  Tools
     Workflow(@shipping-cost)
     Agent(@packaging-advisor)
-  ]
-}
 ```
 
 | Entry           | Default        | Meaning                                                                                                  |
@@ -56,44 +42,31 @@ Agent(shipping-assistant) {
 
 A tool's `params` are values the script fixes, which the model can neither choose nor see, such as the customer a request is for:
 
-```hcl
-Tools [
-  Workflow(@find-orders) {
+```text
+Tools
+  Workflow(@find-orders)
     description = "Lists the customer's orders. Call it when the customer asks about an order."
-    params = {
+    params
       customerId = {{ params.customerId }}
-    }
-  }
-]
 ```
 
 A tool that rejects its arguments tells the model what is wrong, so that it can correct them. A run fails, and the listener answers with its error response, when the model declines, when a reply is cut off, or after `maxTurns`, `timeout` or `tokenBudget`.
 
 ## PromptStep and AgentStep
 
-```hcl
-Steps [
-  PromptStep(triage) {
+```text
+Steps
+  PromptStep(triage)
     model = @gpt
     prompt = "Which team should handle this ticket? {{ params.text }}"
 
-    Result {
-      Properties [
-        Property(team) {
-          enum = ["shipping", "returns"]
-          required = true
-        }
-      ]
-    }
-  }
+    Result
+      team: "shipping" | "returns"
 
-  AgentStep(reply) {
+  AgentStep(reply)
     agent = @shipping-assistant
-    params = {
+    params
       question = {{ params.text }}
-    }
-  }
-]
 ```
 
 `PromptStep` stores the model's answer under its id: the text, or the value its `Result` describes, which the model is asked for as structured output. `AgentStep` stores the agent's result. Like any step that stores a value, `AgentStep` can give a `Result` too, which its value is checked against.

@@ -1,7 +1,5 @@
 // The shop's other systems: here, the systems listener below.
-HttpConnector(backend) {
-  Config {
+HttpConnector(backend)
+  Config
     baseUrl = "http://127.0.0.1:{{ config.backend_port }}"
     timeout = 5_000
-  }
-}

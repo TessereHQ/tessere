@@ -10,54 +10,42 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 Declare a `PostgresConnector` once, directly in `Project`, with where the database is and the statements the service runs:
 
-```hcl
-Config {
-  pg = {
+```text
+Config
+  pg
     host = %env(PG_HOST, "localhost")%
     user = %env(PG_USER, "shop")%
     password = %secret(PG_PASSWORD)%
-  }
-}
 
-PostgresConnector(shop) {
-  Config {
+PostgresConnector(shop)
+  Config
     host = {{ config.pg.host }}
     database = "shop"
     user = {{ config.pg.user }}
     password = {{ config.pg.password }}
-  }
 
-  Queries [
-    Query(order-by-id) {
+  Queries
+    Query(order-by-id)
       sql = "SELECT id, status, total, customer_id FROM orders WHERE id = :id"
-    }
-  ]
-}
 ```
 
 A `ConnectorStep`'s `options` name one of the connector's queries, or give SQL of the step's own, and give the values of its parameters by name:
 
-```hcl
-ConnectorStep(order) {
+```text
+ConnectorStep(order)
   connector = @shop
-  options = {
+  options
     query = @order-by-id
-    params = {
+    params
       id = {{ params.id }}
-    }
-  }
-}
 
-ConnectorStep(customer) {
+ConnectorStep(customer)
   condition = {{ state.order.row !== null }}
   connector = @shop
-  options = {
+  options
     sql = "SELECT name, email FROM customers WHERE id = :id"
-    params = {
+    params
       id = {{ state.order.row.customer_id }}
-    }
-  }
-}
 ```
 
 The step stores `rows`, as objects keyed by column name; `rowCount`; and `row`, the first row or `null`. The steps after it read the order as `state.order.row`. [examples/hello-postgres](../../../examples/hello-postgres/index.tess) is a small service to try.

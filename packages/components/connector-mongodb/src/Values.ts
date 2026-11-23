@@ -1,6 +1,6 @@
 // Values in and out of MongoDB. A value a step gives is JSON data, and is
 // sent as the BSON type of its own; a type JSON lacks, such as an ObjectId
-// or a date, is named in the script, as { "$oid" = ":id" }, never by the
+// or a date, is named in the script, as { "$oid": ":id" }, never by the
 // value. What a step stores must be JSON data too, so each BSON value is
 // converted here: an ObjectId to its hexadecimal digits, a date to ISO 8601
 // in UTC, and a 64-bit integer or a decimal to a number only when the number
@@ -98,7 +98,7 @@ export function dataOf(value: unknown, path: string): unknown {
   const kind = Object.prototype.toString.call(value).slice(8, -1).toLowerCase();
   throw new ValueError(
     path,
-    `is ${kind === 'date' ? 'a Date' : `a ${typeof value === 'object' ? kind : typeof value}`}, which isn't JSON data${kind === 'date' ? ': give its ISO 8601 text, with { "$date" = ":name" } in the query' : ''}`,
+    `is ${kind === 'date' ? 'a Date' : `a ${typeof value === 'object' ? kind : typeof value}`}, which isn't JSON data${kind === 'date' ? ': give its ISO 8601 text, with { "$date": ":name" } in the query' : ''}`,
   );
 }
 

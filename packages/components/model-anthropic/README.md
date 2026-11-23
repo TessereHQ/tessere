@@ -2,14 +2,12 @@
 
 Claude models, through the Anthropic API, for Tessere's agents and prompt steps.
 
-```hcl
-AnthropicModel(claude) {
-  Config {
+```text
+AnthropicModel(claude)
+  Config
     apiKey = {{ config.anthropic_api_key }}
     model = "claude-opus-5-5"
     effort = "medium"
-  }
-}
 ```
 
 | Setting            | Default   | Meaning                                                                                     |
