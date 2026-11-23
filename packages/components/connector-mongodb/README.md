@@ -102,12 +102,7 @@ None holds the value of a parameter or a document.
 
 ## Testing
 
-`npm test connector-mongodb` runs the connector around a stand-in for the driver's client, which behaves as the driver does. MongoDB has no server that runs inside the tests, as Postgres has PGlite, so the tests against MongoDB itself, in [src/Database.test.ts](src/Database.test.ts), run only when `TESSERE_TEST_MONGODB_URL` names a database whose collections `tessere_customers`, `tessere_orders` and `tessere_kinds` they may replace. The database of `examples/hello-mongodb` serves:
-
-```bash
-docker compose -f examples/hello-mongodb/compose.yaml up -d --wait
-TESSERE_TEST_MONGODB_URL=mongodb://shop:hello@127.0.0.1:27017/shop npm test connector-mongodb
-```
+`npm test connector-mongodb` runs the connector's unit tests, which need no database. [src/MongodbConnector.test.ts](src/MongodbConnector.test.ts) stands in for the driver's client, to try every request, failure, retry and setting. [src/Driver.test.ts](src/Driver.test.ts) runs the connector with the real driver against a stand-in for MongoDB's server: a server of the test's own that speaks MongoDB's wire protocol, records each command the driver sends, and gives the reply the test scripts. So it shows what the connector asks of MongoDB, and what it makes of the driver's own cursors, values and errors.
 
 ## Installation
 

@@ -1,5 +1,14 @@
 import type { Config, IConnector, IEventEmitter } from '@tessere/core';
-import type { AbstractCursor, Collection, Db, Document, MongoClient, MongoClientOptions, Sort } from 'mongodb';
+import type {
+  AbstractCursor,
+  Collection,
+  Db,
+  Document,
+  MongoClient,
+  MongoClientOptions,
+  Sort,
+  TopologyDescriptionChangedEvent,
+} from 'mongodb';
 import { DocumentError } from './Documents';
 import { createClient } from './Driver';
 import { MongodbConnectorConfigError, MongodbConnectorError, Problem } from './Errors';
@@ -76,10 +85,12 @@ export type MongodbConnectorRequest = {
 // its collection and its name.
 type Label = { query?: string; collection?: string; operation?: string };
 
-// An attempt that failed, and whether it was because it took too long.
+// An attempt that failed: whether it was because it took too long, and if
+// so, whether no server was known all the while, so that nothing was sent.
 class AttemptError extends Error {
   constructor(
     readonly timedOut: boolean,
+    readonly unreachable: boolean,
     options: ErrorOptions,
   ) {
     super('The attempt failed', options);
@@ -189,18 +200,65 @@ export function redacted(message: string): string {
 
 // The fields of a server's error that hold no data.
 function fieldsOf(error: ServerError): MongodbErrorFields {
-  // A write of several documents gives the pattern in its first error.
-  const first: unknown = Array.isArray(error.writeErrors) ? error.writeErrors[0] : undefined;
-  const nested = isRecord(first) && isRecord(first.err) ? first.err.keyPattern : undefined;
-  const pattern = error.keyPattern ?? nested;
-  const keys = isRecord(pattern) ? Object.keys(pattern) : undefined;
-  const index = DUPLICATE.has(error.code) ? /index: (\S+)/.exec(error.message)?.[1] : undefined;
+  const duplicate = DUPLICATE.has(error.code);
+  // The driver gives the index's pattern for a write of one document, but
+  // not for a write of several, whose message names the fields.
+  const keys = isRecord(error.keyPattern)
+    ? Object.keys(error.keyPattern)
+    : duplicate
+      ? namesOfDuplicate(error.message)
+      : undefined;
+  const index = duplicate ? /index: (\S+)/.exec(error.message)?.[1] : undefined;
   return {
     serverCode: error.code,
     ...(error.codeName !== undefined && error.codeName !== '' ? { codeName: error.codeName } : {}),
     ...(index !== undefined ? { index } : {}),
     ...(keys !== undefined ? { keys } : {}),
   };
+}
+
+// The names of the fields of a duplicate key, from MongoDB's message, as
+// `dup key: { email: "ann@example.com" }`: each name before a colon at the
+// top level of the document, outside quotes, never a value.
+function namesOfDuplicate(message: string): string[] | undefined {
+  const start = message.indexOf('dup key: {');
+  if (start === -1) {
+    return undefined;
+  }
+  const names: string[] = [];
+  let depth = 0;
+  let quote: string | undefined;
+  let name = '';
+  for (let at = start + 'dup key: '.length; at < message.length; at += 1) {
+    const char = message.charAt(at);
+    if (quote !== undefined) {
+      if (char === '\\') {
+        at += 1;
+      } else if (char === quote) {
+        quote = undefined;
+      }
+    } else if (char === '"' || char === "'") {
+      quote = char;
+    } else if (char === '{' || char === '[' || char === '(') {
+      depth += 1;
+      name = '';
+    } else if (char === '}' || char === ']' || char === ')') {
+      depth -= 1;
+      if (depth === 0) {
+        break;
+      }
+    } else if (depth === 1 && char === ':') {
+      if (name.trim() !== '') {
+        names.push(name.trim());
+      }
+      name = '';
+    } else if (depth === 1 && char === ',') {
+      name = '';
+    } else if (depth === 1) {
+      name += char;
+    }
+  }
+  return names.length > 0 ? names : undefined;
 }
 
 // A server's error as the connector's code.
@@ -277,6 +335,9 @@ export class MongodbConnector implements IConnector {
   private readonly collections = new Set<string>();
   private readonly own = new Map<string, Operation>();
   private closed = false;
+  // When the driver last stopped knowing any server of the deployment, or
+  // undefined while it knows one. Before it has known one, it is -Infinity.
+  private unknownSince: number | undefined = Number.NEGATIVE_INFINITY;
 
   /**
    * @throws MongodbConnectorConfigError if the settings don't say where the
@@ -330,6 +391,17 @@ export class MongodbConnector implements IConnector {
       );
     }
     this.db = this.client.db(database);
+    // The driver waits for a server for as long as serverSelectionTimeoutMS,
+    // the attempt's own timeout, so an attempt against a deployment it can't
+    // reach times out first. Whether it knew a server all the while tells
+    // whether anything can have been sent.
+    this.client.on('topologyDescriptionChanged', ({ newDescription }: TopologyDescriptionChangedEvent) => {
+      if (newDescription.hasKnownServers) {
+        this.unknownSince = undefined;
+      } else {
+        this.unknownSince ??= performance.now();
+      }
+    });
   }
 
   getType(): string {
@@ -616,8 +688,11 @@ export class MongodbConnector implements IConnector {
   // primary refused it; or, for a read, the connection failed, or the server
   // was in a state the driver's own retries wait out.
   private repeatable(error: unknown, writes: boolean): boolean {
-    if (!(error instanceof AttemptError) || error.timedOut) {
+    if (!(error instanceof AttemptError)) {
       return false;
+    }
+    if (error.timedOut) {
+      return error.unreachable;
     }
     const cause = error.cause;
     if (cause instanceof Problem || cause instanceof UnsafeNumberError || cause instanceof ValueError) {
@@ -641,12 +716,15 @@ export class MongodbConnector implements IConnector {
   // signal; a write the driver can't stop, so the attempt ends when its time
   // is up, whatever the write does, and MongoDB stops it at maxTimeMS.
   private async deadline<T>(work: (signal: AbortSignal) => Promise<T>): Promise<T> {
+    const start = performance.now();
     const controller = new AbortController();
     let timedOut = false;
+    let unreachable = false;
     let timer: ReturnType<typeof setTimeout> | undefined;
     const timeout = new Promise<never>((_resolve, reject) => {
       timer = setTimeout(() => {
         timedOut = true;
+        unreachable = this.unknownSince !== undefined && this.unknownSince <= start;
         const reason = new Error('The attempt took too long');
         controller.abort(reason);
         reject(reason);
@@ -658,7 +736,7 @@ export class MongodbConnector implements IConnector {
     try {
       return await Promise.race([running, timeout]);
     } catch (error) {
-      throw new AttemptError(timedOut, { cause: error });
+      throw new AttemptError(timedOut, unreachable, { cause: error });
     } finally {
       clearTimeout(timer);
     }
@@ -838,6 +916,13 @@ export class MongodbConnector implements IConnector {
   ): { code: MongodbErrorCode; message: string; fields: MongodbErrorFields } {
     const attempt = error instanceof AttemptError ? error : undefined;
     const cause = attempt === undefined ? error : attempt.cause;
+    if (attempt?.unreachable === true) {
+      return {
+        code: 'MONGODB_CONNECTION',
+        message: `no server could be reached within ${String(this.timeout)} milliseconds`,
+        fields: {},
+      };
+    }
     if (attempt?.timedOut === true) {
       return {
         code: 'MONGODB_TIMEOUT',

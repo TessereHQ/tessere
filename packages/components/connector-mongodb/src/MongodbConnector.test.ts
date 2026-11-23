@@ -6,7 +6,8 @@ import { Decimal128, ObjectId } from 'mongodb';
 // that behaves as the driver does: a database whose collections run each
 // operation, cursors that give documents and honor an abort signal, and
 // errors shaped as the driver's. What each operation gives is the test's
-// `server`. Database.test.ts runs the connector against MongoDB itself.
+// `server`. Driver.test.ts runs the connector with the real driver, against a
+// stand-in for MongoDB's server.
 
 type Call = { method: string; collection: string; args: unknown[] };
 // What an operation gives: a value, documents for a cursor, an error, or
@@ -21,6 +22,9 @@ type Server = {
   listError: unknown;
   // Whether listing the collections never ends.
   listNever: boolean;
+  // Whether the driver knows a server of the deployment, as it does once it
+  // has reached one.
+  known: boolean;
 };
 
 let server: Server;
@@ -32,6 +36,7 @@ function newServer(): Server {
     reply: () => ({ documents: [] }),
     listError: undefined,
     listNever: false,
+    known: true,
   };
 }
 
@@ -191,6 +196,8 @@ class FakeDb {
 class FakeClient {
   closed = 0;
   database: string | undefined;
+  // The connector's listener of the driver's changes of the deployment.
+  topology: ((event: { newDescription: { hasKnownServers: boolean } }) => void) | undefined;
   constructor(
     readonly uri: string,
     readonly options: Record<string, unknown>,
@@ -201,6 +208,20 @@ class FakeClient {
   db(name: string): FakeDb {
     this.database = name;
     return new FakeDb(name);
+  }
+
+  // As the driver does once it has reached the deployment, or failed to.
+  on(event: string, listener: (event: { newDescription: { hasKnownServers: boolean } }) => void): this {
+    if (event === 'topologyDescriptionChanged') {
+      this.topology = listener;
+      listener({ newDescription: { hasKnownServers: server.known } });
+    }
+    return this;
+  }
+
+  // The driver knows a server, or no longer does.
+  knows(known: boolean): void {
+    this.topology?.({ newDescription: { hasKnownServers: known } });
   }
 
   close(): Promise<void> {
@@ -744,17 +765,17 @@ describe('MongodbConnector.do when MongoDB fails', () => {
     const bulk = serverError(
       11000,
       'DuplicateKey',
-      'E11000 duplicate key error collection: shop.c index: _id_ dup key: { _id: 3 }',
+      'E11000 duplicate key error collection: shop.c index: shop_sku dup key: { shop: "a, b: c", sku: { $oid: \'x\' } }',
       {
         name: 'MongoBulkWriteError',
-        writeErrors: [{ err: { keyPattern: { _id: 1 } } }],
+        writeErrors: [{ err: { index: 2, code: 11000, errmsg: 'E11000', op: { shop: 'a, b: c' } } }],
         result: { insertedCount: 2 },
       },
     );
     const { error } = await failing(bulk, { collection: 'orders', operation: 'insertMany', documents: [{}, {}, {}] });
-    expect(error).toMatchObject({ code: 'MONGODB_CONSTRAINT', index: '_id_', keys: ['_id'] });
+    expect(error).toMatchObject({ code: 'MONGODB_CONSTRAINT', index: 'shop_sku', keys: ['shop', 'sku'] });
     expect(error.message).toContain(
-      "a document with the same _id exists, which the unique index '_id_' refuses, after 2 documents were inserted",
+      "a document with the same shop, sku exists, which the unique index 'shop_sku' refuses, after 2 documents were inserted",
     );
   });
 
@@ -897,6 +918,46 @@ describe('MongodbConnector retries', () => {
     const { connector } = connectorOf();
     await failure(connector, { collection: 'orders', operation: 'find' });
     expect(operations()).toHaveLength(1);
+  });
+});
+
+describe('MongodbConnector timeout of a deployment it cannot reach', () => {
+  it('says no server could be reached, and tries again, when the driver knew none all the while', async () => {
+    server.known = false;
+    server.reply = () => ({ never: true });
+    const { connector, events } = connectorOf({ timeout: 20, retryCount: 1 });
+    const error = await failure(connector, { collection: 'orders', operation: 'deleteOne', filter: {} });
+    expect(error).toMatchObject({
+      code: 'MONGODB_CONNECTION',
+      message: "The step's deleteOne on 'orders' failed: no server could be reached within 20 milliseconds",
+    });
+    expect(events.named('call.retried')).toEqual([
+      expect.objectContaining({ attempt: 1, error: 'no server could be reached within 20 milliseconds' }),
+    ]);
+  });
+
+  it('says so too when the driver stopped knowing a server before the attempt began', async () => {
+    server.reply = () => ({ never: true });
+    const { connector, client } = connectorOf({ timeout: 20 });
+    client.knows(false);
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await expect(failure(connector, { collection: 'orders', operation: 'find' })).resolves.toMatchObject({
+      code: 'MONGODB_CONNECTION',
+    });
+  });
+
+  it('times out, and tries nothing again, when the driver knew a server at some time during the attempt', async () => {
+    server.reply = () => ({ never: true });
+    const { connector, client, events } = connectorOf({ timeout: 20, retryCount: 1 });
+    const lost = failure(connector, { collection: 'orders', operation: 'deleteOne', filter: {} });
+    client.knows(false);
+    await expect(lost).resolves.toMatchObject({ code: 'MONGODB_TIMEOUT' });
+    server.known = false;
+    const { connector: late, client: found } = connectorOf({ timeout: 20, retryCount: 1 });
+    const reached = failure(late, { collection: 'orders', operation: 'deleteOne', filter: {} });
+    found.knows(true);
+    await expect(reached).resolves.toMatchObject({ code: 'MONGODB_TIMEOUT' });
+    expect(events.named('call.retried')).toEqual([]);
   });
 });
 

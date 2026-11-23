@@ -58,10 +58,6 @@ shop.createRole({
 });
 shop.createUser({ user: 'shop_service', pwd: 'hello', roles: ['shopService'] });
 
-// The owner of the database, for the connector's own tests, which create and
-// drop collections of their own.
-shop.createUser({ user: 'shop', pwd: 'hello', roles: ['dbOwner'] });
-
 // Documents to read and change. Each order's id holds when it was made, in
 // November 2026. Orders ...01 to ...03 are the ones index.http and the
 // script's comment use: ...01 is open, so it can be cancelled once.

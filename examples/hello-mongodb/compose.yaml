@@ -10,10 +10,7 @@
 #   docker compose -f examples/hello-mongodb/compose.yaml down -v
 #
 # With MONGODB_PORT set, the database listens on that port of the host
-# instead of 27017. The connector's own tests can use it too, as the user
-# that owns the database:
-#
-#   TESSERE_TEST_MONGODB_URL=mongodb://shop:hello@127.0.0.1:27017/shop npm test connector-mongodb
+# instead of 27017.
 name: tessere-hello-mongodb
 
 services:
