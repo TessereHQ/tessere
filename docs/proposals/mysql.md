@@ -1,6 +1,6 @@
 # Proposal: the MySQL connector
 
-Status: draft, 2026-11-23. Implemented, and tested around a stand-in for the driver; its tests against MySQL itself run when `TESSERE_TEST_MYSQL_URL` names a database, and have not run yet. The specification's requirements wait for the proposal to be accepted (section 9).
+Status: draft, 2026-11-23. Implemented, and unit tested without a database: around a stand-in for the driver, and with the real driver against a stand-in for MySQL's server that speaks its client/server protocol. It has not run against MySQL itself, which is for end-to-end tests. The specification's requirements wait for the proposal to be accepted (section 9).
 
 This proposal adds `@tessere/connector-mysql`, which provides `MysqlConnector`: the [Postgres connector](postgres.md) for MySQL. It follows the same principles, and reuses what that proposal adds to the platform, declared requests and references into a connector, without changing either. This proposal describes only where MySQL makes the connector differ, and why.
 
@@ -112,7 +112,7 @@ Nothing changes in the platform: the declared request and the reference into a c
 ## 8. Open questions
 
 - **MariaDB.** `mysql2` speaks to it, but MariaDB has no `max_execution_time`, takes `RETURNING`, and reports JSON as text. A `MariadbConnector`, or a setting, would be needed.
-- **Its tests against MySQL in CI.** They run when `TESSERE_TEST_MYSQL_URL` is set. CI could start MySQL as a service and set it; the pre-commit hook would still skip them, since MySQL has no server that runs inside the tests, as Postgres has PGlite.
+- **End-to-end tests against MySQL itself.** The unit tests need no database: they stand in for the driver, and for MySQL's server. What only MySQL can show, such as how it runs a statement, rolls back a transaction or stops a statement with `KILL QUERY`, belongs in end-to-end tests, which could run `examples/hello-mysql` with its Compose file.
 - **`LIMIT :n`.** MySQL takes an integer for `LIMIT`, and the driver sends a number as a double unless MySQL tells it the parameter's type, which recent versions do. A literal in the SQL always works.
 - **SQL modes.** The connector reads strings with backslash escapes, MySQL's default. A server with `NO_BACKSLASH_ESCAPES` reads `'\'` as a whole string, so the connector could find a parameter where MySQL sees text. Reading the session's `sql_mode` would settle it.
 - The open questions of [the Postgres proposal](postgres.md#15-open-questions), such as agent tools and declared responses, which apply to both.

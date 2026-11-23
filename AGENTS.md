@@ -41,6 +41,8 @@ Run from the repository root. Each of these acts on every package, or only on th
 
 Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.
 
+Unit tests never connect to a real external system, such as a database, a broker or a provider's API, and are never skipped because one is not available (no `describe.skip` that depends on an environment variable). They replace the system with a stand-in in the test, preferably a server of the test's own that speaks the system's protocol, so that the real client library runs too. Real systems belong only in end-to-end tests. See NFR-017 in `SPEC.md` and "Unit tests" in `packages/components/SPEC.md`.
+
 A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm run test:cov` and `npm run test:packages`. The packaging check exercises the root packaging command and verifies stale-output cleanup, tarball contents, runtime imports and consumer types. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either.
 
 ## Monorepo structure
