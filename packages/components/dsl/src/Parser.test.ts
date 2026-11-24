@@ -728,8 +728,6 @@ describe('Parser examples', () => {
   });
 
   it('parses the imported responder', () => {
-    expect(parse(read('server-error.responder.tess'))).toMatchObject([
-      { name: 'HttpResponder', id: 'my-error-responder' },
-    ]);
+    expect(parse(read('server-error.responder.tess'))).toMatchObject([{ name: 'Responder', id: 'my-error-responder' }]);
   });
 });

@@ -1,0 +1,167 @@
+# The document of the shop's API, which the OpenApiListener of index.tess
+# implements. It is one file: a $ref to another file is refused, so a
+# document written in several files is bundled first, such as with
+# redocly bundle.
+openapi: 3.1.0
+info:
+  title: The shop
+  version: 1.0.0
+paths:
+  /orders/{orderId}:
+    parameters:
+      - name: orderId
+        in: path
+        required: true
+        schema: { type: integer, minimum: 1 }
+    get:
+      # Not an id of the script, so its route gives it as operation.
+      operationId: orders.get
+      summary: One order, with its customer
+      responses:
+        '200':
+          description: The order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Order' }
+        '404':
+          description: No such order
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+    # No route implements it yet: it is answered with 501.
+    delete:
+      operationId: deleteOrder
+      responses:
+        '204':
+          description: The order is deleted
+  /orders/{orderId}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/OrderId'
+    post:
+      operationId: cancelOrder
+      summary: Cancels an open order
+      parameters:
+        - name: x-request-id
+          in: header
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: The order is cancelled
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [cancelled]
+                properties:
+                  cancelled: { const: true }
+        '401':
+          description: No valid token
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+        '409':
+          description: The order is not open
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Message' }
+  /shipping/quotes:
+    post:
+      operationId: quoteShipping
+      summary: The cost of shipping a parcel
+      parameters:
+        - name: express
+          in: query
+          schema: { type: boolean, default: false }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/QuoteRequest' }
+      responses:
+        '200':
+          description: The quote
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Quote' }
+        '400':
+          description: The request is not valid
+          content:
+            application/problem+json:
+              schema: { $ref: '#/components/schemas/Problem' }
+components:
+  parameters:
+    OrderId:
+      name: orderId
+      in: path
+      required: true
+      schema: { type: integer, minimum: 1 }
+  schemas:
+    Order:
+      type: object
+      required: [id, status]
+      properties:
+        id: { type: integer, readOnly: true }
+        status: { type: string }
+        total: { type: number }
+    QuoteRequest:
+      type: object
+      required: [parcel, delivery]
+      additionalProperties: false
+      properties:
+        parcel:
+          type: object
+          required: [weight, country]
+          properties:
+            weight: { type: number, exclusiveMinimum: 0, description: In kilograms }
+            country: { enum: [NL, DE, FR] }
+        delivery:
+          oneOf:
+            - $ref: '#/components/schemas/Pickup'
+            - $ref: '#/components/schemas/Courier'
+          discriminator:
+            propertyName: method
+            mapping:
+              pickup: '#/components/schemas/Pickup'
+              courier: '#/components/schemas/Courier'
+    Pickup:
+      type: object
+      required: [method, store]
+      additionalProperties: false
+      properties:
+        method: { const: pickup }
+        store: { type: string }
+    Courier:
+      type: object
+      required: [method, address]
+      additionalProperties: false
+      properties:
+        method: { const: courier }
+        address: { type: string, minLength: 5 }
+    Quote:
+      type: object
+      required: [cost, currency]
+      properties:
+        cost: { type: number }
+        currency: { const: EUR }
+    Problem:
+      type: object
+      required: [type, title, status]
+      properties:
+        type: { type: string, format: uri }
+        title: { type: string }
+        status: { type: integer }
+        errors:
+          type: array
+          items:
+            type: object
+            properties:
+              in: { type: string }
+              name: { type: string }
+              pointer: { type: string }
+              detail: { type: string }
+    Message:
+      type: object
+      required: [message]
+      properties:
+        message: { type: string }

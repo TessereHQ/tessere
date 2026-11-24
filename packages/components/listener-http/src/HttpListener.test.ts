@@ -15,9 +15,9 @@ import type {
 } from '@tessere/core';
 import { WorkflowParamsError } from '@tessere/core';
 import { Handler } from './Handler';
-import type { HttpRequest } from './Http';
+import type { CheckError, HttpRequest, IRouteCheck } from './Http';
 import { HttpListener } from './HttpListener';
-import type { HttpListenerConfig } from './HttpListener';
+import type { HttpListenerConfig, HttpListenerOptions } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
 import type { HttpMethod } from './Route';
@@ -127,11 +127,20 @@ function listenerOf(
   id: string,
   description: string | undefined,
   config: HttpListenerConfig,
-  options: { logs?: Logs; session?: IResolver } = {},
+  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerOptions } = {},
 ) {
   const sessions = new Sessions();
   const events = new Events(sessions);
-  const listener = new HttpListener(id, description, config, options.session, options.logs ?? new Logs(), events);
+  const listener = new HttpListener(
+    id,
+    description,
+    config,
+    options.session,
+    options.logs ?? new Logs(),
+    events,
+    undefined,
+    options.listener,
+  );
   return { listener, events, sessions };
 }
 
@@ -181,12 +190,21 @@ function handler(
   );
 }
 
-function route(options: { method?: HttpMethod; path?: string; handlers?: Handler[] } = {}): Route {
+function route(
+  options: {
+    method?: HttpMethod;
+    path?: string;
+    handlers?: Handler[];
+    check?: IRouteCheck;
+    fields?: Record<string, string>;
+  } = {},
+): Route {
   return new Route(
     'my-route',
     options.method ?? 'POST',
     options.path ?? '/things',
     options.handlers ?? [handler('my-workflow')],
+    { check: options.check, fields: options.fields },
   );
 }
 
@@ -210,6 +228,7 @@ async function serve(
     port?: number;
     session?: IResolver;
     responders?: HttpResponder[];
+    listener?: HttpListenerOptions;
   } = {},
 ): Promise<{
   url: string;
@@ -230,7 +249,11 @@ async function serve(
       host: '127.0.0.1',
       drainTimeout: options.drainTimeout,
     },
-    { logs, ...(options.session === undefined ? {} : { session: options.session }) },
+    {
+      logs,
+      ...(options.session === undefined ? {} : { session: options.session }),
+      ...(options.listener === undefined ? {} : { listener: options.listener }),
+    },
   );
   listener.setRoutes(routes);
   listener.setResponders(options.responders);
@@ -241,7 +264,7 @@ async function serve(
   sessions.config = options.config ?? {};
   await listener.start({ ...contextOf(sessions, resolveWorkflow), config: sessions.config });
   running.push(listener);
-  const started = logs.entries.find(({ message }) => message === 'The HTTP listener started');
+  const started = logs.entries.find(({ message }) => /^The \w+ listener started$/.test(message));
   const { port } = started?.event as { port: number };
   return { url: `http://127.0.0.1:${port}`, port, logs, events, calls, listener, sessions };
 }
@@ -931,6 +954,291 @@ describe('listener-level responders', () => {
     expect(events.emitted).toMatchObject([
       { name: 'request.failed', data: { reason: 'responder', responder: 'not-found', error: 'oops', statusCode: 500 } },
     ]);
+  });
+});
+
+// An error of a route's check, with one problem.
+function checkError(where: CheckError['in'], path: string, code: string): CheckError {
+  return { in: where, path, pointer: path === '' ? '' : `/${path}`, problems: [{ code, message: `${path} ${code}` }] };
+}
+
+describe("a route's check", () => {
+  it('gives the handlers the request it accepts, such as with its values converted', async () => {
+    const check: IRouteCheck = {
+      checkRequest: (request) =>
+        Promise.resolve({ kind: 'accepted', request: { ...request, query: { ...request.query, page: 2 } } }),
+    };
+    const { url, calls } = await serve([
+      route({ check, handlers: [handler('my-workflow', { params: ({ request }) => (request as HttpRequest).query })] }),
+    ]);
+    await post(`${url}/things?page=2`, {});
+    expect(calls.workflows[0]?.params).toEqual({ page: 2 });
+  });
+
+  it('answers a request it refuses with the response for its status, without the handlers, and gives the responders its errors', async () => {
+    const errors = [checkError('query', 'page', 'type')];
+    const check: IRouteCheck = {
+      checkRequest: () => Promise.resolve({ kind: 'rejected', statusCode: 400, errors }),
+    };
+    const seen: unknown[] = [];
+    const badRequest = responder('bad-request', {
+      body: ({ errors: given }) => {
+        seen.push(given);
+        return { problems: (given as CheckError[]).length };
+      },
+    });
+    const { url, calls, events } = await serve(
+      [route({ check, fields: { route: 'r', operation: 'op' } })],
+      () => ({}),
+      {
+        responders: [badRequest],
+      },
+    );
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ problems: 1 });
+    expect(seen).toEqual([errors]);
+    expect(calls.workflows).toEqual([]);
+    expect(events.emitted).toMatchObject([
+      { name: 'request.received', data: { route: 'r', operation: 'op' } },
+      {
+        name: 'request.rejected',
+        data: {
+          route: 'r',
+          operation: 'op',
+          reason: 'validation',
+          responder: 'bad-request',
+          problems: [{ in: 'query', path: 'page', code: 'type', message: 'page type' }],
+          statusCode: 400,
+        },
+      },
+    ]);
+  });
+
+  it('puts its errors in the body of the response the listener gives itself, when the options say so', async () => {
+    const errors = [{ ...checkError('header', '', 'contentType'), name: 'content-type' }];
+    const check: IRouteCheck = {
+      checkRequest: () => Promise.resolve({ kind: 'rejected', statusCode: 415, errors }),
+    };
+    const withErrors = await serve([route({ check })], () => ({}), { listener: { errorsInBody: true } });
+    const response = await post(`${withErrors.url}/things`, {});
+    expect(response.status).toBe(415);
+    expect(await response.json()).toEqual({ message: 'Unsupported Media Type', errors });
+    const without = await serve([route({ check })]);
+    expect(await (await post(`${without.url}/things`, {})).json()).toEqual({ message: 'Unsupported Media Type' });
+  });
+
+  it('answers 501 for a route that nothing implements, which a responder of the options can replace', async () => {
+    const check: IRouteCheck = { checkRequest: () => Promise.resolve({ kind: 'unimplemented' }) };
+    const plain = await serve([route({ check, handlers: [], fields: { operation: 'op' } })]);
+    const response = await post(`${plain.url}/things`, {});
+    expect(response.status).toBe(501);
+    expect(await response.json()).toEqual({ message: 'Not Implemented' });
+    expect(plain.events.outcomes()).toMatchObject([
+      { name: 'request.unmatched', data: { operation: 'op', statusCode: 501 } },
+    ]);
+    expect(plain.events.outcomes()[0]?.data).not.toHaveProperty('route');
+
+    const replaced = await serve([route({ check, handlers: [] })], () => ({}), {
+      listener: { builtInResponses: { 'not-implemented': 501 } },
+      responders: [responder('not-implemented', { body: () => ({ soon: true }) })],
+    });
+    const later = await post(`${replaced.url}/things`, {});
+    expect(later.status).toBe(501);
+    expect(await later.json()).toEqual({ soon: true });
+  });
+
+  it('fails the request unexpectedly when it fails itself', async () => {
+    const check: IRouteCheck = { checkRequest: () => Promise.reject(new Error('broken')) };
+    const { url, events, logs } = await serve([route({ check })]);
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect(events.outcomes()).toMatchObject([{ name: 'request.failed', data: { reason: 'internal' } }]);
+    expect(logs.entries.find(({ level }) => level === 'error')?.event).toMatchObject({ error: 'broken' });
+  });
+});
+
+describe("a route's check of responses", () => {
+  const accept: IRouteCheck['checkRequest'] = (request) => Promise.resolve({ kind: 'accepted', request });
+
+  it('sends a response it accepts, telling it where the response came from', async () => {
+    const origins: string[] = [];
+    const check: IRouteCheck = {
+      checkRequest: accept,
+      checkResponse: (_response, origin) => {
+        origins.push(origin);
+        return Promise.resolve({ kind: 'accepted' });
+      },
+    };
+    const { url } = await serve(
+      [
+        route({ check }),
+        route({
+          path: '/rejected',
+          check: { ...check, checkRequest: () => Promise.resolve({ kind: 'rejected', statusCode: 400, errors: [] }) },
+        }),
+      ],
+      () => ({}),
+      { responders: [responder('bad-request', { body: () => ({ bad: true }) })] },
+    );
+    expect(await (await post(`${url}/things`, {})).json()).toEqual({ done: true });
+    expect(await (await post(`${url}/rejected`, {})).json()).toEqual({ bad: true });
+    expect(origins).toEqual(['responder', 'replacement']);
+  });
+
+  it("doesn't check the responses the listener gives itself", async () => {
+    const checked: number[] = [];
+    const check: IRouteCheck = {
+      checkRequest: () => Promise.resolve({ kind: 'rejected', statusCode: 400, errors: [] }),
+      checkResponse: (response) => {
+        checked.push(response.statusCode);
+        return Promise.resolve({ kind: 'accepted' });
+      },
+    };
+    const { url } = await serve([route({ check })]);
+    expect((await post(`${url}/things`, {})).status).toBe(400);
+    expect(checked).toEqual([]);
+  });
+
+  it('answers 500 instead of a response it refuses, and reports it as an outcome of its own, with what was wrong', async () => {
+    let checks = 0;
+    const check: IRouteCheck = {
+      checkRequest: accept,
+      checkResponse: () => {
+        checks += 1;
+        return Promise.resolve({ kind: 'rejected', errors: [checkError('body', 'id', 'required')] });
+      },
+    };
+    const { url, events } = await serve(
+      [
+        route({
+          check,
+          handlers: [handler('my-workflow', { responders: [responder('created', { statusCode: 201 })] })],
+        }),
+      ],
+      () => ({}),
+      { responders: [responder('internal-server-error', { body: () => ({ sorry: true }) })] },
+    );
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ sorry: true });
+    // The 500 that replaces it is not checked again.
+    expect(checks).toBe(1);
+    expect(events.outcomes()).toMatchObject([
+      {
+        name: 'response.invalid',
+        data: {
+          route: 'my-route',
+          workflow: 'my-workflow',
+          responder: 'created',
+          status: 201,
+          problems: [{ in: 'body', path: 'id', code: 'required' }],
+          statusCode: 500,
+        },
+      },
+    ]);
+    expect(events.outcomes()[0]?.data).not.toHaveProperty('reason');
+  });
+
+  it('fails the request with the plain 500 when the responder that replaces the 500 fails itself', async () => {
+    const check: IRouteCheck = {
+      checkRequest: accept,
+      checkResponse: () => Promise.resolve({ kind: 'rejected', errors: [] }),
+    };
+    const broken = responder('internal-server-error', {
+      body: () => {
+        throw new Error('oops');
+      },
+    });
+    const { url, events } = await serve([route({ check })], () => ({}), { responders: [broken] });
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { reason: 'responder', responder: 'internal-server-error', error: 'oops' } },
+    ]);
+  });
+
+  it('fails the request unexpectedly when it fails itself', async () => {
+    const check: IRouteCheck = { checkRequest: accept, checkResponse: () => Promise.reject(new Error('broken')) };
+    const { url, events, logs } = await serve([route({ check })]);
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect(events.outcomes()).toMatchObject([{ name: 'request.failed', data: { reason: 'internal' } }]);
+    expect(logs.entries.find(({ level }) => level === 'error')?.event).toMatchObject({ error: 'broken' });
+  });
+});
+
+describe('the options of a listener built on this one', () => {
+  it('name it in its log messages', async () => {
+    const { logs, listener } = await serve([route()], () => ({}), { listener: { name: 'OpenAPI' } });
+    await listener.stop();
+    expect(logs.entries.map(({ message }) => message)).toEqual([
+      'The OpenAPI listener started',
+      'The OpenAPI listener stopped',
+    ]);
+  });
+
+  it('give the message of the 400 for a body the listener can not read, which bad-request does not replace', async () => {
+    const { url, events } = await serve([route()], () => ({}), {
+      listener: { malformedBodyMessage: 'Malformed request body' },
+      responders: [responder('bad-request', { body: () => ({ replaced: true }) })],
+    });
+    const json = (body: string) =>
+      fetch(`${url}/things`, { method: 'POST', headers: { 'content-type': 'application/json' }, body });
+    for (const body of ['{"a":1,}', '']) {
+      const response = await json(body);
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ message: 'Malformed request body' });
+    }
+    expect(events.emitted.map(({ name }) => name)).toEqual(['request.malformed', 'request.malformed']);
+    expect(events.emitted[0]?.data).not.toHaveProperty('responder');
+    // Another response the server gives itself keeps its reason phrase.
+    const large = await serve([route()], () => ({}), { listener: { malformedBodyMessage: 'Malformed request body' } });
+    const tooLarge = await fetch(`${large.url}/things`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ text: 'x'.repeat(1_100_000) }),
+    });
+    expect(tooLarge.status).toBe(413);
+    expect(await tooLarge.json()).toEqual({ message: 'Payload Too Large' });
+  });
+
+  it('give expressions errors in every execution, undefined unless a check refused the request', async () => {
+    const seen: boolean[] = [];
+    const reads = (name: string) =>
+      responder(name, {
+        body: (context) => {
+          seen.push(Object.hasOwn(context, 'errors') && context.errors === undefined);
+          return {};
+        },
+      });
+    const { url } = await serve([route()], () => ({}), {
+      listener: { errorsInScope: true },
+      responders: [reads('not-found'), reads('bad-request')],
+    });
+    await fetch(`${url}/other`);
+    await fetch(`${url}/things`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: '{' });
+    expect(seen).toEqual([true, true]);
+    const without = await serve([route()], () => ({}), { responders: [reads('not-found')] });
+    await fetch(`${without.url}/other`);
+    expect(seen).toEqual([true, true, false]);
+  });
+
+  it('read a body of every media type, JSON for those that say they are JSON', async () => {
+    const bodies: unknown[] = [];
+    const check: IRouteCheck = {
+      checkRequest: (request) => {
+        bodies.push(request.body);
+        return Promise.resolve({ kind: 'accepted', request });
+      },
+    };
+    const { url } = await serve([route({ check })], () => ({}), { listener: { anyMediaType: true } });
+    const send = (type: string, body: string) =>
+      fetch(`${url}/things`, { method: 'POST', headers: { 'content-type': type }, body });
+    expect((await send('application/problem+json; charset=utf-8', '{"a":1}')).status).toBe(200);
+    expect((await send('application/xml', '<a/>')).status).toBe(200);
+    expect((await send('application/merge-patch+json', '{')).status).toBe(400);
+    expect(bodies[0]).toEqual({ a: 1 });
+    expect(Buffer.from(bodies[1] as Uint8Array).toString()).toBe('<a/>');
   });
 });
 

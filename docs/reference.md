@@ -473,6 +473,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Route](#route)                             | `@tessere/listener-http`                                  | `HttpListener.Routes`                                 |
 | [Handler](#handler)                         | `@tessere/listener-http`                                  | `HttpListener.Handlers`, `Route.Handlers`             |
 | [Responder](#responder)                     | `@tessere/listener-http`                                  | `HttpListener.Responders`, `Handler.Responders`       |
+| [OpenApiListener](#openapilistener)         | `@tessere/listener-openapi`                               | `Project`                                             |
 | [HttpConnector](#httpconnector)             | `@tessere/connector-http`                                 | `Project`                                             |
 | [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`                                  | `Project`                                             |
 | [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem`                           | `Project`                                             |
@@ -750,6 +751,67 @@ Turns what a request's handlers found, such as `workflow`, into an HTTP response
 | `body`       | Any value                                   | No body                                          | Per request |
 
 A handler tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last: `tessere validate` warns about every responder after it, which is never reached. A `body` that is an object or a list is sent as JSON, and a string as plain text.
+
+### OpenApiListener
+
+Serves the operations an OpenAPI document describes, checking requests and responses against it. It takes an id. A draft, described in [the proposal](proposals/openapi-listener.md). [Manifest](../packages/components/listener-openapi/manifest.yaml)
+
+It runs an [HttpListener](#httplistener), so its entries are written as an `HttpListener`'s, and do the same, but for its `Config` and its routes:
+
+| Entry                   | Value                                                                                                                                      | Required          | Default   | Expression  |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ | ----------------- | --------- | ----------- |
+| `description`           | String                                                                                                                                     |                   |           | —           |
+| `Session`               | Attributes of each request's session, from `request` as it came in, before it is checked                                                   |                   |           | Per request |
+| `Config.port`           | Integer, 1 to 65535                                                                                                                        | Yes               |           | At start    |
+| `Config.spec`           | The OpenAPI 3.0 or 3.1 document, as data: `%yaml(...)%` or `%json(...)%` of a file of the project, in one file                             | Yes               |           | —           |
+| `Config.basePath`       | String starting with `/`: a prefix for the document's paths                                                                                |                   | None      | At start    |
+| `Config.checkResponses` | Boolean: whether each response is checked against the document before it is sent                                                           |                   | `true`    | At start    |
+| `Config.host`           | The address to listen on                                                                                                                   |                   | `0.0.0.0` | At start    |
+| `Config.drainTimeout`   | Milliseconds that requests in progress get to finish when the service stops                                                                |                   | `10000`   | At start    |
+| `Config.keepAlive`      | Milliseconds without an event after which a stream sends a comment                                                                         |                   | `15000`   | At start    |
+| `Handlers`              | Reusable [Handler](#handler) blocks, each with an id                                                                                       |                   |           | Per request |
+| `Responders`            | [Responder](#responder) blocks, each with an id, which replace a response the listener sends itself, or are reused; they can read `errors` |                   |           | Per request |
+| `Routes`                | Route blocks, below                                                                                                                        | Yes, at least one |           | Per request |
+
+A route implements one operation of the document. It takes an id, which is the operationId of its operation, and has no `method` or `path`, which are the document's:
+
+| Entry       | Value                                                                    | Required          |
+| ----------- | ------------------------------------------------------------------------ | ----------------- |
+| `operation` | String: the operationId, for one that can't be written as an id          |                   |
+| `Handlers`  | [Handler](#handler) blocks, run in order, as an `HttpListener`'s route's | Yes, at least one |
+
+When the service starts, the listener reads the document and checks the script against it. Each of these stops `tessere run` with an error that lists every problem; `tessere validate` checks only that the file is there and is valid YAML or JSON:
+
+- The document isn't valid OpenAPI 3.0 or 3.1, or has a `$ref` to another file.
+- A route's operation isn't in the document, two routes implement one operation, or a route implements an operation whose method is `HEAD`, `OPTIONS` or `TRACE`.
+- A route's responder gives a status its operation doesn't document, exactly, by a range such as `4XX`, or by `default`. The listener-level responders that replace the listener's own responses don't count.
+
+An operation without a route is answered with 501, which a listener-level responder with the id `not-implemented` replaces, and reported as `operation.unimplemented`; a documented response that no responder gives is reported as `response.unanswered`.
+
+Before a route's handlers run, the request is checked against its operation: its `Content-Type`, which must be one of the operation's media types and JSON or `text/plain`; its body, if the operation requires one; its parameters, decoded as their `style` and `explode` say and converted to the types of their schemas; and its body, against its schema. A request that passes reaches the handlers with `request` as an `HttpListener`'s, with these differences:
+
+| `request.`  | What it holds                                                                                    |
+| ----------- | ------------------------------------------------------------------------------------------------ |
+| `params`    | The path parameters, by the document's names, of their types                                     |
+| `query`     | The query parameters; those the document declares of their types, with their defaults            |
+| `headers`   | The headers, by lower-case name; those the document declares of their types, with their defaults |
+| `cookies`   | The cookies, by name; those the document declares of their types, with their defaults            |
+| `body`      | The parsed body, with the defaults of its schema                                                 |
+| `operation` | The operationId                                                                                  |
+
+A request that doesn't pass is answered with 400, or 415 for its `Content-Type`, and its handlers don't run. Without a `bad-request` or `unsupported-media-type` responder, the body is `{ "message": ..., "errors": [...] }`; such a responder reads `errors`, which is undefined for a response with another cause. A body that can't be read at all, such as JSON that isn't valid, is answered before the check with 400 and `{ "message": "Malformed request body" }`, always by the listener itself: a `bad-request` responder doesn't replace it. `errors` has one entry for each value that is wrong:
+
+| Key        | What it holds                                                                                                                                                        |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `in`       | `path`, `query`, `header`, `cookie` or `body`                                                                                                                        |
+| `name`     | The parameter or header, as the document names it. Absent for the body                                                                                               |
+| `path`     | Where the value is inside it, as an expression reads it, such as `items[0].quantity`. Empty for the whole value                                                      |
+| `pointer`  | The same as a JSON Pointer, with the parameter's name first, such as `/items/0/quantity`                                                                             |
+| `problems` | Each with a `code`, such as `required`, `unknown`, `type` or `minimum`, a `message` that never shows the value, and details such as `limit`, `allowed` or `expected` |
+
+A `oneOf` or an `anyOf` is explained by the alternative its `discriminator` names, or else the one that comes closest, rather than by every alternative.
+
+With `checkResponses`, each response of a handler's responder, and of a listener-level responder that replaces the listener's own for a status the operation documents, is checked against the documented response before it is sent: its status, the headers it lists, its media type and its body. One that doesn't match is answered with 500 and reported as `response.invalid`. Turned off, nothing of the check is compiled or run. A response sent as a stream isn't checked.
 
 ### HttpConnector
 
@@ -1708,7 +1770,6 @@ These packages declare blocks, but don't work yet, and the Standard Distribution
 
 | Package                      | Blocks                          |
 | ---------------------------- | ------------------------------- |
-| `@tessere/listener-openapi`  | `OpenApiListener`               |
 | `@tessere/listener-grpc`     | `GrpcListener`, `GrpcResponder` |
 | `@tessere/listener-graphql`  | `GraphqlListener`               |
 | `@tessere/listener-kafka`    | `KafkaListener`                 |
@@ -1773,6 +1834,18 @@ Each request ends in exactly one of the outcomes after `request.received`. All o
 `request.completed` and `request.failed` have `streamed: true` for a request answered with a stream.
 
 For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
+
+### OpenApiListener events
+
+The [HttpListener events](#httplistener-events), with `operation` beside `route`, and the reason `validation` for `request.rejected`, with each problem's `in`, `name`, `path`, `code` and `message`. A request whose response doesn't match the document ends as `response.invalid` instead of `request.failed`. `request.unmatched` is also for an operation that no route implements, with `operation` and status 501. When the service starts:
+
+| Event                     | Level   | When                                                                                         | Data                                                                                                      |
+| ------------------------- | ------- | -------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- |
+| `operations.checked`      | `info`  | The document was read, and the routes match its operations                                   | `operations`, `routes`, `unimplemented`                                                                   |
+| `operation.unimplemented` | `warn`  | No route implements an operation of the document                                             | `operation`, or `method` and `path` for one without an operationId                                        |
+| `operation.unsupported`   | `warn`  | An operation's method, or a media type of its request body, isn't served yet                 | `operation`, `method`, `path`; `mediaTypes`                                                               |
+| `response.unanswered`     | `warn`  | No responder of a route gives a response its operation documents                             | `route`, `operation`, `status`; `builtIn` and `responder`, for one only the listener's own gives          |
+| `response.invalid`        | `error` | A responder's response doesn't match the document; the request was answered with 500 instead | `route`, `operation`, `handler`, `workflow` or `agent`, `responder`; `status`, the response's; `problems` |
 
 ### Workflow events
 

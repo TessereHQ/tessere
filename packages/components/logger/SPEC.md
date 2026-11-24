@@ -182,6 +182,15 @@ An initial proposal, to be adjusted as the components are built. Each component'
 
 The reasons a request fails: `workflow`, a handler's workflow failed, with `workflow`, its id (the workflow reports the error itself, in `workflow.failed`); `store`, a handler's store failed, with `error`; `responder`, no handler answered, or a responder failed, with `responder`, its id, and `error`; and `internal`, a fault the script did not cause, without details. A listener-level responder that replaces the response (LHTTP-015) is named as `responder`.
 
+**`OpenApiListener`** (`@tessere/listener-openapi`). The `HttpListener`'s events, which it emits through the HTTP listener it runs, with `operation` beside `route`: `request.rejected` also has the reason `validation`, for a request that doesn't match its operation in the document, with each problem's `in`, `name`, `path`, `code` and `message`; a request whose response doesn't match the document ends as `response.invalid` (error), with the `responder`, the `status` the response had and its `problems`; and `request.unmatched` is also for an operation that no route implements (501). When the service starts:
+
+| Event                     | Level | When                                                                         | Data                                                                                             |
+| ------------------------- | ----- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| `operations.checked`      | info  | The document was read, and the routes match its operations                   | `operations`, `routes`, `unimplemented`                                                          |
+| `operation.unimplemented` | warn  | No route implements an operation of the document                             | `operation`, or `method` and `path` for one without an operationId                               |
+| `operation.unsupported`   | warn  | An operation's method, or a media type of its request body, isn't served yet | `operation`, `method`, `path`; `mediaTypes`                                                      |
+| `response.unanswered`     | warn  | No responder of a route gives a response its operation documents             | `route`, `operation`, `status`; `builtIn` and `responder`, for one only the listener's own gives |
+
 **`JsonSchemaValidator`** (`@tessere/validator-jsonschema`). Not emitted yet: the validator accepts every request.
 
 | Event               | Level | When                                | Data                                         |

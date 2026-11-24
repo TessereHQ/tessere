@@ -49,7 +49,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/listener-mcp`            | [packages/components/listener-mcp](packages/components/listener-mcp)                       | MCP listener: workflows and agents as tools for other agents             |
 | `@tessere/listener-kafka`          | [packages/components/listener-kafka](packages/components/listener-kafka)                   | Kafka listener                                                           |
 | `@tessere/listener-mongodb`        | [packages/components/listener-mongodb](packages/components/listener-mongodb)               | MongoDB listener                                                         |
-| `@tessere/listener-openapi`        | [packages/components/listener-openapi](packages/components/listener-openapi)               | OpenAPI listener                                                         |
+| `@tessere/listener-openapi`        | [packages/components/listener-openapi](packages/components/listener-openapi)               | OpenAPI listener: an OpenAPI document's operations, checked against it   |
 | `@tessere/listener-postgres`       | [packages/components/listener-postgres](packages/components/listener-postgres)             | PostgreSQL listener                                                      |
 | `@tessere/listener-schedule`       | [packages/components/listener-schedule](packages/components/listener-schedule)             | Schedule listener: workflows and agents on a cron timetable              |
 | `@tessere/logger`                  | [packages/components/logger](packages/components/logger)                                   | The logger: system and app logging, delivered to log sinks               |

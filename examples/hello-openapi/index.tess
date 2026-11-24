@@ -1,0 +1,66 @@
+/*
+The smallest service with an OpenAPI document: openapi.yaml, beside this
+script, describes one operation, and the script implements it. The
+listener checks each request against the document before the handlers
+see it, and each response before it is sent.
+
+Run it with:
+  tessere run --script examples/hello-openapi/index.tess
+
+Then call it:
+  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+
+A request the document doesn't allow is answered with 400, and what is
+wrong with it, without running the workflow:
+  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"","age":3}'
+
+Or use the RESTClient script in this directory.
+*/
+Project
+  title = "Hello, OpenAPI"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+
+  OpenApiListener(api)
+    Config
+      port = {{ config.port }}
+      // The document, read when the service starts.
+      spec = %yaml("openapi.yaml")%
+
+      // The responses must match the response schema.
+      checkResponses = true
+
+    Responders
+      Responder(bad-request)
+        // Just output the errors coming from openapi listener.
+        body = {{
+          errors
+        }}
+
+    Routes
+      // The route of the operation whose operationId is sayHello. Its
+      // method and path, POST /hello, are the document's.
+      Route(sayHello)
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body.name }}
+
+            Responders
+              Responder
+                body
+                  message = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = {{ ({ message: `${config.greeting}, ${params.name}!` }) }}
