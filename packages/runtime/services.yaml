@@ -29,10 +29,13 @@ components:
   - '@tessere/sink-console'
 
 services:
-  # Where the system log goes (LOG-013).
+  # Where the system log goes (LOG-013), and the app log until a script gives
+  # it sinks of its own: stdout, in the format LOG_FORMAT names. Unset, it is
+  # auto: lines for reading on a terminal, and JSON lines in a file, a pipe or
+  # a container's log (RT-016).
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args: ['Writes the system log to stdout.', true, 'stdout', 'json']
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
 
   # The logger (LOG-013): the system log's level, the service's executions,
   # from the framework (EXC-002), which tie each record to its session,

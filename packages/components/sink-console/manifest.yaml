@@ -16,8 +16,13 @@ types:
         # carries results write their logs to stderr (CLI-008).
         output: { enum: [stdout, stderr], default: stdout }
         # json writes one JSON object per line; pretty is for reading in a
-        # terminal.
-        format: { enum: [json, pretty], default: json }
+        # terminal; auto is pretty when the stream is a terminal, and json
+        # when it is a file, a pipe or a container's log (SCON-005).
+        format: { enum: [auto, json, pretty], default: auto }
+        # Colors pretty lines when the stream can show color, which a file or
+        # a pipe cannot. json lines are never colored (SCON-001, SCON-002).
+        # An expression, so that a script can turn it off per environment.
+        color: { type: boolean, default: true, x-tessere: { expression: instantiation } }
       additionalProperties: false
     construct:
-      args: [description, enabled, output, format]
+      args: [description, enabled, output, format, color]

@@ -522,7 +522,7 @@ components:
 services:
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
-    args: ['Writes the system log to stdout.', true, 'stdout', 'json']
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
   Logger:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
@@ -559,7 +559,7 @@ When the definition is loaded, the service locator checks that each manifest's t
 
 The system log is the distribution's to configure: a script can't change it (LOG-020). In the definition above:
 
-- `SystemConsole` is the system log's sink. Add others, such as a sink for your log platform, to the list in the logger's arguments.
+- `SystemConsole` is the system log's sink. It writes to stdout in the format `LOG_FORMAT` names, `auto` when it is not set: for reading on a terminal, and JSON lines elsewhere (RT-016). Add others, such as a sink for your log platform, to the list in the logger's arguments.
 - `Logger` takes the system log's level, here from `LOG_LEVEL`, `$context`, the service's execution context, which the framework provides, and the sinks.
 - Naming `@Logger` among the event subscribers writes the app log. Until a script configures its own, the app log goes to the system log's sinks, from its level (LOG-027).
 
