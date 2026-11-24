@@ -24,10 +24,17 @@ curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"ite
 
 The service writes two logs, to two places:
 
-- The **system log**, about the service itself, goes to stdout as JSON lines. The distribution sets it up, and the script can't change it.
+- The **system log**, about the service itself, goes to stdout: as lines for reading when stdout is a terminal, and as JSON lines when it's redirected to a file or a pipe. The distribution sets it up, and the script can't change it. `LOG_FORMAT=json` or `LOG_FORMAT=pretty` picks one format wherever it goes.
 - The **app log**, about what the application does, goes to stderr in a format for reading, because the script's `Logger` block says so.
 
-The system log, at the default level, `info`:
+The system log, at the default level, `info`, in a terminal:
+
+```
+… INFO  system The HTTP listener started {"listener":"api","host":"0.0.0.0","port":8080}
+… INFO  system The service started {"project":"Logging","listeners":["api"]}
+```
+
+And redirected, as `> system.log` writes it:
 
 ```
 {"timestamp":"…","level":"INFO","stream":"system","message":"The HTTP listener started","event":{"listener":"api","host":"0.0.0.0","port":8080}}
@@ -53,7 +60,7 @@ To watch one log at a time, send the other elsewhere: `> /dev/null` leaves only 
 
 ## How it works
 
-- **The `Logger` block** sends the app log to a `ConsoleSink` on stderr, in the `pretty` format, from the level in `APP_LOG_LEVEL`, by default `info`. Without the block, the app log would go with the system log: to stdout, as JSON lines, from `LOG_LEVEL`.
+- **The `Logger` block** sends the app log to a `ConsoleSink` on stderr, in the `pretty` format, from the level in `APP_LOG_LEVEL`, by default `info`. Without the block, the app log would go with the system log: to stdout, in the system log's format, from `LOG_LEVEL`.
 - **`logLevel = "debug"` on the `stock` step** writes everything that step does from `debug` up: its start, and its end, with the value it produced. The step's level replaces the app log's while it runs, so its records show even when `APP_LOG_LEVEL` is `warn`. On a `ConnectorStep`, it would show the connector's call as well.
 - **`LogStep(short)`** writes a warning for an order that is refused, with the item, the quantity wanted and how many there are. Its `condition` makes it write only then. It comes before the `HaltStep` that refuses the order, since a halt ends the workflow.
 - **`LogStep(placed)`** writes a record of each order placed. A log step produces no value, so the workflow's result is still that of its last `DataStep`.
@@ -66,6 +73,6 @@ To watch one log at a time, send the other elsewhere: `> /dev/null` leaves only 
 | `APP_LOG_LEVEL=warn`                           | Only the refusal, and the `stock` step's records, whose level is its own                       |
 | `LOG_LEVEL=debug`                              | The same as before: `LOG_LEVEL` sets the system log's level, and the app log has its own       |
 | Uncomment `logLevel = "debug"` on the workflow | Every step of `place-order`, whatever `APP_LOG_LEVEL` says                                     |
-| Remove the `Logger` block                      | The app log goes to stdout as JSON lines, mixed with the system log, from `LOG_LEVEL`          |
+| Remove the `Logger` block                      | The app log goes to stdout, mixed with the system log and in its format, from `LOG_LEVEL`      |
 
 For every block and event used here, see the [Reference](../../docs/reference.md): [Logger](../../docs/reference.md#logger), [ConsoleSink](../../docs/reference.md#consolesink), [LogStep](../../docs/reference.md#logstep) and the [events](../../docs/reference.md#events).

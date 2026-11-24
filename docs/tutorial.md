@@ -39,7 +39,7 @@ curl localhost:8080/nope
 # 404: no route matches
 ```
 
-The service writes its log to stdout as JSON lines. Stop it with Ctrl+C: requests in progress finish first, then the log is flushed.
+The service writes its log to stdout, one record per line ([Logs](#5-logs)). Stop it with Ctrl+C: requests in progress finish first, then the log is flushed.
 
 To check a script without running it, use `./tessere validate --script <file>`. It prints each problem with its line and column, and exits with 1 if there are errors.
 
@@ -379,12 +379,21 @@ The first place is the `Config` block, the second the `%env(GREETING)%` itself.
 
 ## 5. Logs
 
-The service writes one JSON object per line to stdout: `timestamp`, `level`, `stream`, `message` and `event` (the details), then where the record comes from: `component`, the block that reported it, `session`, the request it belongs to, and `workflow`, the workflow and the step that was running. There are two streams, told apart by `stream`:
+The service writes one record per line to stdout. In a terminal, each line is for reading, in color: the time, the level, the stream and the message, then where the record comes from, and the details as JSON:
+
+```
+2026-11-24T03:10:53.021Z INFO  system The service started {"project":"Tutorial","listeners":["api"]}
+2026-11-24T03:10:53.064Z INFO  app    The request was answered (component=api session.id=faa9…) {"name":"request.completed",…}
+```
+
+When the output goes to a file, a pipe or a container's log, each record is one JSON object instead, for the programs that collect logs: `timestamp`, `level`, `stream`, `message` and `event` (the details), then where the record comes from: `component`, the block that reported it, `session`, the request it belongs to, and `workflow`, the workflow and the step that was running. `LOG_FORMAT=json` writes JSON in a terminal too, and `LOG_FORMAT=pretty` lines for reading wherever the log goes.
+
+There are two streams, told apart by `stream`:
 
 - The **system log** is for the people who run the service: a listener starting, a port in use. Where it goes is set in `services.yaml`, not in the script.
 - The **app log** is for you, the author: what happens to your application. Components report it as **events**, such as `request.completed`, and the logger writes them as records.
 
-Until a script sets up its app log, both streams share the console and one level, set with `LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`; the default is `info`). At `info`, each request gives one record:
+Until a script sets up its app log, both streams share the console and one level, set with `LOG_LEVEL` (`trace`, `debug`, `info`, `warn`, `error`, `fatal`; the default is `info`). At `info`, each request gives one record, here as JSON:
 
 ```json
 {

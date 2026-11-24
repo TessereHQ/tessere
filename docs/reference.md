@@ -70,10 +70,11 @@ data/shop.yaml          ┘
 
 ### Environment
 
-| Name           | What it is                                                                                                                                                  |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOG_LEVEL`    | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info` |
-| Any other name | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                 |
+| Name           | What it is                                                                                                                                                                                                 |
+| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `LOG_LEVEL`    | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                |
+| `LOG_FORMAT`   | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto` |
+| Any other name | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                |
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
@@ -562,18 +563,23 @@ An empty `level`, such as from an environment variable that is set but empty, al
 
 Writes log records to standard output or standard error. It takes no id. [Manifest](../packages/components/sink-console/manifest.yaml)
 
-| Attribute     | Value                | Default  | Expression |
-| ------------- | -------------------- | -------- | ---------- |
-| `description` | String               |          | —          |
-| `enabled`     | Boolean              | `true`   | At start   |
-| `output`      | `stdout` or `stderr` | `stdout` | —          |
-| `format`      | `json` or `pretty`   | `json`   | —          |
+| Attribute     | Value                      | Default  | Expression |
+| ------------- | -------------------------- | -------- | ---------- |
+| `description` | String                     |          | —          |
+| `enabled`     | Boolean                    | `true`   | At start   |
+| `output`      | `stdout` or `stderr`       | `stdout` | —          |
+| `format`      | `json`, `pretty` or `auto` | `auto`   | —          |
+| `color`       | Boolean                    | `true`   | At start   |
 
 `json` writes each record as one JSON object, on a line of its own ([Log records](#log-records)). `pretty` writes a line for reading in a terminal: the time, the level, the stream and the message; where the record comes from, with the names a layout reads, such as `workflow.stepId`; and the event, as JSON:
 
 ```
 2026-11-11T09:30:12.418Z DEBUG app    The step completed (component=greet session.id=495c… workflow.id=greet workflow.stepId=text) {"name":"step.completed",…}
 ```
+
+`auto` writes `pretty` lines when the output is a terminal, and `json` when it goes to a file, a pipe or a container's log, so the same script reads well in development and gives a log collector data in production. A container run with a terminal attached, as by `docker run -t`, counts as a terminal: set `format = "json"` there, or `LOG_FORMAT=json` for the system log.
+
+In a terminal that can show color, `pretty` lines are in color: the level by its severity (`DEBUG` blue, `INFO` green, `WARN` yellow, `ERROR` red, `FATAL` white on red), the message in the terminal's own color, where the record comes from in cyan, and the time, the stream, the event and `TRACE` dimmed. When the output goes to a file or a pipe, the lines are plain text. `color = false` always writes plain text. `json` lines are never in color, since they are data for other programs.
 
 `enabled = false` turns the sink off, such as `enabled = {{ config.env !== "prod" }}`.
 

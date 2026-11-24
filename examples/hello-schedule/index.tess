@@ -24,8 +24,8 @@ Project
     app_log_level = %env(APP_LOG_LEVEL, "info")%
 
   // The app log: what the schedules and their workflows do. Without this
-  // block, it goes with the system log, to stdout as JSON lines. Here it goes
-  // to stderr, in a format for reading in a terminal, so that you can watch
+  // block, it goes with the system log, to stdout. Here it goes to stderr on
+  // its own, in a format for reading in a terminal, so that you can watch
   // the heartbeat.
   Logger
     level = {{ config.app_log_level }}

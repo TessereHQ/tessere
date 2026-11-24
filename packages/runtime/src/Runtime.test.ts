@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { decodeDataUrl } from '@tessere/dsl';
 import { Runtime } from './Runtime';
@@ -45,7 +46,8 @@ function freePort(): Promise<number> {
 async function linesOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Promise<string[]> {
   const written: string[] = [];
   const spy = jest.spyOn(stream, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
-    written.push(String(chunk));
+    // Without color, which a sink adds when the tests run in a terminal.
+    written.push(stripVTControlCharacters(String(chunk)));
     const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
     done?.();
     return true;
@@ -993,7 +995,9 @@ describe('a schedule listener', () => {
   it('writes its heartbeat to the terminal each time it is due, with the time it was due', async () => {
     // Every second rather than every minute, with the system log written
     // from info up.
-    const runtime = await Runtime.create(services, { env: { LOG_LEVEL: 'info', HEARTBEAT: '* * * * * *' } });
+    const runtime = await Runtime.create(services, {
+      env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json', HEARTBEAT: '* * * * * *' },
+    });
     const file = await writeScript(SCHEDULE);
     let app: string[] = [];
     const system = await linesOn(process.stdout, async () => {
@@ -2030,7 +2034,7 @@ ${indent(result, 4)}
           path = "/stock"`;
     try {
       const runtime = await Runtime.create(services, {
-        env: { LOG_LEVEL: 'info' },
+        env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json' },
         read: () => Promise.resolve(script),
       });
       const lines = await linesOn(process.stdout, async () => {
@@ -2098,7 +2102,9 @@ describe('the app log', () => {
   async function greet(edit: (source: string) => string, logLevel: string): Promise<void> {
     const port = await freePort();
     const file = await writeScript(edit(HELLO));
-    const runtime = await Runtime.create(services, { env: { LOG_LEVEL: logLevel, PORT: String(port) } });
+    const runtime = await Runtime.create(services, {
+      env: { LOG_LEVEL: logLevel, LOG_FORMAT: 'json', PORT: String(port) },
+    });
     try {
       const { diagnostics } = await runtime.start(file);
       expect(diagnostics).toEqual([]);
@@ -2142,6 +2148,7 @@ describe('the app log', () => {
     Sinks
       ConsoleSink
         output = "stderr"
+        format = "json"
 
   HttpListener(api)\n`,
           ),
@@ -2202,5 +2209,54 @@ describe('the app log', () => {
     const [first] = app;
     expect(first?.session).toEqual({ id: expect.any(String), caller: 'Ada' });
     expect(app.every(({ session }) => JSON.stringify(session) === JSON.stringify(first?.session))).toBe(true);
+  });
+});
+
+describe('the system log', () => {
+  // The lines the system log writes to stdout while the hello service starts
+  // and stops, with stdout a terminal or not, and the environment `env` adds.
+  async function systemLines(isTTY: boolean, env: Record<string, string> = {}): Promise<string[]> {
+    const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
+    Object.defineProperty(process.stdout, 'isTTY', { value: isTTY, configurable: true, writable: true });
+    try {
+      const port = await freePort();
+      const runtime = await Runtime.create(services, { env: { LOG_LEVEL: 'info', PORT: String(port), ...env } });
+      const file = await writeScript(HELLO);
+      return await linesOn(process.stdout, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+        } finally {
+          await runtime.close();
+        }
+      });
+    } finally {
+      if (descriptor === undefined) {
+        Reflect.deleteProperty(process.stdout, 'isTTY');
+      } else {
+        Object.defineProperty(process.stdout, 'isTTY', descriptor);
+      }
+    }
+  }
+
+  const messages = (lines: readonly string[]): string[] =>
+    lines.map((line) => (JSON.parse(line) as { message: string }).message);
+
+  it('is written for reading on a terminal, and as JSON lines elsewhere (RT-016)', async () => {
+    expect(await systemLines(true)).toContainEqual(expect.stringMatching(/^\S+ INFO {2}system The service started /));
+    expect(messages(await systemLines(false))).toContain('The service started');
+  });
+
+  it('is written in the format LOG_FORMAT names, wherever it goes', async () => {
+    expect(messages(await systemLines(true, { LOG_FORMAT: 'json' }))).toContain('The service started');
+    expect(await systemLines(false, { LOG_FORMAT: 'pretty' })).toContainEqual(
+      expect.stringMatching(/^\S+ INFO {2}system The service started /),
+    );
+  });
+
+  it('refuses a LOG_FORMAT it does not know', async () => {
+    await expect(Runtime.create(services, { env: { ...env, LOG_FORMAT: 'xml' } })).rejects.toThrow(
+      "'xml' is not a format of the console sink: auto, json or pretty",
+    );
   });
 });

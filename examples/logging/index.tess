@@ -16,8 +16,8 @@ Project
     app_log_level = %env(APP_LOG_LEVEL, "info")%
 
   // The app log: what happens to this application, from the events its blocks
-  // report. Without this block, it goes with the system log: to stdout, as
-  // JSON lines, from LOG_LEVEL. Here it goes to stderr, in a format for
+  // report. Without this block, it goes with the system log: to stdout, in
+  // its format, from LOG_LEVEL. Here it goes to stderr, in a format for
   // reading in a terminal, from its own level.
   Logger
     level = {{ config.app_log_level }}
