@@ -52,6 +52,15 @@ async function until(predicate: () => boolean): Promise<void> {
   }
 }
 
+// Writes a file outside the root and renames it into place, so that it
+// appears whole: `writeFile` creates the file empty and then writes to it,
+// which a watcher that doesn't wait for files to settle may see as a change.
+async function place(path: string, content: string): Promise<void> {
+  const staged = join(base, 'staged');
+  await writeFile(staged, content);
+  await rename(staged, join(root, path));
+}
+
 function summary(changes: readonly Change[]): string[] {
   return changes.map(({ kind, path, existing }) => `${kind} ${path}${existing ? ' (existing)' : ''}`);
 }
@@ -74,7 +83,7 @@ describe('watchFiles', () => {
 
   it('reports a file created, changed and deleted', async () => {
     const { changes } = await watching(['inbox']);
-    await writeFile(join(root, 'inbox', 'a.json'), 'a');
+    await place('inbox/a.json', 'a');
     await until(() => changes.length === 1);
     await appendFile(join(root, 'inbox', 'a.json'), 'bc');
     await until(() => changes.length === 2);
@@ -126,8 +135,8 @@ describe('watchFiles', () => {
     await mkdir(join(root, 'config'));
     const { changes } = await watching(['later', 'config/prices.yaml']);
     await mkdir(join(root, 'later'));
-    await writeFile(join(root, 'later', 'a.json'), 'a');
-    await writeFile(join(root, 'config', 'prices.yaml'), 'tea: 3');
+    await place('later/a.json', 'a');
+    await place('config/prices.yaml', 'tea: 3');
     await writeFile(join(root, 'config', 'other.yaml'), 'no');
     await until(() => changes.length >= 2);
     await new Promise((resolve) => setTimeout(resolve, 200));

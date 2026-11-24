@@ -1,0 +1,53 @@
+/*
+The simplest service that does something: an HTTP route whose handler
+runs a workflow and turns request input into a response.
+
+Run it with:
+  tessere run --script examples/hello-workflow/index.tess
+
+Then call it:
+  curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+
+Or use the RESTClient script in this directory.
+*/
+Project
+  title = "Hello Workflow"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
+
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body?.name }}
+
+            Responders
+              Responder(greeting)
+                body
+                  message = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = {{
+          return {
+            message: `${config.greeting}, ${params.name}!`
+          }
+        }}
