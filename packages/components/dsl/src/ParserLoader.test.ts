@@ -218,12 +218,13 @@ ${indent(shared, 2)}`,
     const all = collect(nodes);
 
     expect(all.filter(({ kind }) => kind === NodeKind.Import)).toEqual([]);
-    // The OpenAPI route's responders, with the imported one spliced in.
+    // The responders of an HTTP route's handler, with the imported one
+    // spliced in last.
     const responders = all.filter(
-      ({ name, children }) => name === 'Responders' && children[0]?.name === 'HttpResponder',
+      ({ name, children }) => name === 'Responders' && children.some(({ id }) => id === 'my-error-responder'),
     );
     expect(responders.map(({ children }) => children.map(({ id }) => id))).toEqual([
-      ['my-http-responder', 'my-error-responder'],
+      [null, null, 'my-error-responder'],
     ]);
   });
 });

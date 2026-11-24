@@ -1,8 +1,20 @@
 import type { Handler } from './Handler';
+import type { IRouteCheck } from './Http';
 import { toRoutePattern } from './Path';
 
 /** The HTTP methods a route can match (LSN-005). */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+
+/** What a listener built on the HTTP listener adds to a route. */
+export type RouteExtension = {
+  /** Checks the route's requests, and its responses, around its handlers. */
+  check?: IRouteCheck | undefined;
+  /**
+   * What every event that names the route says of it, in place of its id as
+   * `route`, such as the operation it implements as well.
+   */
+  fields?: Readonly<Record<string, string>> | undefined;
+};
 
 /**
  * Ties a method and path to the handlers that answer it (LSN-003). The script
@@ -14,6 +26,8 @@ export class Route {
   /**
    * @param path The path, with parameters written as `{name}` (LHTTP-002).
    * @param handlers Run in order until one answers (LHTTP-012).
+   * @param extension What a listener built on the HTTP listener adds. Scripts
+   *   give none.
    * @throws Error if the path is not valid.
    */
   constructor(
@@ -21,6 +35,7 @@ export class Route {
     private readonly method: HttpMethod,
     private readonly path: string,
     private readonly handlers: readonly Handler[],
+    private readonly extension: RouteExtension = {},
   ) {
     this.pattern = toRoutePattern(path);
   }
@@ -44,5 +59,15 @@ export class Route {
 
   getHandlers(): readonly Handler[] {
     return this.handlers;
+  }
+
+  /** Undefined for a route without a check, as every route of a script is. */
+  getCheck(): IRouteCheck | undefined {
+    return this.extension.check;
+  }
+
+  /** What every event that names the route says of it: its id, as `route`, unless its extension says otherwise. */
+  getFields(): Readonly<Record<string, string>> {
+    return this.extension.fields ?? { route: this.id };
   }
 }

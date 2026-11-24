@@ -1,35 +1,327 @@
 # Manifest of @tessere/listener-openapi: the types it provides to scripts (CORE-016).
+#
+# An OpenApiListener runs an HttpListener, so its Session, Handlers,
+# Responders, and the types nested in them, are the HTTP listener's, and so
+# are its events, with operation beside route. Manifests can't refer to each
+# other's types (CORE-029, CORE-031), so these are copies of those in
+# packages/components/listener-http/manifest.yaml, which a test compares with
+# them (src/Manifest.test.ts).
 types:
   OpenApiListener:
     kind: listener
     export: OpenApiListener
-    description: Serves the operations of an OpenAPI document.
+    description: Serves the operations of an OpenAPI document, checking requests and responses against it.
     id: required
     schema:
       type: object
       properties:
         description: { type: string }
+        # The session mapping (EXC-004), as an HttpListener's. It reads the
+        # request as it came in, before the listener checks it.
+        Session:
+          type: object
+          x-tessere: { expression: runtime, scope: [request] }
         Config:
           type: object
+          # The HTTP listener's, each of which may be an expression evaluated
+          # when the service starts, such as port = {{ Number(config.port) }},
+          # and the document.
           properties:
-            port: { type: integer, minimum: 1, maximum: 65535 }
-            openapi_spec: { type: string }
-          required: [port, openapi_spec]
+            port: { type: integer, minimum: 1, maximum: 65535, x-tessere: { expression: instantiation } }
+            host: { type: string, default: '0.0.0.0', x-tessere: { expression: instantiation } }
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: Milliseconds to let requests in flight finish when the service stops.
+              x-tessere: { expression: instantiation }
+            keepAlive:
+              type: integer
+              minimum: 1
+              default: 15000
+              description: Milliseconds without an event after which a stream sends a comment, so that proxies keep it open.
+              x-tessere: { expression: instantiation }
+            # The OpenAPI document, as data: %yaml("openapi.yaml")% or
+            # %json(...)% of a file of the project, in one file. Never an
+            # expression, so that it is the same on every start.
+            spec:
+              type: object
+              description: The OpenAPI 3.0 or 3.1 document whose operations the listener serves.
+            basePath:
+              type: string
+              pattern: '^/'
+              description: A prefix for the document's paths, such as /v1.
+              x-tessere: { expression: instantiation }
+            checkResponses:
+              type: boolean
+              default: true
+              description: >-
+                Whether each response is checked against the document before it is sent. A response that doesn't
+                match is answered with a 500. Turn it off where it should never fail, such as in production.
+              x-tessere: { expression: instantiation }
+          required: [port, spec]
           additionalProperties: false
+        # Reusable handlers, which run only where a route refers to them, as
+        # Handler(@my-handler). Each needs an id.
+        Handlers:
+          type: array
+          items: { x-tessere: { component: { type: Handler }, id: required } }
+          x-tessere: { scope: [request, session, workflow, agent, vars] }
+        # Responders whose id is that of a response the listener sends itself,
+        # such as bad-request or not-implemented, replace it. Others are
+        # reusable, as Responder(@my-responder). They read errors, what a
+        # refused request has wrong with it, while it is answered.
+        Responders:
+          type: array
+          items: { x-tessere: { component: { type: Responder }, id: required } }
+          x-tessere: { scope: [request, session, workflow, agent, vars, errors] }
+        # One route for each operation the script implements.
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          x-tessere: { scope: [request, session, workflow, agent, vars] }
       required: [Config, Routes]
       additionalProperties: false
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a request
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the framework sets. The request is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            method: { type: string }
+            path: { type: string }
+            error: { type: string }
+      request.received:
+        level: debug
+        message: The request was received
+        description: A request matched a route, before anything else happens.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            method: { type: string }
+            path: { type: string }
+      request.completed:
+        level: info
+        message: The request was answered
+        description: A handler's responder answered the request.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            handler: { type: string, description: The handler that answered, if it has an id }
+            workflow: { type: string, description: The workflow that handler called, if it called one }
+            agent: { type: string, description: The agent that handler called, if it called one }
+            responder: { type: string, description: The responder that answered, if it has an id }
+            streamed: { type: boolean, description: Whether the response was a stream of events, ended by this one }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.unmatched:
+        level: info
+        message: No route matches the request
+        description: >-
+          The request was answered with a 404, or a 405 when a route matches its path with another method, or a 501
+          for an operation of the document that no route implements.
+        data:
+          type: object
+          properties:
+            operation: { type: string, description: The operation that no route implements, for a 501 }
+            allow: { type: array, items: { type: string }, description: The methods the path allows, for a 405 }
+            responder: { type: string, description: The listener-level responder that answered, if one did }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.malformed:
+        level: info
+        message: The request cannot be read
+        description: Such as a body that is not valid JSON.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+            error: { type: string }
+      request.rejected:
+        level: info
+        message: The request was rejected
+        description: >-
+          The request doesn't match its operation in the document, and is answered with a 400, or a 415 for its
+          media type; or a handler cannot map the request to its workflow's parameters, or the parameters are not
+          valid, and it is answered with a 400.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            handler: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string, description: The listener-level responder that answered, if one did }
+            reason: { enum: [validation, mapping, parameters] }
+            problems:
+              type: array
+              description: >-
+                What is wrong: for validation, each problem with where it is (in, name and path), its code and its
+                message, which shows no value.
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.failed:
+        level: error
+        message: The request failed
+        description: >-
+          The request was answered with a 500: a workflow, an agent or a store failed, no handler answered, a responder
+          failed, or something failed unexpectedly, whose error is in the system log. A response that doesn't match the
+          document is response.invalid instead.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            handler: { type: string }
+            reason: { enum: [workflow, agent, store, responder, internal] }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string }
+            error: { type: string }
+            streamed: { type: boolean, description: Whether the response was a stream of events, ended by this one }
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      # Not an event of the HTTP listener's own manifest: only a route's check,
+      # which its scripts don't give routes, refuses a response.
+      response.invalid:
+        level: error
+        message: The response doesn't match the document
+        description: >-
+          With checkResponses, a responder gave a response that doesn't match the operation's documented response for
+          its status. It wasn't sent: the request was answered with a 500, as a fault of the script.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            handler: { type: string, description: The handler whose responder gave it, if it has an id }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string, description: The responder that gave it, if it has an id }
+            status: { type: integer, description: The status of the response that doesn't match }
+            problems:
+              type: array
+              description: >-
+                What is wrong with that response: each problem with where it is (in, name and path), its code and its
+                message, which shows no value.
+            method: { type: string }
+            path: { type: string }
+            statusCode: { type: integer, description: '500, the status the request was answered with' }
+            duration: { type: number, description: Milliseconds }
+      request.cancelled:
+        level: info
+        message: The client went away
+        description: The connection of a request answered with a stream closed before its run finished, which was cancelled.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            handler: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            method: { type: string }
+            path: { type: string }
+            duration: { type: number, description: Milliseconds }
+      stream.event.failed:
+        level: warn
+        message: An event could not be sent in the script's form
+        description: An expression of an Event block failed, so nothing was sent for the event. The stream goes on.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string, description: The operationId of the route's operation }
+            form: { type: string, description: The id of the Event block }
+            event: { type: string }
+            error: { type: string }
+      operations.checked:
+        level: info
+        message: The document was read, and the routes match its operations
+        description: When the service starts, before the listener listens.
+        data:
+          type: object
+          properties:
+            operations: { type: integer, description: The operations of the document }
+            routes: { type: integer, description: The routes, each of which implements one }
+            unimplemented: { type: integer, description: The operations the listener serves that no route implements }
+      operation.unimplemented:
+        level: warn
+        message: No route implements an operation of the document
+        description: >-
+          When the service starts. Requests for it are answered with a 501. An operation without an operationId can't
+          be implemented, and is named by its method and path.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            method: { type: string }
+            path: { type: string }
+      operation.unsupported:
+        level: warn
+        message: The listener doesn't serve all of an operation yet
+        description: >-
+          When the service starts: an operation whose method is HEAD, OPTIONS or TRACE, which isn't served, or whose
+          request body has media types other than JSON and text, which are answered with a 415.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            method: { type: string }
+            path: { type: string }
+            mediaTypes: { type: array, items: { type: string }, description: The media types it doesn't read }
+      response.unanswered:
+        level: warn
+        message: No responder gives a response the operation documents
+        description: >-
+          When the service starts. With builtIn, only the listener's own response gives the status, whose body isn't
+          the document's: a listener-level responder with the id in responder would give it.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string }
+            status: { type: string, description: 'The documented response, such as 404 or 4xx' }
+            builtIn: { type: boolean }
+            responder: { type: string }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, description, Config, Session, '@Logger', $events, $context]
       calls:
+        - method: setResponders
+          args: [Responders]
         - method: setRoutes
           args: [Routes]
+        # Reads the document and checks the routes against it, so that a
+        # route for an operation it doesn't have stops the service from
+        # starting.
+        - method: checkOperations
     types:
-      # Inside an OpenApiListener, "Route" means this type. Its id is the
-      # operationId in the OpenAPI document, so it needs no method or path.
+      # Inside an OpenApiListener, "Route" means this type: the handlers of
+      # one operation of the document. Its id is the operation's operationId,
+      # and its method and path are the document's.
       Route:
         kind: route
         export: OpenApiRoute
@@ -37,14 +329,169 @@ types:
         schema:
           type: object
           properties:
-            Handler:
-              x-tessere: { component: { kind: handler }, scope: [request] }
-            Responders:
+            # The operationId, for one that can't be written as an id, such as
+            # orders.get. Without it, the route's id.
+            operation: { type: string, minLength: 1 }
+            # Run in order, until one answers, as an HttpListener's: written
+            # here, or a listener-level handler, as Handler(@my-handler).
+            Handlers:
               type: array
               minItems: 1
-              items: { x-tessere: { component: { kind: responder } } }
-              x-tessere: { scope: [request, result] }
-          required: [Handler, Responders]
+              items: { x-tessere: { component: { type: Handler } } }
+          required: [Handlers]
           additionalProperties: false
         construct:
-          args: [$id, Handler, Responders]
+          args: [$id, operation, Handlers]
+
+      # One step of handling a request (LHTTP-012): it calls a workflow or an
+      # agent, keeps its result as workflow or agent, keeps what store gives in
+      # vars, and answers with the first of its responders whose condition
+      # holds. When none does, the next handler runs.
+      Handler:
+        kind: handler
+        export: Handler
+        id: optional
+        schema:
+          type: object
+          properties:
+            # The call of a workflow, or of an agent: at most one of the two. A
+            # handler without one only responds, such as with a page.
+            Workflow: { x-tessere: { component: { type: Workflow } } }
+            Agent: { x-tessere: { component: { type: Agent } } }
+            # Values to keep for the handlers after this one, in vars.
+            store:
+              type: object
+              x-tessere: { expression: runtime }
+            # The handler's responders read the result of its call, which has
+            # the shape of the Result of what it calls (DSL-094). The first
+            # whose condition holds answers (LHTTP-008), so one after a
+            # responder without a condition never does (DSL-127).
+            Responders:
+              type: array
+              items: { x-tessere: { component: { type: Responder } } }
+              x-tessere:
+                firstMatch: { attribute: condition }
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+          additionalProperties: false
+          x-tessere: { atMostOne: [Workflow, Agent] }
+        construct:
+          args: [$id, Workflow, Agent, store, Responders]
+        types:
+          # The call of a workflow, by a reference id: Workflow(@my-workflow).
+          # It is not the workflow itself.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # The workflow's parameters. As an object, its keys are checked
+                # against the workflow's Params schema; it can also be one
+                # expression, for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+                # Streams the run to a client that asks for server-sent events.
+                Stream: { x-tessere: { component: { type: Stream } } }
+              additionalProperties: false
+            construct:
+              args: [$id, params, Stream]
+          # The call of an agent, by a reference id: Agent(@my-agent). It is
+          # not the agent itself. Its result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                # The agent's parameters, checked against its Params schema.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+                # Streams the run, with the agent's text as it is written, to a
+                # client that asks for server-sent events.
+                Stream: { x-tessere: { component: { type: Stream } } }
+              additionalProperties: false
+            construct:
+              args: [$id, params, Stream]
+
+      # How a handler's call streams to a client that asks for server-sent
+      # events: what the client sees besides the answer. Nothing, unless the
+      # script names it.
+      Stream:
+        kind: stream
+        export: ProgressOptions
+        id: none
+        schema:
+          type: object
+          properties:
+            # Events to send, by name; a * stands for one word, as in tool.*.
+            events:
+              type: array
+              items: { type: string }
+              x-tessere: { events: true }
+            # Also the events of the workflows and agents the call runs.
+            nested: { type: boolean, default: false }
+            # Also the text of the agents the call runs. It can show a client
+            # what those agents see, such as what their tools return.
+            nestedText: { type: boolean, default: false }
+            # Events sent in the script's own form: each event in that of the
+            # first block that takes it and whose condition holds (LHTTP-018).
+            Events:
+              type: array
+              items: { x-tessere: { component: { type: Event } } }
+              x-tessere: { scope: [event], firstMatch: { attribute: condition, per: 'on' } }
+          additionalProperties: false
+        construct:
+          args: [events, nested, nestedText, Events]
+
+      # An event sent in the script's own form, under the block's id.
+      Event:
+        kind: stream-event
+        export: ProgressEventForm
+        id: required
+        schema:
+          type: object
+          properties:
+            # The event, or with a *, the events, it takes.
+            on: { type: string, x-tessere: { events: true } }
+            # Without a condition, every event it takes.
+            condition: { x-tessere: { expression: runtime } }
+            # What the client receives. Without it, the event's usual form.
+            data: { x-tessere: { expression: runtime } }
+          required: ['on']
+          additionalProperties: false
+          x-tessere:
+            reservedIds: [start, text, partial, retry, result, error, nested-text, nested-partial, nested-retry]
+        construct:
+          args: [$id, 'on', condition, data]
+
+      # Inside an OpenApiListener, "Responder" means this type.
+      Responder:
+        kind: responder
+        export: HttpResponder
+        id: optional
+        schema:
+          type: object
+          properties:
+            # Without a condition, the responder always matches.
+            condition: { x-tessere: { expression: runtime } }
+            # Without one, 200, or the status of the response it replaces.
+            statusCode: { type: integer, minimum: 100, maximum: 599 }
+            # Each run-time value reaches the responder as one compiled
+            # expression for the whole value, including any data around the
+            # expressions.
+            headers:
+              type: object
+              additionalProperties: { type: string }
+              x-tessere: { expression: runtime }
+            body: { x-tessere: { expression: runtime } }
+          additionalProperties: false
+        construct:
+          args: [$id, condition, statusCode, headers, body]

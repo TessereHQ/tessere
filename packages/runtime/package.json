@@ -62,6 +62,7 @@
     "@tessere/listener-filesystem": "^0",
     "@tessere/listener-http": "^0",
     "@tessere/listener-mcp": "^0",
+    "@tessere/listener-openapi": "^0",
     "@tessere/listener-schedule": "^0",
     "@tessere/logger": "^0",
     "@tessere/manifest": "^0",

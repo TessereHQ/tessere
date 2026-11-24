@@ -415,6 +415,8 @@ For example, a route for `GET /orders/{orderId}` maps the path parameter `orderI
 
 A draft of the schedule listener, `ScheduleListener`, which starts workflows and agents on a timetable of cron expressions, is in [the proposal](docs/proposals/schedule-listener.md) and the [listener-schedule SPEC](packages/components/listener-schedule/SPEC.md).
 
+A draft of the OpenAPI listener, `OpenApiListener`, which serves the operations of an OpenAPI document, each implemented by a route by its operationId, and checks every request against the document before the route's handlers, and every response before it is sent, is in [the proposal](docs/proposals/openapi-listener.md) and the [listener-openapi SPEC](packages/components/listener-openapi/SPEC.md).
+
 A draft of the filesystem listener, `FilesystemListener`, which starts workflows and agents when files are created, changed or deleted in a directory, is in [the proposal](docs/proposals/filesystem.md) and the [listener-filesystem SPEC](packages/components/listener-filesystem/SPEC.md).
 
 ### 3.5 DSL and CLI

@@ -1,7 +1,8 @@
 // A responder shared by several routes. Each route imports it into its
-// Responders collection; the import is validated in that route's context.
-// Without a condition, the responder always matches, so it is listed last.
-HttpResponder(my-error-responder)
+// Responders collection; the import is checked in that route's context, so
+// Responder is the type of the listener the route is in. Without a
+// condition, the responder always matches, so it is listed last.
+Responder(my-error-responder)
   statusCode = 500
   body
     message = "Something went wrong"

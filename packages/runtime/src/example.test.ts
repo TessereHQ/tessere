@@ -81,7 +81,7 @@ describe('examples/extended', () => {
     ['firstname = {{ request.body?.firstname }}', 'surname = {{ request.body?.firstname }}', 'DSL_INVALID_VALUE'],
     ['Workflow(@my-workflow)', 'Workflow(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
     ['Workflow(@my-workflow)', 'Workflow(@my-http-api-connector)', 'DSL_UNRESOLVED_REFERENCE'],
-    ['workflow = @my-workflow', 'workflow = @nope', 'DSL_UNRESOLVED_REFERENCE'],
+    ['model = @claude\n', 'model = @nope\n', 'DSL_UNRESOLVED_REFERENCE'],
     ['Handler(@validate-request-id)', 'Handler(@nope)', 'DSL_UNRESOLVED_REFERENCE'],
     ['Responder(bad-request)\n', 'Responder\n', 'DSL_ID_REQUIRED'],
     ['{{ state.new_data }}', '{{ request.body }}', 'DSL_UNKNOWN_NAME'],
@@ -156,10 +156,11 @@ describe('examples/extended', () => {
     });
 
     it('qualifies nested types and splices imports', async () => {
-      const [listener, , openapi] = collection(await buildModel(), 'Listeners');
+      const [listener] = collection(await buildModel(), 'Listeners');
       const [route] = collection(listener, 'Routes');
       expect(route?.type).toBe('HttpListener/Route');
-      expect(collection(route, 'Handlers').map(({ type }) => type)).toEqual([
+      const handlers = collection(route, 'Handlers');
+      expect(handlers.map(({ type }) => type)).toEqual([
         'HttpListener/Handler',
         'HttpListener/Handler',
         'HttpListener/Handler',
@@ -168,9 +169,12 @@ describe('examples/extended', () => {
         'HttpListener/Responder',
         'not-found',
       ]);
-      const responders = collection(collection(openapi, 'Routes')[0], 'Responders');
-      expect(responders.map(({ id }) => id)).toEqual(['my-http-responder', 'my-error-responder']);
-      expect(responders[1]?.source?.file).toMatch(/server-error\.responder\.tess$/);
+      const responders = collection(handlers[2], 'Responders');
+      expect(responders.map(({ type, id }) => [type, id]).at(-1)).toEqual([
+        'HttpListener/Responder',
+        'my-error-responder',
+      ]);
+      expect(responders.at(-1)?.source?.file).toMatch(/server-error\.responder\.tess$/);
     });
 
     it("points a route's aliases at the listener's handlers, and calls at their workflows", async () => {
@@ -188,11 +192,9 @@ describe('examples/extended', () => {
 
     it('points references at their definitions', async () => {
       const model = await buildModel();
-      const [, , openapi] = collection(model, 'Listeners');
-      const [route] = collection(openapi, 'Routes');
-      const handler = route?.children.Handler as ServiceModelNode;
-      const reference = handler.attributes.workflow as ServiceModelReference;
-      expect(reference.target).toBe(collection(model, 'Workflows').find(({ id }) => id === 'my-workflow'));
+      const [assistant] = collection(model, 'Agents');
+      const reference = assistant?.attributes.model as ServiceModelReference;
+      expect(reference.target).toBe(collection(model, 'Models').find(({ id }) => id === 'claude'));
     });
 
     it('marks secrets and keeps placeholders unresolved', async () => {

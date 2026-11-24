@@ -45,6 +45,10 @@ export class HttpResponder implements IHttpResponder {
     return this.id;
   }
 
+  getStatusCode(): number | undefined {
+    return this.statusCode;
+  }
+
   async matches(context: ExpressionContext): Promise<boolean> {
     return this.condition === undefined ? true : Boolean(await this.condition.resolve(context));
   }

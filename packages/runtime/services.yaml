@@ -10,6 +10,7 @@ components:
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'
+  - '@tessere/listener-openapi'
   - '@tessere/listener-mcp'
   - '@tessere/listener-schedule'
   - '@tessere/listener-filesystem'
