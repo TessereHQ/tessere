@@ -68,6 +68,8 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and the runtime depends on the framework and the components it includes. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
 
+The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is built as a `.vsix` and highlights `.tess` scripts; [its README](packages/vscode/README.md) says how to install it.
+
 ## Repository layout
 
 ```
@@ -80,7 +82,8 @@ tessere/
     ├── core/
     ├── components/         One folder per component, such as listener-http/
     ├── framework/
-    └── runtime/            The runtime and Standard Distribution
+    ├── runtime/            The runtime and Standard Distribution
+    └── vscode/             The VS Code extension (not an npm package)
 ```
 
 Each package has the same shape:

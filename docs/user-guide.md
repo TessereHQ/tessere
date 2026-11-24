@@ -112,6 +112,18 @@ Running `tessere` without arguments lists its commands. To work from a checkout 
 
 > **Not available yet.** A Docker image of the runtime, to run `tessere` without installing Node.js and to build service images from, is planned.
 
+### Editor support
+
+The Tessere extension for VS Code highlights scripts, including the JavaScript or CoffeeScript inside their expressions. It also sets the editor to indent `.tess` files with 2 spaces and folds blocks by their indentation. It isn't on the Marketplace yet: build and install it from a checkout of the repository, as [its README](../packages/vscode/README.md) describes:
+
+```bash
+cd packages/vscode
+npx -y @vscode/vsce@4.1.1 package
+code --install-extension tessere-0.1.0.vsix
+```
+
+> **Not available yet.** Errors as you type, completion and debugging in the editor are planned. Until then, `tessere validate` checks a script.
+
 ## Running a service
 
 Three commands do the work:

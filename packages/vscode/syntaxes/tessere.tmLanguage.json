@@ -1,0 +1,359 @@
+{
+  "$schema": "https://raw.githubusercontent.com/martinring/tmlanguage/master/tmlanguage.json",
+  "name": "Tessere",
+  "scopeName": "source.tessere",
+  "fileTypes": ["tess"],
+  "comment": "Tessere scripts (.tess). The rules follow the DSL's tokenizer and parser (packages/components/dsl/src/Tokenizer.ts and Parser.ts); the scopes are listed in packages/vscode/SPEC.md. Rules anchored at ^ recognise what a line is from how it starts; the values after them are matched by #values.",
+  "patterns": [
+    { "include": "#comments" },
+    { "include": "#import" },
+    { "include": "#attribute" },
+    { "include": "#declaration" },
+    { "include": "#schema-item" },
+    { "include": "#block-header" },
+    { "include": "#object-key" },
+    { "include": "#list-item" },
+    { "include": "#values" }
+  ],
+  "repository": {
+    "comments": {
+      "patterns": [
+        {
+          "name": "comment.block.tessere",
+          "begin": "/\\*",
+          "end": "\\*/",
+          "beginCaptures": { "0": { "name": "punctuation.definition.comment.begin.tessere" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.comment.end.tessere" } }
+        },
+        {
+          "name": "comment.line.double-slash.tessere",
+          "begin": "//",
+          "end": "$",
+          "beginCaptures": { "0": { "name": "punctuation.definition.comment.tessere" } }
+        }
+      ]
+    },
+    "import": {
+      "comment": "import \"path\": the path follows as a string.",
+      "match": "^\\s*(import)(?=\\s)",
+      "captures": { "1": { "name": "keyword.control.import.tessere" } }
+    },
+    "attribute": {
+      "comment": "name = value, also as the first entry of a list item (- name = value). The name may be hyphenated or quoted, and of any case, as the keys of an object value are.",
+      "match": "^\\s*(?:(-)\\s+)?(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)\\s*(=)",
+      "captures": {
+        "1": { "name": "punctuation.definition.list.begin.tessere" },
+        "2": { "name": "variable.other.property.tessere" },
+        "3": { "name": "keyword.operator.assignment.tessere" }
+      }
+    },
+    "declaration": {
+      "comment": "A property of a schema: name: type, name?: type, name: type = default, \"quoted\": type and - name: type. An upper-case name is a schema block given a type, such as Result: string.",
+      "begin": "^\\s*(?:(-)\\s+)?(?:([A-Z][_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)|(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*))\\s*(\\?)?\\s*(:)",
+      "end": "$",
+      "beginCaptures": {
+        "1": { "name": "punctuation.definition.list.begin.tessere" },
+        "2": { "name": "entity.name.type.tessere" },
+        "3": { "name": "variable.other.property.tessere" },
+        "4": { "name": "keyword.operator.optional.tessere" },
+        "5": { "name": "punctuation.separator.key-value.tessere" }
+      },
+      "patterns": [{ "include": "#schema-type" }]
+    },
+    "schema-item": {
+      "comment": "An item of a list in a schema, whose type is its first word: - string, - @address, - [integer].",
+      "begin": "^\\s*(-)\\s+(?=@|\\[|(?!(?:true|false|null)(?![-\\w]))[_A-Za-z\\x{00C0}-\\x{FFFF}])",
+      "end": "$",
+      "beginCaptures": { "1": { "name": "punctuation.definition.list.begin.tessere" } },
+      "patterns": [{ "include": "#schema-type" }]
+    },
+    "schema-type": {
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "comment": "A | at the end of a line continues the enum on the next one.",
+          "begin": "(\\|)(?=[ \\t]*$)",
+          "end": "(?=\\S)",
+          "beginCaptures": { "1": { "name": "keyword.operator.union.tessere" } }
+        },
+        { "match": "\\|", "name": "keyword.operator.union.tessere" },
+        { "match": "=", "name": "keyword.operator.assignment.tessere" },
+        { "match": "[\\[\\]]", "name": "punctuation.definition.array.tessere" },
+        { "match": "[()]", "name": "punctuation.section.parens.tessere" },
+        { "match": ",", "name": "punctuation.separator.comma.tessere" },
+        {
+          "match": "(?<![-\\w])(?:string|number|integer|boolean|object|map|any)(?![-\\w])",
+          "name": "support.type.primitive.tessere"
+        },
+        { "include": "#values" },
+        {
+          "comment": "Any other word is a format, such as date or email.",
+          "match": "(?<![-\\w])[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*",
+          "name": "support.type.tessere"
+        }
+      ]
+    },
+    "block-header": {
+      "comment": "A block: Type, Type(id) or Type(@id), optionally followed by : type. Any upper-case name alone on its line is read as a block, although inside an object value it is a key: telling them apart needs the indentation, which a TextMate grammar cannot follow.",
+      "begin": "^\\s*([A-Z][_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)(?=\\s*(?:\\(|$|//|/\\*))",
+      "end": "$",
+      "beginCaptures": { "1": { "name": "entity.name.type.tessere" } },
+      "patterns": [
+        { "include": "#comments" },
+        {
+          "match": "\\G\\s*(\\()\\s*(?:((@)[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)|([_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*))\\s*(\\))",
+          "captures": {
+            "1": { "name": "punctuation.section.parens.begin.tessere" },
+            "2": { "name": "variable.other.constant.reference.tessere" },
+            "3": { "name": "punctuation.definition.reference.tessere" },
+            "4": { "name": "entity.name.function.tessere" },
+            "5": { "name": "punctuation.section.parens.end.tessere" }
+          }
+        },
+        { "match": ":", "name": "punctuation.separator.key-value.tessere" },
+        { "include": "#schema-type" }
+      ]
+    },
+    "object-key": {
+      "comment": "A name alone on its line, whose entries follow below it: an object or a list.",
+      "match": "^\\s*(\"(?:[^\"\\\\]|\\\\.)*\"|'(?:[^'\\\\]|\\\\.)*'|[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)(?=\\s*(?:$|//|/\\*))",
+      "captures": { "1": { "name": "variable.other.property.tessere" } }
+    },
+    "list-item": {
+      "match": "^\\s*(-)(?=\\s)",
+      "captures": { "1": { "name": "punctuation.definition.list.begin.tessere" } }
+    },
+    "values": {
+      "patterns": [
+        { "include": "#comments" },
+        { "include": "#expression" },
+        { "include": "#placeholder" },
+        { "include": "#string" },
+        { "include": "#number" },
+        { "include": "#constant" },
+        { "include": "#reference" },
+        { "include": "#list" },
+        { "match": ",", "name": "punctuation.separator.comma.tessere" }
+      ]
+    },
+    "expression": {
+      "comment": "{{ ... }}, optionally preceded by the selector of its engine: (js) and the default are JavaScript, (pour) is CoffeeScript and (mus) is Mustache, as in the Standard Distribution (packages/runtime/services.yaml). An expression may span lines.",
+      "patterns": [
+        {
+          "name": "meta.expression.tessere",
+          "begin": "(\\()(pour)(\\))(\\{\\{)",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.engine.begin.tessere" },
+            "2": { "name": "entity.name.function.engine.tessere" },
+            "3": { "name": "punctuation.definition.engine.end.tessere" },
+            "4": { "name": "punctuation.section.embedded.begin.tessere" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tessere" } },
+          "contentName": "meta.embedded.expression.coffee",
+          "patterns": [{ "include": "source.coffee" }]
+        },
+        {
+          "name": "meta.expression.tessere",
+          "begin": "(\\()(mus)(\\))(\\{\\{)",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.engine.begin.tessere" },
+            "2": { "name": "entity.name.function.engine.tessere" },
+            "3": { "name": "punctuation.definition.engine.end.tessere" },
+            "4": { "name": "punctuation.section.embedded.begin.tessere" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tessere" } },
+          "contentName": "meta.embedded.expression.mustache.tessere",
+          "patterns": [{ "include": "#mustache-tag" }]
+        },
+        {
+          "name": "meta.expression.tessere",
+          "begin": "(?:(\\()(js)(\\)))?(\\{\\{)",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.engine.begin.tessere" },
+            "2": { "name": "entity.name.function.engine.tessere" },
+            "3": { "name": "punctuation.definition.engine.end.tessere" },
+            "4": { "name": "punctuation.section.embedded.begin.tessere" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tessere" } },
+          "contentName": "meta.embedded.expression.js",
+          "patterns": [{ "include": "source.js" }]
+        },
+        {
+          "comment": "The engine of a distribution other than the Standard one.",
+          "name": "meta.expression.tessere",
+          "begin": "(\\()([_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*)(\\))(\\{\\{)",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.engine.begin.tessere" },
+            "2": { "name": "entity.name.function.engine.tessere" },
+            "3": { "name": "punctuation.definition.engine.end.tessere" },
+            "4": { "name": "punctuation.section.embedded.begin.tessere" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.section.embedded.end.tessere" } },
+          "contentName": "meta.embedded.expression.other.tessere",
+          "patterns": [{ "include": "#balanced-braces" }]
+        }
+      ]
+    },
+    "balanced-braces": {
+      "begin": "\\{\\{",
+      "end": "\\}\\}",
+      "patterns": [{ "include": "#balanced-braces" }]
+    },
+    "mustache-tag": {
+      "patterns": [
+        {
+          "name": "comment.block.mustache.tessere",
+          "begin": "\\{\\{!",
+          "end": "\\}\\}"
+        },
+        {
+          "name": "meta.tag.mustache.tessere",
+          "begin": "\\{\\{\\{",
+          "end": "\\}\\}\\}",
+          "beginCaptures": { "0": { "name": "punctuation.definition.tag.begin.tessere" } },
+          "endCaptures": { "0": { "name": "punctuation.definition.tag.end.tessere" } },
+          "patterns": [{ "include": "#mustache-name" }]
+        },
+        {
+          "name": "meta.tag.mustache.tessere",
+          "begin": "(\\{\\{)\\s*([#^/>&])?",
+          "end": "\\}\\}",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.tag.begin.tessere" },
+            "2": { "name": "keyword.control.mustache.tessere" }
+          },
+          "endCaptures": { "0": { "name": "punctuation.definition.tag.end.tessere" } },
+          "patterns": [{ "include": "#mustache-name" }]
+        }
+      ]
+    },
+    "mustache-name": {
+      "match": "[^\\s{}]+",
+      "name": "variable.other.mustache.tessere"
+    },
+    "placeholder": {
+      "comment": "%env(NAME)%, %env(NAME, \"default\")% and %secret(NAME)%, and %file(\"path\")%, %json(\"path\")% and %yaml(\"path\")%. A placeholder is written on one line.",
+      "patterns": [
+        {
+          "name": "meta.placeholder.tessere",
+          "begin": "(%)(env|secret)(\\()",
+          "end": "(\\))(%)|(?=$)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.placeholder.begin.tessere" },
+            "2": { "name": "support.function.placeholder.tessere" },
+            "3": { "name": "punctuation.section.parens.begin.tessere" }
+          },
+          "endCaptures": {
+            "1": { "name": "punctuation.section.parens.end.tessere" },
+            "2": { "name": "punctuation.definition.placeholder.end.tessere" }
+          },
+          "patterns": [
+            {
+              "match": "\\G[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*",
+              "name": "variable.other.constant.tessere"
+            },
+            { "match": ",", "name": "punctuation.separator.comma.tessere" },
+            { "include": "#string" }
+          ]
+        },
+        {
+          "name": "meta.placeholder.tessere",
+          "begin": "(%)(file|json|yaml)(\\()",
+          "end": "(\\))(%)|(?=$)",
+          "beginCaptures": {
+            "1": { "name": "punctuation.definition.placeholder.begin.tessere" },
+            "2": { "name": "support.function.placeholder.tessere" },
+            "3": { "name": "punctuation.section.parens.begin.tessere" }
+          },
+          "endCaptures": {
+            "1": { "name": "punctuation.section.parens.end.tessere" },
+            "2": { "name": "punctuation.definition.placeholder.end.tessere" }
+          },
+          "patterns": [{ "include": "#string" }]
+        }
+      ]
+    },
+    "string": {
+      "comment": "Quoted with ' or \", with JavaScript's escapes. A backslash at the end of a line continues the string on the next one; any other line end inside a string is an error. An unescaped {{ ... }} makes the string a template, whose expressions are JavaScript and end at the string's quote at the latest.",
+      "patterns": [
+        {
+          "name": "string.quoted.double.tessere",
+          "begin": "\"",
+          "end": "(\")|((?:[^\\\\\\n])$)",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tessere" } },
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.string.end.tessere" },
+            "2": { "name": "invalid.illegal.newline.tessere" }
+          },
+          "patterns": [
+            { "include": "#string-escape" },
+            {
+              "name": "meta.template.expression.tessere",
+              "begin": "\\{\\{",
+              "end": "(\\}\\})|(?=\")",
+              "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tessere" } },
+              "endCaptures": { "1": { "name": "punctuation.section.embedded.end.tessere" } },
+              "contentName": "meta.embedded.expression.js",
+              "patterns": [{ "include": "source.js" }]
+            }
+          ]
+        },
+        {
+          "name": "string.quoted.single.tessere",
+          "begin": "'",
+          "end": "(')|((?:[^\\\\\\n])$)",
+          "beginCaptures": { "0": { "name": "punctuation.definition.string.begin.tessere" } },
+          "endCaptures": {
+            "1": { "name": "punctuation.definition.string.end.tessere" },
+            "2": { "name": "invalid.illegal.newline.tessere" }
+          },
+          "patterns": [
+            { "include": "#string-escape" },
+            {
+              "name": "meta.template.expression.tessere",
+              "begin": "\\{\\{",
+              "end": "(\\}\\})|(?=')",
+              "beginCaptures": { "0": { "name": "punctuation.section.embedded.begin.tessere" } },
+              "endCaptures": { "1": { "name": "punctuation.section.embedded.end.tessere" } },
+              "contentName": "meta.embedded.expression.js",
+              "patterns": [{ "include": "source.js" }]
+            }
+          ]
+        }
+      ]
+    },
+    "string-escape": {
+      "match": "\\\\(?:x[0-9A-Fa-f]{2}|u[0-9A-Fa-f]{4}|u\\{[0-9A-Fa-f]+\\}|.|$)",
+      "name": "constant.character.escape.tessere"
+    },
+    "number": {
+      "comment": "Decimal, with an optional sign, fraction and exponent, or hexadecimal, binary or octal. Digits may be grouped with _.",
+      "match": "(?<![\\w.-])-?(?:0[xX][0-9a-fA-F](?:_?[0-9a-fA-F])*|0[bB][01](?:_?[01])*|0[oO][0-7](?:_?[0-7])*|\\d(?:_?\\d)*(?:\\.\\d(?:_?\\d)*)?(?:[eE][+-]?\\d(?:_?\\d)*)?)(?![\\w.])",
+      "name": "constant.numeric.tessere"
+    },
+    "constant": {
+      "match": "(?<![-\\w])(?:(true|false)|(null))(?![-\\w])",
+      "captures": {
+        "1": { "name": "constant.language.boolean.tessere" },
+        "2": { "name": "constant.language.null.tessere" }
+      }
+    },
+    "reference": {
+      "match": "(@)[_A-Za-z\\x{00C0}-\\x{FFFF}][-_A-Za-z0-9\\x{00C0}-\\x{FFFF}]*",
+      "name": "variable.other.constant.reference.tessere",
+      "captures": { "1": { "name": "punctuation.definition.reference.tessere" } }
+    },
+    "list": {
+      "name": "meta.list.tessere",
+      "begin": "\\[",
+      "end": "\\]",
+      "beginCaptures": { "0": { "name": "punctuation.section.brackets.begin.tessere" } },
+      "endCaptures": { "0": { "name": "punctuation.section.brackets.end.tessere" } },
+      "patterns": [{ "include": "#values" }]
+    }
+  }
+}
