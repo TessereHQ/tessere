@@ -52,8 +52,9 @@ const SETTLE_POLL = 100;
  * Watches files with chokidar, and reports changes to regular files only:
  * chokidar reports a link as what it points to, so each entry is looked at
  * itself, and links, directories and the like are left out. A deletion is
- * reported only for a file that was reported before. Changes are reported
- * one after another, in the order they were seen.
+ * reported only for a file that was reported before, and a change only when
+ * the file's size or modification time differs from those last reported.
+ * Changes are reported one after another, in the order they were seen.
  */
 export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, poll }, handlers) => {
   const chokidar = watch(
@@ -68,9 +69,10 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     },
   );
 
-  // The regular files seen, by path, so that only their deletions are
-  // reported, and a file seen again is changed, not created.
-  const known = new Set<string>();
+  // The size and modification time last reported for each regular file seen,
+  // by path, so that only their deletions are reported, a file seen again is
+  // changed, not created, and a file seen again as it was is left out.
+  const known = new Map<string, string>();
   let started = false;
   let chain = Promise.resolve();
 
@@ -95,8 +97,15 @@ export const watchFiles: FileWatcherFactory = async ({ sandbox, paths, settle, p
     if (!stats.isFile()) {
       return;
     }
-    const kind: ChangeKind = known.has(path) ? 'changed' : 'created';
-    known.add(path);
+    const seen = `${stats.size}:${stats.mtimeMs}`;
+    const previous = known.get(path);
+    if (previous === seen) {
+      // chokidar can send a change for a write that was already seen here,
+      // when it looked at the file before the write and this after it.
+      return;
+    }
+    const kind: ChangeKind = previous === undefined ? 'created' : 'changed';
+    known.set(path, seen);
     handlers.change({ kind, path, size: stats.size, modified: stats.mtime.toISOString(), existing });
   };
 

@@ -1,7 +1,2 @@
-
-POST http://localhost:8080/hello
+GET http://localhost:8080
 Content-Type: application/json
-
-{
-  "name": "Bob"
-}
