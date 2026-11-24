@@ -30,4 +30,4 @@ To be specified (CORE-011, DBG-011).
 
 ## Status
 
-Implemented and tested over real HTTP, and end to end in the runtime with [examples/hello-mcp](../../../examples/hello-mcp/index.tess), with JSON-RPC requests of the 2025-06-18 revision, which the SDK's stateless fallback serves; the 2026-07-28 revision is served by the same handlers. Not yet done: authorization with OAuth 2.1, the stdio transport, which needs the logs kept off standard output (CLI-008), and validating the `Host` and `Origin` headers, which matters for a listener bound to a local address.
+Implemented and tested over real HTTP, and end to end in the runtime, with a script of the runtime's tests like [examples/hello-mcp](../../../examples/hello-mcp/index.tess), with JSON-RPC requests of the 2025-06-18 revision, which the SDK's stateless fallback serves; the 2026-07-28 revision is served by the same handlers. Not yet done: authorization with OAuth 2.1, the stdio transport, which needs the logs kept off standard output (CLI-008), and validating the `Host` and `Origin` headers, which matters for a listener bound to a local address.
