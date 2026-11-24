@@ -527,11 +527,11 @@ Project
                   message = "There was a problem with the request"
                   errors = {{ workflow.errors }}
 
-              Responder
-                // A responder without a condition will always match.
-                statusCode = 500
-                body
-                  message = "Oops, something went wrong..."
+              // A responder can live in a file of its own, and be imported
+              // where it is needed. It is checked where it is imported, so
+              // Responder in it means HttpListener/Responder here. Without a
+              // condition, it always matches, so it comes last.
+              import "./server-error.responder.tess"
 
       Route(ask-shipping)
         method = "POST"
@@ -636,6 +636,165 @@ Project
                 body
                   status = "ok"
 
+  /*
+  The OpenApiListener serves the operations an OpenAPI document describes:
+  here openapi.yaml, beside this script. It runs an HttpListener, so
+  everything about handling a request is as it is above: the Session block,
+  reusable Handlers and Responders, a route's Handlers, aliases, store and
+  vars, streaming, and the responses the listener gives itself, which
+  listener-level responders replace. What it adds is the document:
+
+  - Each Route implements one operation of the document, and its id is the
+    operation's operationId. Its method and path are the document's, so
+    they are not written here. A route for an operation the document
+    doesn't have stops the service from starting. An operation without a
+    route is a warning, and is answered with 501, which a responder with
+    the id not-implemented replaces.
+  - Before a route's handlers run, the request is checked against its
+    operation: its Content-Type, its parameters in the path, the query, the
+    headers and the cookies, and its body. One that doesn't match is
+    answered with 400, or 415 for a media type the operation doesn't take,
+    and its handlers don't run. One that does reaches them with its
+    parameters of the types the document gives them, with their defaults:
+    request.params.orderId is an integer, and request.query.express a
+    boolean, false when the query leaves it out. Besides an HttpListener's,
+    request has cookies, and operation, the operationId.
+  - When the service starts, the statuses each route's responders give are
+    compared with those its operation documents. The script may do less
+    than the document, never more: a responder that gives a status the
+    operation doesn't document stops the start, and a documented response
+    that nothing gives is a warning.
+  - Each response is checked against the document before it is sent, unless
+    checkResponses is off, and one that doesn't match is answered with 500,
+    as a fault of the script.
+  */
+  OpenApiListener(shop-api)
+    description = "The shop's API, as openapi.yaml describes it"
+
+    Config
+      port = 8082
+      // The document, read when the service starts: data, never an
+      // expression. tessere validate checks that the file is there and is
+      // valid YAML; that it is valid OpenAPI 3.0 or 3.1 is checked when the
+      // service starts.
+      spec = %yaml("openapi.yaml")%
+      // A prefix for the document's paths: GET /shop/orders/42.
+      basePath = "/shop"
+      // Checking each response finds one that strays from the document in
+      // development and tests. In production it should never fail, so it
+      // only costs time; turned off, nothing of it is compiled or run.
+      // Requests are always checked, since they come from outside.
+      checkResponses = {{ config.env != 'PROD' }}
+
+    Session
+      correlationId = {{ request.headers['x-request-id'] }}
+
+    Handlers
+      // A reused handler's statuses are those of every route that uses it,
+      // so cancelOrder, whose route uses this one, documents a 401.
+      Handler(check-token)
+        Workflow(@validate-auth-header)
+          params
+            auth = {{ request.headers.authorization }}
+
+        Responders
+          Responder
+            condition = {{ !workflow }}
+            statusCode = 401
+            body
+              message = "Unauthorized"
+
+    Responders
+      /*
+      A request that doesn't match its operation is answered with the
+      listener's 400. Without a responder of its own, its body is
+      { message, errors }. errors is a list with one entry for each value
+      that is wrong, with every problem it has:
+
+        in        Where the value is: path, query, header, cookie or body.
+        name      The parameter or header, as the document names it. None
+                  for the body.
+        path      Where the value is inside it, as an expression reads it,
+                  such as items[0].quantity. Empty for the whole value.
+        pointer   The same as a JSON Pointer, with the parameter's name
+                  first, such as /items/0/quantity or /express.
+        problems  Each with a code, such as required, type, minimum or
+                  unknown, a message that never shows the value, and
+                  details such as limit, allowed or expected.
+
+      The places are tagged rather than separate lists, so that one map
+      turns the list into an organization's format, such as RFC 9457
+      Problem Details, as here. A oneOf is explained by the alternative the
+      client meant, which its discriminator names, not by the problems of
+      every alternative. errors is undefined for a 400 that has another
+      cause, such as parameters a workflow rejects.
+      */
+      Responder(bad-request)
+        headers
+          content-type = "application/problem+json"
+        body
+          type = "https://example.com/problems/invalid-request"
+          title = "The request is not valid"
+          status = 400
+          errors = {{ (errors ?? []).map(e => ({ in: e.in, name: e.name, pointer: e.pointer, detail: e.problems.map(p => p.message).join('; ') })) }}
+
+      // An operation of the document that no route implements, deleteOrder.
+      Responder(not-implemented)
+        body
+          message = "Not available yet"
+
+    Routes
+      // operation gives the operationId, which can't be written as an id.
+      Route(get-order)
+        operation = "orders.get"
+
+        Handlers
+          Handler
+            Workflow(@order-details)
+              params
+                // Already an integer of at least 1: the listener checked it.
+                id = {{ request.params.orderId }}
+
+            Responders
+              Responder
+                condition = {{ workflow.found }}
+                body = {{ workflow.order }}
+              Responder
+                statusCode = 404
+                body
+                  message = "No such order"
+
+      // The route's id is the operationId: POST /orders/{orderId}/cancel.
+      Route(cancelOrder)
+        Handlers
+          Handler(@check-token)
+          Handler
+            Workflow(@cancel-order)
+              params
+                id = {{ request.params.orderId }}
+
+            Responders
+              Responder
+                condition = {{ workflow.cancelled }}
+                body
+                  cancelled = true
+              Responder
+                statusCode = 409
+                body
+                  message = "The order is not open"
+
+      Route(quoteShipping)
+        Handlers
+          Handler
+            Workflow(@shipping-cost)
+              params
+                weight = {{ request.body.parcel.weight }}
+                country = {{ request.body.parcel.country }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
   // An example of a different type of listener.
   GrpcListener(my-grpc-listener)
     description = "A listener for gRPC requests"
@@ -643,34 +802,6 @@ Project
     Config
       port = 50051
       service_name = "my_service"
-
-  // An example of a different type of listener. Its Route is the nested
-  // type OpenApiListener/Route, which selects an operation by its id instead
-  // of a method and path.
-  OpenApiListener(my-openapi-listener)
-    description = "A listener for OpenAPI requests"
-
-    Config
-      port = 8082
-      openapi_spec = "/path/to/openapi.yaml"
-
-    Routes
-      Route(createResource)
-        Handler
-          workflow = @my-workflow
-          params
-            firstname = {{ request.body.firstname }}
-            lastname = {{ request.body.lastname }}
-            email = {{ request.body.email }}
-
-        Responders
-          HttpResponder(my-http-responder)
-            condition = {{ result.status == 'success' }}
-            statusCode = 200
-            body
-              message = {{ result.message }}
-
-          import "./server-error.responder.tess"
 
   // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
   // workflows and agents of this project as tools, over the Model Context

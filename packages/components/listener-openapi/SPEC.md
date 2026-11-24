@@ -1,21 +1,76 @@
 # @tessere/listener-openapi specification
 
-This document specifies the OpenAPI listener in detail. It is part of the Tessere specification: read [section 3.4 of the top-level SPEC.md](../../../SPEC.md#34-listeners) first, which holds the requirements every listener must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies the OpenAPI listener in detail. It is part of the Tessere specification: read [section 3.4 of the top-level SPEC.md](../../../SPEC.md#34-listeners) first, which holds the requirements every listener must meet, and the [HTTP listener's specification](../listener-http/SPEC.md), whose behavior this listener has. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> This document is a skeleton. The OpenAPI listener will be specified here as it is designed.
+The design is in [the proposal](../../../docs/proposals/openapi-listener.md), a draft. Its requirements get ids, under the prefix `LOAPI-`, when it is accepted; until then, this document describes what is implemented.
 
 ## 1. Manifest
 
-The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016). The manifest is a first draft and will be refined with the component's design.
+The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
+
+| Script type                        | Export              | Kind           | Constructed as                                                                                                                                  |
+| ---------------------------------- | ------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OpenApiListener`                  | `OpenApiListener`   | `listener`     | `(id, description, Config, Session, @Logger, $events, $context)`, then `setResponders(Responders)`, `setRoutes(Routes)` and `checkOperations()` |
+| `OpenApiListener/Route`            | `OpenApiRoute`      | `route`        | `(id, operation, Handlers)`                                                                                                                     |
+| `OpenApiListener/Handler`          | `Handler`           | `handler`      | As `HttpListener/Handler`                                                                                                                       |
+| `OpenApiListener/Handler/Workflow` | `WorkflowCall`      | `call`         | As `HttpListener/Handler/Workflow`                                                                                                              |
+| `OpenApiListener/Handler/Agent`    | `AgentCall`         | `call`         | As `HttpListener/Handler/Agent`                                                                                                                 |
+| `OpenApiListener/Stream`           | `ProgressOptions`   | `stream`       | As `HttpListener/Stream`                                                                                                                        |
+| `OpenApiListener/Event`            | `ProgressEventForm` | `stream-event` | As `HttpListener/Event`                                                                                                                         |
+| `OpenApiListener/Responder`        | `HttpResponder`     | `responder`    | As `HttpListener/Responder`                                                                                                                     |
+
+The types nested in the listener, other than `Route`, and its `Session`, `Handlers` and the HTTP listener's part of its `Config`, are copies of the HTTP listener's, whose classes this package exports, since a manifest can't refer to another's types (CORE-029, CORE-031). [src/Manifest.test.ts](src/Manifest.test.ts) compares them, and the events, with the HTTP listener's manifest. The listener's `Responders` have `errors` in scope beside the HTTP listener's names. `Config.spec` is data, never an expression.
 
 ## 2. Behavior
 
-To be specified: how events are received and matched to routes (LSN-003), how the parameter and result mappings are applied (LSN-008, RSP-001), and graceful shutdown (LSN-002).
+The listener runs an `HttpListener` of `@tessere/listener-http`, which it builds when `checkOperations` has checked the script against the document, with a route for each operation it serves and the HTTP listener's options for listeners built on it: its name in log messages, `not-implemented` (501) among the responses it gives itself, the errors of a refused request in their bodies, and bodies of every media type. Everything the [HTTP listener's specification](../listener-http/SPEC.md) says of handling a request holds, from LHTTP-001 to LHTTP-019, with the differences below.
+
+### The document
+
+- `Config.spec` must be an object, an OpenAPI 3.0.x or 3.1.x document, valid against the specification's schema, as [`@seriousme/openapi-schema-validator`](https://github.com/seriousme/openapi-schema-validator) checks it, and in one file: a `$ref` that doesn't start with `#` is refused, saying where it is. Swagger 2.0 is refused.
+- The schemas of 3.0 are read as JSON Schema 2020-12, which those of 3.1 are: `nullable` as a type that allows `null`, and `exclusiveMinimum` and `exclusiveMaximum` as numbers. In a request, `readOnly` properties aren't required, and in a response, `writeOnly` ones, though a schema lists them in `required`.
+- Requests and responses are checked with [Ajv](https://ajv.js.org), with the formats of `ajv-formats` and `int32`. Other formats, such as `int64` and `password`, aren't checked. A schema that Ajv can't compile stops the start.
+
+### Routes and operations
+
+- A route implements the operation whose operationId is its `operation`, or else its id. A route for an operation the document doesn't have, two routes for one operation, and a route for an operation whose method isn't `GET`, `POST`, `PUT`, `PATCH` or `DELETE` stop the start.
+- An operation without a route, or without an operationId, is reported as `operation.unimplemented`, and answered with 501. An operation of another method is reported as `operation.unsupported`, and not served; so is one whose request body has media types that aren't JSON or `text/plain`, which are answered with 415.
+- An operation's path is served under `Config.basePath`. A path parameter whose name the HTTP listener's router can't read, such as `{order-id}`, is renamed for the router, and given back its name in `request.params`.
+
+### Statuses
+
+When the service starts, the statuses each route can give, those of its handlers' responders, aliases included, 200 for a responder without one, are compared with its operation's `responses`: statuses, ranges such as `4XX`, and `default`.
+
+- A status the operation doesn't document stops the start. The listener's own responses, and the listener-level responders that replace them, don't count.
+- A documented response, other than `default`, that no responder gives is reported as `response.unanswered`. A status the listener gives itself counts as given, 400 and 500 for every operation and 415 for one with a body, unless the document gives that response a body and no listener-level responder replaces the listener's own: then it is reported with `builtIn` and the id of that responder.
+
+### Requests
+
+Before a route's handlers, in the request's execution, and after its session is mapped:
+
+1. A request with a body must have a `Content-Type` that a media type of the operation's body matches, itself, a range of it such as `application/*`, or `*/*`, and that the listener reads, JSON or `text/plain`; else it is answered with 415.
+2. A body the operation requires must be there.
+3. Each parameter, of the path item and of the operation, the operation's replacing the path item's of the same name and place, is read from the request: a path parameter, a header by its lower-case name, a cookie from the `Cookie` header, and a query parameter, by its name, or for an object with `deepObject` or an exploded `form`, from several keys. Headers named `Accept`, `Content-Type` and `Authorization` are ignored, as OpenAPI says. It is decoded as its `style` and `explode` say, a parameter with `content` as JSON for a JSON media type, and its texts converted to the types of its schema. A required one that is missing is a problem; a missing one with a default gets it.
+4. The parameters and the body are checked against their schemas, which apply their defaults.
+
+A body that can't be read, such as JSON that isn't valid, is refused before the check, with a 400 whose body is `{ "message": "Malformed request body" }`, which the listener always gives itself: unlike the HTTP listener's (LHTTP-015), a `bad-request` responder doesn't replace it. `errors` is in the values of every execution, undefined unless the check refused the request, such as for parameters a workflow rejects. A request with any problem is answered with 400, or 415 for its `Content-Type`, with `errors` in the execution's values, and reported as `request.rejected` with the reason `validation` and each problem with its `in`, `name`, `path`, `code` and `message`. Otherwise `request` is the HTTP listener's (LHTTP-004), with the parameters it declares converted, by the document's names, `cookies`, and `operation`.
+
+### Errors
+
+`errors` is a list with one entry for each value that is wrong, in the order path, query, headers, cookies, body: its `in`, its `name` for a parameter, its `path` inside the value as SCH-030 writes paths, its `pointer` (RFC 6901, the parameter's name first), and its `problems`, each with a `code`, a `message` that names the place and never shows the value, and details. The codes are the schema language's where they mean the same, `required` and `unknown` at the property's own place, the keywords of JSON Schema otherwise, and `contentType`. A `oneOf` or an `anyOf` that matches no alternative has the problems of the alternative its `discriminator` names, through its mapping or by a schema's name, or else of the one whose problems are deepest in the value, then fewest; with no such one, one problem of the value, `oneOf` or `anyOf`. The explanation walks the schema along the value and asks Ajv about each part, so that it knows which alternative a problem belongs to.
+
+### Responses
+
+With `Config.checkResponses`, which is true unless it is set, the response of a handler's responder, and of a listener-level responder that replaces the listener's own for a status the operation documents, is checked against the operation's documented response for its status before it is sent: the status, the headers the documented response lists, and the body, its media type, the responder's `content-type` or the one LHTTP-008 gives, and its schema. A response that doesn't match is answered with 500, unchecked, and the request ends as `response.invalid`, an outcome of its own, with the responder, the status the response had and its problems. A response sent as a stream isn't checked. Without `checkResponses`, no validator of a response is compiled.
+
+### Events
+
+The HTTP listener's events, with `operation` beside `route`; `response.invalid` (error), the outcome of a request whose response doesn't match the document; and `operations.checked` (info), `operation.unimplemented` (warn), `operation.unsupported` (warn) and `response.unanswered` (warn), emitted by `checkOperations` once the script passes its checks.
 
 ## 3. Debugging
 
-To be specified: how the component implements the debug points of the Core interfaces it implements (CORE-011, DBG-011).
+To be specified: how the component implements the debug points of the listener interface (CORE-011, DBG-011).
 
 ## Status
 
-`src/` contains placeholder classes for the types in the manifest: `OpenApiListener`, `OpenApiRoute`.
+`OpenApiListener`, `OpenApiRoute` and the check of each operation implement section 2, on the HTTP listener, for OpenAPI 3.0 and 3.1 in one file. They are tested with stand-in workflows and executions over real HTTP, and the runtime runs [examples/hello-openapi](../../../examples/hello-openapi/index.tess) end to end. Not yet done, as section 15 of the proposal lists: documents in several files, other media types of bodies, `security`, `Accept`, serving the document, and checking routes against the document when the script is validated.

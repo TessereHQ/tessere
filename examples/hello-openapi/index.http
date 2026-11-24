@@ -1,0 +1,17 @@
+POST http://localhost:8080/hello
+Content-Type: application/json
+
+{
+  "name": "Bob"
+}
+
+###
+
+# Answered with 400, with what is wrong with the request.
+POST http://localhost:8080/hello
+Content-Type: application/json
+
+{
+  "name": "",
+  "age": 3
+}

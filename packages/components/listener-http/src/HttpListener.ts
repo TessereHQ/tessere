@@ -18,7 +18,14 @@ import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
 import type { Handler } from './Handler';
-import type { HttpRequest, HttpResponse, IHttpResponder } from './Http';
+import type {
+  CheckError,
+  HttpRequest,
+  HttpResponse,
+  IHttpResponder,
+  ResponseCheckResult,
+  ResponseOrigin,
+} from './Http';
 import type { HttpMethod, Route } from './Route';
 import type { WorkflowCall } from './WorkflowCall';
 
@@ -33,10 +40,40 @@ export type HttpListenerConfig = Config & {
 };
 
 /**
+ * How a listener built on the HTTP listener, such as the OpenAPI listener,
+ * changes it. A script's `HttpListener` has none.
+ */
+export type HttpListenerOptions = {
+  /** The listener's name in its log messages and errors, such as `OpenAPI`. `HTTP` if not given. */
+  name?: string | undefined;
+  /** Responses the listener gives itself besides `BUILT_IN_RESPONSES`, by the id that replaces each, such as `not-implemented` for 501. */
+  builtInResponses?: Readonly<Record<string, number>> | undefined;
+  /** Whether a response the listener gives itself to a request a route's check refuses holds the check's errors. */
+  errorsInBody?: boolean | undefined;
+  /**
+   * Whether expressions read `errors`, what a route's check found wrong with
+   * a request. It is in every execution, undefined unless the check refused
+   * the request, since an expression can't read a name its context lacks.
+   */
+  errorsInScope?: boolean | undefined;
+  /** Whether bodies of every media type are read, so that the routes' checks answer those they don't take. */
+  anyMediaType?: boolean | undefined;
+  /**
+   * The message of the 400 the listener gives a body it can't read, such as
+   * JSON that isn't valid, which it then always gives itself: a `bad-request`
+   * responder doesn't replace it. Undefined for the status's reason phrase,
+   * and a 400 that `bad-request` replaces.
+   */
+  malformedBodyMessage?: string | undefined;
+};
+
+/**
  * The events an HTTP listener emits. Each request ends in exactly one of
- * the five outcomes, after `request.received` for one that matches a route.
+ * the outcomes, after `request.received` for one that matches a route.
  * `session.unmapped` says that the session mapping failed for a request, and
- * comes first.
+ * comes first. `response.invalid` is the outcome of a request whose response
+ * a route's check refuses, which only a listener built on the HTTP listener
+ * gives its routes.
  */
 export type HttpListenerEvent =
   | 'session.unmapped'
@@ -47,10 +84,12 @@ export type HttpListenerEvent =
   | 'request.rejected'
   | 'request.failed'
   | 'request.cancelled'
+  | 'response.invalid'
   | 'stream.event.failed';
 
 // How a request ended: the event that says so, what it adds to the fields
-// every outcome has, and the response.
+// every outcome has, and the response, with where it came from when a route's
+// check is to check it.
 type Outcome = {
   event: Exclude<
     HttpListenerEvent,
@@ -58,6 +97,7 @@ type Outcome = {
   >;
   data: Record<string, unknown>;
   response: HttpResponse;
+  origin?: ResponseOrigin;
 };
 
 const DEFAULT_HOST = '0.0.0.0';
@@ -81,13 +121,38 @@ export const BUILT_IN_RESPONSES: Readonly<Record<string, number>> = {
 };
 
 // A response that names only the status, so it reveals nothing about the
-// service (RSP-002).
-function statusResponse(statusCode: number): HttpResponse {
+// service (RSP-002), or, for a request a route's check refuses, also what the
+// check found wrong with the client's own request. A listener built on this
+// one may say more of a body it can't read.
+function statusResponse(statusCode: number, errors?: readonly CheckError[], message?: string): HttpResponse {
   return {
     statusCode,
     headers: {},
-    body: { message: STATUS_CODES[statusCode] ?? 'Error' },
+    body: { message: message ?? STATUS_CODES[statusCode] ?? 'Error', ...(errors === undefined ? {} : { errors }) },
   };
+}
+
+// Whether the server refused a request for a body it can't read, such as
+// JSON that isn't valid or a JSON body that is empty: the errors of its
+// content-type parsers, which say 400. The code is read by its shape, since
+// the error may come from another realm.
+function isMalformedBody(error: unknown, statusCode: number): boolean {
+  const code = typeof error === 'object' && error !== null ? (error as { code?: unknown }).code : undefined;
+  return statusCode === 400 && typeof code === 'string' && code.startsWith('FST_ERR_CTP_');
+}
+
+// The problems of a check's errors, one by one, for an event: where each is,
+// and what is wrong, without the value.
+function problemsOf(errors: readonly CheckError[]): Record<string, unknown>[] {
+  return errors.flatMap((error) =>
+    error.problems.map(({ code, message }) => ({
+      in: error.in,
+      ...(error.name === undefined ? {} : { name: error.name }),
+      path: error.path,
+      code,
+      message,
+    })),
+  );
 }
 
 function send(reply: FastifyReply, response: HttpResponse): FastifyReply {
@@ -156,12 +221,15 @@ export class HttpListener implements IListener {
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   private server: FastifyInstance | null = null;
+  private readonly name: string;
+  private readonly builtInResponses: Readonly<Record<string, number>>;
 
   /**
    * @param sessionMapping The `Session` block: the session's attributes, from
    *   `request` and `config` (EXC-004). Undefined for none.
    * @param context The execution context, in which a streaming call's run
    *   gets its progress channel. Undefined for a listener that cannot stream.
+   * @param options How a listener built on this one changes it.
    */
   constructor(
     private readonly id: string,
@@ -171,7 +239,11 @@ export class HttpListener implements IListener {
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<HttpListenerEvent>,
     private readonly context?: IExecutionContext,
-  ) {}
+    private readonly options: HttpListenerOptions = {},
+  ) {
+    this.name = options.name ?? 'HTTP';
+    this.builtInResponses = { ...BUILT_IN_RESPONSES, ...options.builtInResponses };
+  }
 
   getId(): string {
     return this.id;
@@ -200,14 +272,16 @@ export class HttpListener implements IListener {
 
   /**
    * Sets the listener-level responders: those whose id is one of
-   * `BUILT_IN_RESPONSES` replace the response the listener sends itself
-   * (LHTTP-015). The others answer only where a handler refers to them.
+   * `BUILT_IN_RESPONSES`, or of the options' `builtInResponses`, replace the
+   * response the listener sends itself (LHTTP-015). The others answer only
+   * where a handler refers to them.
    */
   setResponders(responders: readonly IHttpResponder[] | undefined): void {
     this.overrides = new Map(
       (responders ?? []).flatMap((responder) => {
         const id = responder.getId();
-        const status = id === undefined ? undefined : BUILT_IN_RESPONSES[id];
+        const status =
+          id === undefined || !Object.hasOwn(this.builtInResponses, id) ? undefined : this.builtInResponses[id];
         return status === undefined ? [] : [[status, responder] as const];
       }),
     );
@@ -216,7 +290,7 @@ export class HttpListener implements IListener {
   async start(context: ListenerContext): Promise<void> {
     const { workflowResolver, execute } = context;
     if (this.server !== null) {
-      throw new Error(`The HTTP listener '${this.id}' is already started`);
+      throw new Error(`The ${this.name} listener '${this.id}' is already started`);
     }
     // Register each route with Fastify. Each request that matches one is
     // handled in an execution of its own, and `outcome` gives its response
@@ -226,26 +300,40 @@ export class HttpListener implements IListener {
       arrivals.set(request, performance.now());
       done();
     });
+    if (this.options.anyMediaType === true) {
+      // JSON is read for every media type that says it is JSON, as for
+      // application/json, and a body of any other type is kept as it came,
+      // for the routes' checks to answer.
+      server.addContentTypeParser(
+        /^[^/]+\/[^;]+\+json\s*(;|$)/i,
+        { parseAs: 'string' },
+        server.getDefaultJsonParser('error', 'error'),
+      );
+      server.addContentTypeParser('*', { parseAs: 'buffer' }, (_request, body, done) => {
+        done(null, body);
+      });
+    }
     for (const route of this.routes) {
       server.route({
         method: route.getMethod(),
         url: route.getPattern(),
         handler: (request, reply) => {
           const httpRequest = toHttpRequest(request);
-          return this.inExecution(execute, httpRequest, route.getId(), async (execution) => {
+          const fields = route.getFields();
+          return this.inExecution(execute, httpRequest, fields, async (execution) => {
             const { method, path } = httpRequest;
-            this.events.emit('request.received', { route: route.getId(), method, path });
+            this.events.emit('request.received', { ...fields, method, path });
             // A request that asks for server-sent events may be answered with
             // a stream, once a streaming call's run starts.
             const stream =
               acceptsEventStream(httpRequest) && this.context !== undefined
                 ? new EventStream(reply, this.config.keepAlive ?? DEFAULT_KEEP_ALIVE)
                 : undefined;
-            const outcome = await this.outcome(route, execution, workflowResolver, stream);
+            const answered = await this.outcome(route, execution, workflowResolver, stream);
             if (stream?.isClosed() === true) {
-              const { handler, workflow, agent } = outcome.data;
+              const { handler, workflow, agent } = answered.data;
               this.events.emit('request.cancelled', {
-                route: route.getId(),
+                ...fields,
                 ...idsOf({ handler, workflow, agent } as Record<string, string | undefined>),
                 method,
                 path,
@@ -253,9 +341,12 @@ export class HttpListener implements IListener {
               });
               return undefined;
             }
+            // A response sent as a stream has started, so only one that
+            // hasn't is checked.
             const streamed = stream?.isOpen() === true;
+            const outcome = streamed ? answered : await this.checked(route, answered, execution);
             this.events.emit(outcome.event, {
-              route: route.getId(),
+              ...fields,
               ...outcome.data,
               ...(streamed ? { streamed } : {}),
               method,
@@ -280,7 +371,7 @@ export class HttpListener implements IListener {
     // another method, with the methods it does allow (LHTTP-014), and 404
     // otherwise (LSN-004). Both are handled in an execution of their own too.
     server.setNotFoundHandler((request, reply) =>
-      this.inExecution(execute, toHttpRequest(request), undefined, async (execution) => {
+      this.inExecution(execute, toHttpRequest(request), {}, async (execution) => {
         // Fastify's types leave out that findRoute gives null for no route.
         const allowed: string[] = METHODS.filter(
           (method) => (server.findRoute({ method, url: request.url }) as unknown) !== null,
@@ -307,7 +398,7 @@ export class HttpListener implements IListener {
     // a body that is not valid JSON, keeps the 4xx status Fastify gives it.
     // Anything else is unexpected.
     server.setErrorHandler((error, request, reply) =>
-      this.inExecution(execute, toHttpRequest(request), undefined, async (execution) => {
+      this.inExecution(execute, toHttpRequest(request), {}, async (execution) => {
         const status = (error as { statusCode?: unknown }).statusCode;
         const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
         const fields = { method: request.method, path: pathOf(request) };
@@ -315,6 +406,14 @@ export class HttpListener implements IListener {
         if (statusCode === 500) {
           this.failedUnexpectedly(undefined, fields, error);
           outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
+        } else if (isMalformedBody(error, statusCode) && this.options.malformedBodyMessage !== undefined) {
+          // A body that can't be read gets the listener's own answer, which
+          // no responder replaces.
+          outcome = {
+            event: 'request.malformed',
+            data: { error: messageOf(error) },
+            response: statusResponse(400, undefined, this.options.malformedBodyMessage),
+          };
         } else {
           outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
         }
@@ -335,13 +434,13 @@ export class HttpListener implements IListener {
     } catch (error) {
       await server.close();
       throw new Error(
-        `The HTTP listener '${this.id}' cannot listen on ${host}:${this.config.port}: ${messageOf(error)}`,
+        `The ${this.name} listener '${this.id}' cannot listen on ${host}:${this.config.port}: ${messageOf(error)}`,
         { cause: error },
       );
     }
     this.server = server;
     const address = server.server.address();
-    this.logger.info('The HTTP listener started', {
+    this.logger.info(`The ${this.name} listener started`, {
       listener: this.id,
       host,
       port: typeof address === 'object' && address !== null ? address.port : this.config.port,
@@ -368,26 +467,27 @@ export class HttpListener implements IListener {
     } finally {
       clearTimeout(timer);
     }
-    this.logger.info('The HTTP listener stopped', { listener: this.id });
+    this.logger.info(`The ${this.name} listener stopped`, { listener: this.id });
   }
 
   // Handles a request in an execution of its own (LSN-007), which the
   // framework starts with the request, and whose session it gives from the
   // session mapping (EXC-004). A mapping that fails does not fail the request:
   // the framework says what went wrong, and the listener reports it first, in
-  // that execution.
+  // that execution. `fields` names the route, for a request that matches one.
   private inExecution<T>(
     execute: ExecutionStarter,
     request: HttpRequest,
-    route: string | undefined,
+    fields: Readonly<Record<string, string>>,
     fn: (execution: Execution) => Promise<T>,
   ): Promise<T> {
-    return execute({ values: { request }, session: this.sessionMapping }, (execution) => {
+    const values = this.options.errorsInScope === true ? { request, errors: undefined } : { request };
+    return execute({ values, session: this.sessionMapping }, (execution) => {
       const { sessionError } = execution;
       if (sessionError !== undefined) {
         const { method, path } = request;
         this.events.emit('session.unmapped', {
-          ...(route === undefined ? {} : { route }),
+          ...fields,
           method,
           path,
           error: sessionError,
@@ -415,14 +515,19 @@ export class HttpListener implements IListener {
     }
   }
 
-  // Runs the route's handlers in order, until one answers (LHTTP-012). A
-  // request that no handler answers ends with a 500.
+  // Runs the route's handlers in order, until one answers (LHTTP-012), once
+  // its check, if it has one, accepts the request. A request that no handler
+  // answers ends with a 500.
   private async handle(
     route: Route,
     execution: Execution,
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
   ): Promise<Outcome> {
+    const refused = await this.checkRequest(route, execution);
+    if (refused !== undefined) {
+      return refused;
+    }
     for (const handler of route.getHandlers()) {
       const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream);
       if (outcome !== undefined) {
@@ -430,6 +535,69 @@ export class HttpListener implements IListener {
       }
     }
     return this.builtIn(500, execution, 'request.failed', { reason: 'responder' });
+  }
+
+  // The route's check of the request, before its handlers: undefined when it
+  // goes on, with the request the check gives as `request`. A request the
+  // check refuses is answered with the response for its status, with the
+  // check's errors as `errors`, and one for a route that nothing implements
+  // with 501.
+  private async checkRequest(route: Route, execution: Execution): Promise<Outcome | undefined> {
+    const check = route.getCheck();
+    if (check === undefined) {
+      return undefined;
+    }
+    const result = await check.checkRequest(execution.values().request as HttpRequest);
+    switch (result.kind) {
+      case 'accepted':
+        execution.set('request', result.request);
+        return undefined;
+      case 'unimplemented':
+        return this.builtIn(501, execution, 'request.unmatched', {});
+      case 'rejected':
+        execution.set('errors', result.errors);
+        return this.builtIn(
+          result.statusCode,
+          execution,
+          'request.rejected',
+          { reason: 'validation', problems: problemsOf(result.errors) },
+          result.errors,
+        );
+    }
+  }
+
+  // The route's check of the response the request ended with, if it has one
+  // and the response came from a responder: a response it refuses isn't
+  // sent, and the request is answered with a 500 instead, which isn't
+  // checked again, and ends as response.invalid, an outcome of its own, so
+  // that the log says why. A check that fails itself is unexpected.
+  private async checked(route: Route, outcome: Outcome, execution: Execution): Promise<Outcome> {
+    const check = route.getCheck();
+    if (check?.checkResponse === undefined || outcome.origin === undefined) {
+      return outcome;
+    }
+    let result: ResponseCheckResult;
+    try {
+      result = await check.checkResponse(outcome.response, outcome.origin);
+    } catch (error) {
+      const request = execution.values().request as HttpRequest;
+      this.failedUnexpectedly(route.getId(), { method: request.method, path: request.path }, error);
+      return this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
+    }
+    if (result.kind === 'accepted') {
+      return outcome;
+    }
+    const { handler, workflow, agent, responder } = outcome.data as Record<string, string | undefined>;
+    const invalid = await this.builtIn(500, execution, 'response.invalid', {
+      ...idsOf({ handler, workflow, agent }),
+      status: outcome.response.statusCode,
+      problems: problemsOf(result.errors),
+    });
+    // The responder it names is the one whose response doesn't match, not
+    // one that replaces the 500.
+    return invalid.event === 'response.invalid'
+      ? { ...invalid, data: { ...invalid.data, ...idsOf({ responder }) } }
+      : invalid;
   }
 
   // Runs one handler: calls its workflow or agent, if it has one (see
@@ -475,7 +643,12 @@ export class HttpListener implements IListener {
       try {
         const values = execution.values();
         if (await responder.matches(values)) {
-          return { event: 'request.completed', data: answered, response: await responder.respond(values) };
+          return {
+            event: 'request.completed',
+            data: answered,
+            response: await responder.respond(values),
+            origin: 'responder',
+          };
         }
       } catch (error) {
         return this.builtIn(500, execution, 'request.failed', {
@@ -525,7 +698,7 @@ export class HttpListener implements IListener {
             options,
             () => execution.values(),
             (form, event, error) => {
-              this.events.emit('stream.event.failed', { route: route.getId(), form, event, error: messageOf(error) });
+              this.events.emit('stream.event.failed', { ...route.getFields(), form, event, error: messageOf(error) });
             },
           );
     const run = (): Promise<WorkflowResult> => workflowResolver(workflow, params as WorkflowRequest);
@@ -555,25 +728,33 @@ export class HttpListener implements IListener {
 
   // A response the listener sends itself, with its outcome: the listener-level
   // responder that replaces it, if there is one and its condition holds, else
-  // one that names only the status (LHTTP-006, LHTTP-015). A replacement that
-  // fails is the script's error: the request fails with the plain 500.
+  // one that names only the status (LHTTP-006, LHTTP-015), with the errors of
+  // a route's check where the options say so. A replacement that fails is the
+  // script's error: the request fails with the plain 500.
   private async builtIn(
     statusCode: number,
     execution: Execution,
     event: Outcome['event'],
     data: Record<string, unknown>,
+    errors?: readonly CheckError[],
   ): Promise<Outcome> {
+    const plain = statusResponse(statusCode, this.options.errorsInBody === true ? errors : undefined);
     const override = this.overrides.get(statusCode);
     if (override === undefined) {
-      return { event, data, response: statusResponse(statusCode) };
+      return { event, data, response: plain };
     }
     const values = execution.values();
     const responder = override.getId();
     try {
       if (!(await override.matches(values))) {
-        return { event, data, response: statusResponse(statusCode) };
+        return { event, data, response: plain };
       }
-      return { event, data: { ...data, responder }, response: await override.respond(values, statusCode) };
+      return {
+        event,
+        data: { ...data, responder },
+        response: await override.respond(values, statusCode),
+        origin: 'replacement',
+      };
     } catch (error) {
       return {
         event: 'request.failed',

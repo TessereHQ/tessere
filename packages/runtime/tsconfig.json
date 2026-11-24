@@ -58,6 +58,9 @@
       "path": "../components/listener-mcp"
     },
     {
+      "path": "../components/listener-openapi"
+    },
+    {
       "path": "../components/listener-schedule"
     },
     {

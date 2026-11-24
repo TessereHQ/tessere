@@ -83,3 +83,10 @@ describe('HttpResponder', () => {
     await expect(responder.respond({})).rejects.toThrow(message);
   });
 });
+
+describe('the status of a responder', () => {
+  it('is the one it gives, or undefined when it gives none', () => {
+    expect(new HttpResponder('a', undefined, 201, undefined, undefined).getStatusCode()).toBe(201);
+    expect(new HttpResponder('a', undefined, undefined, undefined, undefined).getStatusCode()).toBeUndefined();
+  });
+});

@@ -22,6 +22,7 @@ This guide is for people who write Tessere scripts and run the services they des
 
 - [Workflows](#workflows)
 - [Receiving requests](#receiving-requests)
+- [Serving an OpenAPI document](#serving-an-openapi-document)
 - [Calling other systems](#calling-other-systems)
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Working with files](#working-with-files)
@@ -685,14 +686,15 @@ If a step fails, for example because its expression throws or its connector can'
 
 A **listener** receives requests from outside and starts workflows. This section is about HTTP, with `HttpListener`. Tessere has other listeners, which start workflows in other ways:
 
-| Listener             | Starts a workflow or agent when       | Described in                                                                      |
-| -------------------- | ------------------------------------- | --------------------------------------------------------------------------------- |
-| `HttpListener`       | An HTTP request arrives               | This section                                                                      |
-| `ScheduleListener`   | A schedule is due                     | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
-| `FilesystemListener` | A file is created, changed or deleted | [Working with files](#working-with-files)                                         |
-| `McpListener`        | An agent elsewhere calls a tool       | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
+| Listener             | Starts a workflow or agent when                       | Described in                                                                      |
+| -------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `HttpListener`       | An HTTP request arrives                               | This section                                                                      |
+| `OpenApiListener`    | A request of an OpenAPI document's operations arrives | [Serving an OpenAPI document](#serving-an-openapi-document)                       |
+| `ScheduleListener`   | A schedule is due                                     | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
+| `FilesystemListener` | A file is created, changed or deleted                 | [Working with files](#working-with-files)                                         |
+| `McpListener`        | An agent elsewhere calls a tool                       | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
-> **Not available yet.** Listeners for other protocols, such as gRPC, GraphQL, Kafka and OpenAPI, are planned. Their packages exist, but don't work yet.
+> **Not available yet.** Listeners for other protocols, such as gRPC, GraphQL and Kafka, are planned. Their packages exist, but don't work yet.
 
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
@@ -835,6 +837,119 @@ HttpListener(api)
         message = "There is nothing at this address"
   // ...
 ```
+
+## Serving an OpenAPI document
+
+An API is often designed first, as an OpenAPI document, which its clients build against. An `OpenApiListener` serves the operations such a document describes, and holds the script to it: it checks every request against the document before the handlers see it, and every response before it is sent. The document is a file of the project, here `openapi.yaml` beside the script:
+
+```yaml
+openapi: 3.1.0
+info: { title: Hello, version: 1.0.0 }
+paths:
+  /hello:
+    post:
+      operationId: sayHello
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: The greeting
+          content:
+            application/json:
+              schema:
+                type: object
+                properties:
+                  message: { type: string }
+```
+
+Each route implements one operation, by its operationId, and has no `method` or `path`: they are the document's. Everything else is written as in an `HttpListener`, which the OpenAPI listener runs: `Session`, `Handlers`, `Responders`, aliases, `store` and streaming:
+
+```text
+OpenApiListener(api)
+  Config
+    port = 8080
+    spec = %yaml("openapi.yaml")%
+
+  Routes
+    Route(sayHello)
+      Handlers
+        Handler
+          Workflow(@greet)
+            params
+              name = {{ request.body.name }}
+          Responders
+            Responder
+              body
+                message = {{ workflow.message }}
+```
+
+An operationId that can't be written as an id, such as `orders.get`, is given as `operation`, with an id of the route's own. To try it, run [examples/hello-openapi](../examples/hello-openapi/index.tess). The `OpenApiListener` of [examples/extended](../examples/extended/index.tess) shows every feature.
+
+> The OpenAPI listener is a draft, described in [the proposal](proposals/openapi-listener.md).
+
+### When the service starts
+
+The document is read when the service starts. `tessere validate` checks that its file is there and is valid YAML; `tessere run` checks the rest, and doesn't start the service when:
+
+- The document isn't valid OpenAPI 3.0 or 3.1, or is in several files. A document whose `$ref`s point to other files is bundled into one first, such as with `redocly bundle`.
+- A route's operation isn't in the document, or two routes implement the same one.
+- A responder gives a status that its route's operation doesn't document. The script may do less than the document, never more: a 409 the document doesn't list is a response no client expects. A range such as `4XX`, or `default`, documents every status it stands for. A handler that several routes use, such as one that checks a token and answers 401, gives its statuses in each of them.
+
+What the script leaves out is a warning in the app log: an operation without a route, which is answered with `501 Not Implemented` until one implements it, and a documented response that no responder gives.
+
+### Checked requests
+
+Before a route's handlers run, the listener checks the request against its operation: its `Content-Type`, its path, query, header and cookie parameters, and its body. A request that doesn't match is answered with 400, or 415 for a media type the operation doesn't take, and the handlers don't run.
+
+A request that matches reaches the handlers with its parameters of the types the document gives them, and their defaults: for a query parameter `page` of type `integer`, `request.query.page` is `2`, not `"2"`. `request` also has `cookies`, and `operation`, the operationId. The `Session` block reads the request as it came in, before it is checked.
+
+Without a responder of your own, the 400 says what is wrong, one entry for each value, with every problem it has:
+
+```json
+{
+  "message": "Bad Request",
+  "errors": [
+    {
+      "in": "body",
+      "path": "name",
+      "pointer": "/name",
+      "problems": [{ "code": "minLength", "message": "name must be at least 1 character long", "limit": 1 }]
+    }
+  ]
+}
+```
+
+`in` says where the value is, `path` and `pointer` where inside it, and `name` names a parameter. A message never shows the value. A body that can't be read at all, such as JSON with a comma too many, is answered before the check, with 400 and `{ "message": "Malformed request body" }`, always by the listener itself. To answer in your organization's own format, give the listener a `bad-request` responder, which reads the list as `errors`:
+
+```text
+Responder(bad-request)
+  headers
+    content-type = "application/problem+json"
+  body
+    title = "The request is not valid"
+    errors = {{ (errors ?? []).map(e => ({ pointer: e.pointer, detail: e.problems.map(p => p.message).join('; ') })) }}
+```
+
+`errors` is undefined for a 400 that has another cause, such as parameters a workflow rejects, hence `errors ?? []`.
+
+### Checked responses
+
+With `checkResponses`, which is on unless you turn it off, each response a responder gives is checked against the document before it is sent: its status, its headers and its body. One that doesn't match isn't sent: the client gets a 500, and the app log says why, as `response.invalid`, "The response doesn't match the document", with the responder, the status it gave, and what is wrong with it. The check finds a response that strays from the document while you develop and test. In production it should never fail, so it only costs time; turn it off there, and nothing of it runs:
+
+```text
+Config
+  spec = %yaml("openapi.yaml")%
+  checkResponses = {{ config.env != 'PROD' }}
+```
+
+Requests are always checked, since they come from outside.
 
 ## Calling other systems
 
