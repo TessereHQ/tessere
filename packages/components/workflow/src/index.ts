@@ -27,6 +27,8 @@ export type { WorkflowEvent } from './Runner';
 export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
 export { AbstractStep } from './Step/AbstractStep';
+export { AssertStep, AssertStepError } from './Step/AssertStep';
+export type { AssertStepEvent } from './Step/AssertStep';
 export type { StepOptions } from './Step/AbstractStep';
 export { BundleStep } from './Step/BundleStep';
 export { ConnectorStep } from './Step/ConnectorStep';

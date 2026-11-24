@@ -16,6 +16,8 @@ import { APP_LOG_LEVEL, LogLevel, PROGRESS, WorkflowParamsError } from '@tessere
 import type { Schema } from '@tessere/core';
 import type { IStep, IStepRunner, ParamsRule, StepContext, StepOutcome, WorkflowResultSpec } from '.';
 import {
+  AssertStep,
+  AssertStepError,
   BundleStep,
   DataStep,
   DelayStep,
@@ -1114,6 +1116,161 @@ describe('LogStep', () => {
       new LogStep('note', undefined, undefined, new Events(store)),
     ]).run({}, {});
     expect(result).toBe('value');
+  });
+});
+
+describe('AssertStep', () => {
+  // A resolver as the framework builds one from an expression of a script.
+  function expression(source: string, read: (context: ExpressionContext) => unknown): IResolver {
+    return {
+      resolve: (context) => Promise.resolve(read(context)),
+      origin: { expression: source, location: { file: 'index.tess', importChain: [], line: 11, column: 16 } },
+    };
+  }
+
+  it('produces nothing when its condition gives a truthy value, without evaluating its data', async () => {
+    const events = new Events(store);
+    const data = jest.fn(() => 'unused');
+    const result = await workflow(
+      [
+        new DataStep(
+          'a',
+          resolver(() => ({ id: 1 })),
+        ),
+        new AssertStep(
+          'check',
+          undefined,
+          resolver(({ state }) => (state as { a: unknown }).a),
+          'a must be given',
+          resolver(data),
+          events,
+        ),
+        new DataStep(
+          'b',
+          resolver(({ state }) => state),
+        ),
+      ],
+      { events },
+    ).run({}, {});
+    expect(result).toEqual({ a: { id: 1 } });
+    expect(data).not.toHaveBeenCalled();
+    expect(events.names()).not.toContain('assertion.failed');
+  });
+
+  it('logs where and why it failed, and fails the workflow, when its condition gives a falsy value', async () => {
+    const events = new Events(store);
+    const run = store.start('s1', () =>
+      workflow(
+        [
+          new DataStep(
+            'stock',
+            resolver(() => ({ available: 0 })),
+          ),
+          new AssertStep(
+            'in-stock',
+            undefined,
+            expression(
+              'state.stock.available',
+              ({ state }) => (state as { stock: { available: number } }).stock.available,
+            ),
+            'the warehouse must have the item',
+            resolver(({ state, params }) => ({ stock: (state as { stock: unknown }).stock, params })),
+            events,
+          ),
+          new DataStep(
+            'never',
+            resolver(() => 1),
+          ),
+        ],
+        { events, params: object({ item: { type: 'string' } }) },
+      ).run({ item: 'tea' }, {}),
+    );
+    const message =
+      "The assertion of step 'in-stock' failed: the warehouse must have the item " +
+      '(its condition `state.stock.available` at index.tess:12:17 gave 0)';
+    await expect(run).rejects.toThrow(message);
+    await expect(run).rejects.toMatchObject({
+      code: 'WORKFLOW_ASSERTION_FAILED',
+      stepId: 'in-stock',
+      value: 0,
+      assertion: 'the warehouse must have the item',
+      data: { stock: { available: 0 }, params: { item: 'tea' } },
+    });
+    await expect(run).rejects.toBeInstanceOf(AssertStepError);
+    expect(events.names()).toEqual([
+      'workflow.started',
+      'step.started',
+      'step.completed',
+      'step.started',
+      'assertion.failed',
+      'step.failed',
+      'workflow.failed',
+    ]);
+    expect(events.emitted.find(({ name }) => name === 'assertion.failed')).toEqual({
+      name: 'assertion.failed',
+      data: {
+        message: 'the warehouse must have the item',
+        condition: { expression: 'state.stock.available', location: 'index.tess:12:17', value: '0' },
+        data: { stock: { available: 0 }, params: { item: 'tea' } },
+      },
+      context: { sessionId: 's1', workflowId: 'greet', stepId: 'in-stock' },
+    });
+    expect(events.emitted.find(({ name }) => name === 'workflow.failed')?.data).toMatchObject({
+      step: 'in-stock',
+      error: { code: 'WORKFLOW_ASSERTION_FAILED', message },
+    });
+  });
+
+  it('says what its condition gave when it has no message, data or source', async () => {
+    const events = new Events(store);
+    const step = new AssertStep(
+      'check',
+      undefined,
+      resolver(() => ''),
+      undefined,
+      undefined,
+      events,
+    );
+    await expect(step.run({ config: {}, params: {}, state: {} })).rejects.toThrow(
+      "The assertion of step 'check' failed: its condition gave ''",
+    );
+    expect(events.emitted).toEqual([
+      { name: 'assertion.failed', data: { condition: { value: "''" } }, context: expect.any(Object) },
+    ]);
+  });
+
+  it.each([
+    [false, 'false'],
+    [null, 'null'],
+    [undefined, 'undefined'],
+    [Number.NaN, 'NaN'],
+    [0n, '0n'],
+  ])('fails on %p', async (value, described) => {
+    const step = new AssertStep(
+      'check',
+      undefined,
+      resolver(() => value),
+      undefined,
+      undefined,
+      new Events(store),
+    );
+    await expect(step.run({ config: {}, params: {}, state: {} })).rejects.toThrow(`gave ${described}`);
+  });
+
+  it('is never skipped, and stores no value', () => {
+    const step = new AssertStep(
+      'check',
+      'checks',
+      resolver(() => true),
+      undefined,
+      undefined,
+      new Events(store),
+      'warn',
+    );
+    expect(step.getCondition()).toBeUndefined();
+    expect(step.storesValue()).toBe(false);
+    expect(step.getType()).toBe('AssertStep');
+    expect(step.getLogLevel()).toBe(LogLevel.WARN);
   });
 });
 

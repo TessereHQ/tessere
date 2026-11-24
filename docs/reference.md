@@ -486,6 +486,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Workflow](#workflow)                       | `@tessere/workflow`                                       | `Project`                                             |
 | [DataStep](#datastep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
 | [HaltStep](#haltstep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
+| [AssertStep](#assertstep)                   | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
 | [DelayStep](#delaystep)                     | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
 | [BundleStep](#bundlestep)                   | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                  |
 | [ConnectorStep](#connectorstep)             | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
@@ -1313,11 +1314,11 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 | `description` | String                                               | —          |
 | `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal` | At start   |
 
-| Entry    | Holds                                                                                                                                                                                        | Required | Names in scope              |
-| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
-| `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides                                                                                                |          | `config`, `params`          |
-| `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                                                                                                       | Yes      | `config`, `params`, `state` |
-| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [DelayStep](#delaystep), [ConnectorStep](#connectorstep), [LogStep](#logstep), [WorkflowStep](#workflowstep), [BundleStep](#bundlestep) |          | `config`, `params`, `state` |
+| Entry    | Holds                                                                                                                                                                                                                   | Required | Names in scope              |
+| -------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------- |
+| `Params` | A [schema](#schemas) the parameters must match, with defaults; `Rules` they must meet besides                                                                                                                           |          | `config`, `params`          |
+| `Result` | A [schema](#schemas) the result must match; `resolver`: what gives the result, per run                                                                                                                                  | Yes      | `config`, `params`, `state` |
+| `Steps`  | Steps: [DataStep](#datastep), [HaltStep](#haltstep), [AssertStep](#assertstep), [DelayStep](#delaystep), [ConnectorStep](#connectorstep), [LogStep](#logstep), [WorkflowStep](#workflowstep), [BundleStep](#bundlestep) |          | `config`, `params`, `state` |
 
 How a workflow runs:
 
@@ -1361,6 +1362,7 @@ DataStep(points)
 - A condition must give `true` or `false`. Any other value, such as `[]` or `1`, fails the step with the error code `WORKFLOW_INVALID_CONDITION`; write `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. A condition that can't be evaluated fails the step too.
 - A skipped [BundleStep](#bundlestep) runs neither its steps nor its `resolver`. A step inside a bundle reads in its condition what it reads in its other expressions.
 - A skipped step emits `step.skipped` in place of `step.started` and `step.completed`.
+- An [AssertStep](#assertstep)'s `condition` is different: it is the assertion, not whether the step runs, and it needn't give a boolean.
 
 #### What a step produces
 
@@ -1412,6 +1414,40 @@ Ends the workflow early: whenever it runs, so its `condition` says when. It take
 | `resolver`  | Any value: the workflow's result                       |          | `null`       | Per step   |
 
 When the step runs, the workflow ends, and its result is the value of `resolver`, in place of what the `Result`'s resolver would give; it is still checked against the `Result`'s schema. When its condition gives `false`, the step is skipped, as any step is: it stores `null`, and the workflow goes on.
+
+### AssertStep
+
+Checks something the workflow relies on, and fails the workflow as an internal error when it doesn't hold. It takes an id. [Manifest](../packages/components/workflow/manifest.yaml)
+
+| Attribute     | Value                                                                                    | Required | Expression |
+| ------------- | ---------------------------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                                   |          | —          |
+| `logLevel`    | `trace`, `debug`, `info`, `warn`, `error` or `fatal`                                     |          | At start   |
+| `condition`   | Any value: truthy when all is as it should be                                            | Yes      | Per step   |
+| `message`     | A string that isn't empty: what must hold, such as "Every customer must have an address" |          | —          |
+| `data`        | Any value: what explains a failure, evaluated only when the condition doesn't hold       |          | Per step   |
+
+```text
+ConnectorStep(stock)
+  connector = @warehouse
+  options
+    method = "GET"
+    path = {{ `/stock/${params.item}` }}
+
+// The warehouse knows every item the shop sells.
+AssertStep(stock-known)
+  condition = {{ state.stock.data.item === params.item }}
+  message = "The warehouse must know every item the shop sells"
+  data
+    item = {{ params.item }}
+    status = {{ state.stock.status }}
+```
+
+- The step runs every time: unlike every other step's, its `condition` is the assertion, not whether the step runs. It holds when it gives a truthy value, so `{{ state.customer.data }}` asserts that there is one; it fails on `false`, `null`, `undefined`, `0`, `NaN` and `""`.
+- When the condition holds, the step produces no value: it leaves the state and the workflow's result as they were.
+- When it doesn't, the step emits `assertion.failed`, an `error` record that says which step failed and in which workflow, where its condition is in the script, what the condition gave, and the step's `message` and `data`. Then it fails the workflow with the error code `WORKFLOW_ASSERTION_FAILED`, whose message says the same, without the `data`.
+- A failed assertion is an internal error, a mistake in the workflow or in something it relies on, not in the request: an HTTP listener answers 500, and the client learns nothing more. To end a workflow on purpose, with a result of its own, use a [HaltStep](#haltstep).
+- `message` is a plain value, so that a reviewer reads it in the script. `data` is written to the log as it is, so leave out what is secret.
 
 ### DelayStep
 
@@ -1923,6 +1959,12 @@ Each change a watcher handles ends in exactly one of `run.completed`, `run.rejec
 | `run.failed`       | `error` | The workflow or agent failed, or something the script didn't cause        | `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
 
 As for a schedule, a watcher's parameters come from the script and the change, not from a client, so a run that is rejected is a mistake in the script. With reason `internal`, the error is in the system log.
+
+### AssertStep events
+
+| Event              | Level   | When                                    | Data                                                                                                                                                       |
+| ------------------ | ------- | --------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `assertion.failed` | `error` | The step's condition gave a falsy value | `message`, the step's; `condition`, with its `expression`, its `location` in the script as `file:line:column`, and the `value` it gave; `data`, the step's |
 
 ### LogStep events
 

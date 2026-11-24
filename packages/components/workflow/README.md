@@ -4,7 +4,7 @@ Workflow component for Tessere.
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Applications usually get it through `@tessere/framework`.
 
-It provides `Workflow`, which runs its steps in order and returns a result, and the steps `DataStep`, `HaltStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, which runs another workflow, and `BundleStep`, which runs steps one after another or all at once and builds one value from theirs. In a script:
+It provides `Workflow`, which runs its steps in order and returns a result, and the steps `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, which runs another workflow, and `BundleStep`, which runs steps one after another or all at once and builds one value from theirs. In a script:
 
 ```text
 Workflow(greet)
@@ -32,7 +32,7 @@ Workflow(greet)
       resolver = {{ config.greeting }}
 ```
 
-The workflow checks its parameters against `Params` before any step runs, applying their defaults, and then against its `Rules`, and its result against `Result` when it ends. Every workflow in a script has a `Result` with a schema; one whose result isn't checked says `Result: any`. The schema language is described in the [Reference](../../../docs/reference.md#schemas). Without a `resolver`, the result is the value of the last step that produced one; a `HaltStep` that ends the workflow gives the result itself. Every step takes a `condition`, and runs only when it gives `true`; a step that is skipped stores `null`. A step that stores a value can give a `Result`, a schema of that value, which the value is checked against when the step has run. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
+The workflow checks its parameters against `Params` before any step runs, applying their defaults, and then against its `Rules`, and its result against `Result` when it ends. Every workflow in a script has a `Result` with a schema; one whose result isn't checked says `Result: any`. The schema language is described in the [Reference](../../../docs/reference.md#schemas). Without a `resolver`, the result is the value of the last step that produced one; a `HaltStep` that ends the workflow gives the result itself. An `AssertStep` checks something the workflow relies on: when its `condition` gives a falsy value, it writes an error record that says where and why, and fails the workflow as an internal error. Every other step takes a `condition`, and runs only when it gives `true`; a step that is skipped stores `null`. A step that stores a value can give a `Result`, a schema of that value, which the value is checked against when the step has run. A workflow without steps goes straight to its resolver. Its expressions read `config`, `params` and `state` only: whatever a workflow needs from a request reaches it through its parameters.
 
 ## Installation
 
