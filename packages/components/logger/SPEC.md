@@ -372,7 +372,7 @@ A layout reads the record's `session` and `workflow` under those names, and its 
 
 ### 7.2 One log by default
 
-Someone new to Tessere should have one log to watch and nothing to set up. So until a script configures its app log, events are written together with the system log: to the same sinks, from the same minimum level, which the operator sets with `LOG_LEVEL`. A plain `tessere run` then shows the engine and the application in one place, on the console.
+Someone new to Tessere should have one log to watch and nothing to set up. So until a script configures its app log, events are written together with the system log: to the same sinks, from the same minimum level, which the operator sets with `LOG_LEVEL`. A plain `tessere run` then shows the engine and the application in one place, on the console, in lines they can read when the console is a terminal ([RT-016](../../runtime/SPEC.md#1-service-definition)).
 
 The records are still marked `app`, so they can be told apart, and a record looks the same before and after a script sets up its own app log.
 

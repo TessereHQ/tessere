@@ -8,6 +8,10 @@ This document specifies `@tessere/runtime`, the Standard Distribution, in detail
 
 The Standard Distribution's service definition is [services.yaml](services.yaml) (CORE-022, DIST-007). It lists the component packages the runtime includes, which DIST-003 requires at minimum, and the shared services injected into them. Which further components it includes is open ([OQ-6](../../SPEC.md#oq-6-licensing-model)).
 
+Someone who runs `tessere run` in a terminal, with a script that does not configure its log, should be able to read what the service writes. A production service writes to a file, a pipe or a container's log, whose collector needs JSON lines. The system log's sink tells the two apart.
+
+- **RT-016** (MUST) The Standard Distribution's system log MUST go to stdout through a `ConsoleSink` in the format that the environment variable `LOG_FORMAT` names, `json`, `pretty` or `auto`, and in `auto` when it is not set (SCON-005, SCON-006). Until a script configures its app log, the app log MUST go there too (LOG-027). An operator who runs the service in a container with a terminal attached sets `LOG_FORMAT=json`.
+
 ## 2. CLI definition
 
 The `tessere` command is [src/bin.ts](src/bin.ts), built on the CLI component (RT-014). The CLI component takes no positional values, so a script is named with `--script`:
@@ -39,4 +43,4 @@ To be specified: the image build, its entrypoint and default command, and its sc
 
 ## Status
 
-`validate`, `run` and `bundle` work end to end. `Runtime.test.ts` shows it with scripts of its own (NFR-018), on a free port: an HTTP route, a workflow with a data step, and a responder, as in [examples/hello](../../examples/hello/index.tess). The app log works: by default with the system log, or as a script's `Logger` block configures it. A project of several files, such as [examples/tea-shop](../../examples/tea-shop), bundles into one file that runs on its own. A script runs workflows on a timetable, as [examples/hello-schedule](../../examples/hello-schedule/index.tess) does, through the schedule listener of [the draft proposal](../../docs/proposals/schedule-listener.md); `tessere run` keeps the process alive until it is stopped, even when no listener holds anything open. Not yet done: the other commands (CLI-003 to CLI-009) and the Docker image (RT-001 to RT-005, RT-013).
+`validate`, `run` and `bundle` work end to end. `Runtime.test.ts` shows it with scripts of its own (NFR-018), on a free port: an HTTP route, a workflow with a data step, and a responder, as in [examples/hello](../../examples/hello/index.tess). The app log works: by default with the system log, or as a script's `Logger` block configures it. The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016). A project of several files, such as [examples/tea-shop](../../examples/tea-shop), bundles into one file that runs on its own. A script runs workflows on a timetable, as [examples/hello-schedule](../../examples/hello-schedule/index.tess) does, through the schedule listener of [the draft proposal](../../docs/proposals/schedule-listener.md); `tessere run` keeps the process alive until it is stopped, even when no listener holds anything open. Not yet done: the other commands (CLI-003 to CLI-009) and the Docker image (RT-001 to RT-005, RT-013).

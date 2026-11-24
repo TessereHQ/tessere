@@ -1686,7 +1686,7 @@ Each record has a level: `trace`, `debug`, `info`, `warn`, `error` or `fatal`. A
 
 ### One log by default
 
-Until a script sets up its app log, both logs go to the same place, at the same level. That is stdout, as JSON lines, at the level `LOG_LEVEL` gives. So a plain `tessere run` shows the engine and the application together, with nothing to set up.
+Until a script sets up its app log, both logs go to the same place, at the same level. That is stdout, at the level `LOG_LEVEL` gives: in a terminal, as lines for reading, in color, and in a file, a pipe or a container's log, as JSON lines. So a plain `tessere run` shows the engine and the application together, with nothing to set up. `LOG_FORMAT` picks one format wherever the log goes: `json`, `pretty` or `auto`, the default.
 
 ### The Logger block
 
@@ -1702,7 +1702,7 @@ Logger
       format = "pretty"
 ```
 
-`level` is the app log's level, and `Sinks` lists where its records go. A `ConsoleSink` writes them to stdout or stderr, as JSON lines (`format = "json"`) or in a format for reading in a terminal (`format = "pretty"`). Leave out `level` to keep the system log's, or `Sinks` to keep its sinks. A script can't change the system log.
+`level` is the app log's level, and `Sinks` lists where its records go. A `ConsoleSink` writes them to stdout or stderr, as JSON lines (`format = "json"`), in a format for reading in a terminal (`format = "pretty"`), which is in color when the terminal can show it (`color = false` turns that off), or, by default, in whichever of the two suits where they go (`format = "auto"`). Leave out `level` to keep the system log's, or `Sinks` to keep its sinks. A script can't change the system log.
 
 ### More detail for one workflow or step
 
@@ -1756,7 +1756,7 @@ A layout can't read the request itself: take what the log needs from it in the l
 What works today:
 
 - **Configuration** comes from environment variables, through the project's `Config`. Give every value that differs between environments a placeholder, and give no default to a value the service can't do without.
-- **Logs** go to stdout as JSON lines, as containers expect, unless the script's `Logger` sends the app log elsewhere.
+- **Logs** go to stdout as JSON lines, as containers expect, unless the script's `Logger` sends the app log elsewhere. If the container runs with a terminal attached, set `LOG_FORMAT=json`: otherwise the log is written for people to read.
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
 
