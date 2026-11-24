@@ -1,0 +1,40 @@
+# The database of examples/petstore: PostgreSQL 17 with the table of
+# db/schema.sql, the role the service connects as (db/roles.sql), and pets to
+# read (db/seed.sql). From the repository's root:
+#
+#   docker compose -f examples/petstore/compose.yaml up -d --wait
+#   PG_PASSWORD=hello tessere run --script examples/petstore/src/index.tess
+#
+# The data is kept in memory, so each start begins again from these files.
+# Stop it with:
+#
+#   docker compose -f examples/petstore/compose.yaml down
+#
+# With PG_PORT set, the database listens on that port of the host instead of
+# 5432, and the service connects to it there.
+name: tessere-petstore
+
+services:
+  postgres:
+    image: postgres:17
+    environment:
+      POSTGRES_DB: petstore
+      # The owner of the table, which runs the files below. The service
+      # connects as petstore_service, which db/roles.sql creates.
+      POSTGRES_USER: petstore
+      POSTGRES_PASSWORD: hello
+    ports:
+      - '${PG_PORT:-5432}:5432'
+    volumes:
+      # Run in the order of their names, once, when the database is created.
+      - ./db/schema.sql:/docker-entrypoint-initdb.d/1-schema.sql:ro
+      - ./db/roles.sql:/docker-entrypoint-initdb.d/2-roles.sql:ro
+      - ./db/seed.sql:/docker-entrypoint-initdb.d/3-seed.sql:ro
+    tmpfs:
+      - /var/lib/postgresql/data
+    # Ready once it answers over TCP, which it does only after the files ran.
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U petstore -d petstore']
+      interval: 2s
+      timeout: 5s
+      retries: 15
