@@ -1,12 +1,16 @@
-import { copyFile, mkdir, mkdtemp, readFile, readdir, rm } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { decodeDataUrl } from '@tessere/dsl';
 import { Runtime } from './Runtime';
+
+// Every script these tests run, and every file it reads, is the test's own,
+// written to a directory of its own, so that what the examples and the docs
+// hold can't change what is tested (NFR-018).
 
 // Indents every line of a script's text by `by` spaces, so that it can be
 // put at a depth of a script, in the indented syntax (DSL-032).
@@ -18,15 +22,6 @@ function indent(text: string, by: number): string {
 }
 
 const root = fileURLToPath(new URL('../../..', import.meta.url));
-const hello = join(root, 'examples/hello/index.tess');
-const logging = join(root, 'examples/logging/index.tess');
-const helloAgent = join(root, 'examples/hello-agent/index.tess');
-const helloMcp = join(root, 'examples/hello-mcp/index.tess');
-const helloMcpClient = join(root, 'examples/hello-mcp-client/index.tess');
-const helloSchedule = join(root, 'examples/hello-schedule/index.tess');
-const helloFiles = join(root, 'examples/hello-files/index.tess');
-const teaShop = join(root, 'examples/tea-shop');
-const teaShopScript = join(teaShop, 'src/index.tess');
 // The Standard Distribution's service definition.
 const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
@@ -63,34 +58,98 @@ async function linesOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Pro
   return written.flatMap((chunk) => chunk.split('\n')).filter((line) => line !== '');
 }
 
-// The example, on a port that is free, so the test can run anywhere. The
-// example reads its port from PORT, which arrives as a string and reaches the
-// listener as an integer (FW-003).
+// Runtimes whose service started, closed after each test, and the
+// directories the test wrote to, removed after it.
+const running: Runtime[] = [];
+const dirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(running.splice(0).map((runtime) => runtime.close()));
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+// A directory of the test's own, removed after it.
+async function tempDir(): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'tessere-runtime-'));
+  dirs.push(dir);
+  return dir;
+}
+
+// Writes `files`, at their paths relative to it, to a directory of the
+// test's own, and gives the directory.
+async function writeProject(files: Record<string, string>): Promise<string> {
+  const dir = await tempDir();
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), content);
+  }
+  return dir;
+}
+
+// Writes a script, as index.tess, with the files beside it that it reads,
+// and gives its path.
+async function writeScript(source: string, beside: Record<string, string> = {}): Promise<string> {
+  return join(await writeProject({ ...beside, 'index.tess': source }), 'index.tess');
+}
+
+// The smallest service that does something: a route whose handler runs a
+// workflow, and a responder that turns its result into the response.
+const HELLO = `Project
+  title = "Hello"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
+
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body?.name }}
+
+            Responders
+              Responder(greeting)
+                body
+                  message = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = {{
+            return {
+              message: \`\${config.greeting}, \${params.name}!\`
+            }
+          }}
+`;
+
+// A runtime for the hello script, on a port that is free, so the test can
+// run anywhere. The script reads its port from PORT, which arrives as a
+// string and reaches the listener as an integer (FW-003).
 function helloOn(port: number): Promise<Runtime> {
   return Runtime.create(services, { env: { ...env, PORT: String(port) } });
 }
 
-// Runtimes whose service started, closed after each test.
-const running: Runtime[] = [];
-
-afterEach(async () => {
-  await Promise.all(running.splice(0).map((runtime) => runtime.close()));
-});
-
-describe('examples/hello', () => {
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics, model } = await runtime.validate(hello);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-    expect(model).not.toBeNull();
-  });
-
+describe('a route that runs a workflow', () => {
   it('answers a request through its workflow and responder', async () => {
     const port = await freePort();
     const runtime = await helloOn(port);
     running.push(runtime);
-    const { diagnostics, project } = await runtime.start(hello);
+    const { diagnostics, project } = await runtime.start(await writeScript(HELLO));
     expect(diagnostics).toEqual([]);
     expect(project).not.toBeNull();
 
@@ -114,7 +173,7 @@ describe('examples/hello', () => {
     const port = await freePort();
     const runtime = await helloOn(port);
     running.push(runtime);
-    const { project } = await runtime.start(hello);
+    const { project } = await runtime.start(await writeScript(HELLO));
     if (project === null) {
       throw new Error('The service did not start');
     }
@@ -210,10 +269,118 @@ async function openAIStandIn(
   };
 }
 
-describe('examples/hello-agent', () => {
-  it('validates', async () => {
+// A workflow that agents and MCP clients use as a tool.
+const SHIPPING_COST = `Workflow(shipping-cost)
+  description = "Calculates the cost of shipping a parcel, in euros"
+
+  Params
+    weight: number
+      exclusiveMinimum = 0
+      description = "The parcel's weight in kilograms"
+    country: "NL" | "DE" | "FR"
+      description = "The destination, as an ISO country code"
+
+  Result
+    cost: number
+    currency: "EUR"
+
+    resolver = {{
+      const rates = {
+        NL: { base: 4.5, perKg: 1 },
+        DE: { base: 5.5, perKg: 2 },
+        FR: { base: 6, perKg: 2.5 }
+      }
+      const rate = rates[params.country]
+      return { cost: rate.base + rate.perKg * params.weight, currency: "EUR" }
+    }}`;
+
+// An agent that a route hands a question to, which uses a workflow as a tool
+// and answers in a fixed shape, and a page to chat with it. The model's API
+// is at OPENAI_BASE_URL, which the tests point at a stand-in.
+const AGENT = `Project
+  title = "Shipping assistant"
+
+  Config
+    port = %env(PORT, "8080")%
+    openai_api_key = %env(OPENAI_API_KEY)%
+    openai_url = %env(OPENAI_BASE_URL)%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(chat)
+        method = "GET"
+        path = "/"
+
+        Handlers
+          Handler
+            Responders
+              Responder(page)
+                headers
+                  "content-type" = "text/html; charset=utf-8"
+                body = %file("chat.html")%
+
+      Route(ask)
+        method = "POST"
+        path = "/ask"
+
+        Handlers
+          Handler
+            Agent(@shipping-assistant)
+              params
+                question = {{ request.body?.question }}
+                history = {{ request.body?.history ?? [] }}
+
+              Stream
+                events = ["tool.started", "tool.completed"]
+
+            Responders
+              Responder(answer)
+                body
+                  answer = {{ agent.answer }}
+
+  OpenAIModel(agent-model)
+    Config
+      apiKey = {{ config.openai_api_key }}
+      model = "gpt-test"
+      baseUrl = {{ config.openai_url }}
+
+  Agent(shipping-assistant)
+    description = "Answers questions about shipping costs"
+    model = @agent-model
+    instructions = %file("INSTRUCTIONS.md")%
+    messages = {{ params.history }}
+    prompt = {{ params.question }}
+    maxTurns = 4
+
+    Params
+      question: string
+      history?:
+        - role: "user" | "assistant"
+          text: string
+
+    Result
+      answer: string
+
+    Tools
+      Workflow(@shipping-cost)
+
+${indent(SHIPPING_COST, 2)}
+`;
+
+// The files beside the agent's script, which it reads when it starts.
+const CHAT_PAGE = '<!doctype html>\n<title>Shipping assistant</title>\n<p>Ask about shipping a parcel.</p>\n';
+const AGENT_FILES = {
+  'chat.html': CHAT_PAGE,
+  'INSTRUCTIONS.md': 'You answer questions about shipping parcels. Use shipping-cost for every price.\n',
+};
+
+describe('an agent', () => {
+  it('validates without the environment variables it reads, which only starting needs', async () => {
     const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(helloAgent);
+    const { diagnostics } = await runtime.validate(await writeScript(AGENT, AGENT_FILES));
     await runtime.close();
     expect(diagnostics).toEqual([]);
   });
@@ -251,18 +418,12 @@ describe('examples/hello-agent', () => {
       },
     ]);
     try {
-      // The example, pointed at the stand-in rather than OpenAI's API.
-      const source = (await readFile(helloAgent, 'utf8')).replace(
-        /(\n( *)model = "[^"]*")/,
-        `$1\n$2baseUrl = "${openAI.url}"`,
-      );
       const port = await freePort();
       const runtime = await Runtime.create(services, {
-        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key' },
-        read: (path) => (path === helloAgent ? Promise.resolve(source) : readFile(path, 'utf8')),
+        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
       });
       running.push(runtime);
-      const { diagnostics } = await runtime.start(helloAgent);
+      const { diagnostics } = await runtime.start(await writeScript(AGENT, AGENT_FILES));
       expect(diagnostics).toEqual([]);
 
       const response = await fetch(`http://127.0.0.1:${port}/ask`, {
@@ -306,21 +467,16 @@ describe('examples/hello-agent', () => {
       ],
     ]);
     try {
-      const source = (await readFile(helloAgent, 'utf8')).replace(
-        /(\n( *)model = "[^"]*")/,
-        `$1\n$2baseUrl = "${openAI.url}"`,
-      );
       const port = await freePort();
       const runtime = await Runtime.create(services, {
-        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key' },
-        read: (path) => (path === helloAgent ? Promise.resolve(source) : readFile(path, 'utf8')),
+        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
       });
       running.push(runtime);
-      expect((await runtime.start(helloAgent)).diagnostics).toEqual([]);
+      expect((await runtime.start(await writeScript(AGENT, AGENT_FILES))).diagnostics).toEqual([]);
 
       const page = await fetch(`http://127.0.0.1:${port}/`);
       expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
-      expect(await page.text()).toBe(await readFile(join(root, 'examples/hello-agent/chat.html'), 'utf8'));
+      expect(await page.text()).toBe(CHAT_PAGE);
 
       const history = [
         { role: 'user', text: 'What does it cost to send a 2 kg parcel to Germany?' },
@@ -372,22 +528,49 @@ describe('examples/hello-agent', () => {
   });
 });
 
-describe('examples/hello-mcp', () => {
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(helloMcp);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-  });
+// An MCP server: two workflows, offered as tools to MCP clients.
+const MCP_SERVER = `Project
+  title = "Shipping tools"
 
+  Config
+    port = %env(PORT, "8080")%
+
+  McpListener(shipping)
+    description = "Shipping costs and delivery times"
+
+    Config
+      port = {{ config.port }}
+
+    Tools
+      Workflow(@shipping-cost)
+
+      // A tool can describe itself to clients in words of its own.
+      Workflow(@delivery-time)
+        description = "Tells how many working days a parcel takes to arrive"
+
+${indent(SHIPPING_COST, 2)}
+
+  Workflow(delivery-time)
+    description = "The delivery time to a country"
+
+    Params
+      country: "NL" | "DE" | "FR"
+        description = "The destination, as an ISO country code"
+
+    Result
+      days: integer
+
+      resolver = {{ ({ days: { NL: 1, DE: 2, FR: 3 }[params.country] }) }}
+`;
+
+describe('an MCP server', () => {
   it('offers its workflows as tools to MCP clients', async () => {
     const port = await freePort();
     const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port) } });
     running.push(runtime);
-    const { diagnostics } = await runtime.start(helloMcp);
+    const { diagnostics } = await runtime.start(await writeScript(MCP_SERVER));
     expect(diagnostics).toEqual([]);
 
-    // The requests of the RESTClient script beside the example.
     const rpc = async (id: number, method: string, params?: Record<string, unknown>) => {
       const response = await fetch(`http://127.0.0.1:${port}/mcp`, {
         method: 'POST',
@@ -431,21 +614,121 @@ describe('examples/hello-mcp', () => {
   });
 });
 
-describe('examples/hello-mcp-client', () => {
-  // The MCP server of examples/hello-mcp, and the client example pointed at
-  // it, each on a port that is free.
-  async function startBoth(extra: Record<string, string> = {}, read?: (path: string) => Promise<string>) {
+// An MCP client: a workflow and an agent that use the tools of the MCP
+// server at SHIPPING_MCP_URL.
+const MCP_CLIENT = `Project
+  title = "Shipping desk"
+
+  Config
+    port = %env(PORT, "8081")%
+    shipping_url = %env(SHIPPING_MCP_URL)%
+    // Only the agent calls the model, so the tests that don't ask it set
+    // neither.
+    openai_api_key = %env(OPENAI_API_KEY, "not-set")%
+    openai_url = %env(OPENAI_BASE_URL, "http://127.0.0.1:9/v1")%
+
+  McpConnector(shipping)
+    description = "The shipping tools of another service"
+
+    Config
+      url = {{ config.shipping_url }}
+      timeout = 10000
+
+  OpenAIModel(openai)
+    Config
+      apiKey = {{ config.openai_api_key }}
+      model = "gpt-test"
+      baseUrl = {{ config.openai_url }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(quote)
+        method = "POST"
+        path = "/quote"
+
+        Handlers
+          Handler
+            Workflow(@quote)
+              params
+                weight = {{ request.body?.weight }}
+                country = {{ request.body?.country }}
+
+            Responders
+              Responder(quote)
+                body = {{ workflow }}
+
+      Route(ask)
+        method = "POST"
+        path = "/ask"
+
+        Handlers
+          Handler
+            Agent(@shipping-assistant)
+              params
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder(answer)
+                body
+                  answer = {{ agent.answer }}
+
+  Agent(shipping-assistant)
+    description = "Answers questions about shipping costs and delivery times"
+    model = @openai
+    instructions = "You answer questions about shipping parcels. Use the tools for costs and delivery times."
+    prompt = {{ params.question }}
+    maxTurns = 4
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Connector(@shipping)
+        include = ["shipping-cost", "delivery-time"]
+
+  Workflow(quote)
+    description = "Quotes the cost of shipping a parcel, from the shipping server"
+
+    Params
+      weight: number
+        exclusiveMinimum = 0
+      country: "NL" | "DE" | "FR"
+
+    Result
+      cost: number
+      currency: string
+
+      resolver = {{ state.cost.structuredContent }}
+
+    Steps
+      ConnectorStep(cost)
+        connector = @shipping
+        options
+          tool = "shipping-cost"
+          arguments
+            weight = {{ params.weight }}
+            country = {{ params.country }}
+`;
+
+describe('an MCP client', () => {
+  // The MCP server, and the client pointed at it, each on a port that is free.
+  async function startBoth(extra: Record<string, string> = {}) {
     const serverPort = await freePort();
     const server = await Runtime.create(services, { env: { ...env, PORT: String(serverPort) } });
     running.push(server);
-    expect((await server.start(helloMcp)).diagnostics).toEqual([]);
+    expect((await server.start(await writeScript(MCP_SERVER))).diagnostics).toEqual([]);
     const port = await freePort();
     const client = await Runtime.create(services, {
       env: { ...env, PORT: String(port), SHIPPING_MCP_URL: `http://127.0.0.1:${serverPort}/mcp`, ...extra },
-      ...(read === undefined ? {} : { read }),
     });
     running.push(client);
-    expect((await client.start(helloMcpClient)).diagnostics).toEqual([]);
+    expect((await client.start(await writeScript(MCP_CLIENT))).diagnostics).toEqual([]);
     const post = (path: string, body: unknown) =>
       fetch(`http://127.0.0.1:${port}${path}`, {
         method: 'POST',
@@ -454,13 +737,6 @@ describe('examples/hello-mcp-client', () => {
       });
     return { post };
   }
-
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(helloMcpClient);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-  });
 
   it("quotes through its workflow, which calls the other server's tool", async () => {
     const { post } = await startBoth();
@@ -497,14 +773,7 @@ describe('examples/hello-mcp-client', () => {
       },
     ]);
     try {
-      // The example, pointed at the stand-in rather than OpenAI's API.
-      const source = (await readFile(helloMcpClient, 'utf8')).replace(
-        /(\n( *)model = "[^"]*")/,
-        `$1\n$2baseUrl = "${openAI.url}"`,
-      );
-      const { post } = await startBoth({ OPENAI_API_KEY: 'test-key' }, (path) =>
-        path === helloMcpClient ? Promise.resolve(source) : readFile(path, 'utf8'),
-      );
+      const { post } = await startBoth({ OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url });
       const response = await post('/ask', { question: 'When does a parcel to France arrive?' });
       expect(response.status).toBe(200);
       expect(await response.json()).toEqual({ answer: '3 days.' });
@@ -520,18 +789,94 @@ describe('examples/hello-mcp-client', () => {
   });
 });
 
-describe('examples/logging', () => {
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(logging);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-  });
+// An app log of its own, apart from the system log: to stderr, in the
+// pretty format, from its own level, with more detail for one step and
+// records of the author's own.
+const LOGGING = `Project
+  title = "Logging"
 
-  it('writes its app log to stderr, with the records its README shows', async () => {
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  HttpListener(api)
+    Config
+      port = {{ Number(config.port) }}
+
+    Routes
+      Route(orders)
+        method = "POST"
+        path = "/orders"
+
+        Handlers
+          Handler
+            Workflow(@place-order)
+              params
+                item = {{ request.body?.item }}
+                quantity = {{ request.body?.quantity }}
+
+            Responders
+              Responder(refused)
+                condition = {{ !workflow.accepted }}
+                statusCode = 409
+                body = {{ workflow }}
+              Responder(accepted)
+                statusCode = 201
+                body = {{ workflow }}
+
+  Workflow(place-order)
+    Params
+      item: string
+      quantity: integer
+
+    Result
+      accepted: boolean
+      message: string
+
+    Steps
+      // Written from debug up while it runs, whatever the Logger's level.
+      DataStep(stock)
+        logLevel = "debug"
+        resolver = {{ ({ tea: 10, coffee: 0 })[params.item] ?? 0 }}
+
+      LogStep(short)
+        condition = {{ params.quantity > state.stock }}
+        level = "warn"
+        message = "An order was refused: not enough stock"
+        data
+          item = {{ params.item }}
+          wanted = {{ params.quantity }}
+          available = {{ state.stock }}
+
+      HaltStep(refuse)
+        condition = {{ params.quantity > state.stock }}
+        resolver = {{ ({ accepted: false, message: \`Only \${state.stock} left\` }) }}
+
+      LogStep(placed)
+        level = "info"
+        message = "An order was placed"
+        data
+          item = {{ params.item }}
+          quantity = {{ params.quantity }}
+
+      DataStep(order)
+        resolver = {{ ({ accepted: true, message: \`\${params.quantity} \${params.item} ordered\` }) }}
+`;
+
+describe('a Logger block', () => {
+  it("writes the app log to its sink, from its level, with a step's own level and the records of log steps", async () => {
     const port = await freePort();
     // LOG_LEVEL keeps the system log quiet. The app log has a level of its own.
     const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port) } });
+    const file = await writeScript(LOGGING);
     const order = (quantity: number) =>
       fetch(`http://127.0.0.1:${port}/orders`, {
         method: 'POST',
@@ -540,7 +885,7 @@ describe('examples/logging', () => {
       });
     const lines = await linesOn(process.stderr, async () => {
       try {
-        const { diagnostics } = await runtime.start(logging);
+        const { diagnostics } = await runtime.start(file);
         expect(diagnostics).toEqual([]);
         expect((await order(2)).status).toBe(201);
         expect((await order(12)).status).toBe(409);
@@ -584,23 +929,77 @@ function prettyLine(line: string) {
   };
 }
 
-describe('examples/hello-schedule', () => {
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(helloSchedule);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-  });
+// Two workflows that run on a timetable: a heartbeat as often as HEARTBEAT
+// says, in UTC, and a greeting on weekdays, in the listener's time zone.
+const SCHEDULE = `Project
+  title = "Hello, schedule"
 
+  Config
+    heartbeat = %env(HEARTBEAT, "* * * * *")%
+
+  Logger
+    level = "info"
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  ScheduleListener(jobs)
+    description = "Jobs that run on a timetable"
+
+    Config
+      timezone = "Europe/Amsterdam"
+
+    Schedules
+      Schedule(heartbeat)
+        cron = {{ config.heartbeat }}
+        timezone = "UTC"
+
+        Workflow(@heartbeat)
+          params
+            time = {{ schedule.time }}
+
+      Schedule(good-morning)
+        cron = "0 9 * * MON-FRI"
+
+        Workflow(@greet)
+          params
+            day = {{ schedule.date }}
+
+  Workflow(heartbeat)
+    Params
+      time: date-time
+
+    Result: date-time
+      resolver = {{ params.time }}
+
+    Steps
+      LogStep(beat)
+        level = "info"
+        message = "Still here"
+        data
+          time = {{ params.time }}
+
+  Workflow(greet)
+    Params
+      day: date
+
+    Result: string
+      resolver = {{ \`Good morning! It is \${params.day}.\` }}
+`;
+
+describe('a schedule listener', () => {
   it('writes its heartbeat to the terminal each time it is due, with the time it was due', async () => {
     // Every second rather than every minute, with the system log written
     // from info up.
     const runtime = await Runtime.create(services, { env: { LOG_LEVEL: 'info', HEARTBEAT: '* * * * * *' } });
+    const file = await writeScript(SCHEDULE);
     let app: string[] = [];
     const system = await linesOn(process.stdout, async () => {
       app = await linesOn(process.stderr, async () => {
         try {
-          const { diagnostics } = await runtime.start(helloSchedule);
+          const { diagnostics } = await runtime.start(file);
           expect(diagnostics).toEqual([]);
           await new Promise((resolve) => setTimeout(resolve, 1_500));
         } finally {
@@ -636,9 +1035,179 @@ describe('examples/hello-schedule', () => {
   });
 });
 
-describe('examples/hello-files', () => {
-  const order = join(root, 'examples/hello-files/orders/order-1.json');
+// A service that handles files under FILES_ROOT: an order dropped into the
+// inbox gets its receipt written to the outbox, and is moved to done. A route
+// reads the receipts back, and lets a name try to leave the root.
+const FILES = `Project
+  title = "Hello, files"
 
+  Config
+    files_root = %env(FILES_ROOT)%
+    port = %env(PORT, "8080")%
+
+  Logger
+    level = "info"
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  FilesystemConnector(files)
+    Config
+      root = {{ config.files_root }}
+      createRoot = true
+
+  FilesystemListener(inbox)
+    Config
+      root = {{ config.files_root }}
+      createRoot = true
+      settle = 500
+
+    Watchers
+      Watcher(orders)
+        paths = ["inbox/*.json"]
+        on = ["created"]
+        existing = true
+
+        Workflow(@process-order)
+          params
+            path = {{ file.path }}
+            name = {{ file.name }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(receipts)
+        method = "GET"
+        path = "/receipts"
+
+        Handlers
+          Handler
+            Workflow(@list-receipts)
+
+            Responders
+              Responder(list)
+                body = {{ workflow }}
+
+      Route(receipt)
+        method = "GET"
+        path = "/receipt"
+
+        Handlers
+          Handler
+            // The name is deliberately not checked, so that the connector
+            // has to refuse one that leaves the root.
+            Workflow(@get-receipt)
+              params
+                name = {{ request.query.name }}
+
+            Responders
+              Responder(found)
+                condition = {{ workflow.found }}
+                body = {{ workflow.receipt }}
+              Responder(missing)
+                statusCode = 404
+                body
+                  message = "No such receipt"
+
+  Workflow(process-order)
+    Params
+      path: string
+      name: string
+
+    Result
+      receipt: string
+
+      resolver = {{ ({ receipt: state.receipt.path }) }}
+
+    Steps
+      ConnectorStep(order)
+        connector = @files
+        options
+          operation = "read"
+          path = {{ params.path }}
+          format = "json"
+
+      DataStep(total)
+        resolver = {{ state.order.content.items.reduce((sum, item) => sum + item.quantity * item.price, 0) }}
+
+      ConnectorStep(receipt)
+        connector = @files
+        options
+          operation = "write"
+          path = {{ \`outbox/\${params.name}\` }}
+          content = {{ ({ order: state.order.content.id, customer: state.order.content.customer, total: state.total }) }}
+
+      ConnectorStep(archive)
+        connector = @files
+        options
+          operation = "move"
+          from = {{ params.path }}
+          to = {{ \`done/\${params.name}\` }}
+          overwrite = true
+
+  Workflow(list-receipts)
+    Result
+      receipts: [string]
+
+      resolver = {{ ({ receipts: (state.listing?.entries ?? []).map((entry) => entry.name) }) }}
+
+    Steps
+      ConnectorStep(outbox)
+        connector = @files
+        options
+          operation = "stat"
+          path = "outbox"
+
+      ConnectorStep(listing)
+        condition = {{ state.outbox.exists }}
+        connector = @files
+        options
+          operation = "list"
+          path = "outbox"
+          pattern = "*.json"
+          type = "file"
+
+  Workflow(get-receipt)
+    Params
+      name: string
+
+    Result
+      found: boolean
+      receipt?: any
+
+      resolver = {{ state.receipt === null ? { found: false } : { found: true, receipt: state.receipt.content } }}
+
+    Steps
+      ConnectorStep(receipt_file)
+        connector = @files
+        options
+          operation = "stat"
+          path = {{ \`outbox/\${params.name}\` }}
+
+      ConnectorStep(receipt)
+        condition = {{ state.receipt_file.exists && state.receipt_file.type === 'file' }}
+        connector = @files
+        options
+          operation = "read"
+          path = {{ \`outbox/\${params.name}\` }}
+          format = "json"
+`;
+
+// An order to drop into the inbox: 2 × 4.5 + 1 × 25 makes a total of 34.
+const ORDER = JSON.stringify({
+  id: 'order-1',
+  customer: 'Ada',
+  items: [
+    { product: 'Earl Grey', quantity: 2, price: 4.5 },
+    { product: 'Teapot', quantity: 1, price: 25 },
+  ],
+});
+
+describe('a filesystem listener and connector', () => {
   // Waits until `predicate` holds, for up to five seconds.
   async function until(predicate: () => Promise<boolean>): Promise<void> {
     const deadline = Date.now() + 5000;
@@ -659,89 +1228,73 @@ describe('examples/hello-files', () => {
     }
   }
 
-  it('validates', async () => {
-    const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(helloFiles);
-    await runtime.close();
-    expect(diagnostics).toEqual([]);
-  });
-
   it('turns an order dropped into its inbox into a receipt, and refuses a path that leaves its root', async () => {
     const port = await freePort();
-    const files = await mkdtemp(join(tmpdir(), 'tessere-hello-files-'));
+    const files = await tempDir();
     const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port), FILES_ROOT: files } });
+    const file = await writeScript(FILES);
     const url = `http://127.0.0.1:${port}`;
-    try {
-      const app = await linesOn(process.stderr, async () => {
-        try {
-          const { diagnostics } = await runtime.start(helloFiles);
-          expect(diagnostics).toEqual([]);
-          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: [] });
+    const app = await linesOn(process.stderr, async () => {
+      try {
+        const { diagnostics } = await runtime.start(file);
+        expect(diagnostics).toEqual([]);
+        expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: [] });
 
-          await mkdir(join(files, 'inbox'));
-          await copyFile(order, join(files, 'inbox', 'order-1.json'));
-          await until(() => exists(join(files, 'done', 'order-1.json')));
+        await mkdir(join(files, 'inbox'));
+        await writeFile(join(files, 'inbox', 'order-1.json'), ORDER);
+        await until(() => exists(join(files, 'done', 'order-1.json')));
 
-          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: ['order-1.json'] });
-          const receipt = await fetch(`${url}/receipt?name=order-1.json`);
-          expect([receipt.status, await receipt.json()]).toEqual([
-            200,
-            { order: 'order-1', customer: 'Ada', total: 34 },
-          ]);
-          expect((await fetch(`${url}/receipt?name=order-404.json`)).status).toBe(404);
+        expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: ['order-1.json'] });
+        const receipt = await fetch(`${url}/receipt?name=order-1.json`);
+        expect([receipt.status, await receipt.json()]).toEqual([200, { order: 'order-1', customer: 'Ada', total: 34 }]);
+        expect((await fetch(`${url}/receipt?name=order-404.json`)).status).toBe(404);
 
-          // The name leaves the root, so the connector refuses it, and the
-          // request fails without saying why.
-          const escape = await fetch(`${url}/receipt?name=../../../etc/passwd`);
-          expect([escape.status, await escape.json()]).toEqual([500, { message: 'Internal Server Error' }]);
-        } finally {
-          await runtime.close();
-        }
-      });
+        // The name leaves the root, so the connector refuses it, and the
+        // request fails without saying why.
+        const escape = await fetch(`${url}/receipt?name=../../../etc/passwd`);
+        expect([escape.status, await escape.json()]).toEqual([500, { message: 'Internal Server Error' }]);
+      } finally {
+        await runtime.close();
+      }
+    });
 
-      expect(JSON.parse(await readFile(join(files, 'outbox', 'order-1.json'), 'utf8'))).toEqual({
-        order: 'order-1',
-        customer: 'Ada',
-        total: 34,
-      });
-      expect(await readdir(join(files, 'inbox'))).toEqual([]);
-      const lines = app.map(prettyLine);
-      expect(lines.find(({ message }) => message === 'A run for a file completed')?.event?.data).toMatchObject({
-        watcher: 'orders',
-        event: 'created',
-        path: 'inbox/order-1.json',
-        workflow: 'process-order',
-      });
-      const refused = lines.find(({ message }) => message === 'The file operation was refused');
-      expect([refused?.level, refused?.event?.data]).toEqual([
-        'WARN',
-        { operation: 'stat', path: 'outbox/../../../etc/passwd', reason: 'outside-root' },
-      ]);
-    } finally {
-      await rm(files, { recursive: true, force: true });
-    }
+    expect(JSON.parse(await readFile(join(files, 'outbox', 'order-1.json'), 'utf8'))).toEqual({
+      order: 'order-1',
+      customer: 'Ada',
+      total: 34,
+    });
+    expect(await readdir(join(files, 'inbox'))).toEqual([]);
+    const lines = app.map(prettyLine);
+    expect(lines.find(({ message }) => message === 'A run for a file completed')?.event?.data).toMatchObject({
+      watcher: 'orders',
+      event: 'created',
+      path: 'inbox/order-1.json',
+      workflow: 'process-order',
+    });
+    const refused = lines.find(({ message }) => message === 'The file operation was refused');
+    expect([refused?.level, refused?.event?.data]).toEqual([
+      'WARN',
+      { operation: 'stat', path: 'outbox/../../../etc/passwd', reason: 'outside-root' },
+    ]);
   });
 
   it('handles the orders already in its inbox when it starts', async () => {
-    const files = await mkdtemp(join(tmpdir(), 'tessere-hello-files-'));
+    const files = await tempDir();
     await mkdir(join(files, 'inbox'));
-    await copyFile(order, join(files, 'inbox', 'order-1.json'));
+    await writeFile(join(files, 'inbox', 'order-1.json'), ORDER);
     const runtime = await Runtime.create(services, {
       env: { ...env, PORT: String(await freePort()), FILES_ROOT: files },
     });
-    try {
-      await linesOn(process.stderr, async () => {
-        try {
-          await runtime.start(helloFiles);
-          await until(() => exists(join(files, 'done', 'order-1.json')));
-        } finally {
-          await runtime.close();
-        }
-      });
-      expect(await exists(join(files, 'outbox', 'order-1.json'))).toBe(true);
-    } finally {
-      await rm(files, { recursive: true, force: true });
-    }
+    const file = await writeScript(FILES);
+    await linesOn(process.stderr, async () => {
+      try {
+        await runtime.start(file);
+        await until(() => exists(join(files, 'done', 'order-1.json')));
+      } finally {
+        await runtime.close();
+      }
+    });
+    expect(await exists(join(files, 'outbox', 'order-1.json'))).toBe(true);
   });
 });
 
@@ -773,48 +1326,96 @@ function withoutPaths(value: unknown): unknown {
   );
 }
 
-describe('examples/tea-shop', () => {
-  // Directories that bundles were written to, removed after each test.
-  const targets: string[] = [];
+// The data of the shop, which its script reads as YAML.
+const SHOP_DATA = `# Prices in euros.
+catalog:
+  tea: { name: Earl Grey, price: 4.5 }
+  pot: { name: Teapot, price: 20 }
+`;
 
-  afterEach(async () => {
-    await Promise.all(targets.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
-  });
+// A project of several files: a script in src/ that imports the others, from
+// directories below its own, and reads its data from a YAML file.
+const SHOP = {
+  'src/index.tess': `Project
+  title = "Shop"
 
-  async function targetDir(): Promise<string> {
-    const dir = await mkdtemp(join(tmpdir(), 'tessere-bundle-'));
-    targets.push(dir);
-    return dir;
-  }
+  Config
+    port = %env(PORT, "8080")%
+    shop = %yaml("data/shop.yaml")%
 
+  import "listener/shop-listener.tess"
+  import "workflow/web/price.tess"
+`,
+  'src/data/shop.yaml': SHOP_DATA,
+  'src/listener/shop-listener.tess': `HttpListener(shop)
+  Config
+    port = {{ Number(config.port) }}
+
+  Routes
+    Route(price)
+      method = "GET"
+      path = "/prices/{sku}"
+
+      Handlers
+        Handler
+          Workflow(@price)
+            params
+              sku = {{ request.params.sku }}
+
+          Responders
+            Responder(price)
+              body = {{ workflow }}
+`,
+  'src/workflow/web/price.tess': `Workflow(price)
+  description = "The price of an item in the catalog"
+
+  Params
+    sku: string
+
+  Result
+    name: string
+    price: number
+
+  Steps
+    DataStep(item)
+      resolver = {{
+        const item = config.shop.catalog[params.sku]
+        return { name: item.name, price: item.price }
+      }}
+`,
+};
+
+describe('a project of several files', () => {
   it('validates', async () => {
     const runtime = await Runtime.create(services, { env });
-    const { diagnostics } = await runtime.validate(teaShopScript);
+    const { diagnostics } = await runtime.validate(join(await writeProject(SHOP), 'src/index.tess'));
     await runtime.close();
     expect(diagnostics).toEqual([]);
   });
 
   it('names the project root that its files may not leave, by default the directory of the script', async () => {
+    const dir = await writeProject(SHOP);
     const runtime = await Runtime.create(services, { env });
-    const narrow = await runtime.validate(teaShopScript, { root: join(teaShop, 'src/workflow') });
+    const narrow = await runtime.validate(join(dir, 'src/index.tess'), { root: join(dir, 'src/workflow') });
     await runtime.close();
     expect(narrow.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
   });
 
   it('bundles into one file, which stands alone and describes the same service', async () => {
+    const script = join(await writeProject(SHOP), 'src/index.tess');
     const runtime = await Runtime.create(services, { env });
-    const dir = await targetDir();
+    const dir = await tempDir();
     const target = join(dir, 'dist/index.tess');
-    const bundled = await runtime.bundle(teaShopScript, { target });
+    const bundled = await runtime.bundle(script, { target });
     expect(bundled).toEqual({ diagnostics: [], file: target });
     expect(await readdir(dir, { recursive: true })).toEqual(['dist', join('dist', 'index.tess')]);
 
     const bundle = await readFile(target, 'utf8');
     expect(bundle).not.toMatch(/^\s*import "/m);
     const [, url = ''] = /%yaml\("([^"]+)"\)%/.exec(bundle) ?? [];
-    expect(decodeDataUrl(url)).toBe(await readFile(join(teaShop, 'src/data/shop.yaml'), 'utf8'));
+    expect(decodeDataUrl(url)).toBe(SHOP_DATA);
 
-    const source = await runtime.validate(teaShopScript);
+    const source = await runtime.validate(script);
     const result = await runtime.validate(target);
     await runtime.close();
     expect(result.diagnostics).toEqual([]);
@@ -822,22 +1423,25 @@ describe('examples/tea-shop', () => {
   });
 
   it('refuses to write over one of its own files', async () => {
+    const dir = await writeProject(SHOP);
+    const script = join(dir, 'src/index.tess');
     const runtime = await Runtime.create(services, { env });
-    const target = join(teaShop, 'src/workflow/web/checkout.tess');
-    await expect(runtime.bundle(teaShopScript, { target })).rejects.toThrow(
+    const target = join(dir, 'src/workflow/web/price.tess');
+    await expect(runtime.bundle(script, { target })).rejects.toThrow(
       `The target ${target} is one of the script's own files`,
     );
-    await expect(runtime.bundle(teaShopScript, { target: join(teaShop, 'src') })).rejects.toThrow(
-      `The target ${teaShopScript} is one of the script's own files`,
+    await expect(runtime.bundle(script, { target: join(dir, 'src') })).rejects.toThrow(
+      `The target ${script} is one of the script's own files`,
     );
     await runtime.close();
   });
 
   it("writes into a target that is a directory, under the script's name", async () => {
+    const script = join(await writeProject(SHOP), 'src/index.tess');
     const runtime = await Runtime.create(services, { env });
-    const dir = await targetDir();
-    const existing = await runtime.bundle(teaShopScript, { target: dir });
-    const created = await runtime.bundle(teaShopScript, { target: `${join(dir, 'dist')}/` });
+    const dir = await tempDir();
+    const existing = await runtime.bundle(script, { target: dir });
+    const created = await runtime.bundle(script, { target: `${join(dir, 'dist')}/` });
     await runtime.close();
     expect(existing.file).toBe(join(dir, 'index.tess'));
     expect(created.file).toBe(join(dir, 'dist', 'index.tess'));
@@ -850,7 +1454,7 @@ describe('examples/tea-shop', () => {
 
   it('writes nothing for a script with errors', async () => {
     const runtime = await Runtime.create(services, { env, read: () => Promise.resolve('Project') });
-    const target = join(await targetDir(), 'index.tess');
+    const target = join(await tempDir(), 'index.tess');
     const { diagnostics, file } = await runtime.bundle('broken.tess', { target });
     await runtime.close();
     expect(file).toBeNull();
@@ -872,17 +1476,13 @@ describe('Runtime.start', () => {
   });
 
   it('names an environment variable the config needs and that is not set, and where it is read', async () => {
-    const runtime = await Runtime.create(services, {
-      env,
-      read: (path) =>
-        path === hello
-          ? readFile(hello, 'utf8').then((source) =>
-              source.replace('greeting = "Hello"', 'greeting = %env(TESSERE_TEST_UNSET)%'),
-            )
-          : readFile(path, 'utf8'),
-    });
-    await expect(runtime.start(hello)).rejects.toThrow(
-      /The environment variable 'TESSERE_TEST_UNSET', read at .*examples\/hello\/index\.tess:\d+:\d+, is not set/,
+    expect(HELLO).toContain('greeting = "Hello"');
+    const file = await writeScript(HELLO.replace('greeting = "Hello"', 'greeting = %env(TESSERE_TEST_UNSET)%'));
+    const runtime = await Runtime.create(services, { env });
+    // The config's greeting is on the script's sixth line.
+    const at = file.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    await expect(runtime.start(file)).rejects.toThrow(
+      new RegExp(`The environment variable 'TESSERE_TEST_UNSET', read at ${at}:6:\\d+, is not set`),
     );
     await runtime.close();
   });
@@ -1455,8 +2055,9 @@ ${indent(result, 4)}
   it('runs one service at a time', async () => {
     const runtime = await helloOn(await freePort());
     running.push(runtime);
-    await runtime.start(hello);
-    await expect(runtime.start(hello)).rejects.toThrow('The runtime is already running a service');
+    const file = await writeScript(HELLO);
+    await runtime.start(file);
+    await expect(runtime.start(file)).rejects.toThrow('The runtime is already running a service');
   });
 });
 
@@ -1464,7 +2065,7 @@ describe('Runtime.close', () => {
   it('stops the service that started', async () => {
     const port = await freePort();
     const runtime = await helloOn(port);
-    await runtime.start(hello);
+    await runtime.start(await writeScript(HELLO));
     await runtime.close();
     await expect(fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' })).rejects.toThrow();
   });
@@ -1493,15 +2094,13 @@ describe('the app log', () => {
     return lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line) as Line);
   }
 
-  // The hello example with `edit` applied, answering one request.
+  // The hello script with `edit` applied, answering one request.
   async function greet(edit: (source: string) => string, logLevel: string): Promise<void> {
     const port = await freePort();
-    const runtime = await Runtime.create(services, {
-      env: { LOG_LEVEL: logLevel, PORT: String(port) },
-      read: async (path) => edit(await readFile(path, 'utf8')),
-    });
+    const file = await writeScript(edit(HELLO));
+    const runtime = await Runtime.create(services, { env: { LOG_LEVEL: logLevel, PORT: String(port) } });
     try {
-      const { diagnostics } = await runtime.start(hello);
+      const { diagnostics } = await runtime.start(file);
       expect(diagnostics).toEqual([]);
       const response = await fetch(`http://127.0.0.1:${port}/hello`, {
         method: 'POST',

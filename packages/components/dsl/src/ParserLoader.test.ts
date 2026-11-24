@@ -1,5 +1,3 @@
-import { readFile } from 'node:fs/promises';
-import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
 import { NodeKind } from './Node';
 import type { Node } from './Node';
@@ -210,19 +208,34 @@ ${indent(shared, 2)}`,
     expect(error.message).toContain('exactly one root block');
   });
 
-  it('loads the extended example', async () => {
-    const path = fileURLToPath(new URL('../../../../examples/extended/index.tess', import.meta.url));
-    const nodes = await new ParserLoader((file) => readFile(file, 'utf8')).load(path);
+  it('splices an import among the blocks of a collection deep in a script', async () => {
+    const { read } = reader({
+      'main.tess': `Project
+  HttpListener(api)
+    Routes
+      Route(resource)
+        Handlers
+          Handler
+            Responders
+              Responder
+                condition = {{ workflow.ok }}
+              Responder
+                condition = {{ !workflow.ok }}
+
+              import "./server-error.responder.tess"`,
+      'server-error.responder.tess': `// Shared by the routes that import it.
+Responder(my-error-responder)
+  statusCode = 500`,
+    });
+    const nodes = await new ParserLoader(read).load('main.tess');
 
     const collect = (list: Node[]): Node[] => list.flatMap((node) => [node, ...collect(node.children)]);
     const all = collect(nodes);
 
     expect(all.filter(({ kind }) => kind === NodeKind.Import)).toEqual([]);
-    // The responders of an HTTP route's handler, with the imported one
-    // spliced in last.
-    const responders = all.filter(
-      ({ name, children }) => name === 'Responders' && children.some(({ id }) => id === 'my-error-responder'),
-    );
+    // The responders of the route's handler, with the imported one spliced
+    // in last.
+    const responders = all.filter(({ name }) => name === 'Responders');
     expect(responders.map(({ children }) => children.map(({ id }) => id))).toEqual([
       [null, null, 'my-error-responder'],
     ]);

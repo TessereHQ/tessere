@@ -578,7 +578,7 @@ const { diagnostics, project } = await runtime.start('index.tess');
 
 The Standard Distribution's command line, in [bin.ts](../packages/runtime/src/bin.ts), is built this way, with `@tessere/cli`. Until a distribution can reuse it, a distribution provides its own `bin`, written the same way.
 
-To check the distribution, validate scripts against it, as [example.test.ts](../packages/runtime/src/example.test.ts) does for [examples/extended](../examples/extended), and run them end to end, as [Runtime.test.ts](../packages/runtime/src/Runtime.test.ts) does.
+To check the distribution, validate scripts against it, as [StandardDistribution.test.ts](../packages/runtime/src/StandardDistribution.test.ts) does, and run them end to end, as [Runtime.test.ts](../packages/runtime/src/Runtime.test.ts) does. The scripts are the tests' own, never the examples (NFR-018); the `examples` step of `npm run lint` validates those, each against its distribution.
 
 > **Not available yet.** A template for building a distribution (DIST-002); building one on the runtime's command line and wiring, adding or removing components (DIST-006); a Docker image of each distribution (RT-001); and a distribution's name and version, which scripts declare compatibility with (DIST-004).
 

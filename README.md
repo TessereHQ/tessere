@@ -132,7 +132,7 @@ Use this order while implementing and verifying a change:
 
 1. **Build during development.** Run `npm run build <package>` for a quick type check and to refresh the package output consumed by other workspaces. For continuous feedback, run `npx tsc -b --watch` instead.
 2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
-3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, and detects circular runtime imports.
+3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, detects circular runtime imports, and validates the scripts of the [examples](examples) and the [docs](docs) against their distributions. Tests never use those scripts (NFR-018 in [SPEC.md](SPEC.md)), so this is what keeps them valid.
 4. **Run behavior tests.** Run `npm run test:cov`. It builds packages and type-checks tests without emitting them before Jest executes them, then fails if a package's tests cover less than 80% of its code (NFR-016). `npm test` runs the same tests without measuring coverage, which is quicker while working.
 5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
 
@@ -164,7 +164,7 @@ npm run build
 | -------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                           |
 | `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                               |
-| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, and checks circular imports.                                                                                                              |
+| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, and validates the example scripts.                                                                               |
 | `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                    |
 | `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016). |
 | `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.                                                                  |
@@ -184,11 +184,11 @@ npm test workflow framework
 npm run build framework        # also builds the packages framework depends on
 npm run pack core -- --dry-run # cleanly build and inspect one package
 npm test core -- --watch       # flags for Jest go after --
-npm run lint core eslint       # only the named lint steps: eslint, prettier, circular
+npm run lint core eslint       # only the named lint steps: eslint, prettier, circular, examples
 npm run test:cov dsl           # coverage of one package
 ```
 
-Options for TypeScript, Jest, npm pack, or npm publish go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, and `circular`; with no step names it runs all three. `npm run format`, `npm run test:packages`, and `npm run prepare` always operate at repository level and do not accept package selectors.
+Options for TypeScript, Jest, npm pack, or npm publish go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, and `examples`; with no step names it runs all four, except that naming packages skips `examples`, which checks no package. `npm run format`, `npm run test:packages`, and `npm run prepare` always operate at repository level and do not accept package selectors.
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
