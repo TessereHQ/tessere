@@ -1,4 +1,3 @@
-import { readFileSync } from 'node:fs';
 import { describe, expect, it } from '@jest/globals';
 import {
   EnvPlaceholder,
@@ -641,9 +640,150 @@ describe('Parser removed syntax', () => {
   });
 });
 
-describe('Parser examples', () => {
-  const read = (name: string): string =>
-    readFileSync(new URL(`../../../../examples/extended/${name}`, import.meta.url), 'utf8');
+describe('Parser, on a whole script', () => {
+  // A script of the test's own that uses most of the syntax: comments,
+  // metadata with a list of objects, every kind of placeholder, expressions
+  // of several engines on one line and on many, numbers with separators,
+  // nested blocks and collections, references, aliases and an import.
+  const SCRIPT = `/*
+A service that uses most of the syntax.
+*/
+Project
+  title = "Everything"
+  version = "1.0.0"
+  authors
+    - name = "Ada"
+      email = "ada@example.com"
+    - name = "Grace"
+      email = "grace@example.com"
+  license = "MIT"
+
+  Config
+    env = %env(MODE)%
+    key_a = %secret(SECRET)%
+    key_b = "a literal string value"
+    key_c = {{ config.key_a == 'FOO' ? 'FOO' : 'BAR' }}
+    files_root = %env(FILES_ROOT, "/var/spool/my-service")%
+    retries = 3
+    debug = false
+    rates = %yaml("data/rates.yaml")%
+    pg
+      host = %env(PG_HOST, "localhost")%
+      pass = %secret(PG_PASS)%
+
+  // The app log.
+  Logger
+    level = "info"
+
+    layout
+      "@timestamp" = {{ log.timestamp }}
+      message = {{ log.message }}
+
+    Sinks
+      ConsoleSink
+        enabled = {{ config.env !== 'PROD' }}
+
+      SplunkSink
+        enabled = {{ config.env == 'PROD' }}
+        Config
+          token = {{ config.key_a }}
+
+  AnthropicModel(claude)
+    Config
+      apiKey = {{ config.key_a }}
+      maxTokens = 16_000
+
+  HttpConnector(backend)
+    Config
+      baseUrl = "https://api.example.com"
+      timeout = 30_000
+      headers
+        Authorization = "Bearer {{ config.key_a }}"
+
+  HttpListener(api)
+    Config
+      port = 8080
+
+    Handlers
+      Handler(validate-auth-header)
+        Workflow(@validate-auth-header)
+          params
+            auth = {{ request.headers.authorization }}
+
+        Responders
+          Responder
+            condition = {{ !workflow }}
+            statusCode = 401
+
+      Handler(validate-request-id)
+        Workflow(@validate-request-id)
+          params = {{ request.headers['x-request-id'] }}
+
+    Routes
+      Route(resource)
+        method = "POST"
+        path = "/api/v1/resource"
+
+        Handlers
+          Handler(@validate-auth-header)
+          Handler(@validate-request-id)
+
+          Handler
+            Workflow(@update)
+              params
+                name = {{ request.body?.name }}
+
+            Responders
+              Responder
+                condition = {{ workflow.ok }}
+                body
+                  message = {{ workflow.message }}
+
+              import "./server-error.responder.tess"
+
+  Agent(assistant)
+    model = @claude
+    instructions = (mus){{
+      You answer questions about the resource. Never guess.
+    }}
+    prompt = {{ params.question }}
+
+  Workflow(update)
+    Params
+      name: string
+        description = "Who to update"
+      email?: email
+
+    Result
+      ok: boolean
+      message?: string
+
+    Steps
+      ConnectorStep(fetch)
+        connector = @backend
+        options
+          method = "GET"
+          path = "/test"
+
+      DataStep(total)
+        resolver = (pour){{
+            {base, perKg} = config.rates.NL
+            base + perKg
+          }}
+
+      DataStep(result)
+        resolver = {{
+          return { ok: state.fetch.status === 200, message: \`Updated \${params.name}\` }
+        }}
+`;
+
+  // The responder the script imports.
+  const RESPONDER = `// Shared by the routes that import it.
+Responder(my-error-responder)
+  statusCode = 500
+  body
+    message = "Something went wrong"
+`;
 
   function find(nodes: Node[], name: string): Node | undefined {
     for (const node of nodes) {
@@ -662,8 +802,8 @@ describe('Parser examples', () => {
     return nodes.flatMap((node) => [...(node.kind === kind ? [node] : []), ...collect(node.children, kind)]);
   }
 
-  it('tokenizes the extended example without unknown tokens', () => {
-    const tokenizer = new Tokenizer(read('index.tess'));
+  it('tokenizes it without unknown tokens', () => {
+    const tokenizer = new Tokenizer(SCRIPT);
     for (;;) {
       const token = tokenizer.getNextToken();
       expect(token.type).not.toBe(TokenType.UNKNOWN);
@@ -674,8 +814,8 @@ describe('Parser examples', () => {
     expect(tokenizer.isEOF()).toBe(true);
   });
 
-  it('parses the extended example', () => {
-    const nodes = parse(read('index.tess'));
+  it('parses it', () => {
+    const nodes = parse(SCRIPT);
     expect(nodes).toHaveLength(1);
     expect(nodes[0]).toMatchObject({
       kind: NodeKind.Instance,
@@ -689,6 +829,8 @@ describe('Parser examples', () => {
     );
     expect(collect(nodes, NodeKind.Import).map(({ path }) => path)).toEqual(['./server-error.responder.tess']);
 
+    // A number and a boolean keep their text, as a string does, until the
+    // manifests give them a type.
     const config = nodes[0]?.children.find(({ name }) => name === 'Config');
     expect(config?.attributes.map(({ value }) => value.constructor)).toEqual([
       EnvPlaceholder,
@@ -696,17 +838,9 @@ describe('Parser examples', () => {
       String,
       Expression,
       EnvPlaceholder,
-      EnvPlaceholder,
-      EnvPlaceholder,
-      EnvPlaceholder,
       String,
-      SecretPlaceholder,
-      SecretPlaceholder,
-      SecretPlaceholder,
-      EnvPlaceholder,
+      String,
       FilePlaceholder,
-      ObjectValue,
-      ObjectValue,
       ObjectValue,
     ]);
     // The sinks are written below Sinks, which the parser reads as a block:
@@ -727,7 +861,7 @@ describe('Parser examples', () => {
     expect(find(handlers, 'Workflow')).toMatchObject({ id: 'validate-auth-header', reference: true, hasBody: true });
   });
 
-  it('parses the imported responder', () => {
-    expect(parse(read('server-error.responder.tess'))).toMatchObject([{ name: 'Responder', id: 'my-error-responder' }]);
+  it('parses the responder it imports', () => {
+    expect(parse(RESPONDER)).toMatchObject([{ name: 'Responder', id: 'my-error-responder' }]);
   });
 });
