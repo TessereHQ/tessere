@@ -1,0 +1,7 @@
+# Only the manifest, the grammar, the language configuration, the icon, README.md and LICENSE go
+# into the .vsix.
+src/**
+SPEC.md
+.claude/**
+.vscode-test/**
+*.vsix

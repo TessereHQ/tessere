@@ -1,0 +1,66 @@
+{
+  "name": "tessere",
+  "displayName": "Tessere",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Syntax highlighting and editing support for Tessere scripts (.tess).",
+  "keywords": [
+    "tessere",
+    "tess",
+    "dsl",
+    "syntax",
+    "highlighting"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/vscode#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/vscode"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "publisher": "tessere",
+  "icon": "images/icon.png",
+  "engines": {
+    "vscode": "^1.90.0"
+  },
+  "categories": [
+    "Programming Languages"
+  ],
+  "contributes": {
+    "languages": [
+      {
+        "id": "tessere",
+        "aliases": [
+          "Tessere",
+          "tessere"
+        ],
+        "extensions": [
+          ".tess"
+        ],
+        "configuration": "./language-configuration.json"
+      }
+    ],
+    "grammars": [
+      {
+        "language": "tessere",
+        "scopeName": "source.tessere",
+        "path": "./syntaxes/tessere.tmLanguage.json",
+        "embeddedLanguages": {
+          "meta.embedded.expression.js": "javascript",
+          "meta.embedded.expression.coffee": "coffeescript"
+        }
+      }
+    ],
+    "configurationDefaults": {
+      "[tessere]": {
+        "editor.tabSize": 2,
+        "editor.insertSpaces": true,
+        "editor.detectIndentation": false
+      }
+    }
+  }
+}

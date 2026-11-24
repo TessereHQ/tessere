@@ -149,7 +149,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/cli`                     | `packages/components/cli`                     | Components        |
 | `@tessere/framework`               | `packages/framework`                          | Framework         |
 | `@tessere/runtime`                 | `packages/runtime`                            | Runtime           |
-| `@tessere/vscode`                  | `packages/vscode`                             | VS Code extension |
+| `tessere.tessere` (a `.vsix`)      | `packages/vscode`                             | VS Code extension |
 
 In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.8](#38-models-and-agents)).
 
@@ -653,7 +653,7 @@ The extension's details and status are in [packages/vscode/SPEC.md](packages/vsc
 ### 6.3 Editing
 
 - **DBG-010** (MUST) The VS Code extension MUST show validation errors (DSL-012) as editor diagnostics, using the target distribution's exported service wiring (DIST-005). It SHOULD provide completion and hover documentation for component types, configuration and state references, preferably through a language server.
-- **EXT-001** (SHOULD) The extension SHOULD provide syntax highlighting and formatting (DSL-016) for scripts, once the syntax is decided ([OQ-1](#oq-1-dsl-syntax)).
+- **EXT-001** (SHOULD) The extension SHOULD provide syntax highlighting and formatting (DSL-016) for scripts.
 - **EXT-002** (SHOULD) The extension SHOULD offer commands and launch configurations for the common CLI tasks: validate, run, test and debug (CLI-001, CLI-002, CLI-004, CLI-005).
 
 ## 7. DSL
