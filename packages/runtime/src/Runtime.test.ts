@@ -1067,6 +1067,7 @@ const FILES = `Project
       root = {{ config.files_root }}
       createRoot = true
       settle = 500
+      poll = 100
 
     Watchers
       Watcher(orders)
@@ -1211,6 +1212,10 @@ const ORDER = JSON.stringify({
   ],
 });
 
+// The listener polls, because these tests are about what the runtime does with
+// the files it reports, not about the system's notifications: on macOS, those
+// can miss a file written just after its directory is created.
+// FileWatcher.test.ts in listener-filesystem tests the notifications.
 describe('a filesystem listener and connector', () => {
   // Waits until `predicate` holds, for up to five seconds.
   async function until(predicate: () => Promise<boolean>): Promise<void> {

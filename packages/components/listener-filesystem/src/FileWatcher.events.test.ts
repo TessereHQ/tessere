@@ -1,15 +1,33 @@
 import { EventEmitter } from 'node:events';
-import { appendFile, mkdir, mkdtemp, realpath, rm, writeFile } from 'node:fs/promises';
+import { existsSync, statSync } from 'node:fs';
+import { appendFile, mkdir, mkdtemp, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { join, relative } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Sandbox } from '@tessere/connector-filesystem';
 import type { Change, IFileWatcher } from './FileWatcher';
 
 // These tests replace chokidar with a stand-in, to send events in an order
-// that real notifications give only now and then. The files are real.
+// that real notifications give only now and then, or none at all, as when the
+// system misses them. The files are real.
 
 class FakeChokidar extends EventEmitter {
+  /** The paths it was told to watch afresh, by `unwatch` and then `add`. */
+  readonly rewatched: string[] = [];
+  private unwatched: string[] = [];
+
+  unwatch(paths: string[]): this {
+    this.unwatched = paths;
+    return this;
+  }
+
+  add(paths: string[]): this {
+    if (paths.join() === this.unwatched.join()) {
+      this.rewatched.push(...paths.map((path) => relative(root, path)));
+    }
+    return this;
+  }
+
   close(): Promise<void> {
     return Promise.resolve();
   }
@@ -18,9 +36,18 @@ class FakeChokidar extends EventEmitter {
 let chokidar: FakeChokidar;
 
 jest.unstable_mockModule('chokidar', () => ({
-  watch: () => {
+  // Reports the watched directories that are there, as chokidar does, and
+  // nothing below them.
+  watch: (paths: string[]) => {
     chokidar = new FakeChokidar();
-    setImmediate(() => chokidar.emit('ready'));
+    setImmediate(() => {
+      for (const path of paths) {
+        if (existsSync(path) && statSync(path).isDirectory()) {
+          chokidar.emit('all', 'addDir', path);
+        }
+      }
+      chokidar.emit('ready');
+    });
     return chokidar;
   },
 }));
@@ -46,22 +73,31 @@ afterEach(async () => {
 
 // Starts a watcher, and returns a function that sends it a chokidar event
 // and resolves with the changes reported so far.
-async function watching() {
+async function watching(options: { paths?: string[]; settle?: number; poll?: number; rescan?: number } = {}) {
   const changes: Change[] = [];
   watcher = await watchFiles(
-    { sandbox: Sandbox.open(root), paths: ['inbox'], settle: 0, poll: 0 },
+    { sandbox: Sandbox.open(root), paths: ['inbox'], settle: 0, poll: 0, ...options },
     { change: (change) => changes.push(change), error: (error) => errors.push(error) },
   );
-  return async (event: string, path: string) => {
+  const send = async (event: string, path: string) => {
     chokidar.emit('all', event, join(root, path));
-    await new Promise((resolve) => setTimeout(resolve, 20));
+    return after(20);
+  };
+  // Resolves with the changes reported so far, after `ms` milliseconds.
+  const after = async (ms: number) => {
+    await sleep(ms);
     return changes.map(({ kind, path, size }) => `${kind} ${path}${size === undefined ? '' : ` ${size}`}`);
   };
+  return { send, after, changes };
+}
+
+function sleep(ms: number): Promise<void> {
+  return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
 describe('watchFiles', () => {
   it('reports no change for a file seen again as it was', async () => {
-    const send = await watching();
+    const { send } = await watching();
     // chokidar saw the file empty, between its creation and the write, and
     // sends a change for the write, which the file watcher has already seen.
     await writeFile(join(root, 'inbox', 'a.json'), 'tea: 3');
@@ -73,7 +109,7 @@ describe('watchFiles', () => {
   });
 
   it('reports a file created again after it was deleted, as it was before', async () => {
-    const send = await watching();
+    const { send } = await watching();
     await writeFile(join(root, 'inbox', 'a.json'), 'a');
     await send('add', 'inbox/a.json');
     await rm(join(root, 'inbox', 'a.json'));
@@ -84,5 +120,98 @@ describe('watchFiles', () => {
       'deleted inbox/a.json',
       'created inbox/a.json 1',
     ]);
+  });
+
+  describe('looking at the files once more after starting', () => {
+    it('reports the changes chokidar did not', async () => {
+      await writeFile(join(root, 'inbox', 'kept.json'), 'kept');
+      await writeFile(join(root, 'inbox', 'changed.json'), 'a');
+      await writeFile(join(root, 'inbox', 'deleted.json'), 'd');
+      const { send, after, changes } = await watching({ rescan: 400 });
+      await send('add', 'inbox/kept.json');
+      await send('add', 'inbox/changed.json');
+      await send('add', 'inbox/deleted.json');
+      // Without a notification: as if made while the system's started.
+      await appendFile(join(root, 'inbox', 'changed.json'), 'bc');
+      await rm(join(root, 'inbox', 'deleted.json'));
+      await mkdir(join(root, 'inbox', 'sub'));
+      await writeFile(join(root, 'inbox', 'sub', 'created.json'), 'new');
+      const found = (await after(700)).slice(3);
+      // Deletions first, then the files in the order they were found.
+      expect(found[0]).toBe('deleted inbox/deleted.json');
+      expect(found.slice(1).sort()).toEqual(['changed inbox/changed.json 3', 'created inbox/sub/created.json 3']);
+      expect(changes.every(({ existing }) => !existing)).toBe(true);
+      // chokidar did not report `inbox/sub`, so it may not be watching it.
+      expect([...new Set(chokidar.rewatched)]).toEqual(['inbox']);
+    });
+
+    it('reports nothing again that chokidar reported meanwhile', async () => {
+      const { send, after } = await watching({ rescan: 50 });
+      await writeFile(join(root, 'inbox', 'a.json'), 'a');
+      await send('add', 'inbox/a.json');
+      expect(await after(100)).toEqual(['created inbox/a.json 1']);
+    });
+
+    it('waits for a file it finds to settle', async () => {
+      const { after } = await watching({ rescan: 20, settle: 400 });
+      await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
+      await sleep(150);
+      await appendFile(join(root, 'inbox', 'big.csv'), 'part two');
+      expect(await after(200)).toEqual([]);
+      expect(await after(600)).toEqual(['created inbox/big.csv 17']);
+    });
+
+    it('reports no link', async () => {
+      const { after } = await watching({ rescan: 20 });
+      await writeFile(join(root, 'secret.txt'), 'secret');
+      await symlink(join(root, 'secret.txt'), join(root, 'inbox', 'link.txt'));
+      await symlink(root, join(root, 'inbox', 'out'));
+      expect(await after(100)).toEqual([]);
+    });
+
+    it('watches afresh a watched path that appeared without chokidar noticing', async () => {
+      const { send, after } = await watching({ paths: ['later', 'inbox', 'prices.yaml'], rescan: 300 });
+      await mkdir(join(root, 'later'));
+      await writeFile(join(root, 'later', 'a.json'), 'a');
+      await writeFile(join(root, 'prices.yaml'), 'tea: 3');
+      // After the look that starting asked for, before the one watching afresh did.
+      expect((await after(450)).sort()).toEqual(['created later/a.json 1', 'created prices.yaml 6']);
+      expect(chokidar.rewatched).toEqual(['later', 'prices.yaml']);
+      // Watched afresh, chokidar reports them, and they are not watched afresh again.
+      await send('addDir', 'later');
+      await send('add', 'later/a.json');
+      await send('add', 'prices.yaml');
+      await after(500);
+      expect(chokidar.rewatched).toEqual(['later', 'prices.yaml']);
+    });
+
+    it('looks again after a directory appears', async () => {
+      const { send, after } = await watching({ rescan: 200 });
+      expect(await after(300)).toEqual([]);
+      await mkdir(join(root, 'inbox', 'sub'));
+      await writeFile(join(root, 'inbox', 'sub', 'a.json'), 'a');
+      expect(await send('addDir', 'inbox/sub')).toEqual([]);
+      expect(await after(400)).toEqual(['created inbox/sub/a.json 1']);
+    });
+
+    it('looks again later for a directory that appears while it is going to look', async () => {
+      const { send, after } = await watching({ rescan: 300 });
+      await sleep(150);
+      await send('addDir', 'inbox/sub');
+      // After the look that starting asked for, before the one the directory did.
+      await sleep(250);
+      await writeFile(join(root, 'inbox', 'late.json'), 'late');
+      expect(await after(500)).toEqual(['created inbox/late.json 4']);
+    });
+
+    it('does not, when polling or once closed', async () => {
+      const polling = await watching({ rescan: 20, poll: 50 });
+      await writeFile(join(root, 'inbox', 'a.json'), 'a');
+      expect(await polling.after(100)).toEqual([]);
+      await watcher?.close();
+      const closed = await watching({ rescan: 20 });
+      await watcher?.close();
+      expect(await closed.after(100)).toEqual([]);
+    });
   });
 });
