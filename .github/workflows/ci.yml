@@ -34,3 +34,7 @@ jobs:
           NODE_OPTIONS: --max-old-space-size=4096
       - run: npm run test:cov
       - run: npm run test:packages
+
+      # The tea shop's tests, run by the tessere command as its users run it,
+      # on the packages that lint built.
+      - run: ./tessere test --path examples/tea-shop
