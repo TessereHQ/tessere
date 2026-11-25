@@ -28,7 +28,7 @@ export type { Bundle } from './Bundler';
 export { decodeDataUrl, encodeDataUrl, isDataUrl, mediaTypeOf } from './DataUrl';
 export { Dsl } from './Dsl';
 export { parseData } from './Files';
-export type { BundleResult, DslOptions, DslResult, ProcessOptions } from './Dsl';
+export type { BundleResult, DslOptions, DslResult, FilesResult, ProcessOptions } from './Dsl';
 export { ServiceModelBuilder } from './ServiceModelBuilder';
 export { Diagnostic, Validator } from './Validator';
 export type { DiagnosticCode, DiagnosticSeverity, ValidateOptions } from './Validator';

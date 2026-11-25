@@ -1,0 +1,49 @@
+// Tests of web-listener.tess: the shop's routes, sent a request each,
+// without a port.
+TestSuite
+  description = "The shop's routes"
+
+  // The route runs quote-shipping for real, with the weight from the query.
+  Test(quotes-shipping)
+    Listener(@shop)
+      event
+        method = "GET"
+        path = "/shipping/US"
+        query
+          weight = "2"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          country = "US"
+          cost = 22.95
+
+  Test(checkout-of-an-unknown-customer)
+    description = "A customer the shop doesn't know is answered with 404"
+
+    Mocks
+      Workflow(@checkout)
+        Call
+          times = 1
+          params
+            customerId = "nobody"
+          result
+            error = "unknown-customer"
+            customerId = "nobody"
+
+    Listener(@shop)
+      event
+        method = "POST"
+        path = "/checkout"
+        body
+          customerId = "nobody"
+          items
+            - sku = "tea"
+              quantity = 1
+
+    Expect
+      reply
+        statusCode = 404
+        body
+          error = "unknown-customer"

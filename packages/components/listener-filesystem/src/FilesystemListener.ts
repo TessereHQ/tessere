@@ -3,6 +3,7 @@ import type {
   Config,
   Execution,
   IEventEmitter,
+  IInjectable,
   ILogger,
   IListener,
   IResolver,
@@ -76,6 +77,23 @@ const DEFAULT_DRAIN_TIMEOUT = 10_000;
 // A change waiting to be handled, with the watcher that handles it.
 type Task = { readonly watcher: Watcher; readonly file: FileValue };
 
+// How the run of one change ended, as its run.completed, run.rejected or
+// run.failed event says, with its workflow's or agent's result for one that
+// completed.
+type FilesystemOutcome = { outcome: 'completed' | 'rejected' | 'failed'; result?: WorkflowResult };
+
+/**
+ * What the listener gives for a change it is given to handle (`inject`): the
+ * watcher that handled it and how its run ended, with the result of its
+ * workflow or agent for one that completed. Empty for a change that no
+ * watcher handles.
+ */
+export type FilesystemReply = {
+  watcher?: string;
+  outcome?: 'completed' | 'rejected' | 'failed';
+  result?: WorkflowResult;
+};
+
 function messageOf(error: unknown): string {
   const message = typeof error === 'object' && error !== null ? (error as { message?: unknown }).message : undefined;
   return typeof message === 'string' ? message : String(error);
@@ -112,9 +130,11 @@ function outermost(paths: readonly string[]): string[] {
  * the change as `file`, which runs the watcher's workflow or agent. Nothing
  * waits for an answer, so how each run ended is an event.
  */
-export class FilesystemListener implements IListener {
+export class FilesystemListener implements IListener, IInjectable {
   private readonly enabled: boolean;
-  private readonly sandbox: Sandbox;
+  // The root, opened when the listener starts, so that building it touches
+  // nothing, as a test builds it without starting it.
+  private sandbox: Sandbox | undefined;
   private readonly settle: number;
   private readonly poll: number;
   private readonly concurrency: number;
@@ -131,9 +151,7 @@ export class FilesystemListener implements IListener {
    * @param logger The system log, for starting and stopping, and for faults
    *   the script did not cause.
    * @param fileWatcherFactory Starts watching files. Chokidar's, if not given.
-   * @throws Error if the root doesn't exist, unless it is to be created, or
-   *   isn't a directory, or a number of the config is not a whole number in
-   *   range.
+   * @throws Error if a number of the config is not a whole number in range.
    */
   constructor(
     private readonly id: string,
@@ -150,7 +168,6 @@ export class FilesystemListener implements IListener {
     this.poll = this.setting('poll', 0, 0);
     this.concurrency = this.setting('concurrency', DEFAULT_CONCURRENCY, 1);
     this.drainTimeout = this.setting('drainTimeout', DEFAULT_DRAIN_TIMEOUT, 0);
-    this.sandbox = Sandbox.open(config.root, { create: config.createRoot === true });
   }
 
   getId(): string {
@@ -178,14 +195,16 @@ export class FilesystemListener implements IListener {
    * Starts watching (LSN-001), and resolves once the files there have been
    * looked at, and those its watchers take as existing are on their way.
    *
-   * @throws Error if the listener is already started, two of its watchers
-   *   have the same id, a directory it watches leads through a link, or
-   *   watching cannot start.
+   * @throws Error if the listener is already started, its root doesn't
+   *   exist, unless it is to be created, or isn't a directory, two of its
+   *   watchers have the same id, a directory it watches leads through a
+   *   link, or watching cannot start.
    */
   async start(context: ListenerContext): Promise<void> {
     if (this.started !== undefined) {
       throw new Error(`The filesystem listener '${this.id}' is already started`);
     }
+    const sandbox = this.openRoot();
     const ids = new Set<string>();
     for (const watcher of this.watchers) {
       if (ids.has(watcher.getId())) {
@@ -199,13 +218,15 @@ export class FilesystemListener implements IListener {
       return;
     }
 
-    const paths = await this.watchedPaths();
-    const queue = new Queue<Task>(this.concurrency, (_, task) => this.handle(context, task));
+    const paths = await this.watchedPaths(sandbox);
+    const queue = new Queue<Task>(this.concurrency, async (_, task) => {
+      await this.handle(context, task);
+    });
     this.started = context;
     this.queue = queue;
     try {
       this.fileWatcher = await this.fileWatcherFactory(
-        { sandbox: this.sandbox, paths, settle: this.settle, poll: this.poll },
+        { sandbox, paths, settle: this.settle, poll: this.poll },
         {
           change: (change) => {
             this.received(change);
@@ -222,7 +243,7 @@ export class FilesystemListener implements IListener {
     }
     this.logger.info('The filesystem listener started', {
       listener: this.id,
-      root: this.sandbox.root,
+      root: sandbox.root,
       watching: paths,
       watchers: this.watchers.map((watcher) => ({
         id: watcher.getId(),
@@ -262,27 +283,33 @@ export class FilesystemListener implements IListener {
   // Where to watch: the directory part of each pattern of the enabled
   // watchers, or a file's own path, with none inside another. One that exists
   // must not be a link, which the listener doesn't follow.
-  private async watchedPaths(): Promise<string[]> {
+  private async watchedPaths(sandbox: Sandbox): Promise<string[]> {
     const paths = outermost(
       this.watchers.filter((watcher) => watcher.isEnabled()).flatMap((watcher) => watcher.bases()),
     );
     for (const path of paths) {
       let location;
       try {
-        location = await this.sandbox.locate(path);
+        location = await sandbox.locate(path);
       } catch (error) {
         throw new Error(
           `The filesystem listener '${this.id}' cannot watch '${path}': ${error instanceof SandboxError ? error.message : messageOf(error)}`,
           { cause: error },
         );
       }
-      if (location.exists && location.real !== this.sandbox.absolute(path)) {
+      if (location.exists && location.real !== sandbox.absolute(path)) {
         throw new Error(
           `The filesystem listener '${this.id}' cannot watch '${path}', which leads through a link: watch where the link points`,
         );
       }
     }
     return paths;
+  }
+
+  // The root, opened once.
+  private openRoot(): Sandbox {
+    this.sandbox ??= Sandbox.open(this.config.root, { create: this.config.createRoot === true });
+    return this.sandbox;
   }
 
   // A change the file watcher saw: the first watcher that handles it decides what
@@ -292,9 +319,18 @@ export class FilesystemListener implements IListener {
     if (this.started === undefined || queue === undefined) {
       return;
     }
+    const task = this.taskOf(change, new Date().toISOString());
+    if (task !== undefined) {
+      queue.add(change.path, task, absorb);
+    }
+  }
+
+  // What a change starts: the first watcher that handles it, and the change
+  // as `file`. Undefined if no watcher handles it.
+  private taskOf(change: Change, time: string): Task | undefined {
     const watcher = this.watchers.find((candidate) => candidate.handles(change.kind, change.path, change.existing));
     if (watcher === undefined) {
-      return;
+      return undefined;
     }
     const name = posix.basename(change.path);
     const file: FileValue = {
@@ -306,9 +342,42 @@ export class FilesystemListener implements IListener {
       ext: posix.extname(name),
       ...(change.size !== undefined ? { size: change.size } : {}),
       ...(change.modified !== undefined ? { modified: change.modified } : {}),
-      time: new Date().toISOString(),
+      time,
     };
-    queue.add(change.path, { watcher, file }, absorb);
+    return { watcher, file };
+  }
+
+  /**
+   * Handles one change without being started (`IInjectable`), such as one a
+   * test describes: the first watcher that handles it, as for a change it
+   * sees, runs its workflow or agent in an execution of its own, without the
+   * queue and without looking at the files.
+   *
+   * @param event The change: its `event`, `created`, `changed` or `deleted`;
+   *   its `path`, relative to the root; and, unless it was deleted, its
+   *   `size` and `modified` time; and `time`, when it was seen, now if not
+   *   given.
+   * @returns The watcher that handled it and how its run ended, or neither,
+   *   for a change no watcher handles.
+   * @throws Error if the event is not a change.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<FilesystemReply> {
+    const { event: kind, path, size, modified, time } = (event ?? {}) as Record<string, unknown>;
+    if ((kind !== 'created' && kind !== 'changed' && kind !== 'deleted') || typeof path !== 'string') {
+      throw new Error('A change to handle needs its event, created, changed or deleted, and its path');
+    }
+    const change: Change = {
+      kind,
+      path: posix.normalize(path),
+      ...(typeof size === 'number' ? { size } : {}),
+      ...(typeof modified === 'string' ? { modified } : {}),
+      existing: false,
+    };
+    const task = this.taskOf(change, typeof time === 'string' ? time : new Date().toISOString());
+    if (task === undefined) {
+      return {};
+    }
+    return { watcher: task.watcher.getId(), ...(await this.handle(context, task)) };
   }
 
   // Handles one change in an execution of its own (LSN-007), with the change
@@ -316,9 +385,9 @@ export class FilesystemListener implements IListener {
   // mapping (EXC-004). A mapping that fails doesn't fail the run: the
   // listener reports it first. Each change ends in exactly one of
   // run.completed, run.rejected and run.failed.
-  private async handle(context: ListenerContext, { watcher, file }: Task): Promise<void> {
+  private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
-      await context.execute({ values: { file }, session: this.session }, async (execution) => {
+      return await context.execute({ values: { file }, session: this.session }, async (execution) => {
         if (execution.sessionError !== undefined) {
           this.events.emit('session.unmapped', {
             watcher: file.watcher,
@@ -329,15 +398,17 @@ export class FilesystemListener implements IListener {
         const call = watcher.getCall();
         const fields = { watcher: file.watcher, event: file.event, path: file.path, [call.kind]: call.getWorkflowId() };
         try {
-          await this.run(context, call, execution, fields);
+          return await this.run(context, call, execution, fields);
         } catch (error) {
           this.failedUnexpectedly(file, error);
           this.events.emit('run.failed', { ...fields, reason: 'internal' });
+          return { outcome: 'failed' };
         }
       });
     } catch (error) {
       // No execution could be started for it, so only the operator is told.
       this.failedUnexpectedly(file, error);
+      return { outcome: 'failed' };
     }
   }
 
@@ -350,7 +421,7 @@ export class FilesystemListener implements IListener {
     call: WorkflowCall,
     execution: Execution,
     fields: Readonly<Record<string, string>>,
-  ): Promise<void> {
+  ): Promise<FilesystemOutcome> {
     this.events.emit('run.started', fields);
     const start = performance.now();
     let params: WorkflowRequest | undefined;
@@ -358,7 +429,7 @@ export class FilesystemListener implements IListener {
       params = await call.getParams(execution.values());
     } catch (error) {
       this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
-      return;
+      return { outcome: 'rejected' };
     }
 
     let result: WorkflowResult;
@@ -367,15 +438,16 @@ export class FilesystemListener implements IListener {
     } catch (error) {
       if (error instanceof WorkflowParamsError) {
         this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
-      } else {
-        // The workflow or agent reports its own failure, with the error
-        // (WF-041).
-        this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+        return { outcome: 'rejected' };
       }
-      return;
+      // The workflow or agent reports its own failure, with the error
+      // (WF-041).
+      this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+      return { outcome: 'failed' };
     }
     execution.set(call.kind, result);
     this.events.emit('run.completed', { ...fields, duration: since(start) });
+    return { outcome: 'completed', result };
   }
 
   // Lets the runs in flight finish, for up to the drain timeout. A run can't

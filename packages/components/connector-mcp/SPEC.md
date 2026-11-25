@@ -29,3 +29,5 @@ To be specified (CORE-011, DBG-011).
 ## Status
 
 Implemented as above, and tested against an MCP server over real HTTP, statelessly and with sessions, and end to end in the runtime with [examples/hello-mcp-client](../../../examples/hello-mcp-client/index.tess), which calls the tools of [examples/hello-mcp](../../../examples/hello-mcp/index.tess) from a workflow and from an agent. Not yet done: the stdio transport, authorization with OAuth 2.1, resources and prompts, and debug points; see the [proposal's open questions](../../../docs/proposals/mcp-connector.md#9-open-questions). Its manifest declares the request a `ConnectorStep` gives it in `options`: `tool`, which is required, and `arguments`, each value an expression or a literal, which `tessere validate` checks, as [the draft proposal for the Postgres connector](../../../docs/proposals/postgres.md) proposes.
+
+Its manifest declares its `response`, which a test's mock of it is checked against ([the draft proposal for testing scripts](../../../docs/proposals/testing.md)).

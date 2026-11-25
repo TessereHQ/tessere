@@ -13,12 +13,12 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { DomainError, parseLogLevel, PROGRESS } from '@tessere/core';
+import { DomainError, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
-import type { IStep } from './Context';
+import type { IStep, StepOutcome } from './Context';
 import { assertSchema, ParamsChecker } from './Params';
 import type { WorkflowParams } from './Params';
-import { errorData, inScope, since, StepFailure, StepRunner } from './Runner';
+import { errorData, inScope, since, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
 
 export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome } from './Context';
@@ -143,10 +143,30 @@ export class Workflow implements IWorkflow {
   }
 
   async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
+    const run = await this.runWithState(request, config);
+    if (run.kind === 'completed') {
+      return run.result;
+    }
+    throw run.error;
+  }
+
+  /**
+   * Runs the workflow as `run` does, and gives how the run ended rather than
+   * throwing, with the state its steps left: the value of each step that ran,
+   * by its id, also when one of them halted or failed. A test reads it.
+   */
+  async runWithState(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowRun> {
     // Check the parameters against `Params`, and its rules. The caller turns
     // the error into its own response, such as a 400 from an HTTP listener.
     // The workflow has not started, so it emits nothing.
-    const params = await this.params.check(request, config);
+    let params: WorkflowRequest;
+    try {
+      params = await this.params.check(request, config);
+    } catch (error) {
+      return error instanceof WorkflowParamsError
+        ? { kind: 'rejected', error }
+        : { kind: 'failed', error, state: Object.freeze({}) };
+    }
 
     // A workflow that a step runs has steps of its own: the caller's step is
     // not one of them, so its records name none until one of its own runs.
@@ -157,10 +177,11 @@ export class Workflow implements IWorkflow {
       this.context.get(PROGRESS)?.started(this.id);
       // Values the schemas mark sensitive are left out of the events (WF-024).
       this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
+      const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
       try {
-        const result = await this.runSteps(params, config);
+        const result = await this.runSteps(params, config, state);
         this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration: since(start) }));
-        return result;
+        return { kind: 'completed', result, state: state.values };
       } catch (thrown) {
         const failure = thrown instanceof StepFailure ? thrown : undefined;
         const error = failure === undefined ? thrown : failure.error;
@@ -170,7 +191,58 @@ export class Workflow implements IWorkflow {
           error: errorData(error),
           duration,
         }));
-        throw error;
+        return { kind: 'failed', error, state: failure?.values ?? state.values };
+      }
+    });
+  }
+
+  /**
+   * Runs one of the workflow's steps, at any depth, given the state the
+   * steps before it would have left, as the workflow would run it: with its
+   * condition, its events and the check of its `Result`, in the workflow's
+   * scope. Its parameters are checked as the workflow's are. A test reads it.
+   *
+   * @param state The values of the steps before it, by their ids.
+   * @throws Error if the workflow has no step with that id.
+   */
+  async runStep(
+    id: string,
+    request: WorkflowRequest | undefined,
+    state: Readonly<Record<string, unknown>>,
+    config: Config,
+  ): Promise<StepRun> {
+    const step = [...allSteps(this.steps)].find((each) => each.getId() === id);
+    if (step === undefined) {
+      throw new Error(`The workflow '${this.id}' has no step '${id}'`);
+    }
+    let params: WorkflowRequest;
+    try {
+      params = await this.params.check(request, config);
+    } catch (error) {
+      return error instanceof WorkflowParamsError ? { kind: 'rejected', error } : { kind: 'failed', error };
+    }
+    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
+      let outcome: StepOutcome;
+      try {
+        outcome = await this.runner.runStep(step, { config, params, state });
+      } catch (thrown) {
+        return { kind: 'failed', error: thrown instanceof StepFailure ? thrown.error : thrown };
+      }
+      switch (outcome.kind) {
+        case 'value':
+          return { kind: 'completed', value: outcome.value };
+        case 'none':
+          return { kind: 'completed', value: undefined };
+        case 'skipped':
+          return { kind: 'skipped', value: storedValue(step, outcome)?.value };
+        case 'halt': {
+          // A halt's result is the workflow's, checked against its Result.
+          try {
+            return { kind: 'halted', result: this.checkedResult(outcome.result) };
+          } catch (error) {
+            return { kind: 'failed', error };
+          }
+        }
       }
     });
   }
@@ -179,17 +251,30 @@ export class Workflow implements IWorkflow {
   // value in the state under the step's id. A halt step ends the workflow
   // with its own result, which skips the resolver. Otherwise the result is
   // what the resolver produces, else the last value. Either is checked
-  // against `Result`'s schema, if it has one.
-  private async runSteps(params: WorkflowRequest, config: Config): Promise<WorkflowResult> {
+  // against `Result`'s schema, if it has one. The values of the steps that
+  // ran are kept in `state`.
+  private async runSteps(
+    params: WorkflowRequest,
+    config: Config,
+    state: { values: Readonly<Record<string, unknown>> },
+  ): Promise<WorkflowResult> {
     const outcome = await this.runner.runSteps(this.steps, { config, params, state: {} });
     let result: unknown;
     if (outcome.kind === 'halt') {
+      state.values = outcome.values ?? state.values;
       result = outcome.result;
-    } else if (this.resolver !== undefined) {
-      result = await this.resolver.resolve({ config, params, state: outcome.values });
     } else {
-      result = outcome.last;
+      state.values = outcome.values;
+      result =
+        this.resolver === undefined
+          ? outcome.last
+          : await this.resolver.resolve({ config, params, state: outcome.values });
     }
+    return this.checkedResult(result);
+  }
+
+  // A result, checked against `Result`'s schema, with its defaults applied.
+  private checkedResult(result: unknown): WorkflowResult {
     if (this.result === undefined) {
       return result;
     }
@@ -200,6 +285,24 @@ export class Workflow implements IWorkflow {
     return checked.value;
   }
 }
+
+/** How a run of a workflow ended, with the state its steps left (`Workflow.runWithState`). */
+export type WorkflowRun =
+  | { kind: 'completed'; result: WorkflowResult; state: Readonly<Record<string, unknown>> }
+  | { kind: 'rejected'; error: WorkflowParamsError }
+  | { kind: 'failed'; error: unknown; state: Readonly<Record<string, unknown>> };
+
+/**
+ * How a run of one step ended (`Workflow.runStep`): with the value it stored,
+ * `null` if its condition didn't hold, unless it never stores one; with the
+ * workflow's result, for a halt; or with its parameters rejected, or an error.
+ */
+export type StepRun =
+  | { kind: 'completed'; value: unknown }
+  | { kind: 'skipped'; value: unknown }
+  | { kind: 'halted'; result: WorkflowResult }
+  | { kind: 'rejected'; error: WorkflowParamsError }
+  | { kind: 'failed'; error: unknown };
 
 // Steps, and the steps they hold, at any depth.
 function* allSteps(steps: readonly IStep[]): Generator<IStep> {

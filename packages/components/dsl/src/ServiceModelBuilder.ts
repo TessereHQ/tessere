@@ -6,7 +6,7 @@ import type {
   ServiceModelReference,
   ServiceModelValue,
 } from '@tessere/core';
-import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
+import { fieldSchemaOf, linkManifests, partialSchema, propertyOf, selectorsOf } from '@tessere/manifest';
 import type { Manifest, ManifestSchema, ManifestType, TypeTable } from '@tessere/manifest';
 import {
   EnvPlaceholder,
@@ -19,7 +19,7 @@ import {
   Template,
 } from './Node';
 import type { Attribute, AttributeValue, Node } from './Node';
-import { findAliasTarget, isReferenceRule } from './Definitions';
+import { findAliasTarget, isReferenceRule, nearestTarget } from './Definitions';
 import { groupInline } from './Inline';
 import { shapeTree } from './Shapes';
 import { childOf, manifestFormats, readSchema } from './Schemas';
@@ -300,6 +300,15 @@ class Build {
   // connector's type declares (CONN-008), so that its references and
   // defaults are those of the request.
   private requestOr(node: Node, property: ManifestSchema | undefined): ManifestSchema | undefined {
+    // A value whose schema another type declares, such as the request a
+    // test's mock of a connector expects: that of the definition the nearest
+    // block written Type(@id) refers to, without defaults for a partial one.
+    const schemaOf = property?.['x-tessere']?.schemaOf;
+    if (schemaOf !== undefined) {
+      const id = nearestTarget(this.ancestors);
+      const declared = fieldSchemaOf(id === undefined ? undefined : this.written.get(id)?.type, schemaOf.field);
+      return declared === undefined || schemaOf.partial !== true ? declared : partialSchema(declared);
+    }
     const of = property?.['x-tessere']?.requestOf;
     if (of === undefined) {
       return property;
@@ -388,7 +397,11 @@ class Build {
   // target is that block's own node, made here if the definition is filled
   // later, as an alias's is.
   private nestedReference(reference: IdReference, within: string, kind: string): ServiceModelValue {
-    const owner = this.ancestors.at(-1)?.attributes.find(({ name }) => name === within)?.value;
+    const named = this.ancestors.at(-1)?.attributes.find(({ name }) => name === within)?.value;
+    // Or else the definition the nearest block written Type(@id) refers to,
+    // as for a test's mock of a connector.
+    const nearest = nearestTarget(this.ancestors);
+    const owner = named instanceof IdReference || nearest === undefined ? named : new IdReference(nearest, null);
     const definition = owner instanceof IdReference ? this.written.get(owner.id) : undefined;
     const found = definition?.node.children
       .filter((child) => child.kind === NodeKind.Collection)

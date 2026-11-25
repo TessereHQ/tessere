@@ -86,13 +86,72 @@ export class Builder {
   ) {}
 
   /** @throws BuildError naming the node that cannot be built. */
-  build(model: ServiceModelNode): Promise<unknown> {
-    return new Build(this.locator, this.env, this.read, this.root).run(model);
+  async build(model: ServiceModelNode, options: BuildOptions = {}): Promise<unknown> {
+    const session = await this.session(model, options);
+    try {
+      return await session.instance(model);
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
+  }
+
+  /**
+   * Starts building a model, without building any of it yet: its `Config` is
+   * evaluated, and each node is built when it is asked for, with what it
+   * needs, once. A test builds only what it uses this way. A node that is not
+   * part of the model, such as a test's, can be asked for too: it reads the
+   * model's `Config`, and gets the same instance of every node it shares with
+   * the model, such as a definition it refers to.
+   *
+   * @throws BuildError if the `Config` cannot be evaluated.
+   */
+  async session(model: ServiceModelNode, options: BuildOptions = {}): Promise<IBuildSession> {
+    const build = new Build(this.locator, this.env, this.read, this.root, options.substitutes ?? new Map());
+    await build.prepare(model, options.given ?? {});
+    return build;
   }
 }
 
+/** How a model is built. */
+export type BuildOptions = {
+  /**
+   * Nodes built in place of others: for each key, its value is built
+   * instead, so that every reference to the key, and every collection that
+   * holds it, gets the value's instance, such as a test's mock of a
+   * connector. The key itself is never built, nor are the values of its
+   * attributes evaluated, unless it is the target of its own substitute,
+   * which a block written `Type(@id)` whose type takes `$target` receives.
+   */
+  substitutes?: ReadonlyMap<ServiceModelNode, ServiceModelNode>;
+  /**
+   * Values by name, as the model writes them, that the expressions of the
+   * nodes built read besides `config`, such as a test's `fixtures`: those
+   * evaluated at instantiation that a manifest's `instantiationScope` names,
+   * and run-time ones whose scope names them. They are evaluated once the
+   * `Config` is, as literals are, so that they can read files.
+   */
+  given?: Readonly<Record<string, ServiceModelValue>>;
+};
+
+/** A model being built, node by node (`Builder.session`). */
+export interface IBuildSession {
+  /** The values of the model's `Config`, as its expressions read them (DSL-099). */
+  readonly config: Readonly<Record<string, unknown>>;
+  /**
+   * The instance of a node, of the model or not, built once, with the nodes
+   * it needs. The names that the run-time expressions of a node that is not
+   * part of the model read are those its own types declare.
+   *
+   * @throws BuildError naming the node that cannot be built.
+   */
+  instance(node: ServiceModelNode): Promise<unknown>;
+  /** Closes the connectors it built (CONN-005). */
+  close(): Promise<void>;
+}
+
 // The state of building one model.
-class Build {
+class Build implements IBuildSession {
   // The names in scope for run-time expressions at each node (DSL-092), such
   // as `request` under a route and `params` under a workflow.
   private readonly scopes = new Map<ServiceModelNode, readonly string[]>();
@@ -103,30 +162,40 @@ class Build {
   private readonly building = new Set<ServiceModelNode>();
   // The project's `Config` block and its values (DSL-099).
   private configNode: ServiceModelNode | undefined;
-  private config: Record<string, unknown> = {};
+  config: Record<string, unknown> = {};
+  // The values given by name, which expressions read besides `config`.
+  private given: Record<string, unknown> = {};
 
   constructor(
     private readonly locator: IServiceLocator,
     private readonly env: Environment,
     private readonly read: (path: string) => Promise<string>,
     private readonly root: string | undefined,
+    private readonly substitutes: ReadonlyMap<ServiceModelNode, ServiceModelNode>,
   ) {}
 
   // Building takes three passes: collect the names each expression may read,
-  // evaluate the project's config, and then build the instances from the root
-  // down. A block's children are built before the block itself, and a
-  // referenced block when the reference is evaluated. When a block can't be
-  // built, the connectors built before it are closed, since nothing else
-  // will close them (CONN-005).
-  async run(root: ServiceModelNode): Promise<unknown> {
+  // evaluate the project's config, and then build the instances that are
+  // asked for, such as the root. A block's children are built before the
+  // block itself, and a referenced block when the reference is evaluated.
+  // When a block can't be built, the connectors built before it are closed,
+  // since nothing else will close them (CONN-005).
+  async prepare(root: ServiceModelNode, given: Readonly<Record<string, ServiceModelValue>>): Promise<void> {
     this.collectScopes(root, []);
     await this.evaluateConfig(root);
-    try {
-      return await this.instance(root);
-    } catch (error) {
-      await this.closeConnectors();
-      throw error;
+    const values: Record<string, unknown> = {};
+    for (const [name, value] of Object.entries(given)) {
+      try {
+        values[name] = await this.convert(value, undefined, []);
+      } catch (error) {
+        throw new BuildError(`Cannot evaluate ${name}: ${messageOf(error)}`, { cause: error });
+      }
     }
+    this.given = values;
+  }
+
+  close(): Promise<void> {
+    return this.closeConnectors();
   }
 
   // Closes every connector built so far that holds something. A connector
@@ -141,6 +210,14 @@ class Build {
 
   private schemaOf(node: ServiceModelNode): ManifestSchema {
     return this.locator.getType(node.type).schema;
+  }
+
+  // Whether a node's type is built with the instance of the definition its
+  // id refers to (`$target`).
+  private takesTarget(node: ServiceModelNode): boolean {
+    const { construct } = this.locator.getType(node.type);
+    const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
+    return args.includes('$target');
   }
 
   private collectScopes(node: ServiceModelNode, scope: readonly string[]): void {
@@ -183,10 +260,25 @@ class Build {
     }
   }
 
-  private async instance(node: ServiceModelNode): Promise<unknown> {
+  instance(node: ServiceModelNode): Promise<unknown> {
+    return this.built(node, false);
+  }
+
+  // A node's instance, built once. A node that has a substitute gets the
+  // substitute's instance instead, unless `own` says it is the target of its
+  // own substitute. A node of none of the trees seen so far, such as a
+  // test's or a substitute, has its scopes collected first.
+  private async built(node: ServiceModelNode, own: boolean): Promise<unknown> {
     // An alias, such as Handler(@check), is the definition it stands for.
     if (node.alias !== undefined) {
-      return this.instance(node.alias.target);
+      return this.built(node.alias.target, false);
+    }
+    const substitute = own ? undefined : this.substitutes.get(node);
+    if (substitute !== undefined) {
+      return this.built(substitute, false);
+    }
+    if (!this.scopes.has(node)) {
+      this.collectScopes(node, []);
     }
     if (this.instances.has(node)) {
       return this.instances.get(node);
@@ -198,12 +290,17 @@ class Build {
     try {
       const properties = await this.properties(node);
       // A block whose id refers to a definition, such as an agent's
-      // Workflow(@id) tool, receives that definition's instance (DSL-107).
-      const target = node.target === undefined ? undefined : await this.instance(node.target.target);
+      // Workflow(@id) tool, receives that definition's instance (DSL-107),
+      // if its type takes it. A substitute that takes the definition it
+      // replaces gets that definition itself.
+      const referred = this.takesTarget(node) ? node.target?.target : undefined;
+      const target =
+        referred === undefined ? undefined : await this.built(referred, this.substitutes.get(referred) === node);
       const instance = await this.locator.instantiate(node.type, {
         id: node.id,
         properties,
         ...(target === undefined ? {} : { target }),
+        ...(node.source === undefined ? {} : { source: node.source }),
       });
       this.instances.set(node, instance);
       return instance;
@@ -273,8 +370,9 @@ class Build {
       return items;
     }
     if (isMarked(value)) {
-      // Instantiation expressions read only `config` (DSL-092).
-      return (await this.compile(value, []))({ config: { ...this.config } });
+      // Instantiation expressions read only `config` (DSL-092), and the
+      // values the build is given by name, such as a test's fixtures.
+      return (await this.compile(value, Object.keys(this.given)))({ ...this.given, config: { ...this.config } });
     }
     const entries: [string, unknown][] = [];
     for (const [key, entry] of Object.entries(value)) {
@@ -316,15 +414,19 @@ class Build {
     return Object.fromEntries(entries);
   }
 
-  // A resolver of a value. One that is a single expression carries its text
-  // and place in the script, so that a component can point at it, as an
-  // AssertStep whose condition does not hold does.
+  // A resolver of a value. The values given by name that its scope reads are
+  // added to what it is resolved with. One that is a single expression
+  // carries its text and place in the script, so that a component can point
+  // at it, as an AssertStep whose condition does not hold does.
   private async resolver(value: ServiceModelValue, scope: readonly string[]): Promise<IResolver> {
     const evaluate = await this.compile(value, scope);
+    const given = Object.entries(this.given).filter(([name]) => scope.includes(name));
+    const values = Object.fromEntries(given);
+    const resolve: Evaluate = given.length === 0 ? evaluate : (context) => evaluate({ ...values, ...context });
     if (isMarked(value) && value[SERVICE_MODEL_VALUE_KEY] === 'expression') {
-      return { resolve: evaluate, origin: { expression: value.source, location: value.location } };
+      return { resolve, origin: { expression: value.source, location: value.location } };
     }
-    return { resolve: evaluate };
+    return { resolve };
   }
 
   // Turns a value into a function of the context, compiling every expression

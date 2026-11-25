@@ -897,3 +897,26 @@ describe('the responses responders give', () => {
     expect((await fetch(`${url}/orders/zero`)).status).toBe(400);
   });
 });
+
+describe('a request it is given to handle (inject)', () => {
+  it('is checked against the document, without listening, as a request on a socket is', async () => {
+    const { listener } = listenerOf(ordersSpec(), ordersRoutes());
+    const calls: { id: string; params: WorkflowRequest }[] = [];
+    const context: ListenerContext = {
+      workflowResolver: (id, params) => {
+        calls.push({ id, params });
+        return Promise.resolve({ id: 1, status: 'open' } as never);
+      },
+      config: {},
+      execute: new Executions().execute,
+    };
+    const headers = { 'x-request-id': REQUEST_ID, authorization: 'Bearer t' };
+    const created = await listener.inject(context, { method: 'POST', path: '/orders', headers, body: ORDER });
+    expect(created).toMatchObject({ statusCode: 201, headers: { location: '/orders/1' } });
+    expect(calls).toEqual([{ id: 'create-order', params: { body: ORDER, dryRun: false } }]);
+
+    const refused = await listener.inject(context, { method: 'POST', path: '/orders', headers, body: { items: [] } });
+    expect(refused.statusCode).toBe(400);
+    expect(calls).toHaveLength(1);
+  });
+});

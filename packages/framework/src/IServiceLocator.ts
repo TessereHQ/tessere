@@ -1,4 +1,4 @@
-import type { ExpressionEngines } from '@tessere/core';
+import type { ExpressionEngines, SourceLocation } from '@tessere/core';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 
 /** A class that implements a type, or a shared service. */
@@ -14,6 +14,11 @@ export type Environment = Readonly<Record<string, string | undefined>>;
 export type ServiceWiring = {
   /** The type of a script's root block, such as `Project`. */
   readonly rootType: string;
+  /**
+   * The type of a test file's root block, such as `TestSuite`. Undefined for
+   * a distribution without tests.
+   */
+  readonly testRootType?: string;
   /** The component manifests, which define the types (CORE-016). */
   readonly manifests: readonly Manifest[];
   /** The expression engines, by the indicator that selects them (DSL-098). */
@@ -30,6 +35,12 @@ export type InstanceValues = {
    * `$target`.
    */
   target?: unknown;
+  /**
+   * Where the block is written in the script, which the type receives as
+   * `$source`, such as to name it in what it reports. Undefined for a block
+   * written in code.
+   */
+  source?: SourceLocation | undefined;
   /**
    * The values of the type's properties, by name: attributes as data, child
    * blocks as instances, and run-time values as resolvers (CORE-037). A

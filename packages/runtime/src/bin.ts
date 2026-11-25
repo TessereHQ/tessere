@@ -5,7 +5,8 @@ import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
 import type { Diagnostic } from '@tessere/dsl';
-import { Runtime } from './Runtime';
+import { passed, reportLines } from '@tessere/test';
+import { Runtime, TEST_FILES } from './Runtime';
 
 const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   version: string;
@@ -39,6 +40,34 @@ const root: Option = {
   type: ParameterType.VALUE,
   directives: ['-r', '--root'],
   example: '--root .',
+  default: null,
+};
+
+const path: Argument = {
+  name: 'path',
+  description:
+    'The tests to run: the test files of a directory, such as . for the current one, at any depth, or one test file. Each runs against the script that holds the file of its name: quote.test.tess against the one that holds quote.tess',
+  type: ParameterType.VALUE,
+  directives: ['-p', '--path'],
+  example: '--path .',
+};
+
+const against: Option = {
+  name: 'script',
+  description:
+    'The script to check every test file against. Defaults, for each test file, to the scripts that hold the file it tests: quote.test.tess tests quote.tess',
+  type: ParameterType.VALUE,
+  directives: ['-s', '--script'],
+  example: '--script ./index.tess',
+  default: null,
+};
+
+const only: Option = {
+  name: 'only',
+  description: 'Runs only the tests, or the suites of tests, with these ids, separated by commas',
+  type: ParameterType.VALUE,
+  directives: ['--only'],
+  example: '--only quotes-a-parcel,france-weight-limit',
   default: null,
 };
 
@@ -82,6 +111,12 @@ const program: Program = {
       description: 'Checks a script and writes it as one file, with its imports and files included',
       arguments: [script, target],
       options: [root],
+    },
+    {
+      name: 'test',
+      description: `Runs tests: the ${TEST_FILES} files of a path, each with mocks in place of the systems its script calls`,
+      arguments: [path],
+      options: [against, root, only],
     },
   ],
 };
@@ -197,6 +232,45 @@ class RunCommand implements IRuntimeCommand {
   }
 }
 
+// `tessere test` (CLI-004): runs the test files of --path, and exits non-zero
+// if a test fails, or the script or a test file has errors. The results go
+// to stdout, and the system log, from the level LOG_LEVEL gives, error if it
+// gives none, to its sinks.
+class TestCommand implements IRuntimeCommand {
+  constructor(private readonly output: Console) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const env = { ...process.env, LOG_LEVEL: process.env.LOG_LEVEL ?? 'error' };
+    const runtime = await Runtime.create(STANDARD_SERVICES, { env });
+    const ids = typeof parameters.only === 'string' ? parameters.only.split(',').map((id) => id.trim()) : undefined;
+    const script = typeof parameters.script === 'string' ? parameters.script : undefined;
+    const target = String(parameters.path);
+    let result;
+    try {
+      result = await runtime.test(target, {
+        ...rootOption(parameters),
+        ...(script === undefined ? {} : { script }),
+        ...(ids === undefined ? {} : { only: ids.filter((id) => id !== '') }),
+      });
+    } finally {
+      await runtime.close();
+    }
+    report(this.output, result.diagnostics);
+    const errors = result.diagnostics.some(({ severity }) => severity === 'error');
+    if (result.files.length === 0) {
+      if (!errors) {
+        const which = ids === undefined ? '' : ` with the tests ${ids.join(', ')}`;
+        this.output.writeError(`No test files${which} in ${target}`);
+      }
+      return 1;
+    }
+    for (const line of reportLines(result.files, { tags: true })) {
+      this.output.write(line);
+    }
+    return !errors && passed(result.files) ? 0 : 1;
+  }
+}
+
 async function main(): Promise<number> {
   const interpreter = new Interpreter(program);
   if (!interpreter.init()) {
@@ -228,6 +302,7 @@ async function main(): Promise<number> {
     validate: new ValidateCommand(output),
     run: new RunCommand(output),
     bundle: new BundleCommand(output),
+    test: new TestCommand(output),
   };
   try {
     return (await commands[command.name]?.run(parameters)) ?? 1;

@@ -34,3 +34,29 @@ export interface IListener {
   /** Stops accepting events and lets in-flight executions finish (LSN-002). */
   stop(): Promise<void>;
 }
+
+/**
+ * A listener that can be given one event to handle, rather than receive it,
+ * such as an event a test describes. It handles the event as it would one it
+ * receives, in an execution of its own (LSN-007), without being started, and
+ * gives back what it would have sent: for a protocol that answers, the reply,
+ * and otherwise how the handling ended. Its type declares the shapes of both
+ * in its manifest, as `inject` (CORE-016).
+ */
+export interface IInjectable {
+  /**
+   * Handles one event.
+   *
+   * @param context What the listener would be started with (LSN-001).
+   * @param event An event of the shape its type declares as `inject.event`.
+   * @returns A reply of the shape its type declares as `inject.reply`.
+   * @throws Error if the event is not one the listener can handle, such as a
+   *   time its schedule is not due at.
+   */
+  inject(context: ListenerContext, event: unknown): Promise<unknown>;
+}
+
+/** Whether a value, such as a listener, can be given an event to handle. */
+export function isInjectable(value: unknown): value is IInjectable {
+  return typeof value === 'object' && value !== null && typeof (value as Partial<IInjectable>).inject === 'function';
+}

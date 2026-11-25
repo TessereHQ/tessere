@@ -96,9 +96,14 @@ export function storedValue(step: IStep, outcome: StepOutcome): { value: unknown
  * rethrows the step's own error.
  */
 export class StepFailure extends Error {
+  /**
+   * @param values The values of the steps that ran before it, in the list of
+   *   steps that held it, outermost last. Undefined until that list knows.
+   */
   constructor(
     readonly step: string,
     readonly error: unknown,
+    readonly values?: Readonly<Record<string, unknown>>,
   ) {
     super(`The step '${step}' failed`, { cause: error });
   }
@@ -180,9 +185,19 @@ export class StepRunner implements IStepRunner {
     for (const step of steps) {
       const own = values.getValue() as Record<string, unknown>;
       const state = given ? { ...context.state, ...own } : own;
-      const outcome = await this.runStep(step, { ...context, state });
+      let outcome: StepOutcome;
+      try {
+        outcome = await this.runStep(step, { ...context, state });
+      } catch (thrown) {
+        // The failure carries the values of this list, the outermost one's
+        // last, so that the workflow can tell what its steps left.
+        if (thrown instanceof StepFailure) {
+          throw new StepFailure(thrown.step, thrown.error, own);
+        }
+        throw thrown;
+      }
       if (outcome.kind === 'halt') {
-        return { kind: 'halt', result: outcome.result };
+        return { kind: 'halt', result: outcome.result, values: own };
       }
       const stored = storedValue(step, outcome);
       if (stored !== undefined) {

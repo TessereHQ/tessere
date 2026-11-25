@@ -494,3 +494,61 @@ describe('McpListener, with a client that asks for progress', () => {
     ]);
   });
 });
+
+describe('a call of a tool it is given to handle (inject)', () => {
+  const session: IResolver = {
+    resolve: (context) =>
+      Promise.resolve({
+        customerId: (context.request as { headers: Record<string, string> }).headers['x-customer-id'],
+      }),
+  };
+
+  function listenerOf(options: { session?: IResolver; path?: string } = {}) {
+    const events = new Events();
+    const listener = new McpListener(
+      'order-tools',
+      undefined,
+      { port: 0, ...(options.path === undefined ? {} : { path: options.path }) },
+      options.session,
+      new Logs(),
+      events,
+    );
+    listener.setTools([boundCustomer]);
+    return { listener, events };
+  }
+
+  it('runs the tool in an execution of its own, with the request for its session, and gives its result', async () => {
+    const calls: [string, unknown][] = [];
+    const { listener } = listenerOf({ session, path: '/tools' });
+    const context = contextOf((id, params) => {
+      calls.push([id, params]);
+      return Promise.resolve({ orders: [] });
+    });
+    const reply = await listener.inject(context, {
+      tool: 'find-orders',
+      arguments: { status: 'open' },
+      headers: { 'x-customer-id': 'c1' },
+    });
+    expect(reply).toEqual({ content: [{ type: 'text', text: '{"orders":[]}' }], structuredContent: { orders: [] } });
+    expect(calls).toEqual([['find-orders', { status: 'open', customerId: 'c1' }]]);
+    expect(context.values[0]?.request).toEqual({ method: 'POST', path: '/tools', headers: { 'x-customer-id': 'c1' } });
+  });
+
+  it('reports a session mapping that fails, gives what went wrong, and refuses a tool it does not offer', async () => {
+    const failing: IResolver = { resolve: () => Promise.reject(new Error('No headers')) };
+    const { listener, events } = listenerOf({ session: failing });
+    const context = contextOf(() =>
+      Promise.reject(new WorkflowParamsError('find-orders', [{ message: 'status is required' }])),
+    );
+    const reply = await listener.inject(context, { tool: 'find-orders' });
+    expect(reply).toMatchObject({ isError: true });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['session.unmapped', 'tool.rejected']);
+    expect(context.values[0]?.request).toEqual({ method: 'POST', path: '/mcp', headers: {} });
+    await expect(listener.inject(context, { tool: 'missing' })).rejects.toThrow(
+      "The MCP listener 'order-tools' has no tool 'missing'. Its tools: find-orders",
+    );
+    const { listener: empty } = listenerOf();
+    empty.setTools(undefined);
+    await expect(empty.inject(context, null)).rejects.toThrow("has no tool 'undefined'. Its tools: none");
+  });
+});

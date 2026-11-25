@@ -4,6 +4,7 @@
 | --------------------------- | ------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
 | [Tutorial](tutorial.md)     | Anyone new to Tessere                             | Run a first service, follow a request through the code, and build a script step by step. Its script is [index.tess](index.tess) |
 | [User Guide](user-guide.md) | Script authors                                    | How to write scripts and run the services they describe                                                                         |
+| [Testing](testing.md)       | Script authors                                    | How to write tests for a script, with mocks in place of the systems it calls, run them, and read what they report               |
 | [Reference](reference.md)   | Script authors                                    | Every command, block, attribute, event and diagnostic, in detail                                                                |
 | [Internals](internals.md)   | Component developers and distribution maintainers | How Tessere is built, and how to write components and distributions                                                             |
 

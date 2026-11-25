@@ -1,0 +1,71 @@
+// Tests of customer-overview.tess. The workflow asks three systems through
+// the backend connector, which a mock replaces: no stand-in system runs.
+TestSuite
+  description = "What the shop knows about a customer"
+
+  // What the three systems answer about Ada, for every test in this file.
+  Mocks
+    Connector(@backend)
+      Call(profile)
+        request
+          method = "GET"
+          path = "customers/ada"
+        response
+          status = 200
+          data
+            name = "Ada Lovelace"
+            country = "NL"
+      Call(orders)
+        request
+          method = "GET"
+          path = "orders"
+        response
+          status = 200
+          data = []
+      Call(loyalty)
+        request
+          method = "GET"
+          path = "loyalty/ada"
+        response
+          status = 200
+          data
+            tier = "gold"
+            discount = 0.1
+
+  Test(ada)
+    Workflow(@customer-overview)
+      params
+        customerId = "ada"
+
+    Expect
+      result
+        found = true
+        name = "Ada Lovelace"
+        orders = []
+        loyalty
+          tier = "gold"
+
+  // The customer system doesn't know this customer, so the HaltStep ends
+  // the workflow. The file's Call(orders) still answers.
+  Test(unknown-customer)
+    Mocks
+      Connector(@backend)
+        Call
+          request
+            path = "customers/nobody"
+          response
+            status = 404
+        Call
+          request
+            path = "loyalty/nobody"
+          response
+            status = 404
+
+    Workflow(@customer-overview)
+      params
+        customerId = "nobody"
+
+    Expect
+      result
+        found = false
+        customerId = "nobody"

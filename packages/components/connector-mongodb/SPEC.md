@@ -34,3 +34,5 @@ To be specified (CORE-011, DBG-011).
 ## Status
 
 Implemented as above. Its unit tests need no database. They run it around a stand-in for the driver's client: every request, operation, document, parameter, value, failure, retry, timeout, check and setting. And they run it with the real driver against a stand-in for MongoDB's server that speaks its wire protocol, [src/Driver.test.ts](src/Driver.test.ts), to show the commands the connector sends and what it makes of the driver's cursors, values and errors, a deployment it can't reach included. It hasn't run against MongoDB itself, which is for end-to-end tests, and neither has [examples/hello-mongodb](../../../examples/hello-mongodb/index.tess), whose script `tessere validate` accepts. Not yet done: transactions, health, tools for agents, and debug points; see the [proposal's open questions](../../../docs/proposals/mongodb.md#12-open-questions).
+
+Its manifest declares its `response`, which a test's mock of it is checked against ([the draft proposal for testing scripts](../../../docs/proposals/testing.md)).

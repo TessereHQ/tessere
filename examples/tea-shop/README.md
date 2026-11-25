@@ -49,6 +49,21 @@ tessere run --script examples/tea-shop/dist/index.tess
 
 `dist/index.tess` is the whole script in one file. Each `import` is replaced by the file it names, with its comments, and `data/shop.yaml` is embedded as a data URL, `%yaml("data:application/yaml;base64,…")%`. It reads no other files, and runs wherever you copy it. It is the same service: edit the files in `src/` and bundle again. `dist/` is ignored by Git.
 
+## Test it
+
+```bash
+tessere test --path examples/tea-shop
+```
+
+Some of the files in `src/` have a test file beside them, named after them: `workflow/web/quote-shipping.test.tess` tests `workflow/web/quote-shipping.tess`. That file isn't a script on its own, since `src/index.tess` imports it, so `tessere test` checks its test file against `src/index.tess`, the main file nearest to it that imports it. No test reaches the stand-in systems: a mock answers in place of the `backend` connector. `--path` can also name a directory below, or one test file:
+
+```bash
+tessere test --path examples/tea-shop/src/workflow
+tessere test --path examples/tea-shop/src/workflow/web/quote-shipping.test.tess
+```
+
+[Testing Tessere scripts](../../docs/testing.md) explains each of these tests, and [how a test file's script is found](../../docs/testing.md#test-files-in-a-project).
+
 ## 1. Ask three systems at once
 
 ```bash

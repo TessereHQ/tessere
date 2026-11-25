@@ -307,6 +307,31 @@ types:
             status: { type: string, description: 'The documented response, such as 404 or 4xx' }
             builtIn: { type: boolean }
             responder: { type: string }
+    # What a test sends the listener, which handles it as a request on a
+    # socket without listening (IInjectable), checked against the document,
+    # and what it replies: as for an HttpListener.
+    inject:
+      event:
+        type: object
+        properties:
+          method: { enum: [GET, HEAD, POST, PUT, DELETE, OPTIONS, PATCH] }
+          path: { type: string }
+          query:
+            type: object
+            additionalProperties: { type: [string, array] }
+          headers:
+            type: object
+            additionalProperties: { type: [string, array] }
+          body: {}
+        required: [method, path]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          statusCode: { type: integer }
+          headers: { type: object, additionalProperties: true }
+          body: {}
+        additionalProperties: false
     construct:
       args: [$id, description, Config, Session, '@Logger', $events, $context]
       calls:

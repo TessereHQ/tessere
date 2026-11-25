@@ -198,6 +198,34 @@ types:
             form: { type: string, description: The id of the Event block }
             event: { type: string }
             error: { type: string }
+    # What a test sends the listener, which handles it as a request on a
+    # socket without listening (IInjectable), and what it replies.
+    inject:
+      event:
+        type: object
+        properties:
+          method: { enum: [GET, HEAD, POST, PUT, DELETE, OPTIONS, PATCH] }
+          # The path as requested, without the query string.
+          path: { type: string }
+          query:
+            type: object
+            additionalProperties: { type: [string, array] }
+          headers:
+            type: object
+            additionalProperties: { type: [string, array] }
+          # An object or a list is sent as JSON, unless the headers give
+          # another content-type, and a text as text.
+          body: {}
+        required: [method, path]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          statusCode: { type: integer }
+          headers: { type: object, additionalProperties: true }
+          # Parsed when it is JSON; null for none.
+          body: {}
+        additionalProperties: false
     construct:
       args: [$id, description, Config, Session, '@Logger', $events, $context]
       # Collections can be injected after construction with method calls. The

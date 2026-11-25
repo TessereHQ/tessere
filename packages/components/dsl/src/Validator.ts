@@ -2,13 +2,14 @@ import { dirname, isAbsolute, normalize, resolve, sep } from 'node:path';
 import { matchesEvent, SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import type { ExpressionEngines, Schema, SchemaFormats } from '@tessere/core';
 import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
-import { linkManifests, propertyOf, selectorsOf } from '@tessere/manifest';
+import { fieldSchemaOf, linkManifests, partialSchema, propertyOf, selectorsOf } from '@tessere/manifest';
 import type {
   ComponentSelector,
   ExpressionTiming,
   Manifest,
   ManifestSchema,
   ManifestType,
+  SchemaField,
   TypeTable,
 } from '@tessere/manifest';
 import {
@@ -25,7 +26,7 @@ import {
 import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
 import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { isInside } from './Files';
-import { aliasCandidates, findAliasTarget, findType, isAccepted, isReferenceRule } from './Definitions';
+import { aliasCandidates, findAliasTarget, findType, isAccepted, isReferenceRule, nearestTarget } from './Definitions';
 import { unreachedBlocks } from './FirstMatch';
 import type { Contender } from './FirstMatch';
 import { groupInline, inlineCollections, isInline, SCHEMA_BLOCK } from './Inline';
@@ -94,6 +95,8 @@ type Place = {
   types: readonly TypeTable[];
   /** Names run-time expressions can read, besides `config`. */
   scope: readonly string[];
+  /** Names expressions evaluated at instantiation can read, besides `config`. */
+  instantiationScope: readonly string[];
   timing: ExpressionTiming | undefined;
   placeholders: boolean;
   /**
@@ -162,6 +165,7 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
   return {
     ...place,
     scope: [...place.scope, ...(options.scope ?? [])],
+    instantiationScope: [...place.instantiationScope, ...(options.instantiationScope ?? [])],
     timing: options.expression ?? place.timing,
     placeholders: options.placeholders ?? place.placeholders,
     fixed: place.fixed || options.events === true,
@@ -344,6 +348,7 @@ class Validation {
     this.rootPlace = {
       types: [type?.types ?? {}, topLevel],
       scope: [],
+      instantiationScope: [],
       timing: undefined,
       placeholders: false,
       fixed: false,
@@ -652,6 +657,10 @@ class Validation {
     node: Node,
   ): { property: ManifestSchema | undefined; inner: Place } {
     const { property, inner } = entered;
+    const schemaOf = property?.['x-tessere']?.schemaOf;
+    if (schemaOf !== undefined && !inner.unresolved) {
+      return this.withSchemaOf(entered, schemaOf);
+    }
     const of = property?.['x-tessere']?.requestOf;
     if (of === undefined || inner.unresolved) {
       return entered;
@@ -661,6 +670,23 @@ class Validation {
       return { property: undefined, inner: { ...inner, unresolved: true, opaque: true } };
     }
     return { property: request, inner: enter(inner, request) };
+  }
+
+  // A value whose schema another type declares (`schemaOf`), such as the
+  // request a test's mock of a connector expects: the schema of the type of
+  // the definition the nearest block written Type(@id) refers to, every
+  // property optional for a partial one. Unknown, it is left unchecked.
+  private withSchemaOf(
+    entered: { property: ManifestSchema | undefined; inner: Place },
+    { field, partial }: { field: SchemaField; partial?: boolean },
+  ): { property: ManifestSchema | undefined; inner: Place } {
+    const id = nearestTarget(this.ancestors.map(({ node }) => node));
+    const declared = fieldSchemaOf(id === undefined ? undefined : this.definitions.get(id)?.type, field);
+    if (declared === undefined) {
+      return { property: undefined, inner: { ...entered.inner, unresolved: true, opaque: true } };
+    }
+    const schema = partial === true ? partialSchema(declared) : declared;
+    return { property: schema, inner: enter(entered.inner, schema) };
   }
 
   // The request schema of the type of the definition that a block's
@@ -1136,18 +1162,26 @@ class Validation {
         continue;
       }
       const attributes = new Map(node.attributes.map((attribute) => [attribute.name, attribute]));
-      // `$id` is the block's own id, when it is a reference (DSL-107).
-      // The first of the attributes named that the block gives, such as a
-      // handler's workflow or agent.
-      const named = [keysOf.reference].flat().find((each) => each === '$id' || attributes.has(each));
+      // `$id` is the block's own id, when it is a reference (DSL-107), and
+      // `$target` the id the nearest block written Type(@id) refers to, the
+      // block or one enclosing it. The first of the attributes named that
+      // the block gives, such as a handler's workflow or agent.
+      const named = [keysOf.reference]
+        .flat()
+        .find((each) => each === '$id' || each === '$target' || attributes.has(each));
+      const target = named === '$target' ? nearestTarget(this.ancestors.map((ancestor) => ancestor.node)) : undefined;
       const reference =
         named === '$id'
           ? node.reference && node.id !== null
             ? new IdReference(node.id, node.location)
             : undefined
-          : named === undefined
-            ? undefined
-            : attributes.get(named)?.value;
+          : named === '$target'
+            ? target === undefined
+              ? undefined
+              : new IdReference(target, node.location)
+            : named === undefined
+              ? undefined
+              : attributes.get(named)?.value;
       if (!(reference instanceof IdReference)) {
         continue;
       }
@@ -1537,10 +1571,11 @@ class Validation {
   // A reference `within` a definition resolves to a block of the kind
   // expected in that definition's collections, such as a query of a step's
   // connector, and nowhere else. The definition is the one the attribute
-  // named refers to, of the block being visited.
+  // named refers to, of the block being visited, or else the one the nearest
+  // block written Type(@id) refers to, as for a test's mock of a connector.
   private checkNestedTarget(reference: IdReference, expected: string, within: string): void {
-    const owner = this.ancestors.at(-1)?.node.attributes.find(({ name }) => name === within)?.value;
-    if (!(owner instanceof IdReference)) {
+    const owner = this.ownerOf(within);
+    if (owner === undefined) {
       return;
     }
     const definition = this.definitions.get(owner.id);
@@ -1566,6 +1601,19 @@ class Validation {
         reference.location,
       );
     }
+  }
+
+  // The definition a reference `within` one belongs to: the one the
+  // attribute named refers to, or the one the nearest block written
+  // Type(@id) refers to.
+  private ownerOf(within: string): IdReference | undefined {
+    const ancestors = this.ancestors.map(({ node }) => node);
+    const owner = ancestors.at(-1)?.attributes.find(({ name }) => name === within)?.value;
+    if (owner instanceof IdReference) {
+      return owner;
+    }
+    const id = nearestTarget(ancestors);
+    return id === undefined ? undefined : new IdReference(id, null);
   }
 
   // A reference resolves to a definition directly in the root's collections,
@@ -1617,7 +1665,7 @@ class Validation {
     }
 
     // The names the expression will be compiled with (DSL-092).
-    const given = place.timing === 'instantiation' ? [] : place.scope;
+    const given = place.timing === 'instantiation' ? place.instantiationScope : place.scope;
     const scope = place.unresolved ? undefined : [CONFIG, ...new Set(given)];
     const { errors, warnings, reads, readsComplete, deterministic } = engine.check(expression.source, scope);
     for (const { message } of errors) {
@@ -1694,8 +1742,9 @@ class Validation {
 
   private checkNamesInScope(names: ReadonlySet<string>, place: Place, location: SourceLocation | null): void {
     // Expressions evaluated at instantiation run before any event exists, so
-    // only `config` is available to them (DSL-092).
-    const scope = place.timing === 'instantiation' ? [] : [...new Set(place.scope)];
+    // only `config` is available to them (DSL-092), and what whoever builds
+    // them gives, such as a test's `fixtures`.
+    const scope = [...new Set(place.timing === 'instantiation' ? place.instantiationScope : place.scope)];
     for (const unknown of names) {
       if (scope.includes(unknown)) {
         continue;

@@ -28,6 +28,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Working with files](#working-with-files)
 - [Working with a database](#working-with-a-database)
 - [Agents](#agents)
+- [Testing scripts](#testing-scripts)
 
 **Operating a service**
 
@@ -1661,6 +1662,27 @@ The agent lists the server's tools when a run starts, and the model sees each on
 
 A tool that reports a failure is an answer: a `ConnectorStep` stores it with `isError`, and the model is told what the tool said. A server's descriptions and results reach the model, which may follow what they say, so use servers you trust. See the [Reference](reference.md#mcpconnector), and [examples/hello-mcp-client](../examples/hello-mcp-client/index.tess), which uses the tools of hello-mcp.
 
+## Testing scripts
+
+A test runs part of your script, with the systems it calls replaced by mocks you describe, and checks what comes out: one step of a workflow, a whole workflow, an agent, or a listener's handling of one event. Tests are written in the script language, in files named after what they test, such as `quote-shipping.test.tess` beside `quote-shipping.tess`:
+
+```text
+TestSuite
+  Test(to-the-netherlands)
+    Workflow(@quote-shipping)
+      params
+        country = "NL"
+        weight = 2
+
+    Expect
+      result
+        cost = 6.95
+```
+
+`tessere test --path .` runs every test file under the current directory, each checked as part of the script that holds the file it tests. No test reaches a real system, so a test gives the same result on every run and every machine, needs no credentials, and can run in CI beside `tessere validate`.
+
+[Testing Tessere scripts](testing.md) is the guide to writing and running tests: testing workflows, steps, agents and listeners; mocks of connectors, models, workflows and agents; expectations, fixtures and suites; and the test files of a project of many files.
+
 ## Logging
 
 A Tessere service writes two logs:
@@ -1794,11 +1816,12 @@ What works today:
 What helps today:
 
 - **`tessere validate`** in CI catches mistakes before a service is deployed.
+- **`tessere test`** runs your tests, with mocks in place of the systems a script calls ([Testing Tessere scripts](testing.md)).
 - **`logLevel = "debug"`** on a workflow or a step shows each step and what it produced ([More detail for one workflow or step](#more-detail-for-one-workflow-or-step)).
 - **A `LogStep`** records a value or an outcome at the point you choose ([Records of your own](#records-of-your-own)).
 - **The `pretty` format** of the `ConsoleSink` makes the app log easy to read in a terminal ([The Logger block](#the-logger-block)).
 
-> **Not available yet.** `tessere test`, which runs tests for a script with its connectors replaced by mocks, and a VS Code extension that stops a workflow at a breakpoint and shows its state, are planned.
+> **Not available yet.** A VS Code extension that stops a workflow at a breakpoint and shows its state is planned.
 
 ## Troubleshooting
 
@@ -1828,6 +1851,7 @@ Building components and distributions is beyond the scope of this guide. [Intern
 ## Where to go next
 
 - The [Reference](reference.md): every block, attribute, command and event.
+- [Testing Tessere scripts](testing.md), to test a script before you run it.
 - The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); [tea-shop](../examples/tea-shop), for bundles, sub-workflows and delays, and a project of many files; and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
 - The smallest example of each feature: [hello-schedule](../examples/hello-schedule/index.tess), [hello-files](../examples/hello-files/index.tess), [hello-agent](../examples/hello-agent/index.tess), [hello-mcp](../examples/hello-mcp/index.tess) and [hello-mcp-client](../examples/hello-mcp-client/index.tess).
 - [Internals](internals.md), to build components and distributions.

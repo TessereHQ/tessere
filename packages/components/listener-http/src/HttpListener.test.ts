@@ -1325,3 +1325,104 @@ describe('lifecycle', () => {
     );
   });
 });
+
+describe('a request it is given to handle (inject)', () => {
+  it('runs it through the routes without listening, and gives the response, its JSON body parsed', async () => {
+    const { listener, events } = listenerOf('my-listener', undefined, { port: 0, host: '127.0.0.1' });
+    const seen: WorkflowRequest[] = [];
+    listener.setRoutes([
+      route({
+        path: '/things/{id}',
+        handlers: [
+          handler('my-workflow', {
+            params: ({ request }) => {
+              const { params, query, headers, body } = request as HttpRequest;
+              return { id: params.id, page: query.page, tag: headers['x-tag'], body };
+            },
+            responders: [responder('ok', { statusCode: 201, body: ({ workflow }) => workflow })],
+          }),
+        ],
+      }),
+    ]);
+    const workflowResolver: WorkflowResolver = (_id, params) => {
+      seen.push(params);
+      return Promise.resolve({ made: true });
+    };
+    const reply = await listener.inject(contextOf(undefined, workflowResolver), {
+      method: 'post',
+      path: '/things/7',
+      query: { page: 2 },
+      headers: { 'X-Tag': 'blue' },
+      body: { name: 'Ada' },
+    });
+    expect(reply).toMatchObject({ statusCode: 201, body: { made: true } });
+    expect(reply.headers['content-type']).toContain('application/json');
+    expect(seen).toEqual([{ id: '7', page: '2', tag: 'blue', body: { name: 'Ada' } }]);
+    expect(events.emitted.map(({ name }) => name)).toEqual(['request.received', 'request.completed']);
+    // It never listens, so it can still start.
+    await listener.start(contextOf());
+    running.push(listener);
+  });
+
+  it('answers a request that matches no route, sends a text body as text, and gives no body as null', async () => {
+    const { listener } = listenerOf('my-listener', undefined, { port: 9 });
+    listener.setRoutes([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            params: ({ request }) => ({ body: (request as HttpRequest).body }),
+            responders: [responder('empty', { statusCode: 204 })],
+          }),
+        ],
+      }),
+    ]);
+    expect(await listener.inject(contextOf(), { method: 'GET', path: '/nothing' })).toMatchObject({
+      statusCode: 404,
+      body: { message: 'Not Found' },
+    });
+    expect(await listener.inject(contextOf(), { method: 'POST', path: '/things', body: 'plain' })).toMatchObject({
+      statusCode: 204,
+      body: null,
+    });
+  });
+
+  it('keeps a body that is not JSON as text, and refuses an event that is not a request', async () => {
+    const { listener } = listenerOf('my-listener', undefined, { port: 9 });
+    listener.setRoutes([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            responders: [responder('text', { headers: () => ({ 'content-type': 'text/plain' }), body: () => 'hello' })],
+          }),
+        ],
+      }),
+    ]);
+    expect(
+      await listener.inject(contextOf(), { method: 'POST', path: '/things', headers: { multi: ['a', 'b'] } }),
+    ).toMatchObject({
+      statusCode: 200,
+      body: 'hello',
+    });
+    await expect(listener.inject(contextOf(), { path: '/things' })).rejects.toThrow(
+      'A request to handle needs a method and a path',
+    );
+    await expect(listener.inject(contextOf(), null)).rejects.toThrow('A request to handle needs a method and a path');
+  });
+
+  it('keeps a JSON body that is not valid JSON as text', async () => {
+    const { listener } = listenerOf('my-listener', undefined, { port: 9 });
+    listener.setRoutes([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            responders: [
+              responder('broken', { headers: () => ({ 'content-type': 'application/json' }), body: () => '{not json' }),
+            ],
+          }),
+        ],
+      }),
+    ]);
+    const reply = await listener.inject(contextOf(), { method: 'POST', path: '/things' });
+    expect(typeof reply.body).toBe('string');
+  });
+});

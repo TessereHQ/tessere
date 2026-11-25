@@ -2,6 +2,7 @@ import type {
   Config,
   Execution,
   IEventEmitter,
+  IInjectable,
   ILogger,
   IListener,
   IResolver,
@@ -76,13 +77,23 @@ type Entry = {
 };
 
 /**
+ * How one time a schedule was due ended, as `inject` gives it: as its
+ * run.completed, run.rejected, run.failed or run.skipped event says, with
+ * the result of its workflow or agent for one that completed.
+ */
+export type ScheduleReply = {
+  outcome: 'completed' | 'rejected' | 'failed' | 'skipped';
+  result?: WorkflowResult;
+};
+
+/**
  * Starts workflows and agents on a timetable of cron expressions (LSN-006):
  * the script type `ScheduleListener`. Each time one of its schedules is due is
  * handled in an execution of its own (LSN-007), with the schedule as
  * `schedule`, which runs the schedule's workflow or agent. Nothing waits for
  * an answer, so how each run ended is an event.
  */
-export class ScheduleListener implements IListener {
+export class ScheduleListener implements IListener, IInjectable {
   private readonly enabled: boolean;
   private readonly timezone: string;
   private entries: Entry[] = [];
@@ -242,6 +253,7 @@ export class ScheduleListener implements IListener {
       entry.running += 1;
     }
     const handled = this.handle(context, entry, due, delay, skip)
+      .then(() => undefined)
       .catch((error: unknown) => {
         // No execution could be started for it, so only the operator is told.
         this.failedUnexpectedly(entry.schedule.getId(), error);
@@ -260,7 +272,13 @@ export class ScheduleListener implements IListener {
   // from the session mapping (EXC-004). A mapping that fails doesn't fail the
   // run: the listener reports it first. Each time ends in exactly one of
   // run.completed, run.rejected, run.failed and run.skipped.
-  private async handle(context: ListenerContext, entry: Entry, due: Date, delay: number, skip: boolean): Promise<void> {
+  private async handle(
+    context: ListenerContext,
+    entry: Entry,
+    due: Date,
+    delay: number,
+    skip: boolean,
+  ): Promise<ScheduleReply> {
     const { schedule, timetable } = entry;
     const value: ScheduleValue = {
       id: schedule.getId(),
@@ -269,23 +287,59 @@ export class ScheduleListener implements IListener {
       time: due.toISOString(),
       date: timetable.dateOf(due),
     };
-    await context.execute({ values: { schedule: value }, session: this.session }, async (execution) => {
+    return context.execute({ values: { schedule: value }, session: this.session }, async (execution) => {
       if (execution.sessionError !== undefined) {
         this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
       }
       if (skip) {
         this.events.emit('run.skipped', { schedule: value.id, time: value.time });
-        return;
+        return { outcome: 'skipped' };
       }
       const call = schedule.getCall();
       const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
       try {
-        await this.run(context, call, execution, fields, delay);
+        return await this.run(context, call, execution, fields, delay);
       } catch (error) {
         this.failedUnexpectedly(value.id, error);
         this.events.emit('run.failed', { ...fields, reason: 'internal' });
+        return { outcome: 'failed' };
       }
     });
+  }
+
+  /**
+   * Handles one time a schedule is due without being started
+   * (`IInjectable`), such as one a test describes: as when it comes, in an
+   * execution of its own, with the schedule's values for that time, whether
+   * the listener and the schedule are enabled or not.
+   *
+   * @param event The `schedule`'s id, and `time`, when it is due, in ISO 8601.
+   * @throws Error if the listener has no such schedule, or it is not due at
+   *   that time.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<ScheduleReply> {
+    const { schedule: id, time } = (event ?? {}) as { schedule?: unknown; time?: unknown };
+    const entry = this.entries.find(({ schedule }) => schedule.getId() === id);
+    if (entry === undefined) {
+      const ids = this.entries.map(({ schedule }) => schedule.getId());
+      throw new Error(
+        `The schedule listener '${this.id}' has no schedule '${String(id)}'. Its schedules: ${ids.length === 0 ? 'none' : ids.join(', ')}`,
+      );
+    }
+    const due = typeof time === 'string' ? new Date(time) : new Date(Number.NaN);
+    if (Number.isNaN(due.getTime())) {
+      throw new Error(
+        `A time to handle the schedule '${String(id)}' at must be a time in ISO 8601, not ${String(time)}`,
+      );
+    }
+    // Only a time the schedule's cron expression gives can come.
+    if (entry.timetable.next(new Date(due.getTime() - 1))?.getTime() !== due.getTime()) {
+      const next = entry.timetable.next(due);
+      throw new Error(
+        `The schedule '${String(id)}' is not due at ${due.toISOString()}${next === undefined ? '' : `: it is next due at ${next.toISOString()}`}`,
+      );
+    }
+    return this.handle(context, entry, due, 0, false);
   }
 
   // Runs the schedule's call: maps its parameters, starts its workflow or
@@ -300,7 +354,7 @@ export class ScheduleListener implements IListener {
     execution: Execution,
     fields: Readonly<Record<string, string>>,
     delay: number,
-  ): Promise<void> {
+  ): Promise<ScheduleReply> {
     this.events.emit('run.started', { ...fields, delay });
     const start = performance.now();
     let params: WorkflowRequest | undefined;
@@ -308,7 +362,7 @@ export class ScheduleListener implements IListener {
       params = await call.getParams(execution.values());
     } catch (error) {
       this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
-      return;
+      return { outcome: 'rejected' };
     }
 
     let result: WorkflowResult;
@@ -317,15 +371,16 @@ export class ScheduleListener implements IListener {
     } catch (error) {
       if (error instanceof WorkflowParamsError) {
         this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
-      } else {
-        // The workflow or agent reports its own failure, with the error
-        // (WF-041).
-        this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+        return { outcome: 'rejected' };
       }
-      return;
+      // The workflow or agent reports its own failure, with the error
+      // (WF-041).
+      this.events.emit('run.failed', { ...fields, reason: call.kind, duration: since(start) });
+      return { outcome: 'failed' };
     }
     execution.set(call.kind, result);
     this.events.emit('run.completed', { ...fields, duration: since(start) });
+    return { outcome: 'completed', result };
   }
 
   // Lets the runs in flight finish, for up to the drain timeout. A run can't

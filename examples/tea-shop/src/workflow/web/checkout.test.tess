@@ -1,0 +1,72 @@
+// Tests of checkout.tess. customer-overview has tests of its own, so here a
+// mock gives its result, and the checkout's own steps run.
+TestSuite
+  description = "The checkout"
+
+  Mocks
+    Workflow(@customer-overview)
+      Call
+        params
+          customerId = "ada"
+        result
+          found = true
+          customerId = "ada"
+          name = "Ada Lovelace"
+          country = "NL"
+          orders = []
+          loyalty
+            tier = "gold"
+            discount = 0.1
+
+  // A payment under 20 euros settles at once, so the delay and the
+  // confirmation are skipped.
+  Test(settles-at-once)
+    Mocks
+      Connector(@backend)
+        Call
+          times = 1
+          request
+            method = "POST"
+            path = "payments"
+            body
+              customerId = "ada"
+              amount = 9.25
+          response
+            status = 201
+            data
+              id = "pay-ada-925"
+              status = "settled"
+
+    Workflow(@checkout)
+      params
+        customerId = "ada"
+        items
+          - sku = "tea"
+            quantity = 1
+
+    Expect
+      result
+        subtotal = 4.5
+        discount = 0.45
+        shipping = 5.2
+        total = 9.25
+        payment
+          id = "pay-ada-925"
+          status = "settled"
+          waited = 0
+
+  // The HaltStep inside the basket ends the whole workflow, before any
+  // payment: the backend connector has no mock here, so a call would fail.
+  Test(unknown-item)
+    Workflow(@checkout)
+      params
+        customerId = "ada"
+        items
+          - sku = "mug"
+            quantity = 1
+
+    Expect
+      result
+        error = "unknown-item"
+        skus
+          - "mug"

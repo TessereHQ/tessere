@@ -1,5 +1,5 @@
 export { BUILT_IN_RESPONSES, HttpListener } from './HttpListener';
-export type { HttpListenerConfig, HttpListenerEvent, HttpListenerOptions } from './HttpListener';
+export type { HttpListenerConfig, HttpListenerEvent, HttpListenerOptions, HttpReply } from './HttpListener';
 export { Handler } from './Handler';
 export { Route } from './Route';
 export type { HttpMethod, RouteExtension } from './Route';

@@ -22,22 +22,25 @@ The details of everything a script author uses: the `tessere` command, the scrip
 tessere <command> [arguments] [options]
 ```
 
-| Command    | Arguments                                                         | What it does                                                                                              | Exit code                                                     |
-| ---------- | ----------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `validate` | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                       | 0 if there are no errors, 1 otherwise                         |
-| `run`      | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                | 0 after it stops, 1 if the script has errors or doesn't start |
-| `bundle`   | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script) | 0 if it was written, 1 if the script has errors               |
+| Command    | Arguments                                                         | What it does                                                                                                                                     | Exit code                                                     |
+| ---------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `validate` | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                              | 0 if there are no errors, 1 otherwise                         |
+| `run`      | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                       | 0 after it stops, 1 if the script has errors or doesn't start |
+| `bundle`   | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                        | 0 if it was written, 1 if the script has errors               |
+| `test`     | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests) | 0 if every test passes, 1 otherwise                           |
 
-| Command option         | Commands                    | What it does                                                                                          |
-| ---------------------- | --------------------------- | ----------------------------------------------------------------------------------------------------- |
-| `--root`, `-r` `<dir>` | `validate`, `run`, `bundle` | The project root, which the script's imports and files can't leave. By default the script's directory |
+| Command option            | Commands                            | What it does                                                                                                                                                  |
+| ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root`, `-r` `<dir>`    | `validate`, `run`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
+| `--script`, `-s` `<file>` | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
+| `--only` `<ids>`          | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
 
 | Option            | What it does     |
 | ----------------- | ---------------- |
 | `--quiet`, `-q`   | Only show errors |
 | `--nocolor`, `-c` | Don't use colors |
 
-Without arguments, `tessere` shows its commands. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
+Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 
 When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
 
@@ -68,6 +71,14 @@ data/shop.yaml          ┘
 
 `src/index.tess` reads `%yaml("../data/shop.yaml")%`, and `dist/index.tess` holds `%yaml("data:application/yaml;base64,…")%`.
 
+### Running tests
+
+`tessere test` runs the test files of `--path`, which it always needs: a directory's, at any depth, outside `node_modules`, such as `.` for the current directory's, or one test file. A path to any other file is refused. A test file `<name>.test.tess` tests `<name>.tess` beside it, and is checked against the scripts that hold that file. Their main files, whose block is `Project`, are looked for in the test file's directory, then in each one above, as far as `--root`, if it is given, until a directory has any. Of these, the scripts are those that import the file, at any depth, or are it. A test file with no such file beside it is checked against every main file of that directory, and one that no script holds isn't run. `--script` names the script for every test file instead.
+
+Each script is checked first, and then each of its test files as part of it, as if its `TestSuite` were a block of the script's `Project`. A script with errors runs no tests: its test files are reported as not run. A test file with errors runs none of its own, and one checked against two scripts runs against each. Each test builds what it uses, with its [mocks](#mocks) in place, every other connector and model replaced by one that refuses every call, and its `env` as the only environment the script's placeholders read; the machine's environment and `.env` aren't read for them. No listener starts. The tests run one after another.
+
+The report goes to stdout: each file, by its suite's `description`, if it gives one, and its path, after it the script it was checked against if there are several, each test with a ✓ or a ✗, and for a test that failed, what it found wrong, with the line of the test file, and the app log of its run. The system log goes to its sinks from `LOG_LEVEL`, `error` if it is not set. The report names each test under the suites that hold it. The blocks of a test file are [TestSuite](#testsuite), [Test](#test), [Expect](#expect), [Check](#check) and [Mocks](#mocks). [Testing Tessere scripts](testing.md) is the guide to writing them.
+
 ### Environment
 
 | Name           | What it is                                                                                                                                                                                                 |
@@ -78,7 +89,7 @@ data/shop.yaml          ┘
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
-> **Not available yet.** `tessere components`, which lists the blocks a distribution offers; `tessere test`, `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
+> **Not available yet.** `tessere components`, which lists the blocks a distribution offers; `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
 
 ## Script syntax
 
@@ -245,32 +256,34 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 
 ### Names in scope
 
-| Where                                              | Names                                              |
-| -------------------------------------------------- | -------------------------------------------------- |
-| The project's `Config`                             | `config`, with the keys above                      |
-| Other values evaluated at start                    | `config`                                           |
-| A listener's `Session`                             | `config`, `request`                                |
-| A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars` |
-| A `ScheduleListener`'s `Session`                   | `config`, `schedule`                               |
-| A `ScheduleListener`'s `Schedules`                 | `config`, `schedule`, `session`                    |
-| A `FilesystemListener`'s `Session`                 | `config`, `file`                                   |
-| A `FilesystemListener`'s `Watchers`                | `config`, `file`, `session`                        |
-| A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                        |
-| The `Rules` of a workflow's or an agent's `Params` | `config`, `params`                                 |
-| The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`     |
+| Where                                              | Names                                                                           |
+| -------------------------------------------------- | ------------------------------------------------------------------------------- |
+| The project's `Config`                             | `config`, with the keys above                                                   |
+| Other values evaluated at start                    | `config`                                                                        |
+| A listener's `Session`                             | `config`, `request`                                                             |
+| A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars`                              |
+| A `ScheduleListener`'s `Session`                   | `config`, `schedule`                                                            |
+| A `ScheduleListener`'s `Schedules`                 | `config`, `schedule`, `session`                                                 |
+| A `FilesystemListener`'s `Session`                 | `config`, `file`                                                                |
+| A `FilesystemListener`'s `Watchers`                | `config`, `file`, `session`                                                     |
+| A workflow's `Steps` and `Result`                  | `config`, `params`, `state`                                                     |
+| The `Rules` of a workflow's or an agent's `Params` | `config`, `params`                                                              |
+| The `Logger`'s `layout`                            | `config`, `log`, `session`, `workflow`, `vars`                                  |
+| A test file's `TestSuite`                          | `config`, `fixtures`, and the names its entries add, such as a mock's `request` |
 
-| Name       | What it is                                                                             |
-| ---------- | -------------------------------------------------------------------------------------- |
-| `config`   | The project's `Config`: every key, by name                                             |
-| `request`  | The incoming request ([Route](#route) describes an HTTP request)                       |
-| `schedule` | The schedule that is due, and when ([ScheduleListener](#schedulelistener))             |
-| `file`     | The file that changed, and how ([FilesystemListener](#filesystemlistener))             |
-| `session`  | The request's session: its `id`, and what the listener's `Session` gave                |
-| `workflow` | The result of the last workflow a handler ran; undefined before the first              |
-| `vars`     | What handlers stored with `store`                                                      |
-| `params`   | The workflow's parameters, with defaults applied                                       |
-| `state`    | The value of each step that has run so far, under the step's id                        |
-| `log`      | The log record being written, with `log.workflow`, the workflow and step it belongs to |
+| Name       | What it is                                                                                  |
+| ---------- | ------------------------------------------------------------------------------------------- |
+| `config`   | The project's `Config`: every key, by name                                                  |
+| `request`  | The incoming request ([Route](#route) describes an HTTP request)                            |
+| `schedule` | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                  |
+| `file`     | The file that changed, and how ([FilesystemListener](#filesystemlistener))                  |
+| `session`  | The request's session: its `id`, and what the listener's `Session` gave                     |
+| `workflow` | The result of the last workflow a handler ran; undefined before the first                   |
+| `vars`     | What handlers stored with `store`                                                           |
+| `params`   | The workflow's parameters, with defaults applied                                            |
+| `state`    | The value of each step that has run so far, under the step's id                             |
+| `log`      | The log record being written, with `log.workflow`, the workflow and step it belongs to      |
+| `fixtures` | A test's [fixtures](testing.md#fixtures): those of its file, its suites and itself, by name |
 
 The names are read-only. Using a name that isn't in scope is a `DSL_UNKNOWN_NAME` error, and reading a key of `config` that isn't defined is a `DSL_UNKNOWN_CONFIG_KEY` error.
 
@@ -1805,6 +1818,118 @@ The first watcher, in order, whose `paths` match a file's path, whose `ignore` d
 | `**`                 | Any file under the root                                |
 
 A name that starts with a dot, as temporary files' do, is matched only by a pattern that names the dot, such as `inbox/.*`. A pattern that is absolute, that holds `..` or `\`, or that starts with `!` stops `tessere run` with an error that names the watcher and its line; `tessere validate` doesn't check them yet. Only the directory part of each pattern is watched, such as `inbox` for `inbox/*.json`, and one that doesn't exist yet is watched for.
+
+### TestSuite
+
+The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. A draft, described in [the proposal](proposals/testing.md). [Manifest](../packages/components/test/manifest.yaml)
+
+| Entry                         | Value                                                                                                                                                                                       | Required | Default | Expression |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `description`                 | String. The file's suite's is shown in the report before its path                                                                                                                           |          |         | —          |
+| `env`                         | Strings, by name: the environment variables and secrets the script's placeholders read, the only ones they read. A nested suite's replace those of the suites around it with the same names |          |         | —          |
+| `fixtures`                    | Values by name, literals or files, that the tests of the suite read as `fixtures.<name>`, at any depth. A nested suite's replace those of the suites around it with the same names          |          |         | —          |
+| `Mocks`                       | [Mocks](#mocks) for every test of the suite, at any depth, which add to those around it                                                                                                     |          |         | —          |
+| `Test` and `TestSuite` blocks | [Test](#test) blocks, and suites nested in it, written directly in `TestSuite`, each with an id, in the order they run                                                                      | Yes      |         | —          |
+
+### Test
+
+One test: a call, and what it must give. It takes an id, unique in its file.
+
+| Entry                                            | Value                                                                                                            | Required         | Default | Expression |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------- | ------- | ---------- |
+| `description`                                    | String                                                                                                           |                  |         | —          |
+| `env`                                            | Strings, by name, which replace those of the suites around it with the same names                                |                  |         | —          |
+| `fixtures`                                       | Values by name, which replace those of the suites around it with the same names                                  |                  |         | —          |
+| `Mocks`                                          | [Mocks](#mocks) of its own, whose calls are tried before those of the suites around it, for the same definitions |                  |         | —          |
+| `Workflow(@id)`, `Agent(@id)` or `Listener(@id)` | Its call: see below                                                                                              | Yes, exactly one |         |            |
+| `Expect`                                         | [Expect](#expect): what the call must give. Without it, the call must complete                                   |                  |         |            |
+
+| Call            | Entry    | Value                                                                                                                               | Expression |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `Workflow(@id)` | `params` | The workflow's parameters, checked against its `Params`                                                                             | At start   |
+|                 | `step`   | String: the id of one of its steps, at any depth, to run that step only                                                             | —          |
+|                 | `state`  | The values the steps before `step` would have stored, by their ids                                                                  | At start   |
+| `Agent(@id)`    | `params` | The agent's parameters, checked against its `Params`                                                                                | At start   |
+| `Listener(@id)` | `event`  | Required: the event, of the shape its listener type takes, checked against it ([Testing a listener](testing.md#testing-a-listener)) | At start   |
+
+Every connector and model of the script is replaced in a test, by its mock, or by one that refuses every call; the script's `Logger` is replaced, and no listener starts. Only what the test uses is built.
+
+### Expect
+
+What a test's call must give. Each value is an example: an object checks only the keys it gives, a list its length and each entry, and any other value must be equal.
+
+| Entry          | Value                                                                                                   | Expression |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
+| `outcome`      | `completed`, `rejected` or `failed`, and for a step `skipped` or `halted`. `completed` if not given     | —          |
+| `result`       | A workflow's or an agent's result, or a halting step's                                                  | At start   |
+| `value`        | A step's value                                                                                          | At start   |
+| `state`        | The values of the steps that ran, by their ids                                                          | At start   |
+| `reply`        | A listener's reply                                                                                      | At start   |
+| `error`        | The error the call ended with: its `message`, its `code`, and its other fields, such as `problems`      | At start   |
+| `that`         | Boolean: must give `true`. Reads `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
+| `Check` blocks | [Check](#check) blocks, written directly in `Expect`                                                    | —          |
+
+### Check
+
+Compares one value of what a test's call gave with matchers, each of which must hold. It takes an optional id, which names it in the report.
+
+| Entry                                                              | Value                                                                                            | Expression |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------- |
+| `value`                                                            | Required: the value, from `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
+| `equals`                                                           | Equal to it entirely                                                                             | At start   |
+| `like`                                                             | Matches it as an example                                                                         | At start   |
+| `oneOf`                                                            | List: equal to one of its values                                                                 | At start   |
+| `greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual` | Number                                                                                           | At start   |
+| `closeTo`, `tolerance`                                             | Numbers: differs by less than `tolerance`, 0.005 if not given                                    | At start   |
+| `length`                                                           | Integer: the entries of a list, or the characters of a text                                      | At start   |
+| `contains`                                                         | A list's entry, matched as an example, or a text's part                                          | At start   |
+| `matches`                                                          | String: a regular expression that must match the whole text                                      | At start   |
+| `startsWith`, `endsWith`                                           | String                                                                                           | At start   |
+| `type`                                                             | `string`, `number`, `integer`, `boolean`, `object`, `array` or `null`                            | At start   |
+| `defined`                                                          | Boolean: `true` for anything but `undefined`, `false` for `undefined`                            | At start   |
+| `not`                                                              | Matchers, none of which may hold                                                                 | —          |
+
+A matcher given a value of another type fails rather than converts it.
+
+### Mocks
+
+The definitions of the script that a test replaces, by their ids, written directly in `Mocks`.
+
+| Mock             | Entries                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `Connector(@id)` | `Call` blocks; `tools`, for a connector that offers tools: each with its `name`, `description` and `input`; `replace` |
+| `Workflow(@id)`  | `Call` blocks; `replace`                                                                                              |
+| `Agent(@id)`     | `Call` blocks; `replace`                                                                                              |
+| `Model(@id)`     | `Reply` blocks, one for each time the model is asked, in order                                                        |
+
+A `Call` takes an optional id. Calls are tried in order, and the first that matches, and isn't used up, answers. For the same definition, a test's calls are tried first, then those of each suite around it, from the innermost out, and the file's last. A mock of a connector, a workflow or an agent that says `replace = true` replaces the mocks of the same definition around it instead; a mock of a model always does, since its replies are one conversation. A mock's other entries, such as a connector's `tools`, replace those around it.
+
+| `Call` of a connector | Value                                                                                                   | Expression |
+| --------------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
+| `times`               | Integer: how many times it must be made. Any number of times, none included, if not given               | —          |
+| `request`             | An example of the requests it answers, checked against the connector's request, with every key optional | At start   |
+| `condition`           | Boolean: whether it answers a request. Reads `request`                                                  | Per call   |
+| `response`            | What the connector gives, checked against its response, with its defaults. Reads `request`              | Per call   |
+| `error`               | Instead of a `response`: `message`, and `code` and other fields, which the call fails with              | At start   |
+
+| `Call` of a workflow or an agent | Value                                                                                 | Expression |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ---------- |
+| `times`                          | As for a connector                                                                    | —          |
+| `params`                         | An example of the params it answers, checked against the `Params` of what it replaces | At start   |
+| `condition`                      | Boolean. Reads `params`                                                               | Per call   |
+| `result`                         | What it gives, checked against the `Result` of what it replaces. Reads `params`       | Per call   |
+| `error`                          | Instead of a `result`, as for a connector                                             | At start   |
+
+| `Reply` of a model | Value                                                                                                                | Expression |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `condition`        | Boolean: whether the request, `request`, is as the test expects. A reply whose condition gives `false` fails the run | Per call   |
+| `text`             | String: the model's text                                                                                             | At start   |
+| `answer`           | An answer of the shape of the asker's `Result`, given as structured output                                           | At start   |
+| `calls`            | The tools it asks for: each `tool`, its name, and `input`                                                            | At start   |
+| `stop`             | `max_tokens` or `refusal`                                                                                            | —          |
+| `usage`            | `input` and `output`: the tokens it counts                                                                           | —          |
+
+Every expression of a mock, at start or per call, also reads `fixtures`. A connector that no mock names refuses every call, and so does a model. A mock's failures, a request nothing answers, a call made fewer or more times than `times`, a reply left unused, fail the test.
 
 ### Blocks not in the Standard Distribution yet
 

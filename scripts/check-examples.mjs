@@ -10,15 +10,18 @@
  * `index.tess` or `src/index.tess`; the docs' script is `docs/index.tess`. A script runs on the
  * distribution whose `services.yaml` is in its example's directory, if there is one, and on the
  * Standard Distribution, `packages/runtime/services.yaml`, otherwise. Any diagnostic, a warning
- * included, fails the check.
+ * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
+ * `tessere test --path <example>` runs them, each against the script that holds the file it tests,
+ * and any test that fails, or file that can't run, fails the check.
  *
  * This is what keeps the examples and the docs in step with the code. The tests never read them
  * (NFR-018): they are documentation, which changes for its readers, so a test that relied on one
  * would change what it tests whenever the documentation did.
  */
-import { existsSync, readdirSync } from 'node:fs';
+import { existsSync, globSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { Runtime } from '@tessere/runtime';
+import { Runtime, TEST_FILES } from '@tessere/runtime';
+import { passed, reportLines } from '@tessere/test';
 import { root } from './workspace.mjs';
 
 const standard = join(root, 'packages/runtime/services.yaml');
@@ -27,7 +30,7 @@ const env = { LOG_LEVEL: 'fatal' };
 
 // Each script, with the service definition of the distribution it runs on.
 function scripts() {
-  const found = [{ script: join(root, 'docs/index.tess'), services: standard }];
+  const found = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), services: standard }];
   const examples = join(root, 'examples');
   for (const entry of readdirSync(examples, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
@@ -40,23 +43,52 @@ function scripts() {
       process.exit(1);
     }
     const own = join(dir, 'services.yaml');
-    found.push({ script, services: existsSync(own) ? own : standard });
+    found.push({ dir, script, services: existsSync(own) ? own : standard });
   }
   return found;
 }
 
+// Whether a directory, outside node_modules, holds test files.
+function hasTests(dir) {
+  const exclude = (path) => path.split(/[\\/]/).includes('node_modules');
+  return globSync(TEST_FILES, { cwd: dir, exclude }).length > 0;
+}
+
 let failed = 0;
+let tested = 0;
 const checked = scripts();
-for (const { script, services } of checked) {
+for (const { dir, script, services } of checked) {
   const runtime = await Runtime.create(services, { env });
+  const on = services === standard ? 'the Standard Distribution' : relative(root, services);
   try {
     const { diagnostics } = await runtime.validate(script);
     if (diagnostics.length > 0) {
       failed += 1;
-      const on = services === standard ? 'the Standard Distribution' : relative(root, services);
       console.error(`${relative(root, script)}, on ${on}:`);
       for (const diagnostic of diagnostics) {
         console.error(`  ${String(diagnostic).replaceAll('\n', '\n  ')}`);
+      }
+      continue;
+    }
+    if (!hasTests(dir)) {
+      continue;
+    }
+    // The tests of the example's directory, as tessere test --path runs them.
+    tested += 1;
+    const result = await runtime.test(dir);
+    if (result.diagnostics.length > 0) {
+      failed += 1;
+      console.error(`The scripts of the tests in ${relative(root, dir)}, on ${on}:`);
+      for (const diagnostic of result.diagnostics) {
+        console.error(`  ${String(diagnostic).replaceAll('\n', '\n  ')}`);
+      }
+      continue;
+    }
+    if (!passed(result.files)) {
+      failed += 1;
+      console.error(`The tests in ${relative(root, dir)}, on ${on}:`);
+      for (const line of reportLines(result.files, { relativeTo: root })) {
+        console.error(`  ${line}`);
       }
     }
   } finally {
@@ -65,7 +97,7 @@ for (const { script, services } of checked) {
 }
 
 if (failed > 0) {
-  console.error(`${failed} of ${checked.length} example scripts are not valid.`);
+  console.error(`${failed} of ${checked.length} example scripts are not valid, or their tests fail.`);
   process.exit(1);
 }
-process.stderr.write(`All ${checked.length} example scripts are valid.\n`);
+process.stderr.write(`All ${checked.length} example scripts are valid, and the tests of ${tested} of them pass.\n`);

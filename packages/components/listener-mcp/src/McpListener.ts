@@ -8,6 +8,7 @@ import type {
   ExpressionContext,
   IEventEmitter,
   IExecutionContext,
+  IInjectable,
   ILogger,
   IListener,
   IResolver,
@@ -39,6 +40,20 @@ export type McpRequest = {
   method: string;
   path: string;
   headers: Readonly<Record<string, string | string[] | undefined>>;
+};
+
+/**
+ * What the listener gives for a call of a tool it is given to handle
+ * (`inject`): what the calling agent would get, as MCP's result of a tool
+ * call holds it.
+ */
+export type McpReply = {
+  /** The result as content, such as `{ type: 'text', text }`. */
+  content: readonly unknown[];
+  /** The result as an object, when it is one. */
+  structuredContent?: Record<string, unknown>;
+  /** Whether the call failed: its content says why. */
+  isError?: boolean;
 };
 
 /** The events an MCP listener emits (LMCP-006). */
@@ -147,7 +162,7 @@ function errorOf(error: string, problems?: readonly unknown[]): CallToolResult {
  * transport (LMCP-001): the script type `McpListener`. Each request is handled
  * in an execution of its own (LSN-007), with the request as `request`.
  */
-export class McpListener implements IListener {
+export class McpListener implements IListener, IInjectable {
   private tools: readonly McpTool[] = [];
   private server: HttpServer | undefined;
   private handler: McpHttpHandler | undefined;
@@ -284,6 +299,51 @@ export class McpListener implements IListener {
     await this.handler?.close();
     this.handler = undefined;
     this.logger.info('The MCP listener stopped', { listener: this.id });
+  }
+
+  /**
+   * Handles one call of a tool without listening (`IInjectable`), such as one
+   * a test describes: in an execution of its own, as a `tools/call` request
+   * is, with the request's `headers` for its session mapping, and the
+   * parameters the script binds.
+   *
+   * @param event The `tool`'s name, its `arguments`, and the request's
+   *   `headers`, if any.
+   * @returns What the calling agent would get: the result as content, or what
+   *   went wrong, with `isError`.
+   * @throws Error if the listener offers no such tool.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<McpReply> {
+    const {
+      tool: name,
+      arguments: args = {},
+      headers = {},
+    } = (event ?? {}) as {
+      tool?: unknown;
+      arguments?: Record<string, unknown>;
+      headers?: Readonly<Record<string, string | string[]>>;
+    };
+    const tool = this.tools.find((each) => each.getId() === name);
+    if (tool === undefined) {
+      const names = this.tools.map((each) => each.getId());
+      throw new Error(
+        `The MCP listener '${this.id}' has no tool '${String(name)}'. Its tools: ${names.length === 0 ? 'none' : names.join(', ')}`,
+      );
+    }
+    const request: McpRequest = { method: 'POST', path: this.config.path ?? '/mcp', headers };
+    return context.execute({ values: { request }, session: this.session }, (execution) => {
+      if (execution.sessionError !== undefined) {
+        this.events.emit('session.unmapped', { error: execution.sessionError });
+      }
+      return this.current.run(execution, async (): Promise<McpReply> => {
+        const { content, structuredContent, isError } = await this.call(tool, args, context, undefined);
+        return {
+          content,
+          ...(isRecord(structuredContent) ? { structuredContent } : {}),
+          ...(isError === undefined ? {} : { isError }),
+        };
+      });
+    });
   }
 
   // One MCP server for one request, as the SDK's stateless serving asks for:

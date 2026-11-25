@@ -13,6 +13,10 @@
 # The type of a script's root block.
 root: Project
 
+# The type of a test file's root block, such as index.test.tess's, which
+# tessere test checks as part of the script it tests.
+testRoot: TestSuite
+
 # The distribution's top-level types are the union of the top-level types in
 # these packages' manifests.
 components:
@@ -38,6 +42,7 @@ components:
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/sink-splunk'
+  - '@tessere/test'
 
 # Shared services: created once and injected wherever a manifest names them,
 # such as "@Logger" in construct.args.

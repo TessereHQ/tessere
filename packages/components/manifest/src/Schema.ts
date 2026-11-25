@@ -48,6 +48,7 @@ export function instanceSchema(
     options?.reference !== undefined ||
     options?.expression === 'runtime' ||
     options?.requestOf !== undefined ||
+    options?.schemaOf !== undefined ||
     options?.schema !== undefined
   ) {
     return true;

@@ -120,6 +120,26 @@ types:
             time: { type: string, description: 'When it was due, ISO 8601 in UTC' }
             reason: { enum: [workflow, agent, internal] }
             duration: { type: number, description: Milliseconds }
+    # What a test sends the listener: one time a schedule is due, which it
+    # handles as when it comes, without being started (IInjectable); and how
+    # the run ended.
+    inject:
+      event:
+        type: object
+        properties:
+          # The id of one of its schedules.
+          schedule: { type: string }
+          # When it is due, in ISO 8601: a time its cron expression gives.
+          time: { type: string }
+        required: [schedule, time]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          outcome: { enum: [completed, rejected, failed, skipped] }
+          # The result of its workflow or agent, for a run that completed.
+          result: {}
+        additionalProperties: false
     construct:
       args: [$id, description, enabled, Config, Session, '@Logger', $events]
       calls:

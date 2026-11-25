@@ -43,7 +43,7 @@ const MINIMUM = 80;
 // minimum; `test:cov` says when.
 const EXEMPTIONS = {
   config: { statements: 0, functions: 0, lines: 0 },
-  runtime: { statements: 31, branches: 39, functions: 42, lines: 30 },
+  runtime: { statements: 65, branches: 66, functions: 69, lines: 64 },
   'validator-jsonschema': { statements: 0, functions: 0, lines: 0 },
 };
 const reportDir = join(root, 'reports', 'coverage');

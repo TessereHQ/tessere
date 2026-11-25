@@ -70,6 +70,23 @@ types:
           x-tessere: { expression: runtime }
       required: [method, path]
       additionalProperties: false
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too.
+    response:
+      type: object
+      properties:
+        status: { type: integer, description: The HTTP status code. }
+        statusText: { type: string, default: '' }
+        headers:
+          type: object
+          description: Header names, in lower case, and values; set-cookie and headers that repeat as lists.
+          additionalProperties: { type: [string, array] }
+          default: {}
+        data:
+          description: The body, parsed when it is JSON, and as text otherwise.
+          default: null
+      required: [status]
+      additionalProperties: false
     # One event for each call, and one for each retry. The url is without its
     # query string, which can hold secrets.
     events:

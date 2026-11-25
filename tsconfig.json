@@ -119,6 +119,9 @@
       "path": "packages/components/sink-splunk"
     },
     {
+      "path": "packages/components/test"
+    },
+    {
       "path": "packages/components/validator-jsonschema"
     },
     {
