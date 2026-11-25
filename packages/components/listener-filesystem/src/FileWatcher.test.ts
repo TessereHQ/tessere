@@ -1,13 +1,30 @@
 import { appendFile, mkdir, mkdtemp, realpath, rename, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { basename, join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { Sandbox } from '@tessere/connector-filesystem';
 import { watchFiles } from './FileWatcher';
 import type { Change, IFileWatcher } from './FileWatcher';
 
 // These tests watch real directories with chokidar, so that an upgrade of it
 // that changes what the listener relies on fails here.
+//
+// On macOS, Node watches directories with FSEvents, which starts watching a
+// directory a moment after it is asked to, on a thread of its own, and stops
+// and starts again whenever a directory is added to or removed from what the
+// process watches. A change in that moment goes unreported, so a test that
+// relies on notifications first waits for the watcher to be `live` in the
+// directory it changes. The file watcher looks at the files once more after
+// starting, which finds such a change, but these tests are about the
+// notifications, so they turn that off: otherwise it could find a probe that
+// no notification reported. FileWatcher.events.test.ts tests it.
+
+// Each step may wait up to five seconds, so a test may take longer than Jest's
+// default five seconds, and a step that fails says which one it was.
+jest.setTimeout(30_000);
+
+// The name of the file that `live` writes, whose changes are kept apart.
+const PROBE = '.probe';
 
 let base: string;
 let root: string;
@@ -27,18 +44,37 @@ afterEach(async () => {
   await rm(base, { recursive: true, force: true });
 });
 
-// Starts a watcher, and keeps the changes it reports.
+// Starts a watcher, and keeps the changes it reports, except those to probes.
 async function watching(paths: string[], options: { settle?: number; poll?: number } = {}) {
+  const settle = options.settle ?? 0;
   const changes: Change[] = [];
+  const probes: Change[] = [];
   const errors: unknown[] = [];
   watcher = await watchFiles(
-    { sandbox: Sandbox.open(root), paths, settle: options.settle ?? 0, poll: options.poll ?? 0 },
+    { sandbox: Sandbox.open(root), paths, settle, poll: options.poll ?? 0, rescan: 0 },
     {
-      change: (change) => changes.push(change),
+      change: (change) => (basename(change.path) === PROBE ? probes : changes).push(change),
       error: (error) => errors.push(error),
     },
   );
-  return { changes, errors };
+
+  // Resolves once the watcher reports a change in `dir`, a watched directory,
+  // and so also in each directory watched before it. Writes a probe into it
+  // until one is reported, and removes it again.
+  async function live(dir: string): Promise<void> {
+    const probe = `${dir}/${PROBE}`;
+    const deadline = Date.now() + 5000;
+    while (!probes.some(({ path }) => path === probe)) {
+      if (Date.now() > deadline) {
+        throw new Error(`Timed out waiting for the watcher to report a change in ${dir}`);
+      }
+      await writeFile(join(root, probe), 'probe');
+      await new Promise((resolve) => setTimeout(resolve, settle + 100));
+    }
+    await rm(join(root, probe));
+  }
+
+  return { changes, errors, live };
 }
 
 // Waits until `predicate` holds, for up to five seconds.
@@ -46,7 +82,7 @@ async function until(predicate: () => boolean): Promise<void> {
   const deadline = Date.now() + 5000;
   while (!predicate()) {
     if (Date.now() > deadline) {
-      throw new Error('Timed out waiting');
+      throw new Error(`Timed out waiting until ${predicate.toString()}`);
     }
     await new Promise((resolve) => setTimeout(resolve, 20));
   }
@@ -82,7 +118,8 @@ describe('watchFiles', () => {
   });
 
   it('reports a file created, changed and deleted', async () => {
-    const { changes } = await watching(['inbox']);
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
     await place('inbox/a.json', 'a');
     await until(() => changes.length === 1);
     await appendFile(join(root, 'inbox', 'a.json'), 'bc');
@@ -95,7 +132,8 @@ describe('watchFiles', () => {
   });
 
   it('reports a file renamed into place once, as a program that writes atomically does', async () => {
-    const { changes } = await watching(['inbox']);
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
     await writeFile(join(root, 'inbox', '.a.json.tmp'), 'whole');
     await rename(join(root, 'inbox', '.a.json.tmp'), join(root, 'inbox', 'a.json'));
     await until(() => changes.some(({ path }) => path === 'inbox/a.json'));
@@ -105,7 +143,8 @@ describe('watchFiles', () => {
   });
 
   it('waits for a file being written to settle', async () => {
-    const { changes } = await watching(['inbox'], { settle: 300 });
+    const { changes, live } = await watching(['inbox'], { settle: 300 });
+    await live('inbox');
     await writeFile(join(root, 'inbox', 'big.csv'), 'part one,');
     await new Promise((resolve) => setTimeout(resolve, 100));
     await appendFile(join(root, 'inbox', 'big.csv'), 'part two');
@@ -118,7 +157,8 @@ describe('watchFiles', () => {
 
   it('reports no link, and nothing below a linked directory', async () => {
     await symlink(join(base, 'outside', 'secret.txt'), join(root, 'inbox', 'existing-link.txt'));
-    const { changes } = await watching(['inbox']);
+    const { changes, live } = await watching(['inbox']);
+    await live('inbox');
     await symlink(join(base, 'outside', 'secret.txt'), join(root, 'inbox', 'link.txt'));
     await symlink(join(base, 'outside'), join(root, 'inbox', 'out'));
     await writeFile(join(base, 'outside', 'more.txt'), 'more');
@@ -133,8 +173,14 @@ describe('watchFiles', () => {
 
   it('watches a directory that does not exist yet, and a single file', async () => {
     await mkdir(join(root, 'config'));
-    const { changes } = await watching(['later', 'config/prices.yaml']);
+    const { changes, live } = await watching(['inbox', 'later', 'config/prices.yaml']);
+    // Created before the notifications start, `later` would go unnoticed, and
+    // so unwatched.
+    await live('inbox');
     await mkdir(join(root, 'later'));
+    // Watching `later` once it appears restarts the notifications, so being
+    // live in it is being live in all.
+    await live('later');
     await place('later/a.json', 'a');
     await place('config/prices.yaml', 'tea: 3');
     await writeFile(join(root, 'config', 'other.yaml'), 'no');
