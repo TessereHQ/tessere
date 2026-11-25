@@ -316,8 +316,14 @@ class Build {
     return Object.fromEntries(entries);
   }
 
+  // A resolver of a value. One that is a single expression carries its text
+  // and place in the script, so that a component can point at it, as an
+  // AssertStep whose condition does not hold does.
   private async resolver(value: ServiceModelValue, scope: readonly string[]): Promise<IResolver> {
     const evaluate = await this.compile(value, scope);
+    if (isMarked(value) && value[SERVICE_MODEL_VALUE_KEY] === 'expression') {
+      return { resolve: evaluate, origin: { expression: value.source, location: value.location } };
+    }
     return { resolve: evaluate };
   }
 

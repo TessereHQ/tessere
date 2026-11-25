@@ -78,27 +78,27 @@ Here `...` stands for content that the example leaves out. Each block has a **ty
 
 Under the hood, most of the things you use in Tessere are implemented as **components**: the HTTP listener, workflows, connectors and the logger are all components, and every type of block in a script comes from one. That is all you need to know about components to write scripts. The ones that come with Tessere are npm packages. The table shows the blocks each one provides, and where this guide describes them:
 
-| Component                       | Blocks                                                                                                    | Described in                                                                      |
-| ------------------------------- | --------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `@tessere/project`              | `Project`                                                                                                 | [Writing scripts](#writing-scripts)                                               |
-| `@tessere/config`               | `Config`                                                                                                  | [Configuration](#configuration)                                                   |
-| `@tessere/workflow`             | `Workflow`, `DataStep`, `HaltStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep` | [Workflows](#workflows)                                                           |
-| `@tessere/listener-http`        | `HttpListener`, `Route`, `Handler`, `Responder`, `HttpResponder`                                          | [Receiving requests](#receiving-requests)                                         |
-| `@tessere/listener-schedule`    | `ScheduleListener`, `Schedule`                                                                            | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
-| `@tessere/listener-filesystem`  | `FilesystemListener`, `Watcher`                                                                           | [Working with files](#working-with-files)                                         |
-| `@tessere/listener-mcp`         | `McpListener`                                                                                             | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
-| `@tessere/connector-http`       | `HttpConnector`                                                                                           | [Calling other systems](#calling-other-systems)                                   |
-| `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                     | [Working with files](#working-with-files)                                         |
-| `@tessere/connector-mcp`        | `McpConnector`                                                                                            | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
-| `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                              | [Working with a database](#working-with-a-database)                               |
-| `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                 | [Working with a database](#working-with-a-database)                               |
-| `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                               | [MongoDB](#mongodb)                                                               |
-| `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                        | [Agents](#agents)                                                                 |
-| `@tessere/model-anthropic`      | `AnthropicModel`                                                                                          | [Models](#models)                                                                 |
-| `@tessere/model-openai`         | `OpenAIModel`                                                                                             | [Models](#models)                                                                 |
-| `@tessere/model-bedrock`        | `BedrockModel`                                                                                            | [Models](#models)                                                                 |
-| `@tessere/logger`               | `Logger`                                                                                                  | [Logging](#logging)                                                               |
-| `@tessere/sink-console`         | `ConsoleSink`                                                                                             | [Logging](#logging)                                                               |
+| Component                       | Blocks                                                                                                                  | Described in                                                                      |
+| ------------------------------- | ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `@tessere/project`              | `Project`                                                                                                               | [Writing scripts](#writing-scripts)                                               |
+| `@tessere/config`               | `Config`                                                                                                                | [Configuration](#configuration)                                                   |
+| `@tessere/workflow`             | `Workflow`, `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep` | [Workflows](#workflows)                                                           |
+| `@tessere/listener-http`        | `HttpListener`, `Route`, `Handler`, `Responder`, `HttpResponder`                                                        | [Receiving requests](#receiving-requests)                                         |
+| `@tessere/listener-schedule`    | `ScheduleListener`, `Schedule`                                                                                          | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
+| `@tessere/listener-filesystem`  | `FilesystemListener`, `Watcher`                                                                                         | [Working with files](#working-with-files)                                         |
+| `@tessere/listener-mcp`         | `McpListener`                                                                                                           | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
+| `@tessere/connector-http`       | `HttpConnector`                                                                                                         | [Calling other systems](#calling-other-systems)                                   |
+| `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                                   | [Working with files](#working-with-files)                                         |
+| `@tessere/connector-mcp`        | `McpConnector`                                                                                                          | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
+| `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                            | [Working with a database](#working-with-a-database)                               |
+| `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                               | [Working with a database](#working-with-a-database)                               |
+| `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                                             | [MongoDB](#mongodb)                                                               |
+| `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                                      | [Agents](#agents)                                                                 |
+| `@tessere/model-anthropic`      | `AnthropicModel`                                                                                                        | [Models](#models)                                                                 |
+| `@tessere/model-openai`         | `OpenAIModel`                                                                                                           | [Models](#models)                                                                 |
+| `@tessere/model-bedrock`        | `BedrockModel`                                                                                                          | [Models](#models)                                                                 |
+| `@tessere/logger`               | `Logger`                                                                                                                | [Logging](#logging)                                                               |
+| `@tessere/sink-console`         | `ConsoleSink`                                                                                                           | [Logging](#logging)                                                               |
 
 ## Installing Tessere
 
@@ -579,6 +579,7 @@ The steps run one after another. A step that produces a value stores it in the s
 | --------------- | ------------------------------------------------------------------------------------------------------------------- |
 | `DataStep`      | Computes a value with its `resolver`                                                                                |
 | `HaltStep`      | Ends the workflow, with what its `resolver` gives as the result. With a `condition`, only when it holds             |
+| `AssertStep`    | Fails the workflow as an internal error when its `condition` doesn't hold ([Assertions](#assertions))               |
 | `DelayStep`     | Waits its `duration`, in milliseconds, and stores it                                                                |
 | `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems)) |
 | `LogStep`       | Writes a record to the app log, and produces no value ([Records of your own](#records-of-your-own))                 |
@@ -616,7 +617,21 @@ Steps
     resolver = {{ state.loyalty?.data.points ?? 0 }}
 ```
 
-A condition must give `true` or `false`: write `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. Anything else fails the step. A condition on a `BundleStep` skips all of its steps. A `HaltStep` halts whenever it runs, so its condition says when.
+A condition must give `true` or `false`: write `{{ state.order.items.length > 0 }}`, not `{{ state.order.items }}`. Anything else fails the step. A condition on a `BundleStep` skips all of its steps. A `HaltStep` halts whenever it runs, so its condition says when. An `AssertStep`'s condition is its assertion instead ([Assertions](#assertions)).
+
+### Assertions
+
+An `AssertStep` checks something the workflow relies on, which should always hold, such as a value another system must give. Its `condition` is the assertion, not whether it runs: the step runs every time, and the assertion holds when the condition gives a truthy value.
+
+```text
+AssertStep(has-address)
+  condition = {{ state.customer.data.address }}
+  message = "Every customer must have an address"
+  data
+    customer = {{ params.customer }}
+```
+
+When the condition gives a falsy value, the step writes an error record, `assertion.failed`, with the workflow and the step, where the condition is in the script, what it gave, and the step's `message` and `data`, and then the workflow fails with the error code `WORKFLOW_ASSERTION_FAILED`. It is an internal error: an HTTP listener answers 500, and tells the client nothing more. That makes it the opposite of a `HaltStep`, which ends the workflow on purpose, with a result of its own, for a request the workflow expects, such as one it refuses.
 
 ### Checking what a step produces
 

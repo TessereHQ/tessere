@@ -208,6 +208,55 @@ types:
     construct:
       args: [$id, resolver, condition, logLevel]
 
+  # Checks something the workflow relies on, such as a value another system
+  # must give (WF-046). Its condition is the assertion, not whether the step
+  # runs: the step runs every time, and when the condition gives a falsy
+  # value, it writes an error record that says where and why, and fails the
+  # workflow as an internal error, which an HTTP listener answers with a 500.
+  # Unlike a HaltStep, it is no way to end a workflow on purpose. It produces
+  # no value, so it leaves the state and the result as they were.
+  AssertStep:
+    kind: step
+    export: AssertStep
+    description: Fails the workflow as an internal error when its condition does not hold.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        # Gives a truthy value when all is as it should be.
+        condition: { x-tessere: { expression: runtime } }
+        # What must hold, in the author's words, such as "Every customer must
+        # have an address". A plain value, so that a reviewer reads it in the
+        # script.
+        message: { type: string, minLength: 1 }
+        # The values that explain a failure, evaluated only when the
+        # condition does not hold.
+        data: { x-tessere: { expression: runtime } }
+      required: [condition]
+      additionalProperties: false
+    events:
+      assertion.failed:
+        level: error
+        message: An assertion failed
+        description: >-
+          The condition gave a falsy value. The workflow then fails with
+          WORKFLOW_ASSERTION_FAILED.
+        data:
+          type: object
+          properties:
+            message: { type: string, description: The step's message, if it gives one }
+            condition:
+              type: object
+              properties:
+                expression: { type: string, description: The condition as the script gives it }
+                location: { type: string, description: 'Where the condition is in the script: file:line:column' }
+                value: { type: string, description: What the condition gave }
+            data: { description: "What the step's data gave, if it gives any" }
+    construct:
+      args: [$id, description, condition, message, data, $events, logLevel]
+
   DataStep:
     kind: step
     export: DataStep

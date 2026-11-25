@@ -307,6 +307,23 @@ describe('Builder', () => {
     );
     const mapping = (root.args[3] as Thing).args[1] as IResolver;
     expect(await mapping.resolve({})).toEqual({ a: 1 });
+    expect(mapping.origin).toBeUndefined();
+  });
+
+  it('gives a run-time value that is one expression its text and place in the script', async () => {
+    const location = { file: 'index.tess', importChain: [], line: 4, column: 13 };
+    const root = await build(
+      node('Root', {
+        children: {
+          Child: node('Thing', {
+            attributes: { mapping: { ...(expression('request.n > 0') as object), location } },
+          }),
+        },
+      }),
+    );
+    const mapping = (root.args[3] as Thing).args[1] as IResolver;
+    expect(mapping.origin).toEqual({ expression: 'request.n > 0', location });
+    expect(await mapping.resolve({ request: { n: 1 } })).toBe(true);
   });
 
   it("passes a request as one resolver, with the connector's instance for references", async () => {

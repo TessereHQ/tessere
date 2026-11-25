@@ -2099,7 +2099,7 @@ describe('the app log', () => {
   }
 
   // The hello script with `edit` applied, answering one request.
-  async function greet(edit: (source: string) => string, logLevel: string): Promise<void> {
+  async function greet(edit: (source: string) => string, logLevel: string, status = 200): Promise<void> {
     const port = await freePort();
     const file = await writeScript(edit(HELLO));
     const runtime = await Runtime.create(services, {
@@ -2113,7 +2113,7 @@ describe('the app log', () => {
         headers: { 'content-type': 'application/json' },
         body: JSON.stringify({ name: 'Ada' }),
       });
-      expect(response.status).toBe(200);
+      expect(response.status).toBe(status);
     } finally {
       await runtime.close();
     }
@@ -2183,6 +2183,59 @@ describe('the app log', () => {
       workflow: { stepId: 'message' },
     });
     expect(JSON.stringify(records)).not.toContain('logLevel');
+  });
+
+  it('says where and why an assertion failed, and answers it with a 500', async () => {
+    const edit = (source: string): string =>
+      replaced(
+        source,
+        '    Steps\n',
+        `    Steps
+      AssertStep(known)
+        condition = {{ params.name !== "Ada" }}
+        message = "Ada is not expected here"
+        data
+          name = {{ params.name }}
+`,
+      );
+    const records = await recordsOn(process.stdout, () => greet(edit, 'warn', 500));
+    const app = records.filter(({ stream }) => stream === 'app');
+    expect(app.map(({ level, event }) => `${level} ${event?.name}`)).toEqual([
+      'ERROR assertion.failed',
+      'WARN step.failed',
+      'ERROR workflow.failed',
+      expect.stringMatching(/ request\.failed$/),
+    ]);
+    expect(app[0]).toMatchObject({
+      message: 'An assertion failed',
+      event: {
+        type: 'AssertStep',
+        data: {
+          message: 'Ada is not expected here',
+          condition: {
+            expression: 'params.name !== "Ada"',
+            location: expect.stringMatching(/\.tess:\d+:\d+$/),
+            value: 'false',
+          },
+          data: { name: 'Ada' },
+        },
+      },
+      component: 'known',
+      workflow: { id: 'greet', stepId: 'known' },
+    });
+    expect(app[2]).toMatchObject({
+      event: {
+        data: {
+          step: 'known',
+          error: {
+            code: 'WORKFLOW_ASSERTION_FAILED',
+            message: expect.stringMatching(
+              /^The assertion of step 'known' failed: Ada is not expected here \(its condition `params\.name !== "Ada"` at \S+\.tess:\d+:\d+ gave false\)$/,
+            ),
+          },
+        },
+      },
+    });
   });
 
   it("ties every record of a request to its session, with what the listener's session mapping gives", async () => {
