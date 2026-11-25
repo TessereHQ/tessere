@@ -8,6 +8,7 @@ function colorsFrom(colors: ChalkInstance): ColorMap {
   return {
     command: colors.green,
     highlight: colors.yellow,
+    muted: colors.gray,
     error: colors.bgRed.whiteBright,
     warning: colors.bgYellow.black,
     info: colors.bgBlue.whiteBright,

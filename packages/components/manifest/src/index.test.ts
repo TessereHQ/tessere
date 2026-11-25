@@ -3,10 +3,12 @@ import { describe, expect, it } from '@jest/globals';
 import type { Manifest, ManifestSchema, ManifestType } from './index';
 import {
   coerce,
+  fieldSchemaOf,
   instanceSchema,
   InvalidValuesError,
   linkManifest,
   linkManifests,
+  partialSchema,
   propertyOf,
   publicPart,
   readManifest,
@@ -98,6 +100,39 @@ describe('linkManifest', () => {
     expect(linked.types.Api?.request?.properties?.path).toEqual({ type: 'string', minLength: 1 });
   });
 
+  it("links a connector type's response and a listener type's inject too", () => {
+    const linked = linkManifest({
+      $defs: { status: { type: 'integer' }, path: { type: 'string' } },
+      types: {
+        Api: {
+          kind: 'connector',
+          id: 'required',
+          schema: { type: 'object' },
+          response: { type: 'object', properties: { status: { $ref: '#/$defs/status' } } },
+        },
+        Web: {
+          kind: 'listener',
+          id: 'required',
+          schema: { type: 'object' },
+          inject: {
+            event: { type: 'object', properties: { path: { $ref: '#/$defs/path' } } },
+            reply: { type: 'object', properties: { statusCode: { $ref: '#/$defs/status' } } },
+          },
+        },
+        Jobs: {
+          kind: 'listener',
+          id: 'required',
+          schema: { type: 'object' },
+          inject: { event: { $ref: '#/$defs/path' } },
+        },
+      },
+    });
+    expect(linked.types.Api?.response?.properties?.status).toEqual({ type: 'integer' });
+    expect(linked.types.Web?.inject?.event.properties?.path).toEqual({ type: 'string' });
+    expect(linked.types.Web?.inject?.reply?.properties?.statusCode).toEqual({ type: 'integer' });
+    expect(linked.types.Jobs?.inject).toEqual({ event: { type: 'string' } });
+  });
+
   it('gathers the top-level types of several manifests', () => {
     expect(Object.keys(linkManifests([manifest, { types: { Other: types.Item } }]))).toEqual(['Server', 'Other']);
   });
@@ -118,6 +153,7 @@ const types = {
         Child: { 'x-tessere': { component: { kind: 'item' } } },
         mapping: { type: 'object', 'x-tessere': { expression: 'runtime' } },
         options: { type: 'object', 'x-tessere': { requestOf: 'connector' } },
+        request: { type: 'object', 'x-tessere': { schemaOf: { field: 'request', partial: true } } },
         Items: {
           type: 'array',
           items: { 'x-tessere': { component: { kind: 'item' } } },
@@ -147,6 +183,64 @@ describe('propertyOf and selectorsOf', () => {
   });
 });
 
+describe('fieldSchemaOf and partialSchema', () => {
+  const type: ManifestType = {
+    kind: 'connector',
+    id: 'required',
+    schema: { type: 'object' },
+    request: { type: 'object', properties: { path: { type: 'string' } } },
+    response: { type: 'object', properties: { status: { type: 'integer' } } },
+    inject: { event: { type: 'object' }, reply: { type: 'string' } },
+  };
+
+  it('finds the schema a type declares under a field', () => {
+    expect(fieldSchemaOf(type, 'request')).toBe(type.request);
+    expect(fieldSchemaOf(type, 'response')).toBe(type.response);
+    expect(fieldSchemaOf(type, 'event')).toBe(type.inject?.event);
+    expect(fieldSchemaOf(type, 'reply')).toBe(type.inject?.reply);
+    expect(fieldSchemaOf({ kind: 'listener', id: 'required', schema: {} }, 'event')).toBeUndefined();
+    expect(fieldSchemaOf(undefined, 'request')).toBeUndefined();
+  });
+
+  it('makes nothing required, at any depth, and drops defaults, for an example', () => {
+    const schema: ManifestSchema = {
+      type: 'object',
+      properties: {
+        query: { type: 'string', default: 'x' },
+        params: { type: 'object', properties: { id: { type: 'integer' } }, required: ['id'] },
+        rows: { type: 'array', items: { type: 'object', required: ['a'] } },
+        id: { type: 'string', 'x-tessere': { expression: 'runtime', scope: ['params'] } },
+        named: { 'x-tessere': { reference: 'query', within: 'connector', expression: 'runtime' } },
+        headers: { type: 'object', additionalProperties: { type: 'object', required: ['b'] } },
+        open: { type: 'object', additionalProperties: true },
+      },
+      required: ['query'],
+      additionalProperties: false,
+      'x-tessere': { exactlyOne: ['query', 'sql'], expression: 'runtime' },
+    };
+    const partial = partialSchema(schema);
+    expect(partial.required).toBeUndefined();
+    expect(partial.additionalProperties).toBe(false);
+    // An example's expressions are evaluated where it is written.
+    expect(partial['x-tessere']).toEqual({ atMostOne: ['query', 'sql'] });
+    expect(partial.properties?.id).toEqual({ type: 'string' });
+    expect(partial.properties?.named?.['x-tessere']).toEqual({ reference: 'query', within: 'connector' });
+    expect(partial.properties?.query).toEqual({ type: 'string' });
+    expect(partial.properties?.params?.required).toBeUndefined();
+    expect(partial.properties?.rows?.items?.required).toBeUndefined();
+    expect((partial.properties?.headers?.additionalProperties as ManifestSchema).required).toBeUndefined();
+    expect(partial.properties?.open?.additionalProperties).toBe(true);
+    expect(schema.required).toEqual(['query']);
+  });
+
+  it('copies a schema that refers to itself once', () => {
+    const tree: ManifestSchema = { type: 'object', required: ['name'] };
+    tree.properties = { children: { type: 'array', items: tree } };
+    const partial = partialSchema(tree);
+    expect(partial.properties?.children?.items).toBe(partial);
+  });
+});
+
 describe('instanceSchema', () => {
   it('accepts anything for child blocks, references, run-time values and requests', () => {
     const schema = instanceSchema(types.Item.schema) as {
@@ -155,6 +249,7 @@ describe('instanceSchema', () => {
     expect(schema.properties.Child).toBe(true);
     expect(schema.properties.mapping).toBe(true);
     expect(schema.properties.options).toBe(true);
+    expect(schema.properties.request).toBe(true);
     expect(schema.properties.Items).toEqual({ type: 'array', items: true });
     expect(JSON.stringify(schema)).not.toContain('x-tessere');
   });

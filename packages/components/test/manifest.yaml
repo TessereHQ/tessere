@@ -1,0 +1,562 @@
+# Manifest of @tessere/test: the types of a test file, <name>.test.tess, whose
+# root block is TestSuite (CORE-016). tessere test checks a test file as part
+# of the script it tests, as if its TestSuite were a block of the script's
+# Project, so that its references are to the script's definitions, its params
+# are checked against their Params, and its expressions read the script's
+# Config. A TestSuite can hold TestSuite blocks too, at any depth, as Jest's
+# describe does. Every type but TestSuite is nested, so that a script's
+# Project can't name them.
+
+# The matchers of a check, which a check's `not` holds too.
+$defs:
+  Matchers:
+    type: object
+    properties:
+      # Equal entirely: an object with exactly these keys, a list with
+      # exactly these entries.
+      equals: { x-tessere: { expression: instantiation } }
+      # Matched as an example: an object by the keys it gives.
+      like: { x-tessere: { expression: instantiation } }
+      # Equal to one of the values of the list.
+      oneOf: { type: array, x-tessere: { expression: instantiation } }
+      greaterThan: { type: number, x-tessere: { expression: instantiation } }
+      greaterThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
+      lessThan: { type: number, x-tessere: { expression: instantiation } }
+      lessThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
+      # A number that differs from this one by less than tolerance.
+      closeTo: { type: number, x-tessere: { expression: instantiation } }
+      tolerance: { type: number, minimum: 0, x-tessere: { expression: instantiation } }
+      # The number of entries of a list, or of characters of a text.
+      length: { type: integer, minimum: 0, x-tessere: { expression: instantiation } }
+      # A list with an entry that matches this as an example, or a text that
+      # holds this text.
+      contains: { x-tessere: { expression: instantiation } }
+      # A regular expression that must match the whole text, as a schema's
+      # pattern does (SCH-005).
+      matches: { type: string, x-tessere: { expression: instantiation } }
+      startsWith: { type: string, x-tessere: { expression: instantiation } }
+      endsWith: { type: string, x-tessere: { expression: instantiation } }
+      type:
+        { enum: [string, number, integer, boolean, object, array, 'null'], x-tessere: { expression: instantiation } }
+      # Anything but undefined, with true; undefined, a key that is missing,
+      # with false.
+      defined: { type: boolean, x-tessere: { expression: instantiation } }
+    additionalProperties: false
+
+  # What a mock's call gives instead of an answer: the call fails with it.
+  Error:
+    type: object
+    properties:
+      message: { type: string }
+      code: { type: string }
+    required: [message]
+    additionalProperties: true
+    x-tessere: { expression: instantiation }
+
+types:
+  TestSuite:
+    kind: suite
+    export: TestSuite
+    description: Tests, and suites of tests, with the environment and the mocks they share.
+    # A suite nested in another needs an id, which the report names it by, and
+    # which --only can name; the test file's own needs none.
+    id: optional
+    schema:
+      type: object
+      properties:
+        # What the suite is about. The report names a file by its suite's,
+        # before its path, and a nested suite by its id and its description.
+        description: { type: string }
+        # The values of the environment variables and secrets that the
+        # script's placeholders read, in place of the machine's: the only ones
+        # they read. A suite's values replace those of the suites around it
+        # with the same names.
+        env:
+          type: object
+          additionalProperties: { type: string }
+        # Values by name that every test in the suite reads, at any depth, as
+        # fixtures.<name>, in its mocks, its calls and its expectations, so
+        # that a value is written once. A suite's or a test's replace those of
+        # the suites around it with the same names. Literals, or files.
+        fixtures:
+          type: object
+          additionalProperties: true
+        # The mocks of every test in the suite, at any depth. A suite's or a
+        # test's mock of a definition that a suite around it mocks too adds
+        # its calls before those around it.
+        Mocks:
+          x-tessere:
+            component: { type: Mocks }
+            instantiationScope: [fixtures]
+        # The tests, and the suites nested in this one, written directly in
+        # it, as Test(my-test) and TestSuite(my-suite), in the order they run.
+        Tests:
+          type: array
+          minItems: 1
+          items:
+            x-tessere:
+              component: [{ type: Test }, { type: TestSuite }]
+              id: required
+          x-tessere: { inline: true, instantiationScope: [fixtures] }
+      additionalProperties: false
+    construct:
+      args: [$id, description, env, Mocks, Tests]
+
+    types:
+      # One test: a call, of a workflow, one of its steps, an agent or a
+      # listener, and what it must give.
+      Test:
+        kind: test
+        export: Test
+        description: Calls a workflow, a step, an agent or a listener, and checks what it gives.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string }
+            # Environment variables of its own, which replace those of the
+            # file with the same names.
+            env:
+              type: object
+              additionalProperties: { type: string }
+            # Fixtures of its own, which replace those of the suites around it
+            # with the same names.
+            fixtures:
+              type: object
+              additionalProperties: true
+            # Mocks of its own, whose calls are tried before those of the
+            # suites around it for the same definitions.
+            Mocks:
+              x-tessere: { component: { type: Mocks } }
+            Workflow:
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              x-tessere: { component: { type: Agent } }
+            Listener:
+              x-tessere: { component: { type: Listener } }
+            # Without it, the call must complete.
+            Expect:
+              x-tessere: { component: { type: Expect } }
+          additionalProperties: false
+          x-tessere: { exactlyOne: [Workflow, Agent, Listener] }
+        construct:
+          args: [$id, description, Workflow, Agent, Listener, Expect, $source]
+
+        types:
+          # Runs a workflow of the script with params, as a handler calls it,
+          # or, with step, one of its steps, given the state the steps before
+          # it would leave.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            description: Runs a workflow, or one of its steps.
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # Checked against the workflow's Params, as a handler's are.
+                params:
+                  x-tessere:
+                    expression: instantiation
+                    keysOf: { reference: $id, schema: Params }
+                # The id of one of its steps, at any depth.
+                step: { type: string }
+                # The values the steps before it would have stored, by their
+                # ids.
+                state:
+                  type: object
+                  additionalProperties: true
+                  x-tessere: { expression: instantiation }
+              additionalProperties: false
+            construct:
+              args: [$id, $target, params, step, state]
+
+          # Runs an agent of the script with params.
+          Agent:
+            kind: call
+            export: AgentCall
+            description: Runs an agent.
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                params:
+                  x-tessere:
+                    expression: instantiation
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, $target, params]
+
+          # Sends a listener of the script one event, which it handles as one
+          # from outside, without being started.
+          Listener:
+            kind: call
+            export: ListenerCall
+            description: Sends a listener one event, and reads its reply.
+            id: { reference: listener }
+            schema:
+              type: object
+              properties:
+                # Of the shape the listener's type declares (inject.event).
+                event:
+                  type: object
+                  x-tessere:
+                    expression: instantiation
+                    schemaOf: { field: event }
+              required: [event]
+              additionalProperties: false
+            construct:
+              args: [$id, $target, event]
+
+          # What the call must give. Each value is an example: an object
+          # checks only the keys it gives.
+          Expect:
+            kind: test
+            export: Expect
+            description: What a test's call must give.
+            id: none
+            schema:
+              type: object
+              properties:
+                # How the call ended. completed if not given.
+                outcome: { enum: [completed, rejected, failed, skipped, halted] }
+                # A workflow's or an agent's result, or a halting step's.
+                result: { x-tessere: { expression: instantiation } }
+                # A step's value.
+                value: { x-tessere: { expression: instantiation } }
+                # The values of the steps that ran, by their ids.
+                state:
+                  type: object
+                  additionalProperties: true
+                  x-tessere: { expression: instantiation }
+                # A listener's reply.
+                reply: { x-tessere: { expression: instantiation } }
+                # The error the call ended with.
+                error: { x-tessere: { expression: instantiation } }
+                # An expression of all of these, which must give true.
+                that:
+                  x-tessere:
+                    expression: runtime
+                    scope: [outcome, result, value, state, reply, error, fixtures]
+                # Checks, written directly in Expect, as Check(my-check).
+                Checks:
+                  type: array
+                  items: { x-tessere: { component: { type: Check } } }
+                  x-tessere: { inline: true }
+              additionalProperties: false
+            construct:
+              args: [outcome, result, value, state, reply, error, that, Checks, $source]
+
+            types:
+              # One value, compared with matchers, each of which must hold.
+              Check:
+                kind: test
+                export: Check
+                description: Compares one value of what the call gave with matchers.
+                id: optional
+                schema:
+                  type: object
+                  properties:
+                    value:
+                      x-tessere:
+                        expression: runtime
+                        scope: [outcome, result, value, state, reply, error, fixtures]
+                    equals: { x-tessere: { expression: instantiation } }
+                    like: { x-tessere: { expression: instantiation } }
+                    oneOf: { type: array, x-tessere: { expression: instantiation } }
+                    greaterThan: { type: number, x-tessere: { expression: instantiation } }
+                    greaterThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
+                    lessThan: { type: number, x-tessere: { expression: instantiation } }
+                    lessThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
+                    closeTo: { type: number, x-tessere: { expression: instantiation } }
+                    tolerance: { type: number, minimum: 0, x-tessere: { expression: instantiation } }
+                    length: { type: integer, minimum: 0, x-tessere: { expression: instantiation } }
+                    contains: { x-tessere: { expression: instantiation } }
+                    matches: { type: string, x-tessere: { expression: instantiation } }
+                    startsWith: { type: string, x-tessere: { expression: instantiation } }
+                    endsWith: { type: string, x-tessere: { expression: instantiation } }
+                    type:
+                      {
+                        enum: [string, number, integer, boolean, object, array, 'null'],
+                        x-tessere: { expression: instantiation },
+                      }
+                    defined: { type: boolean, x-tessere: { expression: instantiation } }
+                    # Matchers none of which may hold.
+                    not: { $ref: '#/$defs/Matchers' }
+                  required: [value]
+                  additionalProperties: false
+                construct:
+                  args: [$id, $attributes, $source]
+
+      # Definitions of the script replaced in a test, by their ids, written
+      # directly in Mocks. Every connector and model that no mock replaces is
+      # replaced by one that refuses every call. The calls of a connector's,
+      # a workflow's or an agent's mock are tried before those of the mocks
+      # of the same definition in the suites around it, unless it says
+      # replace.
+      Mocks:
+        kind: mock
+        export: Mocks
+        description: Definitions of the script that a test replaces.
+        id: none
+        schema:
+          type: object
+          properties:
+            Definitions:
+              type: array
+              items:
+                x-tessere:
+                  component: [{ type: Connector }, { type: Workflow }, { type: Agent }, { type: Model }]
+              x-tessere: { inline: true }
+          additionalProperties: false
+        construct:
+          args: [Definitions]
+
+        types:
+          # Answers the calls a connector gets, by their requests.
+          Connector:
+            kind: mock
+            export: ConnectorMock
+            description: Replaces a connector, and answers its calls by their requests.
+            id: { reference: connector }
+            schema:
+              type: object
+              properties:
+                # Whether its calls replace those of the mocks of the same
+                # connector around it, rather than being tried before them.
+                replace: { type: boolean }
+                # The tools the connector's system offers, for a connector
+                # that offers tools, such as an McpConnector.
+                tools:
+                  type: array
+                  items:
+                    type: object
+                    properties:
+                      name: { type: string }
+                      description: { type: string }
+                      # What the tool takes, in JSON Schema.
+                      input: { type: object, additionalProperties: true }
+                    required: [name]
+                    additionalProperties: false
+                # The calls it answers, tried in order, written directly in
+                # the mock, as Call(my-call).
+                Calls:
+                  type: array
+                  items: { x-tessere: { component: { type: Call } } }
+                  x-tessere: { inline: true }
+              additionalProperties: false
+            construct:
+              args: [$id, tools, Calls, $context, $source]
+
+            types:
+              Call:
+                kind: mock
+                export: ConnectorCall
+                description: A call a connector's mock answers.
+                id: optional
+                schema:
+                  type: object
+                  properties:
+                    # How many times it must be made. Any number of times,
+                    # none included, if not given.
+                    times: { type: integer, minimum: 1 }
+                    # An example of the requests it answers, checked against
+                    # the connector's request, with every property optional.
+                    request:
+                      type: object
+                      x-tessere:
+                        expression: instantiation
+                        schemaOf: { field: request, partial: true }
+                    # Whether it answers a request, for what an example can't
+                    # say.
+                    condition:
+                      type: boolean
+                      x-tessere: { expression: runtime, scope: [request, fixtures] }
+                    # What the connector gives, checked against its response.
+                    response:
+                      x-tessere:
+                        expression: runtime
+                        scope: [request, fixtures]
+                        schemaOf: { field: response }
+                    error: { $ref: '#/$defs/Error' }
+                  additionalProperties: false
+                  x-tessere: { exactlyOne: [response, error] }
+                construct:
+                  args: [$id, times, request, condition, response, error, $source]
+
+          # Gives the results a workflow gives, by its params.
+          Workflow:
+            kind: mock
+            export: WorkflowMock
+            description: Replaces a workflow, and gives its results by its params.
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # Whether its calls replace those of the mocks of the same
+                # workflow around it, rather than being tried before them.
+                replace: { type: boolean }
+                Calls:
+                  type: array
+                  items: { x-tessere: { component: { type: Call } } }
+                  x-tessere: { inline: true }
+              additionalProperties: false
+            construct:
+              args: [$id, $target, Calls, $context, $source]
+
+            types:
+              Call:
+                kind: mock
+                export: WorkflowMockCall
+                description: A call a workflow's mock answers.
+                id: optional
+                schema:
+                  type: object
+                  properties:
+                    times: { type: integer, minimum: 1 }
+                    # An example of the params it answers.
+                    params:
+                      x-tessere:
+                        expression: instantiation
+                        keysOf: { reference: $target, schema: Params, partial: true }
+                    condition:
+                      type: boolean
+                      x-tessere: { expression: runtime, scope: [params, fixtures] }
+                    # What the workflow gives, checked against its Result.
+                    result:
+                      x-tessere:
+                        expression: runtime
+                        scope: [params, fixtures]
+                        keysOf: { reference: $target, schema: Result }
+                    error: { $ref: '#/$defs/Error' }
+                  additionalProperties: false
+                  x-tessere: { exactlyOne: [result, error] }
+                construct:
+                  args: [$id, times, params, condition, result, error, $source]
+
+          # Gives the results an agent gives, by its params.
+          Agent:
+            kind: mock
+            export: WorkflowMock
+            description: Replaces an agent, and gives its results by its params.
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                # Whether its calls replace those of the mocks of the same
+                # agent around it, rather than being tried before them.
+                replace: { type: boolean }
+                Calls:
+                  type: array
+                  items: { x-tessere: { component: { type: Call } } }
+                  x-tessere: { inline: true }
+              additionalProperties: false
+            construct:
+              args: [$id, $target, Calls, $context, $source]
+
+            types:
+              Call:
+                kind: mock
+                export: WorkflowMockCall
+                description: A call an agent's mock answers.
+                id: optional
+                schema:
+                  type: object
+                  properties:
+                    times: { type: integer, minimum: 1 }
+                    params:
+                      x-tessere:
+                        expression: instantiation
+                        keysOf: { reference: $target, schema: Params, partial: true }
+                    condition:
+                      type: boolean
+                      x-tessere: { expression: runtime, scope: [params, fixtures] }
+                    result:
+                      x-tessere:
+                        expression: runtime
+                        scope: [params, fixtures]
+                        keysOf: { reference: $target, schema: Result }
+                    error: { $ref: '#/$defs/Error' }
+                  additionalProperties: false
+                  x-tessere: { exactlyOne: [result, error] }
+                construct:
+                  args: [$id, times, params, condition, result, error, $source]
+
+          # Replies as the test says, each time the model is asked. Its replies
+          # are one conversation, so a model's mock replaces one around it as a
+          # whole.
+          Model:
+            kind: mock
+            export: ModelMock
+            description: Replaces a model, and replies as the test says, in order.
+            id: { reference: model }
+            schema:
+              type: object
+              properties:
+                # The replies, one for each time the model is asked, written
+                # directly in the mock, as Reply(my-reply).
+                Replies:
+                  type: array
+                  items: { x-tessere: { component: { type: Reply } } }
+                  x-tessere: { inline: true }
+              additionalProperties: false
+            construct:
+              args: [$id, Replies, $context, $source]
+
+            types:
+              Reply:
+                kind: mock
+                export: ModelMockReply
+                description: One reply of a model's mock.
+                id: optional
+                schema:
+                  type: object
+                  properties:
+                    # Whether what the model is asked is what the test
+                    # expects: a reply whose condition gives false fails the
+                    # run.
+                    condition:
+                      type: boolean
+                      x-tessere: { expression: runtime, scope: [request, fixtures] }
+                    # The model's text.
+                    text: { type: string, x-tessere: { expression: instantiation } }
+                    # An answer of the shape of the Result, as structured
+                    # output.
+                    answer: { x-tessere: { expression: instantiation } }
+                    # The tools the model asks for.
+                    calls:
+                      type: array
+                      x-tessere: { expression: instantiation }
+                      items:
+                        type: object
+                        properties:
+                          # The tool's name: for a workflow or an agent, its id.
+                          tool: { type: string }
+                          input: { type: object, additionalProperties: true }
+                        required: [tool]
+                        additionalProperties: false
+                    # Why the model stopped, to test how a run fails.
+                    stop: { enum: [max_tokens, refusal] }
+                    # The tokens the reply counts, to test a token budget.
+                    usage:
+                      type: object
+                      properties:
+                        input: { type: integer, minimum: 0 }
+                        output: { type: integer, minimum: 0 }
+                      additionalProperties: false
+                  additionalProperties: false
+                  x-tessere: { atMostOne: [text, answer] }
+                construct:
+                  args: [$id, condition, text, answer, calls, stop, usage, $source]
+
+      # Takes the place of the script's Logger in a test, so that its sinks
+      # aren't built: tessere test records the app log itself.
+      Log:
+        kind: logger
+        export: TestLog
+        description: Takes the place of a script's Logger in a test.
+        id: none
+        schema:
+          type: object
+          additionalProperties: false

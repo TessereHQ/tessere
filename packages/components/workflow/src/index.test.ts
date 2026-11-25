@@ -1758,3 +1758,169 @@ describe('BundleStep', () => {
     ).rejects.toBeInstanceOf(StateDuplicateError);
   });
 });
+
+describe('Workflow.runWithState', () => {
+  const value = (id: string, read: (context: ExpressionContext) => unknown) => new DataStep(id, resolver(read));
+
+  it('gives the result with the value of each step that ran', async () => {
+    const run = await workflow([
+      value('a', () => 1),
+      value('b', ({ state }) => (state as { a: number }).a + 1),
+    ]).runWithState({}, {});
+    expect(run).toEqual({ kind: 'completed', result: 2, state: { a: 1, b: 2 } });
+  });
+
+  it('keeps the state of the steps before a halt', async () => {
+    const run = await workflow([
+      value('a', () => 1),
+      new HaltStep(
+        'stop',
+        resolver(() => 'halted'),
+      ),
+      value('never', () => 3),
+    ]).runWithState({}, {});
+    expect(run).toEqual({ kind: 'completed', result: 'halted', state: { a: 1 } });
+  });
+
+  it('keeps the state of the steps before one that failed, also inside a bundle', async () => {
+    const failing = value('broken', () => {
+      throw new Error('It broke');
+    });
+    const flat = await workflow([value('a', () => 1), failing]).runWithState({}, {});
+    expect(flat).toMatchObject({ kind: 'failed', state: { a: 1 } });
+    expect((flat as { error: Error }).error.message).toBe('It broke');
+
+    const bundled = await workflow([
+      value('a', () => 1),
+      new BundleStep(
+        'bundle',
+        undefined,
+        [value('inner', () => 2), failing],
+        undefined,
+        resolver(() => null),
+      ),
+    ]).runWithState({}, {});
+    expect(bundled).toMatchObject({ kind: 'failed', state: { a: 1 } });
+  });
+
+  it('keeps the state when the result does not match the Result', async () => {
+    const run = await workflow([value('a', () => 'text')], {
+      result: { schema: { type: 'integer' } },
+    }).runWithState({}, {});
+    expect(run).toMatchObject({ kind: 'failed', state: { a: 'text' } });
+    expect((run as { error: unknown }).error).toBeInstanceOf(WorkflowResultError);
+  });
+
+  it('gives params it rejects as rejected, and a rule that cannot be evaluated as failed', async () => {
+    const strict = workflow([], { params: object({ n: { type: 'integer' } }) });
+    const rejected = await strict.runWithState({ n: 'x' }, {});
+    expect(rejected.kind).toBe('rejected');
+    expect((rejected as { error: unknown }).error).toBeInstanceOf(WorkflowParamsError);
+
+    const broken = workflow([], {
+      params: object({ n: { type: 'integer' } }),
+      rules: [
+        {
+          id: 'odd',
+          condition: resolver(() => {
+            throw new Error('No such name');
+          }),
+          error: { message: 'Odd' },
+        },
+      ],
+    });
+    expect(await broken.runWithState({ n: 1 }, {})).toMatchObject({ kind: 'failed', state: {} });
+    await expect(broken.run({ n: 1 }, {})).rejects.toThrow("The rule 'odd' of workflow 'greet' cannot be evaluated");
+  });
+});
+
+describe('Workflow.runStep', () => {
+  const value = (id: string, read: (context: ExpressionContext) => unknown, condition?: IResolver) =>
+    new DataStep(id, resolver(read), undefined, condition);
+
+  it('runs one step with the state it is given, in the scope of the workflow, with its events', async () => {
+    const events = new Events(store);
+    const flow = workflow([value('a', () => 1), value('b', ({ state }) => (state as { a: number }).a * 10)], {
+      events,
+    });
+    expect(await flow.runStep('b', {}, { a: 4 }, {})).toEqual({ kind: 'completed', value: 40 });
+    expect(events.names()).toEqual(['step.started', 'step.completed']);
+    expect(events.emitted[0]?.context).toMatchObject({ workflowId: 'greet', stepId: 'b' });
+  });
+
+  it('runs a step at any depth', async () => {
+    const flow = workflow(
+      [
+        new BundleStep(
+          'bundle',
+          undefined,
+          [value('inner', ({ params }) => params)],
+          undefined,
+          resolver(() => null),
+        ),
+      ],
+      { params: object({ n: { type: 'integer' } }) },
+    );
+    expect(await flow.runStep('inner', { n: 1 }, {}, {})).toEqual({ kind: 'completed', value: { n: 1 } });
+  });
+
+  it('gives a step whose condition does not hold as skipped, and one that stores nothing without a value', async () => {
+    const flow = workflow([
+      value(
+        'maybe',
+        () => 1,
+        resolver(() => false),
+      ),
+      new LogStep(
+        'note',
+        undefined,
+        undefined,
+        new Events(store),
+        resolver(() => false),
+      ),
+      new LogStep('told', undefined, undefined, new Events(store)),
+    ]);
+    expect(await flow.runStep('maybe', {}, {}, {})).toEqual({ kind: 'skipped', value: null });
+    expect(await flow.runStep('note', {}, {}, {})).toEqual({ kind: 'skipped', value: undefined });
+    expect(await flow.runStep('told', {}, {}, {})).toEqual({ kind: 'completed', value: undefined });
+  });
+
+  it("gives a halt's result, checked against the Result", async () => {
+    const flow = workflow(
+      [
+        new HaltStep(
+          'stop',
+          resolver(({ state }) => (state as { n: number }).n),
+        ),
+      ],
+      {
+        result: { schema: { type: 'integer' } },
+      },
+    );
+    expect(await flow.runStep('stop', {}, { n: 3 }, {})).toEqual({ kind: 'halted', result: 3 });
+    const wrong = await flow.runStep('stop', {}, { n: 'x' }, {});
+    expect(wrong.kind).toBe('failed');
+    expect((wrong as { error: unknown }).error).toBeInstanceOf(WorkflowResultError);
+  });
+
+  it('gives a step that fails, and params it rejects', async () => {
+    const flow = workflow(
+      [
+        value('broken', () => {
+          throw new Error('It broke');
+        }),
+      ],
+      { params: object({ n: { type: 'integer' } }) },
+    );
+    const failed = await flow.runStep('broken', { n: 1 }, {}, {});
+    expect(failed.kind).toBe('failed');
+    expect((failed as { error: Error }).error.message).toBe('It broke');
+    expect((await flow.runStep('broken', { n: 'x' }, {}, {})).kind).toBe('rejected');
+  });
+
+  it('refuses a step the workflow does not have', async () => {
+    await expect(workflow([value('a', () => 1)]).runStep('b', {}, {}, {})).rejects.toThrow(
+      "The workflow 'greet' has no step 'b'",
+    );
+  });
+});

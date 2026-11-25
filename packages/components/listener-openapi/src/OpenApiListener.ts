@@ -2,13 +2,20 @@ import type {
   Config,
   IEventEmitter,
   IExecutionContext,
+  IInjectable,
   IListener,
   ILogger,
   IResolver,
   ListenerContext,
 } from '@tessere/core';
 import { BUILT_IN_RESPONSES, HttpListener, Route } from '@tessere/listener-http';
-import type { HttpListenerConfig, HttpListenerEvent, HttpMethod, IHttpResponder } from '@tessere/listener-http';
+import type {
+  HttpListenerConfig,
+  HttpListenerEvent,
+  HttpMethod,
+  HttpReply,
+  IHttpResponder,
+} from '@tessere/listener-http';
 import { documentedFor, isReadable, OperationCheck } from './Check';
 import { Compiler } from './Compiler';
 import { OpenApiDocumentError, readDocument } from './Document';
@@ -88,7 +95,7 @@ function routePathOf(prefix: string, operation: Operation): { path: string; alia
  * listener's, which it runs: sessions, handlers, responders, streaming, the
  * responses it gives itself, and its events.
  */
-export class OpenApiListener implements IListener {
+export class OpenApiListener implements IListener, IInjectable {
   private routes: readonly OpenApiRoute[] = [];
   private responders: readonly IHttpResponder[] = [];
   private http: HttpListener | undefined;
@@ -321,6 +328,16 @@ export class OpenApiListener implements IListener {
 
   async stop(): Promise<void> {
     await this.http?.stop();
+  }
+
+  /**
+   * Handles one request without listening (`IInjectable`), as the HTTP
+   * listener it runs does: checked against the document as one on a socket
+   * is, and its response too, with `checkResponses`.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<HttpReply> {
+    this.http ??= await this.build();
+    return this.http.inject(context, event);
   }
 
   private cannotStart(problems: readonly string[]): Error {

@@ -45,10 +45,14 @@ class Settings {
   constructor(readonly values: unknown) {}
 }
 
-// A connector that holds something, and records that it was closed.
+// A connector that holds something, and records that it was built and
+// closed.
 class Pool {
+  static readonly built: string[] = [];
   static readonly closed: string[] = [];
-  constructor(readonly id: string) {}
+  constructor(readonly id: string) {
+    Pool.built.push(id);
+  }
   close(): Promise<void> {
     Pool.closed.push(this.id);
     return Promise.resolve();
@@ -149,6 +153,32 @@ const types: Record<string, ManifestType> = {
     id: { reference: 'thing' },
     schema: { properties: {} },
     construct: { args: ['$id', '$target'] },
+  },
+  // One whose type doesn't take the definition it refers to, such as a
+  // handler's call of a workflow, which runs it by its id.
+  Named: {
+    kind: 'thing',
+    export: 'Thing',
+    id: { reference: 'thing' },
+    schema: { properties: {} },
+    construct: { args: ['$id'] },
+  },
+  // A block built in place of a definition, such as a test's mock, which
+  // takes the definition it replaces, and where it is written.
+  Stand: {
+    kind: 'mock',
+    export: 'Thing',
+    id: { reference: 'thing' },
+    schema: { properties: {} },
+    construct: { args: ['$id', '$target', '$source'] },
+  },
+  // One that doesn't take it, such as a mock of a connector.
+  Refuse: {
+    kind: 'mock',
+    export: 'Thing',
+    id: { reference: 'connector' },
+    schema: { properties: { mapping: { 'x-tessere': { expression: 'runtime', scope: ['request'] } } } },
+    construct: { args: ['$id', 'mapping'] },
   },
 };
 
@@ -629,5 +659,175 @@ describe('Builder', () => {
       }),
     );
     expect(root.args[1]).toBe('Bearer abc');
+  });
+});
+
+describe('Builder substitutes and sessions', () => {
+  const placeholder = (name: string): ServiceModelValue => ({
+    $__value__: 'placeholder',
+    source: 'env',
+    name,
+    secret: false,
+  });
+  const reference = (target: ServiceModelNode) => ({ $__value__: 'reference', id: target.id ?? '', target }) as const;
+
+  it('builds a substitute in place of a node, for every reference and collection, and the node itself for the substitute that takes it', async () => {
+    const a = node('Thing', { id: 'a' });
+    const b = node('Thing', { id: 'b' });
+    const user = node('Thing', { id: 'user', attributes: { to: reference(a) } });
+    const where = { file: '/p/index.test.tess', importChain: [], line: 3, column: 4 };
+    const stand = node('Stand', { id: 'a', target: reference(a), source: where });
+    const root = node('Root', { children: { Child: user, Items: [a, b] } });
+    const built = (await new Builder(locator, {}).build(root, { substitutes: new Map([[a, stand]]) })) as Thing;
+    const [[items]] = built.calls as [[Thing[]]];
+    const [first, second] = items;
+    expect(first?.args.slice(0, 1)).toEqual(['a']);
+    expect(first?.args[2]).toEqual(where);
+    // The substitute gets the node it replaces, built as itself.
+    const original = first?.args[1] as Thing;
+    expect(original).toBeInstanceOf(Thing);
+    expect(original.args[0]).toBe('a');
+    expect(original).not.toBe(first);
+    expect((built.args[3] as Thing).args[2]).toBe(first);
+    expect(second?.args[0]).toBe('b');
+  });
+
+  it("never builds a node a substitute replaces that doesn't take it, nor evaluates its values", async () => {
+    Pool.built.length = 0;
+    const pool = node('Pool', { id: 'db', attributes: { secret: placeholder('NOT_SET') } });
+    const refusing = node('Refuse', { id: 'db', target: reference(pool) });
+    const step = node('Step', { id: 'step', attributes: { connector: reference(pool) } });
+    const root = node('Root', { children: { Items: [pool, step] } });
+    const built = (await new Builder(locator, {}).build(root, { substitutes: new Map([[pool, refusing]]) })) as Thing;
+    const [[items]] = built.calls as [[Thing[]]];
+    expect(Pool.built).toEqual([]);
+    expect(items[0]).toBeInstanceOf(Thing);
+    expect(items[0]?.args[0]).toBe('db');
+    expect((items[1]?.args[1] as Thing | undefined)?.args[0]).toBe('db');
+  });
+
+  it('builds the definition a block refers to only for a type that takes it, as $target', async () => {
+    const broken = node('Unknown', { id: 'broken' });
+    const named = node('Named', { id: 'broken', target: reference(broken) });
+    const call = node('Call', { id: 'a', target: reference(node('Thing', { id: 'a' })) });
+    const root = await build(node('Root', { children: { Items: [named, call] } }));
+    const [[items]] = root.calls as [[Thing[]]];
+    expect(items[0]?.args).toEqual(['broken']);
+    expect((items[1]?.args[1] as Thing).args[0]).toBe('a');
+  });
+
+  it("builds only what it is asked for, with the model's Config, nodes outside the model too", async () => {
+    Pool.built.length = 0;
+    Pool.closed.length = 0;
+    const pool = node('Pool', { id: 'pool' });
+    const unused = node('Pool', { id: 'unused' });
+    const config = node('Config', { attributes: { limit: '10', name: expression('"shop"') } });
+    const root = node('Root', { children: { Config: config, Items: [pool, unused] } });
+    const session = await new Builder(locator, {}).session(root);
+    expect(session.config).toEqual({ limit: '10', name: 'shop' });
+    expect(Pool.built).toEqual([]);
+    const built = (await session.instance(pool)) as Pool;
+    expect(built.id).toBe('pool');
+    expect(await session.instance(pool)).toBe(built);
+    expect(Pool.built).toEqual(['pool']);
+    // A node of none of the model's trees reads the scopes its own type declares.
+    const outside = node('Refuse', {
+      id: 'pool',
+      attributes: { mapping: expression('request.path + " " + config.name') },
+    });
+    const refusing = (await session.instance(outside)) as Thing;
+    expect(await (refusing.args[1] as IResolver).resolve({ config: session.config, request: { path: '/x' } })).toBe(
+      '/x shop',
+    );
+    await session.close();
+    expect(Pool.closed).toEqual(['pool']);
+  });
+
+  it('closes what it built when the root cannot be built', async () => {
+    Pool.closed.length = 0;
+    // A block whose id refers to a definition needs one.
+    const root = node('Root', { children: { Items: [node('Pool', { id: 'first' }), node('Named')] } });
+    await expect(new Builder(locator, {}).build(root)).rejects.toThrow(BuildError);
+    expect(Pool.closed).toEqual(['first']);
+  });
+
+  it('refuses a session whose Config can not be evaluated', async () => {
+    const config = node('Config', { attributes: { token: placeholder('NOT_SET') } });
+    await expect(new Builder(locator, {}).session(node('Root', { children: { Config: config } }))).rejects.toThrow(
+      "The environment variable 'NOT_SET' is not set",
+    );
+  });
+});
+
+describe('Builder sessions with values given by name', () => {
+  // A block whose values are evaluated at instantiation and at run time,
+  // such as a test's, with the scopes of a test's types.
+  const given: Record<string, ManifestType> = {
+    Given: {
+      kind: 'thing',
+      export: 'Thing',
+      id: 'optional',
+      schema: {
+        properties: {
+          now: { 'x-tessere': { expression: 'instantiation' } },
+          later: { 'x-tessere': { expression: 'runtime', scope: ['request', 'fixtures'] } },
+          other: { 'x-tessere': { expression: 'runtime', scope: ['request'] } },
+        },
+      },
+      construct: { args: ['now', 'later', 'other'] },
+    },
+  };
+  const givenLocator = new ServiceLocator({
+    root: 'Root',
+    components: [{ name: 'test', manifest: { types: { ...types, ...given } }, module: { Thing, Settings, Pool } }],
+    services: { Service: 'the service' },
+    engines,
+  });
+  const root = node('Root', { children: { Config: node('Config', { attributes: { region: 'eu' } }) } });
+
+  it('gives them to expressions evaluated at instantiation, and to run-time ones whose scope names them', async () => {
+    const session = await new Builder(givenLocator, {}).session(root, {
+      given: { fixtures: { answer: 'yes', limit: expression('config.region + "-1"') } },
+    });
+    const block = (await session.instance(
+      node('Given', {
+        attributes: {
+          now: expression('fixtures.answer + " " + fixtures.limit'),
+          later: expression('fixtures.answer + " to " + request.path'),
+          other: expression('typeof fixtures'),
+        },
+      }),
+    )) as Thing;
+    const [now, later, other] = block.args as [unknown, IResolver, IResolver];
+    expect(now).toBe('yes eu-1');
+    expect(await later.resolve({ config: {}, request: { path: '/a' } })).toBe('yes to /a');
+    // A run-time expression whose scope doesn't name them doesn't get them.
+    expect(await other.resolve({ config: {}, request: {} })).toBe('undefined');
+  });
+
+  it('reads a value given from a file, and names one that can not be evaluated', async () => {
+    const read = (path: string) =>
+      path.endsWith('answer.json') ? Promise.resolve('{"text":"from a file"}') : Promise.reject(new Error('No file'));
+    const file = (name: string): ServiceModelValue => ({
+      $__value__: 'placeholder',
+      source: 'json',
+      name,
+      secret: false,
+      location: { file: '/p/index.test.tess', importChain: [], line: 1, column: 1 },
+    });
+    const session = await new Builder(givenLocator, {}, read, '/p').session(root, {
+      given: { fixtures: { answer: file('answer.json') } },
+    });
+    const block = (await session.instance(
+      node('Given', { attributes: { now: expression('fixtures.answer.text') } }),
+    )) as Thing;
+    expect(block.args[0]).toBe('from a file');
+    await expect(
+      new Builder(givenLocator, {}, read, '/p').session(root, {
+        given: { fixtures: { missing: file('missing.json') } },
+      }),
+    ).rejects.toThrow(
+      "Cannot evaluate fixtures: The file 'missing.json', read at /p/index.test.tess:2:2, cannot be read",
+    );
   });
 });

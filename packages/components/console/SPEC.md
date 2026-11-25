@@ -35,6 +35,7 @@ Text can be marked up with tags, as in `<success>Done</success>`. The standard t
 | ------------- | --------------------------------- |
 | `<command>`   | Green text                        |
 | `<highlight>` | Yellow text                       |
+| `<muted>`     | Gray text                         |
 | `<error>`     | White text on a red background    |
 | `<warning>`   | Black text on a yellow background |
 | `<info>`      | White text on a blue background   |

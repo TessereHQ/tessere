@@ -1,6 +1,13 @@
 /** When an expression is evaluated (DSL-092). */
 export type ExpressionTiming = 'instantiation' | 'runtime';
 
+/**
+ * A schema that a type declares besides its own: what a connector type takes
+ * and gives (`request`, `response`), and what a listener type can be given
+ * and gives back (`event` and `reply` of its `inject`).
+ */
+export type SchemaField = 'request' | 'response' | 'event' | 'reply';
+
 export type ComponentSelector = {
   kind?: string;
   type?: string;
@@ -26,8 +33,26 @@ export type SchemaOptions = {
    * appear.
    */
   requestOf?: string;
+  /**
+   * The value has a schema that another type declares: the type of the
+   * definition that the nearest block written `Type(@id)` refers to, that
+   * block or one enclosing it, such as a test's mock of a connector. `field`
+   * names the schema: a connector type's `request` or `response`, or a
+   * listener type's `inject.event` or `inject.reply`. With `partial`, every
+   * property of it, at every depth, is optional, as in an example that gives
+   * only what it is about. A value whose definition or type is not known, or
+   * whose type declares no such schema, is left unchecked.
+   */
+  schemaOf?: { field: SchemaField; partial?: boolean };
   expression?: ExpressionTiming;
+  /** Names that run-time expressions inside the value read, besides `config` (DSL-092). */
   scope?: string[];
+  /**
+   * Names that expressions evaluated at instantiation inside the value read,
+   * besides `config`, which whoever builds it gives, such as the `fixtures`
+   * of a test.
+   */
+  instantiationScope?: string[];
   placeholders?: boolean;
   /**
    * The keys of this object are checked against the parameters a schema
@@ -160,7 +185,8 @@ export type ManifestCall = {
 export type ManifestConstruct = {
   /**
    * Properties by name, `$id`, `$target` (the instance a block written
-   * `Type(@id)` refers to), `$attributes`, `$events`, `$context`, `$formats`
+   * `Type(@id)` refers to), `$source` (where the block is written),
+   * `$attributes`, `$events`, `$context`, `$formats`
    * (the formats of the distribution, SCH-021), or shared
    * services as `@Name`.
    */
@@ -199,6 +225,17 @@ export type ManifestType = {
    * where expressions may appear.
    */
   request?: ManifestSchema;
+  /**
+   * For a type of kind `connector`: what it gives back for a request, as a
+   * ConnectorStep stores it, so that a mock of it can be checked against it.
+   */
+  response?: ManifestSchema;
+  /**
+   * For a type of kind `listener` that can be given one event to handle,
+   * such as by a test (`IInjectable`): the shape of the event, and of what it
+   * gives back.
+   */
+  inject?: { event: ManifestSchema; reply?: ManifestSchema };
   construct?: ManifestConstruct;
   /** The events its instances emit, by name (CORE-039). */
   events?: Record<string, ManifestEvent>;
@@ -274,9 +311,22 @@ function linkTypes(
   for (const type of Object.values(types)) {
     type.schema = target(type.schema, defs);
     linkSchema(type.schema, defs, linked);
+    const link = (schema: ManifestSchema): ManifestSchema => {
+      const resolved = target(schema, defs);
+      linkSchema(resolved, defs, linked);
+      return resolved;
+    };
     if (type.request !== undefined) {
-      type.request = target(type.request, defs);
-      linkSchema(type.request, defs, linked);
+      type.request = link(type.request);
+    }
+    if (type.response !== undefined) {
+      type.response = link(type.response);
+    }
+    if (type.inject !== undefined) {
+      type.inject.event = link(type.inject.event);
+      if (type.inject.reply !== undefined) {
+        type.inject.reply = link(type.inject.reply);
+      }
     }
     if (type.types !== undefined) {
       linkTypes(type.types, defs, linked);
@@ -312,6 +362,68 @@ export function propertyOf(schema: ManifestSchema | undefined, name: string): Ma
     return schema.properties[name];
   }
   return typeof schema.additionalProperties === 'object' ? schema.additionalProperties : undefined;
+}
+
+/**
+ * The schema a type declares under a field (`schemaOf`): a connector type's
+ * `request` or `response`, or a listener type's `inject.event` or
+ * `inject.reply`. Undefined if it declares none.
+ */
+export function fieldSchemaOf(type: ManifestType | undefined, field: SchemaField): ManifestSchema | undefined {
+  switch (field) {
+    case 'request':
+      return type?.request;
+    case 'response':
+      return type?.response;
+    case 'event':
+      return type?.inject?.event;
+    case 'reply':
+      return type?.inject?.reply;
+  }
+}
+
+/**
+ * A copy of a schema in which no property is required or has a default, at
+ * any depth, and of the keys an object must give exactly one of, at most one
+ * is: what an example of a value must match, which gives only what it is
+ * about. It says nothing of when expressions are evaluated, or what they
+ * read, since an example's are evaluated where the example is written, not
+ * where the value it is an example of is made.
+ */
+export function partialSchema(
+  schema: ManifestSchema,
+  copies = new Map<ManifestSchema, ManifestSchema>(),
+): ManifestSchema {
+  const known = copies.get(schema);
+  if (known !== undefined) {
+    return known;
+  }
+  const { required: _required, default: _default, properties, items, additionalProperties, ...rest } = schema;
+  const copy: ManifestSchema = { ...rest };
+  copies.set(schema, copy);
+  const options = schema['x-tessere'];
+  if (options !== undefined) {
+    const { exactlyOne, expression: _expression, scope: _scope, ...others } = options;
+    const kept = exactlyOne === undefined ? others : { ...others, atMostOne: exactlyOne };
+    if (Object.keys(kept).length === 0) {
+      delete copy['x-tessere'];
+    } else {
+      copy['x-tessere'] = kept;
+    }
+  }
+  if (properties !== undefined) {
+    copy.properties = Object.fromEntries(
+      Object.entries(properties).map(([name, property]) => [name, partialSchema(property, copies)]),
+    );
+  }
+  if (items !== undefined) {
+    copy.items = partialSchema(items, copies);
+  }
+  if (additionalProperties !== undefined) {
+    copy.additionalProperties =
+      typeof additionalProperties === 'boolean' ? additionalProperties : partialSchema(additionalProperties, copies);
+  }
+  return copy;
 }
 
 /** The component types a schema accepts, or undefined if it is not a component. */

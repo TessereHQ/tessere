@@ -5,12 +5,12 @@ import { Bundler } from './Bundler';
 import type { Bundle } from './Bundler';
 import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { parseData } from './Files';
-import { FilePlaceholder, ListValue, ObjectValue } from './Node';
+import { FilePlaceholder, ListValue, NodeKind, ObjectValue } from './Node';
 import type { AttributeValue, Node } from './Node';
 import { ParserLoader, ParserLoaderException } from './ParserLoader';
 import type { SourceReader } from './ParserLoader';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
-import { InvalidExpressionException, UnexpectedTokenException } from './Tokenizer';
+import { InvalidExpressionException, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
 import { Diagnostic, filePathProblem, Validator } from './Validator';
 
 export type DslOptions = {
@@ -21,6 +21,14 @@ export type DslOptions = {
   engines: ExpressionEngines;
   /** The type of a script's root block (DSL-072). */
   rootType: string;
+  /**
+   * The type of the root block of a file that `process` can attach to a
+   * script, such as a test file's `TestSuite`: a block of that type is then
+   * checked as a block of the script's root, with the script's definitions
+   * and `Config`, as an imported block is. The root type accepts one only
+   * when it is attached, never written in the script itself.
+   */
+  attachType?: string;
 };
 
 export type DslResult = {
@@ -35,6 +43,25 @@ export type ProcessOptions = {
    * (DSL-123). Defaults to the directory of the main file.
    */
   projectRoot?: string;
+  /**
+   * Files whose root blocks, of the type `attachType`, are added to the
+   * script's root before it is checked, such as test files. Each is read as
+   * a main file, whose imports are relative to it.
+   */
+  attach?: readonly string[];
+};
+
+export type FilesResult = {
+  /**
+   * The problems that stopped the script from being loaded, such as a syntax
+   * error or an import that is missing. `files` is then empty.
+   */
+  diagnostics: Diagnostic[];
+  /**
+   * The main file, then every file it imports, at any depth, in the order
+   * they are imported, each once, by its path as the imports lead to it.
+   */
+  files: string[];
 };
 
 export type BundleResult = {
@@ -82,29 +109,58 @@ function filesOf(node: Node, found: FilePlaceholder[] = []): FilePlaceholder[] {
   return found;
 }
 
+// The manifests, with the root type also declaring a child of the attached
+// type, whose name is the type's: copies of the manifests that change, so
+// that those the distribution holds stay as they are.
+function attaching(manifests: readonly Manifest[], rootType: string, attachType: string): Manifest[] {
+  return manifests.map((manifest) => {
+    if (!Object.hasOwn(manifest.types, rootType)) {
+      return manifest;
+    }
+    const copy = structuredClone(manifest);
+    const root = copy.types[rootType];
+    if (root !== undefined) {
+      root.schema.properties = {
+        ...root.schema.properties,
+        [attachType]: { 'x-tessere': { component: { type: attachType } } },
+      };
+    }
+    return copy;
+  });
+}
+
 /** Turns a script into a service model, for one distribution. */
 export class Dsl {
   private readonly read: DslOptions['read'];
   private readonly engines: ExpressionEngines;
+  private readonly rootType: string;
+  private readonly attachType: string | undefined;
 
   private readonly loader: ParserLoader;
   private readonly validator: Validator;
   private readonly builder: ServiceModelBuilder;
 
-  constructor({ read, manifests, engines, rootType }: DslOptions) {
+  constructor({ read, manifests, engines, rootType, attachType }: DslOptions) {
     this.read = read;
     this.engines = engines;
+    this.rootType = rootType;
+    this.attachType = attachType;
+    const types = attachType === undefined ? manifests : attaching(manifests, rootType, attachType);
     this.loader = new ParserLoader(read, engines);
-    this.validator = new Validator(manifests, engines, rootType);
-    this.builder = new ServiceModelBuilder(manifests, engines.default);
+    this.validator = new Validator(types, engines, rootType);
+    this.builder = new ServiceModelBuilder(types, engines.default);
   }
 
   /** @param path The script's main file. */
   async process(path: string, options: ProcessOptions = {}): Promise<DslResult> {
     const projectRoot = options.projectRoot ?? dirname(path);
     let nodes;
+    const attached: Node[] = [];
     try {
       nodes = await this.loader.load(path, { projectRoot });
+      for (const file of options.attach ?? []) {
+        attached.push(...(await this.loader.load(file, { projectRoot })));
+      }
     } catch (error) {
       if (error instanceof ParserLoaderException) {
         return { diagnostics: [toDiagnostic(error)], model: null };
@@ -116,12 +172,66 @@ export class Dsl {
     if (root === undefined) {
       throw new Error('A loaded script always has a root block');
     }
-    const diagnostics = [
+    const diagnostics = this.attach(root, attached);
+    diagnostics.push(
       ...this.validator.validate(root, { projectRoot }),
       ...(await this.checkFiles(root, path, projectRoot)),
-    ];
+    );
     const failed = diagnostics.some(({ severity }) => severity === 'error');
     return { diagnostics, model: failed ? null : this.builder.build(root) };
+  }
+
+  /**
+   * Whether a file is a main file, whose block is of the root type (DSL-072),
+   * rather than a file of blocks for a script to import (DSL-081). Only its
+   * first block's name is read, so a main file with a mistake further on is
+   * still one. A file that can't be read is not one.
+   */
+  async isMainFile(path: string): Promise<boolean> {
+    let source: string;
+    try {
+      source = await this.read(path);
+    } catch {
+      return false;
+    }
+    // The tokenizer skips spaces and comments, but not the ends of lines.
+    const tokenizer = new Tokenizer(source);
+    let token = tokenizer.peek();
+    while (token.type === TokenType.NEW_LINE) {
+      tokenizer.advance(token);
+      token = tokenizer.peek();
+    }
+    return token.type === TokenType.IDENTIFIER && token.value === this.rootType;
+  }
+
+  /**
+   * The files a script is made of: its main file and those it imports, at
+   * any depth (DSL-080). The script is loaded, but not checked.
+   *
+   * @param path The script's main file.
+   */
+  async files(path: string, options: ProcessOptions = {}): Promise<FilesResult> {
+    let nodes;
+    try {
+      nodes = await this.loader.load(path, { projectRoot: options.projectRoot ?? dirname(path) });
+    } catch (error) {
+      if (error instanceof ParserLoaderException) {
+        return { diagnostics: [toDiagnostic(error)], files: [] };
+      }
+      throw error;
+    }
+    // An imported file holds at least one block (DSL-081), so each file is
+    // the file of a block.
+    const files = new Set<string>();
+    const visit = (node: Node): void => {
+      const file = node.location?.file ?? null;
+      if (file !== null) {
+        files.add(file);
+      }
+      node.children.forEach(visit);
+    };
+    nodes.forEach(visit);
+    return { diagnostics: [], files: [...files] };
   }
 
   /**
@@ -139,6 +249,46 @@ export class Dsl {
     }
     const bundle = await new Bundler(this.read, this.engines).bundle(path, projectRoot);
     return { diagnostics, bundle };
+  }
+
+  // Adds the root blocks of the attached files to the script's root. A block
+  // of the attached type that the script writes itself is reported, since
+  // the root type accepts one only from a file of its own, and so is an
+  // attached file whose root block is of another type.
+  private attach(root: Node, attached: readonly Node[]): Diagnostic[] {
+    const type = this.attachType;
+    if (type === undefined) {
+      return attached.map(
+        (node) =>
+          new Diagnostic('error', 'DSL_NOT_ALLOWED', `${node.name} cannot be attached to a script here`, node.location),
+      );
+    }
+    const diagnostics = root.children
+      .filter((child) => child.kind === NodeKind.Instance && child.name === type)
+      .map(
+        (child) =>
+          new Diagnostic(
+            'error',
+            'DSL_NOT_ALLOWED',
+            `A ${type} is written in a file of its own, such as index.test.tess, not in the script`,
+            child.location,
+          ),
+      );
+    for (const node of attached) {
+      if (node.name !== type) {
+        diagnostics.push(
+          new Diagnostic(
+            'error',
+            'DSL_UNKNOWN_TYPE',
+            `The root block of ${node.location?.file ?? 'the file'} must be ${type}, not ${node.name}`,
+            node.location,
+          ),
+        );
+        continue;
+      }
+      root.children.push(node);
+    }
+    return diagnostics;
   }
 
   // The files that `%file(...)%`, `%json(...)%` and `%yaml(...)%` read belong

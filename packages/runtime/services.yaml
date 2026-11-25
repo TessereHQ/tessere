@@ -5,6 +5,10 @@
 # The type of a script's root block.
 root: Project
 
+# The type of a test file's root block, which tessere test checks as part of
+# the script it tests.
+testRoot: TestSuite
+
 components:
   - '@tessere/project'
   - '@tessere/config'
@@ -27,6 +31,7 @@ components:
   - '@tessere/validator-jsonschema'
   - '@tessere/logger'
   - '@tessere/sink-console'
+  - '@tessere/test'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

@@ -18,6 +18,12 @@ import { ExecutionContextStore } from './ExecutionContextStore';
 export type ServiceDefinition = {
   /** The type of a script's root block, such as `Project`. */
   root: string;
+  /**
+   * The type of a test file's root block, such as `TestSuite`, which `tessere
+   * test` checks as part of a script. Undefined for a distribution without
+   * tests.
+   */
+  testRoot?: string;
   /** The component packages whose types scripts can use. */
   components: (string | { package: string; exclude?: string[] })[];
   /**
@@ -45,6 +51,8 @@ export type ComponentPackage = {
 export type ServiceLocatorOptions = {
   /** The type of a script's root block, such as `Project`. */
   root: string;
+  /** The type of a test file's root block, such as `TestSuite`. Undefined for none. */
+  testRoot?: string | undefined;
   components: readonly ComponentPackage[];
   /** The shared services, by name, already created. */
   services?: Readonly<Record<string, unknown>>;
@@ -293,6 +301,7 @@ export class ServiceLocator implements IServiceLocator {
   constructor(options: ServiceLocatorOptions) {
     const {
       root,
+      testRoot,
       components,
       services = {},
       engines,
@@ -304,6 +313,7 @@ export class ServiceLocator implements IServiceLocator {
     this.context = context;
     this.wiring = {
       rootType: root,
+      ...(testRoot === undefined ? {} : { testRootType: testRoot }),
       manifests: components.map(({ manifest }) => manifest),
       engines,
     };
@@ -421,6 +431,7 @@ export class ServiceLocator implements IServiceLocator {
 
     return new ServiceLocator({
       root: definition.root,
+      testRoot: definition.testRoot,
       components,
       services,
       engines: { default: definition.expressions.default, engines },
@@ -460,7 +471,8 @@ export class ServiceLocator implements IServiceLocator {
 
     // Construct the instance with the arguments `construct` lists, then call
     // the methods it lists, in order (CORE-020). `$target` is the instance
-    // the block's reference id refers to, `$events` the instance's own
+    // the block's reference id refers to, `$source` where the block is
+    // written, `$events` the instance's own
     // emitter (FW-012), created once, `$formats` the formats of the
     // distribution (SCH-021), and `$context` the service's executions
     // (EXC-002).
@@ -471,6 +483,9 @@ export class ServiceLocator implements IServiceLocator {
       }
       if (arg === '$target') {
         return values.target;
+      }
+      if (arg === '$source') {
+        return values.source;
       }
       if (arg === '$attributes') {
         return Object.fromEntries(

@@ -59,6 +59,7 @@ Wrap text in a tag to style it:
 | ----------------------------- | --------------------------------- |
 | `<command>text</command>`     | Green text                        |
 | `<highlight>text</highlight>` | Yellow text                       |
+| `<muted>text</muted>`         | Gray text                         |
 | `<success>text</success>`     | White text on a green background  |
 | `<info>text</info>`           | White text on a blue background   |
 | `<warning>text</warning>`     | Black text on a yellow background |

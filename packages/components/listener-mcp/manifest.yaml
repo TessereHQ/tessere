@@ -110,6 +110,29 @@ types:
             form: { type: string, description: The id of the Event block }
             event: { type: string }
             error: { type: string }
+    # What a test sends the listener: one call of a tool, which it handles as
+    # a tools/call request without listening (IInjectable); and the result
+    # the calling agent would get.
+    inject:
+      event:
+        type: object
+        properties:
+          # The tool's name: the id of its workflow or agent.
+          tool: { type: string }
+          arguments: { type: object, additionalProperties: true }
+          # The request's headers, which the session mapping reads.
+          headers:
+            type: object
+            additionalProperties: { type: [string, array] }
+        required: [tool]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          content: { type: array }
+          structuredContent: { type: object, additionalProperties: true }
+          isError: { type: boolean }
+        additionalProperties: false
     construct:
       args: [$id, description, Config, Session, '@Logger', $events, $context]
       calls:

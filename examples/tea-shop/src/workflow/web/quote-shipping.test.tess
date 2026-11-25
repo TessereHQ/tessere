@@ -1,0 +1,50 @@
+// Tests of quote-shipping.tess, beside it. That file is part of a script,
+// which src/index.tess imports, so tessere test checks this one against
+// index.tess: @quote-shipping is a workflow of it, and config.shop is the
+// data it reads from data/shop.yaml.
+//
+// Run it with:   tessere test --path examples/tea-shop/src/workflow/web/quote-shipping.test.tess
+TestSuite
+  description = "What shipping a parcel costs"
+
+  Test(to-the-netherlands)
+    description = "The base rate and 1 euro a kilogram"
+
+    Workflow(@quote-shipping)
+      params
+        country = "NL"
+        weight = 2
+
+    Expect
+      result
+        country = "NL"
+        weight = 2
+        cost = 6.95
+
+  Test(elsewhere)
+    description = "A country without a rate of its own costs the default rate"
+
+    Workflow(@quote-shipping)
+      params
+        country = "JP"
+        weight = 1
+
+    Expect
+      result
+        cost = 24.95
+
+  // One step, given the rate the step before it would have found.
+  Test(rounds-to-the-cent)
+    Workflow(@quote-shipping)
+      step = "quote"
+      params
+        country = "US"
+        weight = 0.333
+      state
+        rate
+          base = 14.95
+          perKg = 4
+
+    Expect
+      value
+        cost = 16.28

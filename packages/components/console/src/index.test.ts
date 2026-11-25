@@ -311,6 +311,17 @@ describe('output streams', () => {
     expect(error).toHaveBeenCalledWith('b');
   });
 
+  it('colors the standard tags on a stream that can show color', () => {
+    chalk.level = 1;
+    try {
+      new Console().write('<highlight>a</highlight> <muted>b</muted> <command>c</command>');
+
+      expect(info).toHaveBeenCalledWith(`${chalk.yellow('a')} ${chalk.gray('b')} ${chalk.green('c')}`);
+    } finally {
+      chalk.level = 0;
+    }
+  });
+
   describe('a custom color map', () => {
     const colors = { mark: (text: string) => `[${text}]` };
     const output = new Console(false, true, colors);

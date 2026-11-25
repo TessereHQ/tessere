@@ -245,9 +245,13 @@ describe('FilesystemListener', () => {
     expect(listener.getConfig()).toEqual({ root });
   });
 
-  it('refuses a root that does not exist, unless it is to be created, and numbers out of range', () => {
-    expect(() => listenerOf([], { config: { root: join(base, 'none') } })).toThrow('does not exist');
-    listenerOf([], { config: { root: join(base, 'made'), createRoot: true } });
+  it('refuses a root that does not exist when it starts, unless it is to be created, and numbers out of range', async () => {
+    // Building it touches nothing, as a test builds it without starting it.
+    const missing = listenerOf([], { config: { root: join(base, 'none') } }).listener;
+    await expect(missing.start(contextOf(resolverOf().resolve).context)).rejects.toThrow('does not exist');
+    const made = listenerOf([], { config: { root: join(base, 'made'), createRoot: true } }).listener;
+    await made.start(contextOf(resolverOf().resolve).context);
+    await made.stop();
     expect(() => listenerOf([], { config: { concurrency: 0 } })).toThrow(
       "The filesystem listener's concurrency must be a whole number of 1 or more",
     );
@@ -639,5 +643,83 @@ describe('FilesystemListener', () => {
     await listener.stop();
     expect(logs.find('The filesystem listener could not watch')?.details).toMatchObject({ error: 'close failed' });
     expect(logs.find('The filesystem listener stopped')).toBeDefined();
+  });
+});
+
+describe('a change it is given to handle (inject)', () => {
+  it('runs the first watcher that handles it, without being started or looking at the files', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ imported: true }));
+    const { listener, events } = listenerOf(
+      [watcherOf('csv', ['inbox/*.csv']), watcherOf('orders', ['inbox/*.json'])],
+      // A root that doesn't exist: handling a change given never opens it.
+      { config: { root: join(base, 'never-made') } },
+    );
+    const { context, runs } = contextOf(resolve);
+    const reply = await listener.inject(context, {
+      event: 'created',
+      path: 'inbox/order-7.json',
+      size: 12,
+      modified: '2026-11-24T10:00:00.000Z',
+      time: '2026-11-24T10:00:01.000Z',
+    });
+    expect(reply).toEqual({ watcher: 'orders', outcome: 'completed', result: { imported: true } });
+    expect(calls).toEqual([['import-order', { path: 'inbox/order-7.json', name: 'order-7.json' }]]);
+    expect(runs[0]?.values.file).toEqual({
+      watcher: 'orders',
+      event: 'created',
+      path: 'inbox/order-7.json',
+      name: 'order-7.json',
+      dir: 'inbox',
+      ext: '.json',
+      size: 12,
+      modified: '2026-11-24T10:00:00.000Z',
+      time: '2026-11-24T10:00:01.000Z',
+    });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['run.started', 'run.completed']);
+  });
+
+  it('gives nothing for a change no watcher handles, and how a run ended otherwise', async () => {
+    const { listener } = listenerOf([watcherOf('orders', ['inbox/*.json'], { on: ['created'] })]);
+    const done = contextOf(resolverOf().resolve).context;
+    expect(await listener.inject(done, { event: 'deleted', path: 'inbox/a.json' })).toEqual({});
+    const changed = await listener.inject(done, { event: 'created', path: './inbox//a.json' });
+    expect(changed).toEqual({ watcher: 'orders', outcome: 'completed', result: 'done' });
+
+    const rejecting = resolverOf(() => Promise.reject(new WorkflowParamsError('import-order', [])));
+    expect(
+      await listener.inject(contextOf(rejecting.resolve).context, { event: 'created', path: 'inbox/a.json' }),
+    ).toEqual({
+      watcher: 'orders',
+      outcome: 'rejected',
+    });
+    const failing = resolverOf(() => Promise.reject(new Error('Down')));
+    expect(
+      await listener.inject(contextOf(failing.resolve).context, { event: 'created', path: 'inbox/a.json' }),
+    ).toEqual({
+      watcher: 'orders',
+      outcome: 'failed',
+    });
+    expect(
+      await listener.inject(contextOf(resolverOf().resolve, { fail: true }).context, {
+        event: 'created',
+        path: 'inbox/a.json',
+      }),
+    ).toEqual({ watcher: 'orders', outcome: 'failed' });
+    expect(
+      await listener.inject(contextOf(resolverOf().resolve, { refuse: true }).context, {
+        event: 'created',
+        path: 'inbox/a.json',
+      }),
+    ).toEqual({ watcher: 'orders', outcome: 'failed' });
+  });
+
+  it('refuses an event that is not a change', async () => {
+    const { listener } = listenerOf([]);
+    const { context } = contextOf(resolverOf().resolve);
+    await expect(listener.inject(context, { event: 'moved', path: 'a' })).rejects.toThrow(
+      'A change to handle needs its event, created, changed or deleted, and its path',
+    );
+    await expect(listener.inject(context, { event: 'created' })).rejects.toThrow('needs its event');
+    await expect(listener.inject(context, undefined)).rejects.toThrow('needs its event');
   });
 });

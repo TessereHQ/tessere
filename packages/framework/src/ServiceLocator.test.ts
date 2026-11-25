@@ -404,8 +404,29 @@ describe('new ServiceLocator', () => {
   it('exposes the service wiring', () => {
     const { wiring } = locator();
     expect(wiring.rootType).toBe('Server');
+    expect(wiring.testRootType).toBeUndefined();
     expect(wiring.manifests).toEqual([{ types }]);
     expect(wiring.engines).toBe(engines);
+  });
+
+  it("names a test file's root type, if the distribution has tests", () => {
+    const { wiring } = new ServiceLocator({ root: 'Server', testRoot: 'Suite', components: [], engines });
+    expect(wiring.testRootType).toBe('Suite');
+  });
+
+  it('gives a type where its block is written, as $source', async () => {
+    const source = { file: '/p/index.tess', importChain: [], line: 1, column: 2 };
+    const sourced: ComponentPackage = {
+      name: 'test',
+      manifest: {
+        types: {
+          Sourced: { kind: 'thing', export: 'Thing', id: 'none', schema: {}, construct: { args: ['$source'] } },
+        },
+      },
+      module: { Thing },
+    };
+    const built = (await locator([sourced]).instantiate('Sourced', { properties: {}, source })) as Thing;
+    expect(built.args).toEqual([source]);
   });
 });
 
@@ -509,6 +530,7 @@ describe('ServiceLocator.create', () => {
       join(folder, 'services.yaml'),
       [
         'root: Root',
+        'testRoot: Suite',
         'components: [test-component]',
         'services:',
         "  Engine: { class: 'test-component#Engine' }",
@@ -529,6 +551,7 @@ describe('ServiceLocator.create', () => {
     try {
       const locator = await ServiceLocator.create(relative(process.cwd(), join(folder, 'services.yaml')), {});
       expect(locator.wiring.rootType).toBe('Root');
+      expect(locator.wiring.testRootType).toBe('Suite');
       expect(locator.getType('Root').kind).toBe('root');
     } finally {
       await rm(folder, { recursive: true, force: true });

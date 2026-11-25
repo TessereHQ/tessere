@@ -13,6 +13,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 
 - [Tutorial](docs/tutorial.md): run a first service, and build a script step by step.
 - [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
+- [Testing](docs/testing.md): how to test scripts, with mocks in place of the systems they call.
 - [Reference](docs/reference.md): every command, block, attribute and event.
 - [Internals](docs/internals.md): how Tessere is built, and how to write components and distributions.
 - [Examples](examples): scripts to run and to start from.
@@ -61,6 +62,7 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/schema`                  | [packages/components/schema](packages/components/schema)                                   | The schema language of scripts: checks values, exports JSON Schema       |
 | `@tessere/sink-console`            | [packages/components/sink-console](packages/components/sink-console)                       | Console log sink                                                         |
 | `@tessere/sink-splunk`             | [packages/components/sink-splunk](packages/components/sink-splunk)                         | Splunk log sink                                                          |
+| `@tessere/test`                    | [packages/components/test](packages/components/test)                                       | Tests of scripts: test files, mocks and the report of `tessere test`     |
 | `@tessere/validator-jsonschema`    | [packages/components/validator-jsonschema](packages/components/validator-jsonschema)       | JSON Schema validator                                                    |
 | `@tessere/workflow`                | [packages/components/workflow](packages/components/workflow)                               | Workflow component                                                       |
 | `@tessere/framework`               | [packages/framework](packages/framework)                                                   | The framework: use Tessere from TypeScript                               |

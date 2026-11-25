@@ -72,6 +72,24 @@ types:
           x-tessere: { expression: runtime }
       required: [tool]
       additionalProperties: false
+    # What the connector gives a ConnectorStep for a call of a tool, which it
+    # stores: what a test's mock of it must give too. A tool that reports a
+    # failure gives isError, which is an answer, not an error of the call.
+    response:
+      type: object
+      properties:
+        content:
+          type: array
+          description: The items the tool gave, such as { type, text }.
+          items: { type: object, additionalProperties: true }
+          default: []
+        structuredContent: { type: object, additionalProperties: true }
+        isError: { type: boolean, default: false }
+        text:
+          type: string
+          description: The text items of content, joined by newlines.
+          default: ''
+      additionalProperties: false
     # One event for each listing of the tools, each call and each retry. None
     # holds a call's arguments or result, and the url is without its query
     # string, which can hold secrets.

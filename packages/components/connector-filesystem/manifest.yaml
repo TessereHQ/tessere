@@ -87,6 +87,39 @@ types:
         recursive: { type: boolean, x-tessere: { expression: runtime } }
       required: [operation]
       additionalProperties: false
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. Each operation gives some of these: read its
+    # path, content, size and modified; write its path, size and created;
+    # list its path, entries and truncated; stat its path, exists, type, size
+    # and modified; move its from and to, and copy its size too; delete its
+    # path and deleted; and mkdir its path and created.
+    response:
+      type: object
+      properties:
+        path: { type: string }
+        content: {}
+        size: { type: integer, minimum: 0 }
+        modified: { type: string }
+        created: { type: boolean }
+        entries:
+          type: array
+          items:
+            type: object
+            properties:
+              path: { type: string }
+              name: { type: string }
+              type: { enum: [file, directory] }
+              size: { type: integer, minimum: 0 }
+              modified: { type: string }
+            required: [path, name, type, modified]
+            additionalProperties: false
+        truncated: { type: boolean }
+        exists: { type: boolean }
+        type: { enum: [file, directory, other] }
+        from: { type: string }
+        to: { type: string }
+        deleted: { type: boolean }
+      additionalProperties: false
     # One event for each operation. None holds what a file contains, and paths
     # are relative to the root, which is never named.
     events:

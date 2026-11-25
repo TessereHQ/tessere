@@ -552,3 +552,71 @@ describe('ScheduleListener', () => {
     });
   });
 });
+
+describe('a time it is given to handle (inject)', () => {
+  it('runs the schedule as when it is due, without being started, and gives how the run ended', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ sent: true }));
+    const { listener, events } = listenerOf(
+      [scheduleOf('daily', '0 7 * * MON-FRI', { timezone: 'Europe/Amsterdam', params: fromSchedule })],
+      { enabled: false },
+    );
+    const context = contextOf(resolve);
+    // 07:00 in Amsterdam on Tuesday 24 November.
+    const reply = await listener.inject(context, { schedule: 'daily', time: '2026-11-24T06:00:00Z' });
+    expect(reply).toEqual({ outcome: 'completed', result: { sent: true } });
+    expect(calls).toEqual([['send-report', { time: '2026-11-24T06:00:00.000Z', day: '2026-11-24' }]]);
+    expect(context.runs[0]?.set).toEqual({ workflow: { sent: true } });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['run.started', 'run.completed']);
+  });
+
+  it('gives a run whose params are rejected, can not be mapped, or fail', async () => {
+    const reject = resolverOf(() => Promise.reject(new WorkflowParamsError('send-report', [])));
+    const { listener } = listenerOf([
+      scheduleOf('daily', '0 7 * * *', { params: fromSchedule }),
+      scheduleOf('broken', '0 7 * * *', {
+        params: { resolve: () => Promise.reject(new Error('No such name')) },
+      }),
+    ]);
+    expect(
+      await listener.inject(contextOf(reject.resolve), { schedule: 'daily', time: '2026-11-24T07:00:00Z' }),
+    ).toEqual({
+      outcome: 'rejected',
+    });
+    expect(
+      await listener.inject(contextOf(reject.resolve), { schedule: 'broken', time: '2026-11-24T07:00:00Z' }),
+    ).toEqual({
+      outcome: 'rejected',
+    });
+    const fail = resolverOf(() => Promise.reject(new Error('Down')));
+    expect(await listener.inject(contextOf(fail.resolve), { schedule: 'daily', time: '2026-11-24T07:00:00Z' })).toEqual(
+      {
+        outcome: 'failed',
+      },
+    );
+    // A fault of the store, which the run can't recover from.
+    expect(
+      await listener.inject(contextOf(resolverOf().resolve, true), { schedule: 'daily', time: '2026-11-24T07:00:00Z' }),
+    ).toEqual({
+      outcome: 'failed',
+    });
+  });
+
+  it("refuses a schedule it doesn't have, a time that is not one, and a time its cron expression doesn't give", async () => {
+    const { listener } = listenerOf([scheduleOf('daily', '0 7 * * *')]);
+    const context = contextOf(resolverOf().resolve);
+    await expect(listener.inject(context, { schedule: 'weekly', time: '2026-11-24T07:00:00Z' })).rejects.toThrow(
+      "The schedule listener 'jobs' has no schedule 'weekly'. Its schedules: daily",
+    );
+    await expect(listener.inject(context, { schedule: 'daily', time: 'tomorrow' })).rejects.toThrow(
+      "A time to handle the schedule 'daily' at must be a time in ISO 8601, not tomorrow",
+    );
+    await expect(listener.inject(context, { schedule: 'daily', time: 7 })).rejects.toThrow(
+      'must be a time in ISO 8601',
+    );
+    await expect(listener.inject(context, { schedule: 'daily', time: '2026-11-24T08:00:00Z' })).rejects.toThrow(
+      "The schedule 'daily' is not due at 2026-11-24T08:00:00.000Z: it is next due at 2026-11-25T07:00:00.000Z",
+    );
+    const { listener: empty } = listenerOf([]);
+    await expect(empty.inject(context, null)).rejects.toThrow("has no schedule 'undefined'. Its schedules: none");
+  });
+});

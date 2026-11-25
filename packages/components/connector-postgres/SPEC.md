@@ -34,3 +34,5 @@ To be specified (CORE-011, DBG-011).
 ## Status
 
 Implemented as above, and tested against Postgres itself, PGlite served over Postgres's protocol, or the database `TESSERE_TEST_PG_URL` names: reads, writes and `RETURNING`, transactions of several statements and their rollback, every type of value and the numbers that are refused, `maxRows`, parameters and the requests that are refused, the checks by Postgres when the service starts and on first use, constraints and type errors without their values, `readOnly`, timeouts, retries of conflicts and of connections that can't be had, connections lost while idle and while they run, the settings, and closing. The runtime runs it end to end for [examples/hello-postgres](../../../examples/hello-postgres/index.tess). Not yet done: health, tools for agents, and debug points; see the [proposal's open questions](../../../docs/proposals/postgres.md#15-open-questions).
+
+Its manifest declares its `response`, which a test's mock of it is checked against ([the draft proposal for testing scripts](../../../docs/proposals/testing.md)).

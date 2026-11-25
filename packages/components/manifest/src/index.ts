@@ -1,4 +1,4 @@
-export { linkManifest, linkManifests, propertyOf, selectorsOf } from './Manifest';
+export { fieldSchemaOf, linkManifest, linkManifests, partialSchema, propertyOf, selectorsOf } from './Manifest';
 export type {
   ComponentSelector,
   ExpressionTiming,
@@ -13,6 +13,7 @@ export type {
   ManifestLevel,
   ManifestSchema,
   ManifestType,
+  SchemaField,
   SchemaOptions,
   TypeTable,
 } from './Manifest';

@@ -112,6 +112,24 @@ types:
           x-tessere: { expression: runtime }
       additionalProperties: false
       x-tessere: { exactlyOne: [query, sql] }
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. Each value of a row is JSON data.
+    response:
+      type: object
+      properties:
+        rows:
+          type: array
+          description: The rows the statement returned, in order, or the last of several statements.
+          items: { type: object, additionalProperties: true }
+        rowCount:
+          type: integer
+          description: The rows it returned, or for a write without RETURNING, the rows it changed.
+        row:
+          type: [object, 'null']
+          additionalProperties: true
+          description: The first row, or null when there is none.
+      required: [rows, rowCount, row]
+      additionalProperties: false
     # One event for each operation and retry. None holds the value of a
     # parameter or a row.
     events:

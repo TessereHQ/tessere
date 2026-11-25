@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { IConnector, ILogger, IListener, IProject, IWorkflow, ListenerContext } from '@tessere/core';
-import { Processor } from './Processor';
+import { listenerContext, Processor } from './Processor';
 import { ExecutionContextStore } from './ExecutionContextStore';
 
 const quiet: ILogger = {
@@ -228,3 +228,32 @@ function connector(id: string, close?: () => Promise<void>): IConnector {
     ...(close !== undefined ? { close } : {}),
   };
 }
+
+describe('listenerContext', () => {
+  it('runs the workflows a source gives, built when they are first called, in an execution', async () => {
+    const context = new ExecutionContextStore();
+    const { workflow, seen } = recording(context);
+    const asked: string[] = [];
+    const source = {
+      getConfig: () => ({ limit: 1 }),
+      getWorkflow: (id: string) => {
+        asked.push(id);
+        return Promise.resolve(workflow);
+      },
+    };
+    const started = listenerContext(source, context);
+    expect(started.config).toEqual({ limit: 1 });
+    // The config is what code outside an execution reads.
+    expect(context.values().config).toEqual({ limit: 1 });
+    expect(asked).toEqual([]);
+    expect(await started.workflowResolver('w', { a: 1 })).toBe('done');
+    expect(asked).toEqual(['w']);
+    expect(seen).toEqual([{ params: { a: 1 }, config: { limit: 1 }, session: { id: expect.any(String) } }]);
+    expect(await started.execute({}, () => Promise.resolve(context.session() !== undefined))).toBe(true);
+  });
+
+  it('fails a call of a workflow the source does not have', async () => {
+    const started = listenerContext(project([]), new ExecutionContextStore());
+    await expect(started.workflowResolver('missing', {})).rejects.toThrow("No workflow 'missing'");
+  });
+});

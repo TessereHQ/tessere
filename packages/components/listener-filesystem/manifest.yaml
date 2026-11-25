@@ -146,6 +146,32 @@ types:
             agent: { type: string }
             reason: { enum: [workflow, agent, internal] }
             duration: { type: number, description: Milliseconds }
+    # What a test sends the listener: one change, which the first watcher
+    # that handles it runs, without the listener being started or looking at
+    # the files (IInjectable); and how its run ended.
+    inject:
+      event:
+        type: object
+        properties:
+          event: { enum: [created, changed, deleted] }
+          # Relative to the root, with / between its parts.
+          path: { type: string }
+          # Bytes. Not given for deleted.
+          size: { type: integer, minimum: 0 }
+          # When it was last modified, in ISO 8601. Not given for deleted.
+          modified: { type: string }
+          # When the change was seen, in ISO 8601. Now if not given.
+          time: { type: string }
+        required: [event, path]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          # The watcher that handled it. None for a change no watcher takes.
+          watcher: { type: string }
+          outcome: { enum: [completed, rejected, failed] }
+          result: {}
+        additionalProperties: false
     construct:
       args: [$id, description, enabled, Config, Session, '@Logger', $events]
       calls:

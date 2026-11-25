@@ -1,0 +1,134 @@
+import type { ILogSink, ListenerContext, LogEntry, LogRecord, SourceLocation } from '@tessere/core';
+import type { AgentCall, ITestCall, ListenerCall, WorkflowCall } from './Calls';
+import { Expect } from './Expect';
+import type { IMock } from './Mocks';
+import type { TestFailure } from './Report';
+
+/** What a test runs with. */
+export type TestContext = {
+  /** What the project's listeners would be started with (LSN-001). */
+  readonly listener: ListenerContext;
+  /** The mocks in place for the test, whose use it checks once its call has run. */
+  readonly mocks: readonly IMock[];
+};
+
+/**
+ * One test: a call, of a workflow, one of its steps, an agent or a listener,
+ * and what it must give. The script type `TestSuite/Test`.
+ */
+export class Test {
+  private readonly call: ITestCall;
+  private readonly expect: Expect;
+
+  /**
+   * @param expect Undefined for none: the call must then complete, and what
+   *   it finds wrong names the test's own place.
+   * @throws Error if it gives no call, or several.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly description: string | undefined,
+    workflow: WorkflowCall | undefined,
+    agent: AgentCall | undefined,
+    listener: ListenerCall | undefined,
+    expect?: Expect,
+    private readonly source?: SourceLocation,
+  ) {
+    this.expect = expect ?? Expect.completes(source);
+    const calls = [workflow, agent, listener].filter((call) => call !== undefined);
+    const [call] = calls;
+    if (call === undefined || calls.length > 1) {
+      throw new Error(`The test '${id}' must call one workflow, agent or listener`);
+    }
+    this.call = call;
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  /**
+   * Runs its call and checks what it gave, and then how the mocks were used.
+   *
+   * @returns What it found wrong. Empty if the test passed.
+   */
+  async run(context: TestContext): Promise<TestFailure[]> {
+    const outcome = await this.call.run(context.listener);
+    const failures = await this.expect.failures(outcome, context.listener.config);
+    for (const mock of context.mocks) {
+      failures.push(...mock.verify());
+    }
+    return failures;
+  }
+}
+
+/**
+ * Tests, and suites of tests, with the environment and the mocks they
+ * share: the script type `TestSuite`, the root block of a test file, which
+ * can hold suites of its own, at any depth. `tessere test` builds each test
+ * on its own, with the mocks in place, rather than the suite, which holds
+ * them for a library user.
+ */
+export class TestSuite {
+  /** @param tests Its tests and the suites nested in it, in order. */
+  constructor(
+    private readonly id: string | undefined,
+    private readonly description: string | undefined,
+    private readonly env: Readonly<Record<string, string>> = {},
+    private readonly mocks: unknown,
+    private readonly tests: readonly (Test | TestSuite)[] = [],
+  ) {}
+
+  getId(): string | undefined {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.description;
+  }
+
+  getEnv(): Readonly<Record<string, string>> {
+    return this.env;
+  }
+
+  getMocks(): unknown {
+    return this.mocks;
+  }
+
+  getTests(): readonly (Test | TestSuite)[] {
+    return this.tests;
+  }
+}
+
+/**
+ * Takes the place of a script's `Logger` in a test, so that its sinks are
+ * not built: the script type `TestSuite/Log`. The runner records the app log
+ * itself, with a `LogRecorder`.
+ */
+export class TestLog {}
+
+/** A sink that keeps the records it is given, for the report of a test (LOG-017). */
+export class LogRecorder implements ILogSink {
+  private readonly records: LogRecord[] = [];
+
+  write(entries: readonly LogEntry[]): Promise<void> {
+    this.records.push(...entries.map(({ record }) => record));
+    return Promise.resolve();
+  }
+
+  flush(): Promise<void> {
+    return Promise.resolve();
+  }
+
+  getRecords(): readonly LogRecord[] {
+    return this.records;
+  }
+}

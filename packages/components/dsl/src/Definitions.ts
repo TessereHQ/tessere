@@ -57,6 +57,23 @@ export function findAliasTarget(ancestors: readonly Node[], alias: Node): { node
 }
 
 /**
+ * The id that the nearest block written `Type(@id)` refers to, among a block
+ * and those enclosing it, the root first and the block last: the definition
+ * a `schemaOf` schema, a `$target` of `keysOf`, or a reference `within` a
+ * definition belongs to, when the block itself does not name one, such as a
+ * call of a test's mock of a connector. Undefined if there is none.
+ */
+export function nearestTarget(ancestors: readonly Node[]): string | undefined {
+  for (let index = ancestors.length - 1; index >= 0; index -= 1) {
+    const node = ancestors[index];
+    if (node?.reference === true && node.id !== null) {
+      return node.id;
+    }
+  }
+  return undefined;
+}
+
+/**
  * The ids an alias of this type name could refer to from where it is: those
  * of the definitions with that name in the collections of the blocks
  * enclosing it.

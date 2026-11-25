@@ -22,10 +22,12 @@ export type StepOutcome =
 /**
  * What a list of steps did, run in order: one of them ended the workflow with
  * a result, or all of them ran, giving the values they produced, by step id,
- * and the last of them, `null` for none.
+ * and the last of them, `null` for none. A halt also gives the values of the
+ * steps that ran before it, when the runner knows them.
  */
 export type StepsOutcome =
-  { kind: 'halt'; result: unknown } | { kind: 'done'; values: Readonly<Record<string, unknown>>; last: unknown };
+  | { kind: 'halt'; result: unknown; values?: Readonly<Record<string, unknown>> }
+  | { kind: 'done'; values: Readonly<Record<string, unknown>>; last: unknown };
 
 /**
  * A step's `Result` block: the schema of the value it stores, which the runner

@@ -108,6 +108,8 @@ To be specified: how the component implements the debug points of the listener i
 
 `HttpListener`, `Route`, `Handler`, `WorkflowCall`, `HttpResponder` and `EventStream` implement LHTTP-001 to LHTTP-019, apart from the withdrawn LHTTP-007, on [Fastify](https://fastify.dev). They are tested with stand-in workflows and executions over real HTTP, and the runtime runs them end to end for [examples/hello](../../../examples/hello/index.tess), and with a stream for the chat page of [examples/hello-agent](../../../examples/hello-agent/index.tess). Not yet done:
 
+`HttpListener` implements Core's `IInjectable`: `inject` builds the same Fastify server as `start`, without listening and without keeping it, and sends one request with Fastify's `inject`, through the same routes, hooks, parsers and limits, and gives the response's status, headers and body, parsed when it is JSON. Its manifest declares the request and the reply as `inject`. A test sends it a request so, as [the draft proposal for testing scripts](../../../docs/proposals/testing.md) describes.
+
 - Conditions of reused responders at the place they are reused ([OQ-25](../../../SPEC.md#oq-25-conditions-of-reused-responders)).
 - Tracing (OBS-003) and metrics (OBS-004). The listener emits the events of the [logger SPEC, section 6.4](../logger/SPEC.md#64-events-of-the-standard-components).
 - Debug points (CORE-011).

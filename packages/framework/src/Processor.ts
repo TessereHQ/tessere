@@ -1,5 +1,50 @@
-import type { ExecutionStarter, ILogger, IListener, IProject, WorkflowResolver } from '@tessere/core';
+import type {
+  Config,
+  ExecutionStarter,
+  ILogger,
+  IListener,
+  IProject,
+  IWorkflow,
+  ListenerContext,
+  WorkflowResolver,
+} from '@tessere/core';
 import type { ExecutionContextStore } from './ExecutionContextStore';
+
+/**
+ * Where a listener context finds the project's config and its workflows and
+ * agents: the project itself, or what builds them on demand, as for a test.
+ */
+export interface IWorkflowSource {
+  getConfig(): Config;
+  /** @throws Error if it has no workflow or agent with the id. */
+  getWorkflow(id: string): IWorkflow | Promise<IWorkflow>;
+}
+
+/**
+ * What a project's listeners are started with (LSN-001): the project's
+ * global config, a starter for the executions of the events they receive
+ * (EXC-003), and a resolver that runs the project's workflows by id. It also
+ * makes the config what code outside an execution reads (EXC-002), so that
+ * one given to a listener that is not started, such as a test's, behaves as
+ * the `Processor`'s.
+ *
+ * @param context The store the project's components were given as
+ *   `$context`.
+ */
+export function listenerContext(project: IWorkflowSource, context: ExecutionContextStore): ListenerContext {
+  const config = project.getConfig();
+  context.configure(config);
+  const execute: ExecutionStarter = (input, fn) => context.execute(input, fn);
+
+  // A workflow always runs in an execution. One that a listener runs
+  // outside an execution gets one of its own, so that its records name a
+  // session too (OBS-002).
+  const workflowResolver: WorkflowResolver = (workflowId, params) => {
+    const run = async () => (await project.getWorkflow(workflowId)).run(params, config);
+    return context.session() === undefined ? context.execute({}, run) : run();
+  };
+  return { workflowResolver, config, execute };
+}
 
 /**
  * Runs a project (FW-005): starts its listeners, and stops them again, then
@@ -28,21 +73,10 @@ export class Processor {
    * @throws Error from the listener that could not start.
    */
   async start(): Promise<void> {
-    const config = this.project.getConfig();
-    this.context.configure(config);
-    const execute: ExecutionStarter = (input, fn) => this.context.execute(input, fn);
-
-    // A workflow always runs in an execution. One that a listener runs
-    // outside an execution gets one of its own, so that its records name a
-    // session too (OBS-002).
-    const workflowResolver: WorkflowResolver = (workflowId, params) => {
-      const run = () => this.project.getWorkflow(workflowId).run(params, config);
-      return this.context.session() === undefined ? this.context.execute({}, run) : run();
-    };
-
+    const started = listenerContext(this.project, this.context);
     for (const listener of this.project.getListeners()) {
       try {
-        await listener.start({ workflowResolver, config, execute });
+        await listener.start(started);
       } catch (error) {
         await this.stop();
         throw error;

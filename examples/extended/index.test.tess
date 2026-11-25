@@ -1,0 +1,418 @@
+// Tests of index.tess, beside it, which `tessere test` runs: the name of a
+// test file says what it tests. A test file is a script of its own, whose
+// root block is TestSuite, and it is checked as part of the script it
+// tests: @shipping-cost below must be a workflow of index.tess, its params
+// must be the workflow's Params, and an expression may read only the keys
+// of its Config.
+//
+// No test reaches a real system. Every connector and model of the script is
+// replaced in a test: by a mock the test, a suite around it or this file
+// gives, or else by one that refuses every call. The script's Logger is
+// replaced too, and no listener starts: a listener test sends it an event
+// instead.
+TestSuite
+  description = "The shop's workflows, agents and listeners"
+
+  // The environment the script's Config reads, in place of the machine's:
+  // every variable it reads without a default. Those that only connectors
+  // and models read are never used, since they are all mocked.
+  env
+    MODE = "TEST"
+    SECRET = "FOO"
+    APP_LOG_LEVEL = "info"
+    SPLUNK_TOKEN = "unused"
+    ANTHROPIC_API_KEY = "unused"
+    OPENAI_API_KEY = "unused"
+    PG_PASS = "unused"
+    MYSQL_PASS = "unused"
+    MONGODB_URI = "mongodb://unused"
+    // A directory that doesn't exist: the filesystem listener is never
+    // started, so it never looks.
+    FILES_ROOT = "/tmp/tessere-tests-never-read"
+
+  // Values by name, written once, that the tests read as fixtures.<name>,
+  // in their mocks, their calls and their expectations. A suite's or a
+  // test's own replace those around it with the same names.
+  fixtures
+    // The key of the resource the HTTP API gives, which my-workflow submits.
+    key = "abc"
+
+  // Mocks for every test in this file, and in the suites nested in it. A
+  // suite's or a test's own mock of the same connector adds its calls,
+  // which are tried before these.
+  Mocks
+    Connector(@my-http-api-connector)
+      // A call without times answers any number of requests, none
+      // included, so that a test that makes no such call doesn't fail.
+      Call(fetch)
+        request
+          method = "GET"
+          path = "/test"
+        // The response is checked against the HttpConnector's response:
+        // status, and statusText, headers and data, which default to "",
+        // {} and null.
+        response
+          status = 200
+          data
+            key = {{ fixtures.key }}
+
+  // A workflow as a whole: its params in, its result out.
+  Test(quotes-a-parcel)
+    description = "A 2 kg parcel to the Netherlands costs the base rate and 1 euro a kilogram"
+
+    Workflow(@shipping-cost)
+      params
+        weight = 2
+        country = "NL"
+
+    // Each value is an example: an object checks only the keys it gives.
+    Expect
+      result
+        cost = 6.5
+        currency = "EUR"
+
+  // A rule of Params rejects the parameters before any step runs.
+  Test(france-weight-limit)
+    description = "A parcel to France weighs at most 20 kg"
+
+    Workflow(@shipping-cost)
+      params
+        weight = 25
+        country = "FR"
+
+    Expect
+      outcome = "rejected"
+      error
+        problems
+          - rule = "france-weight"
+            path = "weight"
+            error
+              code = "TOO_HEAVY"
+
+  // A check says what an example can't, as Jest's expect does.
+  Test(prices-a-heavy-parcel)
+    Workflow(@shipping-cost)
+      params
+        weight = 18.5
+        country = "DE"
+
+    Expect
+      result
+        currency = "EUR"
+
+      // A range, rather than the price to the cent.
+      Check(within-the-rates)
+        value = {{ result.cost }}
+        greaterThan = 30
+        lessThanOrEqual = 50
+
+  // A suite nested in the file, as Jest's describe nests tests: its mocks
+  // and its env hold for every test in it, on top of the file's. It takes an
+  // id, which the report and --only name it by, as a test's does.
+  TestSuite(my-workflow)
+    description = "Fetches a resource, and submits its key"
+
+    // The API takes what my-workflow submits. The file's Call(fetch) still
+    // answers in this suite, after this mock's calls.
+    Mocks
+      Connector(@my-http-api-connector)
+        Call(submit)
+          request
+            method = "POST"
+            path = "/submit"
+            body = {{ fixtures.key }}
+          response
+            status = 200
+
+    // One step, given the state the steps before it would have left.
+    Test(new-data-is-the-key)
+      Workflow(@my-workflow)
+        step = "new_data"
+        params
+          firstname = "Ada"
+          email = "ada@example.com"
+        state
+          resource_data
+            status = 200
+            data
+              key = {{ fixtures.key }}
+
+      Expect
+        value = {{ fixtures.key }}
+
+    Test(halts-when-the-fetch-failed)
+      Workflow(@my-workflow)
+        step = "check"
+        params
+          firstname = "Ada"
+          email = "ada@example.com"
+        state
+          resource_data
+            status = 503
+
+      Expect
+        outcome = "halted"
+        result
+          status = "error"
+          message = "Failed to fetch resource data"
+
+    Test(goes-on-when-the-fetch-worked)
+      Workflow(@my-workflow)
+        step = "check"
+        params
+          firstname = "Ada"
+          email = "ada@example.com"
+        state
+          resource_data
+            status = 200
+
+      Expect
+        outcome = "skipped"
+
+    // The whole workflow against the HTTP API, with the file's fetch and the
+    // suite's submit.
+    Test(updates-the-resource)
+      Workflow(@my-workflow)
+        params
+          firstname = "Ada"
+          email = "ada@example.com"
+
+      Expect
+        result
+          status = "success"
+          message = "Successfully updated"
+        // The state: the value of each step that ran, by its id.
+        state
+          new_data = {{ fixtures.key }}
+
+    // Only the call that differs: this test's submit is tried before the
+    // suite's, so the API refuses it here.
+    Test(reports-the-errors-of-the-api)
+      Mocks
+        Connector(@my-http-api-connector)
+          Call(refused)
+            request
+              method = "POST"
+              path = "/submit"
+            response
+              status = 422
+              data
+                errors
+                  - status = "NOT_FOUND-330"
+                    message = "No such resource"
+
+      Workflow(@my-workflow)
+        params
+          firstname = "Ada"
+          email = "ada@example.com"
+
+      // The resolver turns the API's errors into those of the Result.
+      Expect
+        result
+          status = "error"
+
+        Check(the-missing-resource)
+          value = {{ result.errors }}
+          length = 1
+          contains
+            type = "NOT_FOUND"
+            code = "330"
+
+        Check
+          value = {{ result.message }}
+          defined = false
+
+  // A workflow that reads PostgreSQL. A mock answers with what the connector
+  // gives the step, never with what the database sends.
+  Test(no-such-order)
+    description = "An order that isn't there is an answer, not a failure"
+
+    Mocks
+      Connector(@my-postgres-connector)
+        Call
+          times = 1
+          request
+            // A query of the connector the mock replaces, checked as a
+            // step's is.
+            query = @order-by-id
+            params
+              id = 42
+          response
+            rows = []
+            rowCount = 0
+            row = null
+
+    Workflow(@order-details)
+      params
+        id = 42
+
+    // The MySQL and MongoDB connectors that order-details also uses have no
+    // mock in this test, so they refuse every call: the test shows that the
+    // workflow stops at missing, before it reaches them.
+    Expect
+      result
+        found = false
+
+  // A workflow around an agent and a prompt: the agent is replaced by its
+  // answer, and the model of the prompt replies as the test says.
+  Test(answers-a-shipping-ticket)
+    Mocks
+      Model(@gpt)
+        Reply
+          answer
+            team = "shipping"
+
+      Agent(@shipping-assistant)
+        Call
+          times = 1
+          params
+            question = "Can I send a glass vase to France?"
+          result
+            answer = "Yes, wrapped in bubble wrap, in a double-walled box."
+
+    Workflow(@handle-ticket)
+      params
+        text = "Can I send a glass vase to France?"
+
+    Expect
+      result
+        answer = "Yes, wrapped in bubble wrap, in a double-walled box."
+
+  Test(drops-spam)
+    Mocks
+      Model(@gpt)
+        Reply
+          answer
+            team = "spam"
+
+    Workflow(@handle-ticket)
+      params
+        text = "You have won a cruise"
+
+    Expect
+      result = null
+
+  // An agent itself, with a model that replies as the test says: it shows
+  // that the agent offers its tools, runs them with the model's input, gives
+  // the model their results, and answers in the shape of its Result. It
+  // doesn't show that a real model would ask for these tools.
+  Test(prices-and-packs)
+    description = "The assistant prices with shipping-cost and asks packaging-advisor how to pack"
+
+    // The advice the specialist gives, and the answer the model writes with
+    // it, which the agent must return as it is.
+    fixtures
+      advice = "Wrap it in bubble wrap, in a double-walled box."
+      answer = "It costs €6.50. Wrap the vase in bubble wrap, in a double-walled box."
+
+    Mocks
+      Agent(@packaging-advisor)
+        Call
+          times = 1
+          params
+            item = "a glass vase"
+          result
+            advice = {{ fixtures.advice }}
+
+      Model(@claude)
+        // The first turn: the model asks for both tools.
+        Reply
+          calls
+            - tool = "shipping-cost"
+              input
+                weight = 2
+                country = "NL"
+            - tool = "packaging-advisor"
+              input
+                item = "a glass vase"
+
+        // The second turn, which the agent asks with the tools' results.
+        // shipping-cost ran for real, with the rates of the Config.
+        Reply
+          condition = {{ util.lodash.last(request.messages).results[0].output.includes('6.5') }}
+          answer
+            answer = {{ fixtures.answer }}
+
+    Agent(@shipping-assistant)
+      params
+        question = "What does it cost to send a 2 kg glass vase to the Netherlands, and how do I pack it?"
+
+    Expect
+      result
+        answer = {{ fixtures.answer }}
+
+  // A listener, from an event to its reply, through its session mapping,
+  // handlers and responders, without a port. validate-auth-header runs for
+  // real.
+  Test(unauthorized-without-a-token)
+    description = "A request without a bearer token is answered with 401"
+
+    Listener(@my-http-listener)
+      event
+        method = "POST"
+        path = "/api/v1/resource"
+        body
+          firstname = "Ada"
+          email = "ada@example.com"
+
+    Expect
+      reply
+        statusCode = 401
+        body
+          message = "Unauthorized"
+
+  // The route's handlers in order, the params they map from the request,
+  // and its responders, with my-workflow mocked.
+  Test(creates-the-resource)
+    fixtures
+      message = "Successfully updated"
+
+    Mocks
+      Workflow(@my-workflow)
+        Call
+          times = 1
+          params
+            firstname = "Ada"
+            email = "ada@example.com"
+          result
+            status = "success"
+            message = {{ fixtures.message }}
+
+    Listener(@my-http-listener)
+      event
+        method = "POST"
+        path = "/api/v1/resource"
+        headers
+          authorization = "Bearer 0f8fad5b-d9cb-469f-a165-70867728950e"
+          x-request-id = "7c9e6679-7425-40de-944b-e07fc1f90ae7"
+        body
+          firstname = "Ada"
+          email = "ada@example.com"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          message = {{ fixtures.message }}
+
+  // A schedule: the params it gives the workflow it runs, from the day it
+  // was due.
+  Test(daily-report-is-about-yesterday)
+    Mocks
+      Workflow(@shipping-report)
+        Call
+          times = 1
+          params
+            day = "2026-11-23"
+          result
+            sent = true
+
+    // 07:00 in Amsterdam, on Tuesday 24 November.
+    Listener(@jobs)
+      event
+        schedule = "daily-shipping-report"
+        time = "2026-11-24T06:00:00Z"
+
+    Expect
+      reply
+        outcome = "completed"

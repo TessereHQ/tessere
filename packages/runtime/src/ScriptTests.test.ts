@@ -1,0 +1,808 @@
+import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
+import { tmpdir } from 'node:os';
+import { dirname, isAbsolute, join, relative } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import { passed, reportLines } from '@tessere/test';
+import type { FileResult } from '@tessere/test';
+import { Runtime } from './Runtime';
+
+// `Runtime.test`: the tests of a script, in its *.test.tess files, run on the
+// Standard Distribution, with every connector and model mocked. Each test
+// here writes a project of its own (NFR-018).
+
+const root = fileURLToPath(new URL('../../..', import.meta.url));
+const services = join(root, 'packages/runtime/services.yaml');
+
+const runtimes: Runtime[] = [];
+const dirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(runtimes.splice(0).map((runtime) => runtime.close()));
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function writeProject(files: Record<string, string>): Promise<string> {
+  const dir = await mkdtemp(join(tmpdir(), 'tessere-tests-'));
+  dirs.push(dir);
+  for (const [path, content] of Object.entries(files)) {
+    await mkdir(dirname(join(dir, path)), { recursive: true });
+    await writeFile(join(dir, path), content);
+  }
+  return dir;
+}
+
+function freePort(): Promise<number> {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address();
+      const port = typeof address === 'object' && address !== null ? address.port : 0;
+      server.close(() => {
+        resolve(port);
+      });
+    });
+  });
+}
+
+async function runtime(): Promise<Runtime> {
+  const created = await Runtime.create(services, { env: { LOG_LEVEL: 'fatal' } });
+  runtimes.push(created);
+  return created;
+}
+
+// A shop: a workflow that prices a parcel from a rate an API gives, a
+// workflow a route calls, and a schedule.
+const SCRIPT = `Project
+  title = "Shop"
+
+  Config
+    api_url = %env(API_URL)%
+    vat = %env(VAT, "0.21")%
+
+  HttpConnector(rates)
+    Config
+      baseUrl = {{ config.api_url }}
+
+  HttpListener(web)
+    Config
+      port = 8080
+    Routes
+      Route(quote)
+        method = "POST"
+        path = "/quote"
+        Handlers
+          Handler
+            Workflow(@price)
+              params
+                weight = {{ request.body?.weight }}
+            Responders
+              Responder
+                statusCode = 200
+                body = {{ workflow }}
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@price)
+          params
+            weight = 1
+
+  Workflow(price)
+    Params
+      weight: number
+      Rules
+        Rule(heavy)
+          path = "weight"
+          condition = {{ params.weight <= 20 }}
+          error
+            code = "TOO_HEAVY"
+    Result
+      cost: number
+      resolver = {{ ({ cost: state.rate.data.base + params.weight * state.rate.data.perKg }) }}
+    Steps
+      ConnectorStep(rate)
+        connector = @rates
+        options
+          method = "GET"
+          path = "/rates/nl"
+      DataStep(doubled)
+        resolver = {{ state.rate.data.base * 2 }}
+`;
+
+const TESTS = `TestSuite
+  description = "Prices"
+  env
+    API_URL = "http://rates.test"
+
+  Mocks
+    Connector(@rates)
+      Call(rate)
+        request
+          method = "GET"
+          path = "/rates/nl"
+        response
+          status = 200
+          data
+            base = 4.5
+            perKg = 1
+
+  Test(two-kilos)
+    description = "4.5 and 1 a kilo"
+    Workflow(@price)
+      params
+        weight = 2
+    Expect
+      result
+        cost = 6.5
+      state
+        rate
+          status = 200
+          statusText = ""
+      Check(cost)
+        value = {{ result.cost }}
+        closeTo = 6.5
+
+  Test(too-heavy)
+    Workflow(@price)
+      params
+        weight = 25
+    Expect
+      outcome = "rejected"
+      error
+        problems
+          - rule = "heavy"
+
+  Test(doubled)
+    Workflow(@price)
+      step = "doubled"
+      params
+        weight = 1
+      state
+        rate
+          data
+            base = 3
+    Expect
+      value = 6
+
+  Test(quote)
+    Listener(@web)
+      event
+        method = "POST"
+        path = "/quote"
+        body
+          weight = 2
+    Expect
+      reply
+        statusCode = 200
+        body
+          cost = 6.5
+
+  Test(nightly)
+    Mocks
+      Workflow(@price)
+        Call
+          times = 1
+          params
+            weight = 1
+          result
+            cost = 1
+    Listener(@jobs)
+      event
+        schedule = "nightly"
+        time = "2026-11-25T02:00:00Z"
+    Expect
+      reply
+        outcome = "completed"
+        result
+          cost = 1
+`;
+
+function failuresOf(files: readonly FileResult[]): Record<string, string[]> {
+  return Object.fromEntries(
+    files.flatMap((file) => file.tests.map((test) => [test.id, test.failures.map(({ message }) => message)])),
+  );
+}
+
+describe('Runtime.test', () => {
+  it('runs every test of each test file, with mocks in place of what the script calls', async () => {
+    const dir = await writeProject({ 'index.tess': SCRIPT, 'index.test.tess': TESTS });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(result.diagnostics).toEqual([]);
+    expect(result.files.map(({ file, problems }) => [file, problems])).toEqual([[join(dir, 'index.test.tess'), []]]);
+    // The report names the file by its suite's description.
+    expect(result.files[0]?.description).toBe('Prices');
+    expect(failuresOf(result.files)).toEqual({
+      'two-kilos': [],
+      'too-heavy': [],
+      doubled: [],
+      quote: [],
+      nightly: [],
+    });
+    expect(passed(result.files)).toBe(true);
+    expect(result.files[0]?.tests[0]?.description).toBe('4.5 and 1 a kilo');
+  });
+
+  it('reports what a test found wrong, with the app log of its run, and a call no mock answers', async () => {
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'index.test.tess': `TestSuite
+  env
+    API_URL = "http://rates.test"
+  Test(wrong)
+    Mocks
+      Connector(@rates)
+        Call
+          times = 2
+          request
+            path = "/rates/de"
+          response
+            status = 200
+    Workflow(@price)
+      params
+        weight = 2
+`,
+    });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    const [test] = result.files[0]?.tests ?? [];
+    expect(test?.failures.map(({ message }) => message)).toEqual([
+      'outcome: expected completed, got failed',
+      'No call of the mock of @rates answers the request {"method":"GET","path":"/rates/nl"}:\n- its call 1: request.path: expected "/rates/de", got "/rates/nl"',
+      'The call 1 of the mock of @rates must be made 2 times, but was made 0 times',
+    ]);
+    expect(test?.failures[0]?.source?.file).toBe(join(dir, 'index.test.tess'));
+    expect(test?.log.map((record) => (record.event as { name: string }).name)).toEqual([
+      'workflow.started',
+      'step.started',
+      'step.failed',
+      'workflow.failed',
+    ]);
+    expect(passed(result.files)).toBe(false);
+    expect(reportLines(result.files, { relativeTo: dir }).at(-1)).toBe('1 file, 1 test: 0 passed, 1 failed');
+  });
+
+  it('refuses every call of a connector or a model that no mock names', async () => {
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'index.test.tess': `TestSuite
+  env
+    API_URL = "http://rates.test"
+  Test(unmocked)
+    Workflow(@price)
+      params
+        weight = 2
+    Expect
+      outcome = "failed"
+`,
+    });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(failuresOf(result.files)).toEqual({
+      unmocked: [
+        'No mock answers the call of @rates, with the request {"method":"GET","path":"/rates/nl"}: mock it with Connector(@rates)',
+      ],
+    });
+  });
+
+  it("runs only the tests named, of a directory's files, against the script named, and a test whose service can't be built fails", async () => {
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'tests/prices.test.tess': TESTS,
+      'tests/broken.test.tess': `TestSuite
+  Test(no-env)
+    Workflow(@price)
+      params
+        weight = 2
+`,
+      'elsewhere/ignored.test.tess': 'TestSuite\n',
+      'tests/node_modules/pkg/skipped.test.tess': 'not even a script',
+    });
+    const created = await runtime();
+    const script = join(dir, 'index.tess');
+    const only = await created.test(join(dir, 'tests'), { script, only: ['doubled', 'no-env'] });
+    expect(only.files.map(({ file }) => file)).toEqual([
+      join(dir, 'tests/broken.test.tess'),
+      join(dir, 'tests/prices.test.tess'),
+    ]);
+    expect(failuresOf(only.files)).toEqual({
+      'no-env': [
+        expect.stringContaining(
+          "The service can't be built for the test: Cannot evaluate config.api_url",
+        ) as unknown as string,
+      ],
+      doubled: [],
+    });
+    const none = await created.test(join(dir, 'tests'), { script, only: ['nothing'] });
+    expect(none.files).toEqual([]);
+  });
+
+  it('runs no tests of a script with errors, nor of a test file with errors, but those of the others', async () => {
+    const broken = await writeProject({ 'index.tess': 'Project\n  title = 1\n', 'index.test.tess': TESTS });
+    const created = await runtime();
+    const failed = await created.test(join(broken, 'index.test.tess'));
+    expect(failed.files).toEqual([
+      {
+        file: join(broken, 'index.test.tess'),
+        script: join(broken, 'index.tess'),
+        problems: ['Not run: its script has errors'],
+        tests: [],
+      },
+    ]);
+    expect(failed.diagnostics.map(({ code }) => code)).toContain('DSL_INVALID_VALUE');
+
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'a.test.tess': TESTS,
+      'b.test.tess': `TestSuite
+  Test(wrong)
+    Workflow(@nothing)
+`,
+      'c.test.tess': `TestSuite
+  env
+    API_URL = "http://rates.test"
+  Test(missing-step)
+    Workflow(@price)
+      step = "nope"
+      params
+        weight = 1
+`,
+    });
+    // None of them tests a file: each is checked against the main file beside it.
+    const result = await created.test(dir);
+    const [a, b, c] = result.files;
+    expect(a?.tests).toHaveLength(5);
+    expect(b?.tests).toEqual([]);
+    expect(b?.problems).toEqual([
+      expect.stringContaining("Nothing is defined with the id 'nothing'") as unknown as string,
+    ]);
+    expect(c?.tests[0]?.failures.map(({ message }) => message)).toEqual([
+      "@price has no step 'nope'. Its steps: rate, doubled",
+    ]);
+    expect(passed(result.files)).toBe(false);
+  });
+
+  it("runs the tests of nested suites, with each level's calls tried before those around it", async () => {
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'index.test.tess': `TestSuite
+  env
+    API_URL = "http://rates.test"
+
+  Mocks
+    Connector(@rates)
+      Call(nl)
+        request
+          path = "/rates/nl"
+        response
+          status = 200
+          data
+            base = 4.5
+            perKg = 1
+
+  Test(file-rates)
+    Workflow(@price)
+      params
+        weight = 2
+    Expect
+      result
+        cost = 6.5
+
+  TestSuite(dearer)
+    description = "Rates that went up"
+
+    Mocks
+      Connector(@rates)
+        Call(up)
+          request
+            path = "/rates/nl"
+          response
+            status = 200
+            data
+              base = 5
+              perKg = 2
+
+    Test(suite-rates)
+      Workflow(@price)
+        params
+          weight = 2
+      Expect
+        result
+          cost = 9
+
+    TestSuite(dearest)
+      Test(own-rates)
+        Mocks
+          Connector(@rates)
+            Call(peak)
+              times = 1
+              request
+                path = "/rates/nl"
+              response
+                status = 200
+                data
+                  base = 10
+                  perKg = 10
+        Workflow(@price)
+          params
+            weight = 1
+        Expect
+          result
+            cost = 20
+
+      Test(replaced)
+        Mocks
+          Connector(@rates)
+            replace = true
+            Call(elsewhere)
+              request
+                path = "/rates/de"
+              response
+                status = 200
+        Workflow(@price)
+          params
+            weight = 1
+        Expect
+          outcome = "failed"
+`,
+    });
+    const created = await runtime();
+    const result = await created.test(join(dir, 'index.test.tess'));
+    expect(failuresOf(result.files)).toEqual({
+      'file-rates': [],
+      'suite-rates': [],
+      'own-rates': [],
+      replaced: [
+        'No call of the mock of @rates answers the request {"method":"GET","path":"/rates/nl"}:\n- its call \'elsewhere\': request.path: expected "/rates/de", got "/rates/nl"',
+      ],
+    });
+    expect(result.files[0]?.tests.map(({ suites }) => suites?.map(({ id }) => id))).toEqual([
+      [],
+      ['dearer'],
+      ['dearer', 'dearest'],
+      ['dearer', 'dearest'],
+    ]);
+    expect(reportLines(result.files, { relativeTo: dir }).slice(0, 6)).toEqual([
+      'index.test.tess',
+      '  ✓ file-rates',
+      '  dearer: Rates that went up',
+      '    ✓ suite-rates',
+      '    dearest',
+      '      ✓ own-rates',
+    ]);
+
+    // --only names a suite, which runs every test in it, at any depth.
+    const only = await created.test(join(dir, 'index.test.tess'), { only: ['dearest'] });
+    expect(only.files[0]?.tests.map(({ id }) => id)).toEqual(['own-rates', 'replaced']);
+  });
+
+  it('gives every level its fixtures, to its mocks, calls and expectations, and reads them from files', async () => {
+    const dir = await writeProject({
+      'index.tess': SCRIPT,
+      'fixtures/rates.json': '{ "base": 4.5, "perKg": 1 }',
+      'index.test.tess': `TestSuite
+  env
+    API_URL = "http://rates.test"
+
+  fixtures
+    rates = %json("fixtures/rates.json")%
+    path = "/rates/nl"
+
+  Mocks
+    Connector(@rates)
+      Call
+        request
+          path = {{ fixtures.path }}
+        response = {{ ({ status: 200, data: fixtures.rates }) }}
+
+  Test(from-the-file)
+    Workflow(@price)
+      params
+        weight = {{ fixtures.rates.perKg * 2 }}
+    Expect
+      result
+        cost = {{ fixtures.rates.base + 2 }}
+      Check
+        value = {{ result.cost }}
+        equals = {{ fixtures.rates.base + 2 }}
+
+  TestSuite(heavier)
+    fixtures
+      weight = 10
+
+    Test(from-the-suite)
+      fixtures
+        cost = 14.5
+      Workflow(@price)
+        params
+          weight = {{ fixtures.weight }}
+      Expect
+        that = {{ result.cost === fixtures.cost }}
+`,
+    });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(result.files[0]?.problems).toEqual([]);
+    expect(failuresOf(result.files)).toEqual({ 'from-the-file': [], 'from-the-suite': [] });
+  });
+
+  it('refuses to run while it runs a service', async () => {
+    const port = await freePort();
+    const dir = await writeProject({
+      'index.tess': `Project
+  title = "Idle"
+  HttpListener(web)
+    Config
+      port = ${port}
+      host = "127.0.0.1"
+    Routes
+      Route(health)
+        method = "GET"
+        path = "/health"
+        Handlers
+          Handler
+            Responders
+              Responder
+                body = "ok"
+`,
+    });
+    const created = await runtime();
+    await created.start(join(dir, 'index.tess'));
+    await expect(created.test(join(dir, 'index.test.tess'))).rejects.toThrow(
+      'The runtime is already running a service',
+    );
+  });
+});
+
+// A project laid out as the tea shop example is: a main file in src/, which
+// imports the files of its workflows, each with a test file beside it.
+// dev.tess is a second main file, which imports one of them, and
+// dist/index.tess a bundle, which imports none.
+const LAYOUT: Record<string, string> = {
+  'src/index.tess': `Project
+  title = "Shop"
+
+  Config
+    rate = 2
+
+  import "workflow/web/quote.tess"
+  import "workflow/web/checkout.tess"
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@quote)
+          params
+            weight = 1
+`,
+  'src/dev.tess': `Project
+  title = "Shop, for development"
+
+  Config
+    rate = 3
+
+  import "workflow/web/quote.tess"
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@quote)
+          params
+            weight = 1
+`,
+  'src/workflow/web/quote.tess': `Workflow(quote)
+  Params
+    weight: number
+  Result
+    cost: number
+    resolver = {{ ({ cost: state.cost }) }}
+  Steps
+    DataStep(cost)
+      resolver = {{ params.weight * config.rate }}
+`,
+  // The cost depends on the rate of the script the test is checked against.
+  'src/workflow/web/quote.test.tess': `TestSuite
+  Test(two-kilos)
+    Workflow(@quote)
+      params
+        weight = 2
+    Expect
+      that = {{ result.cost === 2 * config.rate }}
+`,
+  'src/workflow/web/checkout.tess': `Workflow(checkout)
+  Params
+    weight: number
+  Result
+    total: number
+    resolver = {{ ({ total: state.total }) }}
+  Steps
+    DataStep(total)
+      resolver = {{ 10 + params.weight * config.rate }}
+`,
+  'src/workflow/web/checkout.test.tess': `TestSuite
+  Test(ten-and-shipping)
+    Workflow(@checkout)
+      params
+        weight = 1
+    Expect
+      result
+        total = 12
+`,
+  // A test file that tests no file of its own.
+  'src/workflow/web/notes.test.tess': `TestSuite
+  Test(nothing-weighs-nothing)
+    Workflow(@quote)
+      params
+        weight = 0
+    Expect
+      result
+        cost = 0
+`,
+  // A file that no script imports.
+  'src/workflow/unused.tess': `Workflow(unused)
+  Steps
+    DataStep(one)
+      resolver = {{ 1 }}
+`,
+  'src/workflow/unused.test.tess': `TestSuite
+  Test(one)
+    Workflow(@unused)
+`,
+  'dist/index.tess': `Project
+  title = "Shop"
+
+  Workflow(quote)
+    Steps
+      DataStep(cost)
+        resolver = {{ 0 }}
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 2 * * *"
+        Workflow(@quote)
+          params
+            weight = 1
+`,
+  'src/data.yaml': 'rate: 2\n',
+};
+
+describe('Runtime.test of a path', () => {
+  // Each test file, and the script it ran against, relative to the project.
+  const runs = (dir: string, files: readonly FileResult[]) =>
+    files.map(({ file, script, problems, tests }) => ({
+      file: file.slice(dir.length + 1),
+      ...(script === undefined ? {} : { script: script.slice(dir.length + 1) }),
+      ...(problems.length > 0 ? { problems } : {}),
+      passed: tests.filter(({ failures }) => failures.length === 0).length,
+    }));
+
+  it('runs every test file of a directory, at any depth, against the scripts that hold the file each tests', async () => {
+    const dir = await writeProject(LAYOUT);
+    const result = await (await runtime()).test(dir);
+    expect(result.diagnostics).toEqual([]);
+    expect(runs(dir, result.files)).toEqual([
+      {
+        file: 'src/workflow/unused.test.tess',
+        problems: [expect.stringContaining('No script holds unused.tess, the file it tests')],
+        passed: 0,
+      },
+      { file: 'src/workflow/web/checkout.test.tess', script: 'src/index.tess', passed: 1 },
+      // A test file that tests no file is checked against the main files
+      // nearest to it.
+      { file: 'src/workflow/web/notes.test.tess', script: 'src/dev.tess', passed: 1 },
+      { file: 'src/workflow/web/notes.test.tess', script: 'src/index.tess', passed: 1 },
+      { file: 'src/workflow/web/quote.test.tess', script: 'src/dev.tess', passed: 1 },
+      { file: 'src/workflow/web/quote.test.tess', script: 'src/index.tess', passed: 1 },
+    ]);
+    // A directory below the main files finds them above it.
+    const below = await (await runtime()).test(join(dir, 'src/workflow/web'));
+    expect(runs(dir, below.files).map(({ file, script }) => `${file} ${script ?? ''}`)).toEqual([
+      'src/workflow/web/checkout.test.tess src/index.tess',
+      'src/workflow/web/notes.test.tess src/dev.tess',
+      'src/workflow/web/notes.test.tess src/index.tess',
+      'src/workflow/web/quote.test.tess src/dev.tess',
+      'src/workflow/web/quote.test.tess src/index.tess',
+    ]);
+    // The report names the script of each file, since there are two.
+    expect(reportLines(below.files, { relativeTo: dir })[0]).toBe(
+      'src/workflow/web/checkout.test.tess, against src/index.tess',
+    );
+  });
+
+  it('runs one test file, against each script that holds the file it tests', async () => {
+    const dir = await writeProject(LAYOUT);
+    const created = await runtime();
+    const one = await created.test(join(dir, 'src/workflow/web/checkout.test.tess'));
+    expect(runs(dir, one.files)).toEqual([
+      { file: 'src/workflow/web/checkout.test.tess', script: 'src/index.tess', passed: 1 },
+    ]);
+    // Both main files import quote.tess, so its test file runs against each.
+    const both = await created.test(join(dir, 'src/workflow/web/quote.test.tess'));
+    expect(runs(dir, both.files)).toEqual([
+      { file: 'src/workflow/web/quote.test.tess', script: 'src/dev.tess', passed: 1 },
+      { file: 'src/workflow/web/quote.test.tess', script: 'src/index.tess', passed: 1 },
+    ]);
+    // A test file whose file no script holds can't run, and says why.
+    const unheld = await created.test(join(dir, 'src/workflow/unused.test.tess'));
+    expect(unheld.files[0]?.problems).toEqual([
+      "No script holds unused.tess, the file it tests: it isn't a main file, and the main files nearest to it don't import it: ../dev.tess, ../index.tess. Name its script with --script",
+    ]);
+  });
+
+  it('checks every test file against the script named', async () => {
+    const dir = await writeProject(LAYOUT);
+    const created = await runtime();
+    const script = join(dir, 'src/dev.tess');
+    const named = await created.test(join(dir, 'src/workflow/web/quote.test.tess'), { script });
+    expect(runs(dir, named.files)).toEqual([
+      { file: 'src/workflow/web/quote.test.tess', script: 'src/dev.tess', passed: 1 },
+    ]);
+    // dev.tess doesn't import checkout.tess, so the test of checkout fails.
+    const all = await created.test(join(dir, 'src/workflow/web'), { script });
+    expect(runs(dir, all.files).map(({ file, passed: count }) => `${file} ${count}`)).toEqual([
+      'src/workflow/web/checkout.test.tess 0',
+      'src/workflow/web/notes.test.tess 1',
+      'src/workflow/web/quote.test.tess 1',
+    ]);
+  });
+
+  it("refuses a path that isn't there, or is neither a directory nor a test file, and searches no higher than the root", async () => {
+    const dir = await writeProject(LAYOUT);
+    const created = await runtime();
+    await expect(created.test(join(dir, 'missing'))).rejects.toThrow('No such file or directory');
+    await expect(created.test(join(dir, 'src/data.yaml'))).rejects.toThrow(
+      'is neither a directory nor a test file, *.test.tess',
+    );
+    // A file of a script isn't a test file, but the error names its test file.
+    await expect(created.test(join(dir, 'src/workflow/web/quote.tess'))).rejects.toThrow(
+      `quote.tess is neither a directory nor a test file, *.test.tess: its tests are in ${join(dir, 'src/workflow/web/quote.test.tess')}`,
+    );
+    await expect(created.test(join(dir, 'src/index.tess'))).rejects.toThrow(
+      /index\.tess is neither a directory nor a test file, \*\.test\.tess$/,
+    );
+    const bounded = await created.test(join(dir, 'src/workflow/web/notes.test.tess'), {
+      root: join(dir, 'src/workflow'),
+    });
+    expect(bounded.files[0]?.problems).toEqual([
+      'No main file is in its directory or above. Name its script with --script',
+    ]);
+  });
+
+  it('names the files relative to the working directory for a relative path, as validate does', async () => {
+    const dir = await writeProject({
+      ...LAYOUT,
+      'src/workflow/web/checkout.test.tess': 'TestSuite\n  Test(x)\n    Workflow(@nothing)\n',
+    });
+    const path = relative(process.cwd(), join(dir, 'src/workflow/web/checkout.test.tess'));
+    const result = await (await runtime()).test(path);
+    expect(result.files.map(({ file, script }) => [file, script])).toEqual([
+      [path, relative(process.cwd(), join(dir, 'src/index.tess'))],
+    ]);
+    expect(result.files[0]?.problems[0]).toMatch(
+      new RegExp(`^${path.replaceAll('.', '\\.')}:3:5: error DSL_UNRESOLVED_REFERENCE`),
+    );
+    // An absolute path gives absolute ones.
+    const full = await (await runtime()).test(join(dir, 'src/workflow/web/checkout.test.tess'));
+    expect(full.files.every(({ file, script }) => isAbsolute(file) && isAbsolute(script ?? ''))).toBe(true);
+  });
+
+  it('reports a main file that can not be loaded, as the script of the files near it', async () => {
+    const dir = await writeProject({
+      ...LAYOUT,
+      'src/index.tess': 'Project\n  import "workflow/web/missing.tess"\n',
+    });
+    const result = await (await runtime()).test(join(dir, 'src/workflow/web/checkout.test.tess'));
+    expect(runs(dir, result.files)).toEqual([
+      {
+        file: 'src/workflow/web/checkout.test.tess',
+        script: 'src/index.tess',
+        problems: ['Not run: its script has errors'],
+        passed: 0,
+      },
+    ]);
+    expect(result.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
+  });
+});

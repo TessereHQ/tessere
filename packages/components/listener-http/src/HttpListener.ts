@@ -5,6 +5,7 @@ import type {
   ExecutionStarter,
   IEventEmitter,
   IExecutionContext,
+  IInjectable,
   IListener,
   ILogger,
   IResolver,
@@ -15,7 +16,7 @@ import type {
 } from '@tessere/core';
 import { PROGRESS, WorkflowParamsError } from '@tessere/core';
 import Fastify from 'fastify';
-import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
 import type { Handler } from './Handler';
 import type {
@@ -203,6 +204,71 @@ function idsOf(ids: Record<string, string | undefined>): Record<string, string> 
   return Object.fromEntries(Object.entries(ids).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
 
+/** What the listener sends for a request it is given to handle (`inject`): its status, headers and body. */
+export type HttpReply = {
+  statusCode: number;
+  headers: Record<string, string | string[]>;
+  /** The body, parsed when it is JSON; null for none. */
+  body: unknown;
+};
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// The request a listener is given to handle, as Fastify's inject takes it:
+// a body that is an object or a list is sent as JSON, unless the headers give
+// another content type, and a text as text.
+function injectedRequest(event: unknown): InjectOptions {
+  if (!isRecord(event) || typeof event.method !== 'string' || typeof event.path !== 'string') {
+    throw new Error('A request to handle needs a method and a path');
+  }
+  const headers = Object.fromEntries(
+    Object.entries(isRecord(event.headers) ? event.headers : {}).map(([name, value]) => [
+      name.toLowerCase(),
+      Array.isArray(value) ? value.map(String) : String(value),
+    ]),
+  );
+  const query = Object.fromEntries(
+    Object.entries(isRecord(event.query) ? event.query : {}).map(([name, value]) => [
+      name,
+      Array.isArray(value) ? value.map(String) : String(value),
+    ]),
+  );
+  const { body } = event;
+  let payload: string | undefined;
+  if (typeof body === 'string') {
+    payload = body;
+    headers['content-type'] ??= 'text/plain';
+  } else if (body !== undefined) {
+    payload = JSON.stringify(body);
+    headers['content-type'] ??= 'application/json';
+  }
+  return {
+    method: event.method.toUpperCase(),
+    url: event.path,
+    query,
+    headers,
+    ...(payload === undefined ? {} : { payload }),
+  };
+}
+
+// A response's body, parsed when it is JSON. An empty body is null.
+function replyBody(body: string, contentType: string | string[] | undefined): unknown {
+  if (body === '') {
+    return null;
+  }
+  const type = [contentType].flat()[0] ?? '';
+  if (/[/+]json\b/i.test(type)) {
+    try {
+      return JSON.parse(body) as unknown;
+    } catch {
+      return body;
+    }
+  }
+  return body;
+}
+
 /**
  * Receives HTTP requests and answers them with the handlers of the route each
  * matches. The script type `HttpListener`.
@@ -217,7 +283,7 @@ function idsOf(ids: Record<string, string | undefined>): Record<string, string> 
  * (LOG-021); the system log gets the listener starting and stopping, and the
  * error behind a request that fails unexpectedly.
  */
-export class HttpListener implements IListener {
+export class HttpListener implements IListener, IInjectable {
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   private server: FastifyInstance | null = null;
@@ -288,13 +354,63 @@ export class HttpListener implements IListener {
   }
 
   async start(context: ListenerContext): Promise<void> {
-    const { workflowResolver, execute } = context;
     if (this.server !== null) {
       throw new Error(`The ${this.name} listener '${this.id}' is already started`);
     }
-    // Register each route with Fastify. Each request that matches one is
-    // handled in an execution of its own, and `outcome` gives its response
-    // and how it ended.
+    const server = this.createServer(context);
+
+    // Listen. If the port cannot be opened, nothing is left running.
+    const host = this.config.host ?? DEFAULT_HOST;
+    try {
+      await server.listen({ port: this.config.port, host });
+    } catch (error) {
+      await server.close();
+      throw new Error(
+        `The ${this.name} listener '${this.id}' cannot listen on ${host}:${this.config.port}: ${messageOf(error)}`,
+        { cause: error },
+      );
+    }
+    this.server = server;
+    const address = server.server.address();
+    this.logger.info(`The ${this.name} listener started`, {
+      listener: this.id,
+      host,
+      port: typeof address === 'object' && address !== null ? address.port : this.config.port,
+    });
+  }
+
+  /**
+   * Handles one request without listening (`IInjectable`), such as one a
+   * test describes: it goes through the same server, its routes, parsing and
+   * limits, as a request on a socket, and the response is what the listener
+   * would have sent, with its body parsed when it is JSON.
+   *
+   * @param event The request: its `method` and `path`, and its `query`,
+   *   `headers` and `body`, if any. An object or a list as the body is sent
+   *   as JSON, unless the headers give another content type.
+   * @throws Error if the event is not a request.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<HttpReply> {
+    const request = injectedRequest(event);
+    const server = this.createServer(context);
+    try {
+      const response = await server.inject(request);
+      const headers = Object.fromEntries(
+        Object.entries(response.headers).flatMap(([name, value]) =>
+          value === undefined ? [] : [[name, Array.isArray(value) ? value.map(String) : String(value)]],
+        ),
+      );
+      return { statusCode: response.statusCode, headers, body: replyBody(response.body, headers['content-type']) };
+    } finally {
+      await server.close();
+    }
+  }
+
+  // The server the listener answers requests with: Fastify, with a route for
+  // each of its routes. Each request that matches one is handled in an
+  // execution of its own, and `outcome` gives its response and how it ended.
+  private createServer(context: ListenerContext): FastifyInstance {
+    const { workflowResolver, execute } = context;
     const server = Fastify({ logger: false });
     server.addHook('onRequest', (request, _reply, done) => {
       arrivals.set(request, performance.now());
@@ -426,25 +542,7 @@ export class HttpListener implements IListener {
         return send(reply, outcome.response);
       }),
     );
-
-    // Listen. If the port cannot be opened, nothing is left running.
-    const host = this.config.host ?? DEFAULT_HOST;
-    try {
-      await server.listen({ port: this.config.port, host });
-    } catch (error) {
-      await server.close();
-      throw new Error(
-        `The ${this.name} listener '${this.id}' cannot listen on ${host}:${this.config.port}: ${messageOf(error)}`,
-        { cause: error },
-      );
-    }
-    this.server = server;
-    const address = server.server.address();
-    this.logger.info(`The ${this.name} listener started`, {
-      listener: this.id,
-      host,
-      port: typeof address === 'object' && address !== null ? address.port : this.config.port,
-    });
+    return server;
   }
 
   async stop(): Promise<void> {
