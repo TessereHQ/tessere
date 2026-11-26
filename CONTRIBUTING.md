@@ -57,8 +57,11 @@ Tessere is a TypeScript monorepo of independently published npm packages under t
 | `@tessere/framework`               | [packages/framework](packages/framework)                                                   | The framework: the runtime engine and `tessere` command of every distribution, and Tessere from TypeScript |
 | `@tessere/runtime`                 | [packages/runtime](packages/runtime)                                                       | The runtime, the Standard Distribution: runs scripts with `tessere`, and its Docker image                  |
 | `@tessere/distro`                  | [packages/distro](packages/distro)                                                         | `tessere-distro`: sets a distribution up, and keeps its `services.yaml` in step with its `package.json`    |
+| `@tessere/qa`                      | [packages/qa](packages/qa)                                                                 | The components' end-to-end tests, on a distribution of their own (private, never published)                |
 
-Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and a distribution, such as the runtime, depends on the framework and the components it includes, and nothing else. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
+Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and a distribution, such as the runtime, depends on the framework and the components it includes, and nothing else. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework. `qa`, the end-to-end tests, depends on the framework and the components its tests use, and nothing depends on it.
+
+A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)).
 
 The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is built as a `.vsix` and highlights `.tess` scripts; [its README](packages/vscode/README.md) says how to install it.
 
@@ -76,6 +79,7 @@ tessere/
     ├── framework/
     ├── runtime/            The runtime: the Standard Distribution and its Dockerfile
     ├── distro/             tessere-distro, the tool that builds distributions
+    ├── qa/                 The components' end-to-end tests (private, never published)
     └── vscode/             The VS Code extension (not an npm package)
 ```
 
@@ -130,7 +134,7 @@ Use this order while implementing and verifying a change:
 2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
 3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, detects circular runtime imports, validates the scripts of the [examples](examples) and the [docs](docs) against their distributions, and checks that each distribution's `services.yaml` is in step with its `package.json`. Tests never use those scripts (NFR-018 in [SPEC.md](SPEC.md)), so this is what keeps them valid.
 4. **Run behavior tests.** Run `npm run test:cov`. It builds packages and type-checks tests without emitting them before Jest executes them, then fails if a package's tests cover less than 80% of its code (NFR-016). `npm test` runs the same tests without measuring coverage, which is quicker while working.
-5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
+5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace but the private `qa`, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
 
 The final verification sequence is therefore:
 
@@ -163,7 +167,7 @@ npm run build
 | `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, validates the example scripts, and checks the distributions' `services.yaml`.                                                                                                                                 |
 | `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                                                                                                                 |
 | `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016).                                                                                              |
-| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.                                                                                                                                                               |
+| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all published packages.                                                                                                                                                     |
 | `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                                                                                                                                                                                |
 | `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                                                                                                                                                                 |
 | `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                                                                                                                                                                          |

@@ -222,19 +222,21 @@ COPY ./service /app/script
 
 ## Testing it
 
-Check the distribution with scripts of your own: validate them against it, and run them end to end. `Runtime`, the runtime engine, runs scripts on a distribution without its command:
+A distribution's tests cover what it adds to its components, not what the components do, which their own packages test. What it adds is its wiring:
 
-```ts
-import { fileURLToPath } from 'node:url';
-import { readDistribution, Runtime } from '@tessere/framework';
+- **That its `services.yaml` is in step with its dependencies, and loads.** `npx tessere-distro check` does both; run it in CI.
+- **That it names itself.** `tessere --version` prints its name and version, which come from its `package.json` (DIST-004).
+- **Any choice its wiring makes,** such as an environment variable passed to a service. `Runtime`, the runtime engine, loads a distribution without its command, so a test can check that a value it doesn't accept is refused:
 
-const distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));
-const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
-const { diagnostics } = await runtime.validate('test/index.tess');
-await runtime.close();
-```
+  ```ts
+  import { fileURLToPath } from 'node:url';
+  import { readDistribution, Runtime } from '@tessere/framework';
 
-The Standard Distribution does this in [StandardDistribution.test.ts](../packages/runtime/src/StandardDistribution.test.ts), which validates a script that uses much of what its components offer, and [StandardComponents.test.ts](../packages/runtime/src/StandardComponents.test.ts), which runs its components end to end.
+  const distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));
+  await Runtime.create(distribution, { env: { LOG_FORMAT: 'xml' } }); // rejects
+  ```
+
+The Standard Distribution's tests, in [packages/runtime/src](../packages/runtime/src), do only this. Tessere runs scripts on its components end to end in [packages/qa](../packages/qa), a package of its own with a distribution of its own, so that what a distribution wires never changes what those tests check (NFR-019). A distribution with components of its own can test them the same way: in a package beside it, not in the distribution.
 
 ## The Standard Distribution
 

@@ -1,0 +1,78 @@
+# The service definition of the distribution the end-to-end tests run scripts
+# on: their own (NFR-019), so that what the Standard Distribution wires, or
+# where it lives, can't change what they test. It wires the components the
+# tests use, and the system log as the Standard Distribution does, which the
+# tests of the system log check. It lives in the package, and not in a
+# temporary directory, because the packages it lists are resolved from where
+# it is. tessere-distro keeps it in step with the package's dependencies.
+
+# The type of a script's root block.
+root: Project
+
+# The type of a test file's root block, which tessere test checks as part of
+# the script it tests.
+testRoot: TestSuite
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/listener-openapi'
+  - '@tessere/listener-mcp'
+  - '@tessere/listener-schedule'
+  - '@tessere/listener-filesystem'
+  - '@tessere/connector-http'
+  - '@tessere/connector-mcp'
+  - '@tessere/connector-filesystem'
+  - '@tessere/connector-postgres'
+  - '@tessere/connector-mysql'
+  - '@tessere/connector-mongodb'
+  - '@tessere/agent'
+  - '@tessere/model-anthropic'
+  - '@tessere/model-bedrock'
+  - '@tessere/model-openai'
+  - '@tessere/validator-jsonschema'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  # Where the system log goes (LOG-013), and the app log until a script gives
+  # it sinks of its own: stdout, in the format LOG_FORMAT names. Unset, it is
+  # auto: lines for reading on a terminal, and JSON lines in a file, a pipe or
+  # a container's log (RT-016).
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
+
+  # The logger (LOG-013): the system log's level, the service's executions,
+  # from the framework (EXC-002), which tie each record to its session,
+  # workflow and step (LOG-006), and the system log's sinks.
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
+
+  # The expression engines scripts can use.
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  MustacheExpressions:
+    class: '@tessere/expression-mustache#ExpressionEngine'
+  CoffeeScriptExpressions:
+    class: '@tessere/expression-coffeescript#ExpressionEngine'
+
+# The indicator that selects each engine, as in (mus){{ ... }}, and the engine
+# used by an expression that names none.
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+    mus: '@MustacheExpressions'
+    # Pour some coffee.
+    pour: '@CoffeeScriptExpressions'
+
+# The shared services that receive the events components emit (CORE-041). The
+# logger writes them to the app log, which goes with the system log until a
+# script configures its own (LOG-026, LOG-027).
+events:
+  subscribers: ['@Logger']

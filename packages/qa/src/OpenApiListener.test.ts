@@ -7,9 +7,10 @@ import type { ServiceModelNode } from '@tessere/core';
 import { Runtime } from '@tessere/framework';
 import { distribution } from './index';
 
-// The OpenAPI listener on the Standard Distribution, from a script and a
-// document of the test's own, written to a directory of its own, so that
-// what the examples hold can't change what is tested.
+// The OpenAPI listener end to end, on the distribution of the end-to-end
+// tests (NFR-019), from a script and a document of the test's own, written
+// to a directory of its own, so that what the examples hold can't change
+// what is tested.
 
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
@@ -127,7 +128,7 @@ function collection(node: ServiceModelNode | undefined, name: string): ServiceMo
   return node?.children[name] as ServiceModelNode[];
 }
 
-describe('an OpenApiListener on the Standard Distribution', () => {
+describe('an OpenApiListener', () => {
   it("validates, with the types nested in it its own, and its document as a file's data", async () => {
     const runtime = await Runtime.create(distribution, { env });
     const { diagnostics, model } = await runtime.validate(await written());

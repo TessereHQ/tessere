@@ -6,7 +6,8 @@
  *   npm run publish:packages [<package> ...] [-- <npm-publish-option> ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no
- * selectors, every workspace is processed. Remaining arguments are passed to `npm pack` or
+ * selectors, every workspace that isn't private is processed; a private one, such as
+ * packages/qa, is never packed or published. Remaining arguments are passed to `npm pack` or
  * `npm publish`.
  *
  * Examples:
@@ -20,7 +21,7 @@
  * remain declarative and cannot change the prepared output. Publishing changes the npm registry;
  * use `--dry-run` when inspecting a release.
  */
-import { build, clean, fail, packages, parseArgs, runNpm } from './workspace.mjs';
+import { build, clean, fail, parseArgs, publishable, runNpm } from './workspace.mjs';
 
 const command = process.argv[2];
 if (command !== 'pack' && command !== 'publish') {
@@ -33,10 +34,15 @@ const { selected, rest } = parseArgs(optionIndex === -1 ? args : args.slice(0, o
 if (optionIndex !== -1) {
   rest.push(...args.slice(optionIndex));
 }
-const targets = selected.length ? selected : packages;
+const unpublishable = selected.filter((pkg) => pkg.private);
+if (unpublishable.length) {
+  const names = unpublishable.map(({ name }) => name).join(', ');
+  fail(`${names} ${unpublishable.length === 1 ? 'is' : 'are'} private, and never packed or published.`);
+}
+const targets = selected.length ? selected : publishable;
 
 clean(targets);
 build(selected);
 
-const workspaces = selected.length ? selected.flatMap(({ name }) => ['--workspace', name]) : ['--workspaces'];
-runNpm([command, ...workspaces, '--ignore-scripts', ...rest]);
+// By name, even without selectors, since `--workspaces` would pack the private packages too.
+runNpm([command, ...targets.flatMap(({ name }) => ['--workspace', name]), '--ignore-scripts', ...rest]);

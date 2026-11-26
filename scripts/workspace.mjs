@@ -3,10 +3,11 @@
  * for the executable scripts in this directory.
  *
  * Usage:
- *   import { build, clean, packages, parseArgs, run, runNpm, spawn } from './workspace.mjs';
+ *   import { build, clean, packages, parseArgs, publishable, run, runNpm, spawn } from './workspace.mjs';
  *
  * This is an imported helper module, not a command-line entry point, and accepts no CLI arguments
- * itself. It discovers packages from the root `tsconfig.json` references. `parseArgs` recognizes a
+ * itself. It discovers packages from the root `tsconfig.json` references, and `publishable` holds
+ * those that aren't private, which are the ones packed and published. `parseArgs` recognizes a
  * package by npm name (`@tessere/core`), folder name (`core`), or repository-relative path
  * (`packages/core`) and returns all unrecognized arguments for the caller to interpret.
  *
@@ -28,11 +29,15 @@ export const root = resolve(import.meta.dirname, '..');
 // `npm run pack -- --json`). The global console's info() is an alias of log() and writes to stdout.
 const progress = new Console({ stdout: process.stderr });
 
-// Every package, in the order of the `references` in the root tsconfig.json.
-export const packages = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')).references.map(({ path }) => ({
-  path,
-  name: JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8')).name,
-}));
+// Every package, in the order of the `references` in the root tsconfig.json, and whether it is
+// private, as packages/qa is: built and tested like the others, but never packed or published.
+export const packages = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'utf8')).references.map(({ path }) => {
+  const metadata = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8'));
+  return { path, name: metadata.name, private: metadata.private === true };
+});
+
+// The packages that are packed and published to npm.
+export const publishable = packages.filter((pkg) => !pkg.private);
 
 function findPackage(arg) {
   const path = arg.replace(/\/+$/, '');

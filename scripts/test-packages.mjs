@@ -4,7 +4,8 @@
  * Usage:
  *   npm run test:packages
  *
- * This command accepts no arguments. It checks that builds remove stale test output, plants another
+ * This command accepts no arguments, and checks every package that isn't private, which is every
+ * package but packages/qa. It checks that builds remove stale test output, plants another
  * stale file in every `dist/`, and verifies that clean packaging removes those files. It also checks required
  * files, including each component's manifest, and entry points, rejects test or unexpected files, installs the tarballs into a temporary
  * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
@@ -27,7 +28,7 @@ import {
   writeFileSync,
 } from 'node:fs';
 import { basename, join, resolve } from 'node:path';
-import { packages, root } from './workspace.mjs';
+import { publishable as packages, root } from './workspace.mjs';
 
 function execute(args, cwd = root) {
   // Capture to a project-local file; some sandboxes restrict child-process pipes.
