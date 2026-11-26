@@ -81,6 +81,13 @@ if [ -n "${TESSERE_DOCKER_OPTS:-}" ]; then
   fi
 fi
 
+# Without arguments, the image would run its default command, which starts
+# the script of a service image (RT-003). The tessere command shows its help
+# then instead, so this does too.
+if [ "$#" -eq 0 ]; then
+  set -- --help
+fi
+
 # The image, pulled before its first run. Its progress goes to stderr, so
 # that stdout holds only what tessere gives.
 if ! docker image inspect "$image" >/dev/null 2>&1; then

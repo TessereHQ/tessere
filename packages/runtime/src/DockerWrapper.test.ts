@@ -149,6 +149,10 @@ describe('docker/tessere', () => {
     expect(windows.calls).toEqual([]);
   });
 
+  it("shows the command's help without arguments, rather than the image's default command", async () => {
+    expect(runCall(await run([])).slice(-2)).toEqual(['ghcr.io/tesserehq/runtime:latest', '--help']);
+  });
+
   it('exits with the exit code of the command', async () => {
     expect((await run(['validate', '--script', 'broken.tess'], { RUN_EXIT: '1' })).status).toBe(1);
   });
