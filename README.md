@@ -27,15 +27,15 @@ The preffered way of running Tessere is with Docker but its also possible to ins
 
 ### With Docker
 
-The [`tessere`](packages/runtime/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project's folder, and it pulls the image before its first run:
+The [`tessere`](packages/runtime/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and it is the `tessere` command in every folder. It pulls the image before its first run:
 
 ```bash
-curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
-chmod +x tessere
-./tessere --version
+sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+sudo chmod +x /usr/local/bin/tessere
+tessere --version
 ```
 
-It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/runtime:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/runtime:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
 
 ### With npm
 

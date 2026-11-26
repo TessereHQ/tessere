@@ -42,12 +42,12 @@ The service logs to stdout: the system log, about the service itself, and the ap
 
 ### With Docker
 
-The runtime is also a Docker image, `ghcr.io/tesserehq/runtime`, built from this package. Each change to the repository's `main` branch publishes it to GitHub's container registry, as `latest` and as `sha-<commit>`. [docker/tessere](docker/tessere) is a script that runs it as the `tessere` command, for those who would rather use Docker than install Node.js. Download it into a project's folder, and it pulls the image before its first run:
+The runtime is also a Docker image, `ghcr.io/tesserehq/runtime`, built from this package. Each change to the repository's `main` branch publishes it to GitHub's container registry, as `latest` and as `sha-<commit>`. [docker/tessere](docker/tessere) is a script that runs it as the `tessere` command, for those who would rather use Docker than install Node.js. Download it into a folder on your `PATH`, or a project's folder, and it pulls the image before its first run:
 
 ```bash
-curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
-chmod +x tessere
-./tessere validate --script service/index.tess
+sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+sudo chmod +x /usr/local/bin/tessere
+tessere validate --script service/index.tess
 ```
 
 The [User Guide](../../docs/user-guide.md#with-docker) says what it passes on to the container, and how to change it.

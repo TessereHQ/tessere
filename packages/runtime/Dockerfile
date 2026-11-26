@@ -30,6 +30,15 @@ RUN --mount=type=bind,target=/context \
     --mount=type=cache,target=/root/.npm \
     echo '{ "private": true }' > package.json \
  && npm install --omit=dev --ignore-scripts --no-audit --no-fund ${DISTRIBUTION}
+# Without what Node doesn't load when it runs the distribution, which is half
+# of what npm installs: type declarations, source maps, TypeScript sources,
+# which Node doesn't run from node_modules, and Markdown. The licence and
+# notice files stay, which an image that is handed on must hold.
+RUN find node_modules -type f \
+      \( -name '*.d.ts' -o -name '*.d.mts' -o -name '*.d.cts' -o -name '*.map' \
+         -o -name '*.ts' -o -name '*.mts' -o -name '*.cts' -o -name '*.md' \) \
+      ! -iname 'license*' ! -iname 'licence*' ! -iname 'copying*' ! -iname 'notice*' \
+      -delete
 
 FROM node:${NODE_VERSION}-slim
 # tini runs as PID 1 and passes signals on, so that SIGTERM and Ctrl+C stop

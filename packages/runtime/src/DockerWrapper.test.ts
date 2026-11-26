@@ -28,15 +28,29 @@ case "$1 $2" in
 esac
 `;
 
-type Run = { status: number | null; stdout: string; stderr: string; calls: string[][]; folder: string };
+type Run = {
+  status: number | null;
+  stdout: string;
+  stderr: string;
+  calls: string[][];
+  // The user's home folder, and the folder the script runs in, in it unless
+  // the test names another.
+  home: string;
+  folder: string;
+};
 
-async function run(args: string[], env: Record<string, string> = {}, system = 'Linux'): Promise<Run> {
+type Where = { system?: string; folder?: string };
+
+async function run(args: string[], env: Record<string, string> = {}, where: Where = {}): Promise<Run> {
   const dir = await mkdtemp(join(tmpdir(), 'tessere-wrapper-'));
   dirs.push(dir);
   const bin = join(dir, 'bin');
-  const folder = join(dir, 'project folder');
+  const home = join(dir, 'home');
+  const folder = where.folder ?? join(home, 'project folder');
   await mkdir(bin);
-  await mkdir(folder);
+  await mkdir(home);
+  await mkdir(folder, { recursive: true });
+  const system = where.system ?? 'Linux';
   await writeFile(join(bin, 'docker'), DOCKER);
   await writeFile(join(bin, 'uname'), `#!/usr/bin/env bash\necho ${system}\n`);
   await chmod(join(bin, 'docker'), 0o755);
@@ -45,7 +59,7 @@ async function run(args: string[], env: Record<string, string> = {}, system = 'L
   const result = spawnSync('bash', [wrapper, ...args], {
     cwd: folder,
     encoding: 'utf8',
-    env: { PATH: `${bin}:${process.env.PATH ?? ''}`, CALLS: calls, IMAGE_PRESENT: '1', ...env },
+    env: { PATH: `${bin}:${process.env.PATH ?? ''}`, CALLS: calls, IMAGE_PRESENT: '1', HOME: home, ...env },
   });
   const recorded = await readFile(calls, 'utf8').catch(() => '');
   return {
@@ -56,6 +70,7 @@ async function run(args: string[], env: Record<string, string> = {}, system = 'L
       .split('\n')
       .filter((line) => line !== '')
       .map((line) => line.split('\t')),
+    home,
     folder,
   };
 }
@@ -70,7 +85,7 @@ function runCall({ calls }: Run): string[] {
 }
 
 describe('docker/tessere', () => {
-  it('runs tessere in the image, with the working folder at /work, and the arguments as they are given', async () => {
+  it('runs tessere in the image, with the home folder at its own path, in the working folder, with the arguments as they are given', async () => {
     const result = await run(['validate', '--script', 'service/my script.tess']);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("the command's result\n");
@@ -82,9 +97,9 @@ describe('docker/tessere', () => {
       '--network',
       'host',
       '--mount',
-      `type=bind,src=${result.folder},dst=/work`,
+      `type=bind,src=${result.home},dst=${result.home}`,
       '--workdir',
-      '/work',
+      result.folder,
       '--user',
       `${uid}:${gid}`,
       'ghcr.io/tesserehq/runtime:latest',
@@ -92,6 +107,36 @@ describe('docker/tessere', () => {
       '--script',
       'service/my script.tess',
     ]);
+  });
+
+  it('mounts the working folder at its own path too, when it is outside the home folder', async () => {
+    const outside = await mkdtemp(join(tmpdir(), 'tessere-wrapper-outside-'));
+    dirs.push(outside);
+    const result = await run(['run', '--script', `${outside}/index.tess`], {}, { folder: outside });
+    const call = runCall(result);
+    expect(call.slice(3, 9)).toEqual([
+      'host',
+      '--mount',
+      `type=bind,src=${result.home},dst=${result.home}`,
+      '--mount',
+      `type=bind,src=${outside},dst=${outside}`,
+      '--workdir',
+    ]);
+    expect(call[9]).toBe(outside);
+    expect(call.slice(-2)).toEqual(['--script', `${outside}/index.tess`]);
+
+    // Without a home folder, the working folder alone.
+    const homeless = runCall(await run(['--version'], { HOME: '' }));
+    expect(homeless.filter((arg) => arg === '--mount')).toHaveLength(1);
+  });
+
+  it("refuses a working folder that would hide the image's own files", async () => {
+    for (const folder of ['/', '/usr', '/opt']) {
+      const result = await run(['--version'], {}, { folder });
+      expect(result.status).toBe(2);
+      expect(result.stderr).toContain(`tessere: ${folder} can't be mounted in the container`);
+      expect(result.calls).toEqual([]);
+    }
   });
 
   it('pulls the image before its first run, with its progress on stderr', async () => {
@@ -140,10 +185,10 @@ describe('docker/tessere', () => {
   });
 
   it('runs as the image user on macOS, where Docker Desktop owns the shared files, and refuses another system', async () => {
-    const mac = runCall(await run(['--version'], {}, 'Darwin'));
+    const mac = runCall(await run(['--version'], {}, { system: 'Darwin' }));
     expect(mac).not.toContain('--user');
 
-    const windows = await run(['--version'], {}, 'MINGW64_NT-10.0');
+    const windows = await run(['--version'], {}, { system: 'MINGW64_NT-10.0' });
     expect(windows.status).toBe(2);
     expect(windows.stderr).toContain("MINGW64_NT-10.0 isn't supported. Run this script in WSL");
     expect(windows.calls).toEqual([]);
