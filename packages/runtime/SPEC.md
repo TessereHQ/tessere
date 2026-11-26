@@ -39,7 +39,7 @@ The image is built from the package as npm installs it, by [Dockerfile](Dockerfi
 
 [docker/tessere](docker/tessere) is a Bash script that runs the image as the `tessere` command (RT-017), for users who download it into a project's folder rather than install Node.js. It is not part of the npm package.
 
-- It runs `docker run --rm` with the folder it is run in mounted at `/work`, and passes its arguments to `tessere` as they are, so that files named relative to that folder are the same in the container. Files outside the folder aren't there.
+- It runs `docker run --rm` with the folder it is run in mounted at `/work`, and passes its arguments to `tessere` as they are, so that files named relative to that folder are the same in the container. Files outside the folder aren't there. Without arguments, it passes `--help`, as `tessere` shows its help without them, since the image would otherwise run its default command (RT-003).
 - It pulls the image first when `docker image inspect` doesn't find it, with the progress on stderr, and otherwise runs the image it has.
 - It runs the image `TESSERE_IMAGE` names, `ghcr.io/tesserehq/runtime:latest` by default, which CI publishes and `npm run image` also tags, on the network `TESSERE_NETWORK` names, `host` by default, so that a service's ports are the host's and it reaches the host's services on `localhost`, with the options `TESSERE_DOCKER_OPTS` adds, split on spaces.
 - On Linux it runs as the user's uid and gid, so that the files a command writes are the user's. On macOS it runs as the image's user, since Docker Desktop gives shared files the user's ownership. On other systems it stops with exit code 2, naming WSL as the way to run it on Windows.
