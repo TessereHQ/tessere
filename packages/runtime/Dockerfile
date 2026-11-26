@@ -1,0 +1,52 @@
+# syntax=docker/dockerfile:1
+
+# The image of a Tessere distribution (RT-001): Node.js and the distribution's
+# npm package, with its `tessere` command as the entrypoint. It is built from
+# the package as npm installs it, so a distribution can be published as an npm
+# package, as an image, or as both. Nothing in this file is particular to the
+# Standard Distribution: a custom distribution can use it as it is.
+#
+# Build it from a context whose packages/ directory holds the tarballs that
+# `npm pack` wrote: the distribution's, and those of any package it depends on
+# that isn't on a registry the build can reach:
+#
+#   npm pack --pack-destination image/packages
+#   docker build --file Dockerfile --tag acme/tessere:1.0.0 image
+#
+# To install the distribution from the registry instead, name it, with any
+# context:
+#
+#   docker build --build-arg DISTRIBUTION=@acme/tessere@1.0.0 --file Dockerfile .
+
+ARG NODE_VERSION=24
+
+FROM node:${NODE_VERSION}-slim AS install
+# What npm installs: by default every tarball in the context's packages/.
+ARG DISTRIBUTION=/context/packages/*.tgz
+WORKDIR /opt/tessere
+# Install scripts don't run. A distribution with a dependency that needs one
+# removes --ignore-scripts.
+RUN --mount=type=bind,target=/context \
+    --mount=type=cache,target=/root/.npm \
+    echo '{ "private": true }' > package.json \
+ && npm install --omit=dev --ignore-scripts --no-audit --no-fund ${DISTRIBUTION}
+
+FROM node:${NODE_VERSION}-slim
+# tini runs as PID 1 and passes signals on, so that SIGTERM and Ctrl+C stop
+# every command, as they do on a host.
+RUN apt-get update \
+ && apt-get install --yes --no-install-recommends tini \
+ && rm -rf /var/lib/apt/lists/* \
+ && mkdir /work \
+ && chown node:node /work
+COPY --from=install /opt/tessere /opt/tessere
+ENV PATH=/opt/tessere/node_modules/.bin:$PATH
+# Not root (RT-004).
+USER node
+# Where `docker run -v "$PWD:/work"` puts the host's files (RT-013), and the
+# working folder a .env file is read from.
+WORKDIR /work
+ENTRYPOINT ["/usr/bin/tini", "--", "tessere"]
+# A service image copies its script to /app/script (RT-002). `run` validates
+# it first, and stops with its errors if it has any (RT-003).
+CMD ["run", "--script", "/app/script/index.tess"]

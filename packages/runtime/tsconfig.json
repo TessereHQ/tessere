@@ -10,9 +10,6 @@
       "path": "../components/agent"
     },
     {
-      "path": "../components/cli"
-    },
-    {
       "path": "../components/config"
     },
     {
@@ -32,12 +29,6 @@
     },
     {
       "path": "../components/connector-postgres"
-    },
-    {
-      "path": "../components/console"
-    },
-    {
-      "path": "../components/dsl"
     },
     {
       "path": "../components/expression-coffeescript"
@@ -67,9 +58,6 @@
       "path": "../components/logger"
     },
     {
-      "path": "../components/manifest"
-    },
-    {
       "path": "../components/model-anthropic"
     },
     {
@@ -94,10 +82,10 @@
       "path": "../components/workflow"
     },
     {
-      "path": "../core"
+      "path": "../framework"
     },
     {
-      "path": "../framework"
+      "path": "../core"
     }
   ]
 }

@@ -5,253 +5,143 @@
 <p align="center">A runtime for microservices</p>
 <p align="center">Business-driven API development for analysts and domain experts.</p>
 
-Tessere is a TypeScript monorepo of independently published npm packages under the `@tessere` scope. The `tessere` command comes from `@tessere/runtime`, which wires `@tessere/framework` together with the standard components.
+Tessere runs microservices that are described in scripts rather than written as code. A script says what a service listens for, which workflow each request starts, which systems the workflow calls, and what the service answers. Tessere checks the whole script before anything runs, with clear errors that name the line, and then runs it.
 
-> Tessere is in early development. The Standard Distribution runs HTTP services and AI agents today, and many of the other packages are still scaffolding.
+The scripts are written by the people who know what a service should do: business analysts, architects and domain experts. Software engineers build the components scripts are made of, such as a connector to a database, and the distributions that bundle those components.
 
-## Documentation
+## What it offers
 
-- [Tutorial](docs/tutorial.md): run a first service, and build a script step by step.
-- [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
-- [Testing](docs/testing.md): how to test scripts, with mocks in place of the systems they call.
-- [Reference](docs/reference.md): every command, block, attribute and event.
-- [Internals](docs/internals.md): how Tessere is built, and how to write components and distributions.
-- [Examples](examples): scripts to run and to start from.
-- [Specification](SPEC.md): the whole design, as requirements.
+The Tessere you install is the **Standard Distribution**, which comes with:
 
-## Packages
+- **Listeners**, which start workflows: HTTP routes, the operations of an OpenAPI document, MCP tools for other agents, cron schedules, and files arriving in a folder.
+- **Workflows** of steps that compute data, call connectors and other workflows, run one after another or at once, and wait.
+- **Connectors**, which workflows call: HTTP APIs, MCP servers, files, PostgreSQL, MySQL and MongoDB.
+- **Agents**, on models from Anthropic, OpenAI or Amazon Bedrock, whose tools are workflows and MCP servers.
+- **Expressions** in JavaScript, Mustache or CoffeeScript, **schemas** that check what each workflow receives and returns, **logs** for both the service and the application, and **tests** of scripts.
 
-| Package                            | Path                                                                                       | Purpose                                                                  |
-| ---------------------------------- | ------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------ |
-| `@tessere/core`                    | [packages/core](packages/core)                                                             | Shared interfaces and types used across the project                      |
-| `@tessere/agent`                   | [packages/components/agent](packages/components/agent)                                     | Agents, prompt steps and the model contract                              |
-| `@tessere/cli`                     | [packages/components/cli](packages/components/cli)                                         | General-purpose command-line component                                   |
-| `@tessere/config`                  | [packages/components/config](packages/components/config)                                   | The project's global configuration                                       |
-| `@tessere/connector-amqp`          | [packages/components/connector-amqp](packages/components/connector-amqp)                   | AMQP connector                                                           |
-| `@tessere/connector-filesystem`    | [packages/components/connector-filesystem](packages/components/connector-filesystem)       | Filesystem connector: reads and writes files inside a sandboxed root     |
-| `@tessere/connector-graphql`       | [packages/components/connector-graphql](packages/components/connector-graphql)             | GraphQL connector                                                        |
-| `@tessere/connector-grpc`          | [packages/components/connector-grpc](packages/components/connector-grpc)                   | gRPC connector                                                           |
-| `@tessere/connector-http`          | [packages/components/connector-http](packages/components/connector-http)                   | HTTP connector                                                           |
-| `@tessere/connector-mcp`           | [packages/components/connector-mcp](packages/components/connector-mcp)                     | MCP connector: tools of remote MCP servers, for workflows and agents     |
-| `@tessere/connector-kafka`         | [packages/components/connector-kafka](packages/components/connector-kafka)                 | Kafka connector                                                          |
-| `@tessere/connector-mongodb`       | [packages/components/connector-mongodb](packages/components/connector-mongodb)             | MongoDB connector: documents fixed in the script, values never operators |
-| `@tessere/connector-postgres`      | [packages/components/connector-postgres](packages/components/connector-postgres)           | PostgreSQL connector: SQL fixed in the script, values sent apart         |
-| `@tessere/connector-mysql`         | [packages/components/connector-mysql](packages/components/connector-mysql)                 | MySQL connector: SQL fixed in the script, values sent apart              |
-| `@tessere/connector-redis`         | [packages/components/connector-redis](packages/components/connector-redis)                 | Redis connector                                                          |
-| `@tessere/console`                 | [packages/components/console](packages/components/console)                                 | Console output with color tags and quiet mode                            |
-| `@tessere/dsl`                     | [packages/components/dsl](packages/components/dsl)                                         | Parses and validates Tessere scripts                                     |
-| `@tessere/expression-coffeescript` | [packages/components/expression-coffeescript](packages/components/expression-coffeescript) | CoffeeScript expression engine                                           |
-| `@tessere/expression-javascript`   | [packages/components/expression-javascript](packages/components/expression-javascript)     | JavaScript expression engine                                             |
-| `@tessere/expression-mustache`     | [packages/components/expression-mustache](packages/components/expression-mustache)         | Mustache expression engine                                               |
-| `@tessere/listener-filesystem`     | [packages/components/listener-filesystem](packages/components/listener-filesystem)         | Filesystem listener: workflows and agents when files change              |
-| `@tessere/listener-graphql`        | [packages/components/listener-graphql](packages/components/listener-graphql)               | GraphQL listener                                                         |
-| `@tessere/listener-grpc`           | [packages/components/listener-grpc](packages/components/listener-grpc)                     | gRPC listener                                                            |
-| `@tessere/listener-http`           | [packages/components/listener-http](packages/components/listener-http)                     | HTTP listener                                                            |
-| `@tessere/listener-mcp`            | [packages/components/listener-mcp](packages/components/listener-mcp)                       | MCP listener: workflows and agents as tools for other agents             |
-| `@tessere/listener-kafka`          | [packages/components/listener-kafka](packages/components/listener-kafka)                   | Kafka listener                                                           |
-| `@tessere/listener-mongodb`        | [packages/components/listener-mongodb](packages/components/listener-mongodb)               | MongoDB listener                                                         |
-| `@tessere/listener-openapi`        | [packages/components/listener-openapi](packages/components/listener-openapi)               | OpenAPI listener: an OpenAPI document's operations, checked against it   |
-| `@tessere/listener-postgres`       | [packages/components/listener-postgres](packages/components/listener-postgres)             | PostgreSQL listener                                                      |
-| `@tessere/listener-schedule`       | [packages/components/listener-schedule](packages/components/listener-schedule)             | Schedule listener: workflows and agents on a cron timetable              |
-| `@tessere/logger`                  | [packages/components/logger](packages/components/logger)                                   | The logger: system and app logging, delivered to log sinks               |
-| `@tessere/model-anthropic`         | [packages/components/model-anthropic](packages/components/model-anthropic)                 | Claude models, through the Anthropic API                                 |
-| `@tessere/model-bedrock`           | [packages/components/model-bedrock](packages/components/model-bedrock)                     | Models on Amazon Bedrock, through the Converse API                       |
-| `@tessere/model-openai`            | [packages/components/model-openai](packages/components/model-openai)                       | OpenAI models, through the OpenAI Responses API                          |
-| `@tessere/manifest`                | [packages/components/manifest](packages/components/manifest)                               | Reads component manifests and checks values against them                 |
-| `@tessere/project`                 | [packages/components/project](packages/components/project)                                 | The root of a script; instantiates and starts its components             |
-| `@tessere/schema`                  | [packages/components/schema](packages/components/schema)                                   | The schema language of scripts: checks values, exports JSON Schema       |
-| `@tessere/sink-console`            | [packages/components/sink-console](packages/components/sink-console)                       | Console log sink                                                         |
-| `@tessere/sink-splunk`             | [packages/components/sink-splunk](packages/components/sink-splunk)                         | Splunk log sink                                                          |
-| `@tessere/test`                    | [packages/components/test](packages/components/test)                                       | Tests of scripts: test files, mocks and the report of `tessere test`     |
-| `@tessere/validator-jsonschema`    | [packages/components/validator-jsonschema](packages/components/validator-jsonschema)       | JSON Schema validator                                                    |
-| `@tessere/workflow`                | [packages/components/workflow](packages/components/workflow)                               | Workflow component                                                       |
-| `@tessere/framework`               | [packages/framework](packages/framework)                                                   | The framework: use Tessere from TypeScript                               |
-| `@tessere/runtime`                 | [packages/runtime](packages/runtime)                                                       | The runtime and Standard Distribution: runs scripts with `tessere`       |
+An organization that needs other components, such as a connector to a system of its own, or fewer, builds a distribution of its own: see [Building a distribution](docs/distro.md).
 
-Dependencies flow one way: `core` is the foundation that both components and the framework may depend on, the framework depends on components, and the runtime depends on the framework and the components it includes. `core` depends on no other package, and components never depend on the framework. Code shared between components belongs in `core` or another component, not in the framework.
+## Installing
 
-The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is built as a `.vsix` and highlights `.tess` scripts; [its README](packages/vscode/README.md) says how to install it.
+The preffered way of running Tessere is with Docker but its also possible to install it with npm or clone the repo to run from source.
 
-## Repository layout
+### With Docker
 
-```
-tessere/
-├── package.json            Root: npm workspaces and scripts (private, never published)
-├── tsconfig.base.json      Compiler options shared by every package
-├── tsconfig.json           Solution file: lists every package for `tsc -b`
-├── scripts/clean.mjs       Removes all build output
-└── packages/
-    ├── core/
-    ├── components/         One folder per component, such as listener-http/
-    ├── framework/
-    ├── runtime/            The runtime and Standard Distribution
-    └── vscode/             The VS Code extension (not an npm package)
-```
-
-Each package has the same shape:
-
-```
-<package>/
-├── package.json            Name, exports, dependencies
-├── tsconfig.json           Extends tsconfig.base.json; compiles src/ to dist/
-├── README.md               Usage, for people who use the package
-├── SPEC.md                 Specification, for people who build it
-├── manifest.yaml           Components only: the types the package provides to scripts
-├── src/                    TypeScript source
-└── dist/                   Build output (git-ignored, published)
-```
-
-## Getting started
-
-Requires the Node version in [.nvmrc](.nvmrc), with the npm it bundles.
-
-`.nvmrc` is the single source of the Node version in use. It pins a major and minor version on purpose. Each Node minor release bundles its own npm, and npm versions write `package-lock.json` differently, so `npm ci` in CI can reject a lockfile written with another npm. Pinning the minor version keeps developers and CI on the same npm while still picking up patch releases. When upgrading Node, keep the minor version: change `.nvmrc` to the new `major.minor`, never to a bare major version. Then run `nvm install` and `npm install`, and commit `.nvmrc` with the updated `package-lock.json`.
-
-For a new checkout, run these commands in order:
+The [`tessere`](packages/runtime/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project's folder, and it pulls the image before its first run:
 
 ```bash
+curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+chmod +x tessere
+./tessere --version
+```
+
+It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/runtime:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
+
+### With npm
+
+Check the required Node.js version in [.nvmrc](.nvmrc)
+
+```bash
+npm install -g @tessere/runtime
+tessere --version
+```
+
+### From a checkout
+
+With the Node.js version in [.nvmrc](.nvmrc), which `nvm use` selects:
+
+```bash
+git clone https://github.com/TessereHQ/tessere.git
+cd tessere
 nvm use
 npm install
 npm run build
+./tessere --version
 ```
 
-1. `nvm use` selects the Node version expected by the repository.
-2. `npm install` installs the root development tools, links every workspace into `node_modules/@tessere/`, and enables the tracked Git hooks through the root `prepare` script. Use `npm ci` instead when reproducing the exact lockfile in CI or a clean checkout.
-3. `npm run build` confirms that the toolchain works, type-checks every package, and creates the `dist/` files that other workspaces import.
+The [`tessere`](tessere) script in the repository's root runs the command from the build, so the examples run as `./tessere run --script examples/hello-workflow/index.tess`.
 
-The workspace links point to the package folders, so packages use each other's local code without publishing. Opening one of those links shows the whole package, `src/` included, but imports resolve only to the compiled `dist/` through each package's `exports` field.
+## Example
 
-That means a package sees changes in another package only after it is rebuilt. While developing, keep a watcher build running:
+[examples/hello-workflow](examples/hello-workflow/index.tess) answers `POST /hello` with a greeting that a workflow builds:
+
+```
+Project
+  title = "Hello Workflow"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
+
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body?.name }}
+
+            Responders
+              Responder(greeting)
+                body
+                  message = {{ workflow.message }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = {{
+          return {
+            message: `${config.greeting}, ${params.name}!`
+          }
+        }}
+```
+
+Run it, and call it:
 
 ```bash
-npx tsc -b --watch
+tessere run --script examples/hello-workflow/index.tess
+curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
+# {"message":"Hello, Ada!"}
 ```
 
-## Development workflow
+A request without a `name` gets a 400, because the workflow's `Params` require one. `tessere validate` checks a script without running it, and `tessere test` runs its tests, with mocks in place of the systems it calls.
 
-Run all commands from the repository root. The commands have different roles, so they do not all need to run after every edit.
+### In your editor
 
-### Normal change
+The VS Code extension highlights scripts. It isn't on the Marketplace yet: [its README](packages/vscode/README.md) says how to build and install it.
 
-Use this order while implementing and verifying a change:
+## Documentation
 
-1. **Build during development.** Run `npm run build <package>` for a quick type check and to refresh the package output consumed by other workspaces. For continuous feedback, run `npx tsc -b --watch` instead.
-2. **Format before checking.** Run `npm run format` after editing. It rewrites supported files, which prevents the later formatting check from failing on changes Prettier can fix automatically.
-3. **Run static checks.** Run `npm run lint`. It builds first, then runs type-aware ESLint, checks Prettier formatting, detects circular runtime imports, and validates the scripts of the [examples](examples) and the [docs](docs) against their distributions. Tests never use those scripts (NFR-018 in [SPEC.md](SPEC.md)), so this is what keeps them valid.
-4. **Run behavior tests.** Run `npm run test:cov`. It builds packages and type-checks tests without emitting them before Jest executes them, then fails if a package's tests cover less than 80% of its code (NFR-016). `npm test` runs the same tests without measuring coverage, which is quicker while working.
-5. **Verify distributable packages.** Run `npm run test:packages` last. It cleanly packs every workspace, checks the archive contents, installs the tarballs into a temporary offline consumer, then verifies runtime imports and TypeScript declarations.
+- [Tutorial](docs/tutorial.md): run a first service, follow a request through the code, and build a script step by step.
+- [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
+- [Testing](docs/testing.md): how to test scripts, with mocks in place of the systems they call.
+- [Reference](docs/reference.md): every command, block, attribute and event.
+- [Building a distribution](docs/distro.md): how to set up a distribution of your own, choose its components, and publish it.
+- [Internals](docs/internals.md): how Tessere is built, and how to write components.
+- [Examples](examples): scripts to run and to start from.
+- [Specification](SPEC.md): the whole design, including what is planned, as requirements.
 
-The final verification sequence is therefore:
+## How it is built
 
-```bash
-npm run format
-npm run lint
-npm run test:cov
-npm run test:packages
-```
+Tessere is a set of npm packages under the `@tessere` scope. `@tessere/core` defines the contracts, such as what a listener or a connector is. Each component, such as `@tessere/listener-http`, implements one of them, in a package of its own. `@tessere/framework` loads a distribution's components, builds the service a script describes, and runs it, and provides the `tessere` command. A distribution, such as the Standard Distribution, `@tessere/runtime`, is the framework with a chosen set of components. [Internals](docs/internals.md) explains how the parts fit together.
 
-`npm run lint`, `npm test`, `npm run test:cov`, and `npm run test:packages` each include the build work they require so every command is safe to run independently. Lint and test use TypeScript's incremental output; the package test intentionally starts from clean output to catch stale-file problems.
+## Contributing
 
-### Cleaning stale output
-
-`npm run clean` is a recovery and maintenance command, rather than a routine first step. Use it after deleting or renaming source files, or after a failed build may have left partial output, then rebuild:
-
-```bash
-npm run clean
-npm run build
-```
-
-`npm run pack` and `npm run publish:packages` clean the selected packages automatically, so they do not require a separate clean command.
-
-### Command reference
-
-| Command                    | When to use it                      | Purpose                                                                                                                                                                                      |
-| -------------------------- | ----------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                           |
-| `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                               |
-| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, and validates the example scripts.                                                                               |
-| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                    |
-| `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016). |
-| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all packages.                                                                  |
-| `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                                                                                   |
-| `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                                                                    |
-| `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                                                                             |
-| `npm run publish:packages` | Only when releasing to npm          | Cleans and builds, then publishes workspaces to the npm registry. This is the only command in the table that changes an external system.                                                     |
-| `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`; it rarely needs to be invoked directly.                                                                                                                  |
-
-### Selecting packages and passing options
-
-The build, clean, lint, circular, test, test:cov, pack, and publish commands accept package selectors. Name a package by its folder (`core`), npm name (`@tessere/core`), or repository-relative path:
-
-```bash
-npm run lint core
-npm test workflow framework
-npm run build framework        # also builds the packages framework depends on
-npm run pack core -- --dry-run # cleanly build and inspect one package
-npm test core -- --watch       # flags for Jest go after --
-npm run lint core eslint       # only the named lint steps: eslint, prettier, circular, examples
-npm run test:cov dsl           # coverage of one package
-```
-
-Options for TypeScript, Jest, npm pack, or npm publish go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, and `examples`; with no step names it runs all four, except that naming packages skips `examples`, which checks no package. `npm run format`, `npm run test:packages`, and `npm run prepare` always operate at repository level and do not accept package selectors.
-
-The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
-
-The pre-commit hook runs the last three verification commands (`lint`, `test:cov`, and `test:packages`) in that order. It checks formatting but does not rewrite files, so run `npm run format` yourself first. `npm install` enables the hook by setting `core.hooksPath`. The [CI workflow](.github/workflows/ci.yml) uses the same order on every push to `main` and every pull request.
-
-## TypeScript setup
-
-- **Shared options** live in [tsconfig.base.json](tsconfig.base.json): strict mode, `module: esnext` with `moduleResolution: bundler`, declaration files and source maps. Every package is a `composite` project, so `tsc -b` can build them separately and in order.
-- **Test files** are excluded from package builds. [tsconfig.tests.json](tsconfig.tests.json) supplies type information for ESLint and checks tests without emitting output during `npm test`.
-- **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
-- **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
-- **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
-- **Jest test functions are globals**, but ES module tests that use `jest.fn()` or other `jest` APIs must import `jest` from `@jest/globals`. The `jest` object is not injected globally in ES modules.
-
-## Adding a component
-
-1. Choose `<name>` following the [component naming conventions](packages/components/SPEC.md#naming), such as `connector-kafka`. Create `packages/components/<name>/` with `src/index.ts`, plus a `package.json`, `tsconfig.json`, `README.md` and `LICENSE` copied from an existing component, a `SPEC.md` for the component's specification (see [packages/components/SPEC.md](packages/components/SPEC.md)), and a `manifest.yaml` declaring the types it provides to scripts (see [Component manifests](packages/components/manifest/SPEC.md)). In `package.json`, update `name` (`@tessere/<name>`), `description`, `keywords`, `homepage` and `repository.directory`, and keep `"tessere": { "manifest": "manifest.yaml" }` and `manifest.yaml` in `files`.
-2. Add `{ "path": "packages/components/<name>" }` to the `references` in the root [tsconfig.json](tsconfig.json).
-3. Run `npm install` to link the new workspace.
-
-To make one package depend on another, for example `workflow` on `core`:
-
-1. Add the dependency: `npm install @tessere/core -w @tessere/workflow`.
-2. Add `{ "path": "../../core" }` to the `references` in `packages/components/workflow/tsconfig.json`.
-
-Use `dependencies`, not `devDependencies`, for other `@tessere` packages, including ones imported only for types. The published `.d.ts` files import from them, so consumers need them installed.
-
-## Publishing
-
-Every package is published to npm separately. Installing `@tessere/runtime` installs the framework and the standard components.
-
-Publishing is the final step, after the normal development workflow has passed. For a manual release, use this order:
-
-1. Update package versions and any internal dependency ranges.
-2. Run `npm run format`, `npm run lint`, `npm run test:cov`, and `npm run test:packages`.
-3. Run `npm run pack -- --dry-run` to review exactly what npm would include.
-4. Run `npm run publish:packages` to cleanly rebuild and publish the packages. This command changes the npm registry and requires access to the `tessere` organization.
-
-The planned release workflow will eventually automate versioning and the final publish step. Until then, `publish:packages` is the manual root command that guarantees publication uses clean output.
-
-- **What's published:** `dist/`, `src/` (so source and declaration maps resolve for users), `README.md`, `LICENSE` and `package.json`, set by the `"files"` field. Test files are left out. Check a package with `npm run pack <name> -- --dry-run`.
-- **License text:** each package has its own copy of the root `LICENSE`, because npm doesn't include the root file in workspace packages. Keep the copies identical.
-- **Clean build before publishing:** the root `npm run pack` and `npm run publish:packages` commands delete the selected packages' `dist/` and incremental build state, then run `tsc -b`. This removes output left behind by deleted or renamed source files. Package manifests remain declarative and contain no lifecycle scripts.
-- **Validate packages:** `npm run test:packages` checks the real tarballs before release, including stale-file removal, required files, test exclusions, runtime imports and consumer type checking. CI and the pre-commit hook run this check too.
-- **Publish dependencies first:** a package's dependencies must already be on the registry. `npm run publish:packages` publishes in workspace order, which puts components before the framework.
-- **Keep version ranges current:** when a package needs a newer version of another `@tessere` package, update the range in its `dependencies`. Under 1.0, `^0.1.0` matches only `0.1.x`.
-- **Access:** scoped packages are private by default. Each package sets `"publishConfig": { "access": "public" }`, and publishing requires access to the `tessere` npm organization.
-
-## Planned setup work
-
-Not needed yet, but worth doing as the project grows:
-
-- **Release workflow:** use [Changesets](https://github.com/changesets/changesets) to version the packages, keeping all of them on the same major version (see Versioning in [SPEC.md](SPEC.md#17-versioning)), write changelogs, and publish from CI.
-- **A `check` script:** one command that runs lint and tests, used by both the pre-commit hook and CI so they can't drift apart. A single command script (`scripts/tessere.mjs <command>`) could replace the per-command scripts at the same time.
-- **Editor setup:** commit `.vscode/extensions.json` recommending the ESLint and Prettier extensions, and `.vscode/settings.json` turning on format-on-save.
-- **Dependency advisories:** `npm audit` reports moderate advisories in Jest's coverage tooling (dev-only). Recheck occasionally for an upstream fix.
-- **Newer TypeScript:** the project stays on TypeScript 5 because typescript-eslint and madge don't support 6 or later yet, and ts-jest doesn't support 7. Dependabot is set to skip major TypeScript updates; upgrade by hand once they do.
+[CONTRIBUTING.md](CONTRIBUTING.md) describes the repository, how to set it up, the commands that build and check it, and how packages are published.
 
 ## License
 
-See [LICENSE](LICENSE).
+[GPL-3.0-only](LICENSE).

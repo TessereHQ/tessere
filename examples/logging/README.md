@@ -30,6 +30,7 @@ The service writes two logs, to two places:
 The system log, at the default level, `info`, in a terminal:
 
 ```
+… INFO  system The service is starting {"distribution":"@tessere/runtime","version":"0.1.0","script":"examples/logging/index.tess"}
 … INFO  system The HTTP listener started {"listener":"api","host":"0.0.0.0","port":8080}
 … INFO  system The service started {"project":"Logging","listeners":["api"]}
 ```
@@ -37,6 +38,7 @@ The system log, at the default level, `info`, in a terminal:
 And redirected, as `> system.log` writes it:
 
 ```
+{"timestamp":"…","level":"INFO","stream":"system","message":"The service is starting","event":{"distribution":"@tessere/runtime","version":"0.1.0","script":"examples/logging/index.tess"}}
 {"timestamp":"…","level":"INFO","stream":"system","message":"The HTTP listener started","event":{"listener":"api","host":"0.0.0.0","port":8080}}
 {"timestamp":"…","level":"INFO","stream":"system","message":"The service started","event":{"project":"Logging","listeners":["api"]}}
 ```

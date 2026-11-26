@@ -1,6 +1,6 @@
 # Tessere Internals
 
-This guide is for software engineers who build Tessere components, and for distribution maintainers who assemble components into a distribution. It explains how Tessere is put together, how a script becomes a running service, and how to write components and distributions. It assumes you know TypeScript, Node.js and npm, and that you have read the [User Guide](user-guide.md), which covers what script authors see.
+This guide is for software engineers who build Tessere components, or work on Tessere itself. It explains how Tessere is put together, how a script becomes a running service, and how to write components. Distribution maintainers, who choose the components an organization's scripts can use and publish them, have a guide of their own: [Building a distribution](distro.md). It assumes you know TypeScript, Node.js and npm, and that you have read the [User Guide](user-guide.md), which covers what script authors see.
 
 The specifications are the authority on what each part must do. This guide explains how the parts fit together and links to the requirements, by their ids, such as CORE-020. Start with the top-level [SPEC.md](../SPEC.md); each package also has a `SPEC.md` of its own, with a Status section that says what is implemented.
 
@@ -14,7 +14,7 @@ The specifications are the authority on what each part must do. This guide expla
 - [Writing a component](#writing-a-component)
 - [Core contracts](#core-contracts)
 - [Kinds of component](#kinds-of-component)
-- [Building a distribution](#building-a-distribution)
+- [Distributions](#distributions)
 - [Using the framework as a library](#using-the-framework-as-a-library)
 - [Conventions](#conventions)
 
@@ -23,21 +23,22 @@ The specifications are the authority on what each part must do. This guide expla
 Tessere is built in four layers. Each depends only on the layers below it:
 
 ```
-core  <──  components/*  <──  framework  <──  runtime (and other distributions)
+core  <──  components/*  <──  framework  <──  distributions: runtime (the Standard Distribution) and your own
 ```
 
-| Layer          | Package                | What it is                                                                                                                                                                 |
-| -------------- | ---------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core**       | `@tessere/core`        | The interfaces and types every other package shares: listeners, connectors, workflows, the project, expressions, logging, events and the service model. No implementations |
-| **Components** | `@tessere/<component>` | Implementations, each its own package: the workflow engine, listeners, connectors, sinks, the logger, the DSL, the expression engines and the CLI                          |
-| **Framework**  | `@tessere/framework`   | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`                                                  |
-| **Runtime**    | `@tessere/runtime`     | The Standard Distribution: the framework wired with the standard components, with the `tessere` command                                                                    |
+| Layer          | Package                | What it is                                                                                                                                                                                                                    |
+| -------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core**       | `@tessere/core`        | The interfaces and types every other package shares: listeners, connectors, workflows, the project, expressions, logging, events and the service model. No implementations                                                    |
+| **Components** | `@tessere/<component>` | Implementations, each its own package: the workflow engine, listeners, connectors, sinks, the logger, the DSL, the expression engines and the CLI                                                                             |
+| **Framework**  | `@tessere/framework`   | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, and the `tessere` command, `main`, that every distribution runs |
+| **Runtime**    | `@tessere/runtime`     | The Standard Distribution: the framework wired with the standard components. A custom distribution is a package like it                                                                                                       |
 
 The rules that keep the layers apart:
 
 - `core` depends on no other package.
 - Components may depend on `core` and on other components, never on the framework or the runtime.
-- The framework depends on `core` and components, but doesn't decide which components a service uses: the distribution's service definition does.
+- The framework depends on `core` and components: those it reads manifests and values with, and those its runtime engine and `tessere` command are built from (the DSL, the CLI and its console, and the test component). It doesn't decide which components a service uses: the distribution's service definition does.
+- A distribution depends on the framework and on the components it wires, and on nothing else, so that a component it leaves out isn't installed with it.
 - Code shared between components belongs in `core` or in another component, not in the framework.
 
 `tsc -b` project references reject a dependency cycle between packages, and the madge check in `npm run lint` rejects one within a package.
@@ -52,15 +53,15 @@ The rules that keep the layers apart:
 4. **Start.** `Processor.start` starts each of the project's listeners with a workflow resolver, which runs a workflow by id, and the project's config.
 5. **Stop.** On `SIGINT` or `SIGTERM`, `Processor.stop` stops the listeners, each of which lets the requests in progress finish. `ServiceLocator.close` then flushes the shared services that hold anything back, such as the logger.
 
-| Step    | Package              | Code                                                                                       |
-| ------- | -------------------- | ------------------------------------------------------------------------------------------ |
-| Command | `@tessere/runtime`   | [bin.ts](../packages/runtime/src/bin.ts), [Runtime.ts](../packages/runtime/src/Runtime.ts) |
-| Load    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                           |
-| Read    | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                            |
-| Build   | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                         |
-| Run     | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                     |
+| Step    | Package              | Code                                                                                           |
+| ------- | -------------------- | ---------------------------------------------------------------------------------------------- |
+| Command | `@tessere/framework` | [Cli.ts](../packages/framework/src/Cli.ts), [Runtime.ts](../packages/framework/src/Runtime.ts) |
+| Load    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                               |
+| Read    | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                                |
+| Build   | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                             |
+| Run     | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                         |
 
-`tessere test` uses the same steps, with a test file attached. `TestFileFinder` picks the test files of the path it is given, and finds the script of each: the main files nearest to the test file, which `Dsl.isMainFile` tells by their first block, that hold the file it tests, `quote.tess` for `quote.test.tess`, by importing it or being it, which `Dsl.files` says ([TestFiles.ts](../packages/runtime/src/TestFiles.ts)). `Dsl.process` checks the script with each test file's `TestSuite` as a block of its root, given by the `attach` option, so that the test file's references and expressions are checked against the script's definitions and `Config`. `planTests` of `@tessere/test` works out, for each test, the nodes to build in place of the script's: its mocks, and a mock that refuses every call for each other connector and model. `Builder.session` builds only what the test reaches, with those substitutes and the test's `fixtures` given by name, which the expressions of the test file read wherever its manifest's `instantiationScope` or `scope` names them, and `listenerContext` gives the test what a listener would be started with, without starting any. The test runs its call, and checks what it gave, then how the mocks were used ([Runtime.ts](../packages/runtime/src/Runtime.ts), [the draft proposal](proposals/testing.md)).
+`tessere test` uses the same steps, with a test file attached. `TestFileFinder` picks the test files of the path it is given, and finds the script of each: the main files nearest to the test file, which `Dsl.isMainFile` tells by their first block, that hold the file it tests, `quote.tess` for `quote.test.tess`, by importing it or being it, which `Dsl.files` says ([TestFiles.ts](../packages/framework/src/TestFiles.ts)). `Dsl.process` checks the script with each test file's `TestSuite` as a block of its root, given by the `attach` option, so that the test file's references and expressions are checked against the script's definitions and `Config`. `planTests` of `@tessere/test` works out, for each test, the nodes to build in place of the script's: its mocks, and a mock that refuses every call for each other connector and model. `Builder.session` builds only what the test reaches, with those substitutes and the test's `fixtures` given by name, which the expressions of the test file read wherever its manifest's `instantiationScope` or `scope` names them, and `listenerContext` gives the test what a listener would be started with, without starting any. The test runs its call, and checks what it gave, then how the mocks were used ([Runtime.ts](../packages/framework/src/Runtime.ts), [the draft proposal](proposals/testing.md)).
 
 Two halves make up the **service wiring** the script is checked against and built from:
 
@@ -69,7 +70,7 @@ Two halves make up the **service wiring** the script is checked against and buil
 
 ## Working in the repository
 
-The repository is a TypeScript monorepo of separately published npm packages. The root [README](../README.md) describes its layout, setup and commands, and [AGENTS.md](../AGENTS.md) the rules automated tools follow in it. In short:
+The repository is a TypeScript monorepo of separately published npm packages. [CONTRIBUTING.md](../CONTRIBUTING.md) describes its layout, setup and commands, and [AGENTS.md](../AGENTS.md) the rules automated tools follow in it. In short:
 
 ```bash
 nvm use
@@ -374,7 +375,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 - **An execution context** on `AsyncLocalStorage`, as the framework's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
 - **A memory sink**, which keeps each batch it is given: see [logger's tests](../packages/components/logger/src/index.test.ts).
 - **Creating a type through the service locator**, to test the manifest and the class together: see [framework's tests](../packages/framework/src/ServiceLocator.test.ts).
-- **Running a script end to end** with the runtime: see [runtime's tests](../packages/runtime/src/Runtime.test.ts).
+- **Running a script end to end** with the runtime engine: see [the framework's tests](../packages/framework/src/Runtime.test.ts), on a distribution of their own, and [the Standard Distribution's](../packages/runtime/src/StandardComponents.test.ts).
 
 ### Documentation
 
@@ -467,7 +468,7 @@ A sink must never write to the logger it delivers for. By convention, a sink tak
 
 ### Expression engines
 
-An expression engine implements `IExpressionEngine`. It is not a type of block: a distribution creates it as a shared service and registers it under an indicator ([The service definition](#the-service-definition)).
+An expression engine implements `IExpressionEngine`. It is not a type of block: a distribution creates it as a shared service and registers it under an indicator ([The service definition](distro.md#the-service-definition)). A package that provides one declares it in its manifest, under `services`, so that `tessere-distro update` adds it to a distribution that depends on the package (CORE-044).
 
 - `scan` says how the DSL finds the end of an expression: `code` skips strings, comments and balanced braces, as for JavaScript; `text` counts only `{{` and `}}`, as for Mustache.
 - `check(source)` reports errors and warnings without evaluating the expression, the dotted paths it reads, such as `config.port`, and whether its result can differ between runs.
@@ -501,92 +502,9 @@ The [agent SPEC, section 3](../packages/components/agent/SPEC.md#3-models) lists
 
 An event subscriber implements `IEventSubscriber`: `receive(event)` is called for every event emitted in the service, synchronously, in the async context of the code that emitted it. A distribution names its subscribers in its service definition. A subscriber that throws doesn't affect the component or the other subscribers. The logger is one; another could keep an audit trail, without any component changing.
 
-## Building a distribution
+## Distributions
 
-A distribution is Tessere packaged for an organization: the framework, a chosen set of components, the DSL and the CLI, published as an npm package that provides the `tessere` command. The Standard Distribution, `@tessere/runtime`, is one. To offer other components, such as a connector to an in-house system, you build your own: Tessere has no plugins, and a distribution only runs the components built into it (RT-008).
-
-### The service definition
-
-A distribution's `services.yaml` is its half of the service wiring. This is the Standard Distribution's, [packages/runtime/services.yaml](../packages/runtime/services.yaml):
-
-```yaml
-# The type of a script's root block.
-root: Project
-
-# The packages whose types scripts can use.
-components:
-  - '@tessere/project'
-  - '@tessere/config'
-  - '@tessere/workflow'
-  - '@tessere/listener-http'
-  - '@tessere/connector-http'
-  - '@tessere/validator-jsonschema'
-  - '@tessere/logger'
-  - '@tessere/sink-console'
-
-# Shared services: created once, and injected wherever a manifest names them.
-services:
-  SystemConsole:
-    class: '@tessere/sink-console#ConsoleSink'
-    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
-  Logger:
-    class: '@tessere/logger#Logger'
-    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
-  JavaScriptExpressions:
-    class: '@tessere/expression-javascript#ExpressionEngine'
-  MustacheExpressions:
-    class: '@tessere/expression-mustache#ExpressionEngine'
-
-# The expression engines, by the indicator that selects them.
-expressions:
-  default: js
-  engines:
-    js: '@JavaScriptExpressions'
-    mus: '@MustacheExpressions'
-
-# The shared services that receive the events components emit.
-events:
-  subscribers: ['@Logger']
-```
-
-| Key           | What it holds                                                                                                                                                                                                                                                                 |
-| ------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `root`        | The type of a script's root block (CORE-023)                                                                                                                                                                                                                                  |
-| `components`  | The component packages. The distribution's top-level types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)                                               |
-| `services`    | Shared services: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service, `%env(NAME)%` an environment variable and `$context` the service's execution context. An argument can be a list of these (CORE-024) |
-| `expressions` | The expression engines, each a shared service under an indicator, and the indicator of the default (CORE-035)                                                                                                                                                                 |
-| `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                            |
-
-When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong.
-
-> **Not available yet.** Renaming a type with `rename` (CORE-022), and arguments that are objects, which the draft of layouts needs ([logger SPEC, section 8](../packages/components/logger/SPEC.md#8-layouts)).
-
-### The system log
-
-The system log is the distribution's to configure: a script can't change it (LOG-020). In the definition above:
-
-- `SystemConsole` is the system log's sink. It writes to stdout in the format `LOG_FORMAT` names, `auto` when it is not set: for reading on a terminal, and JSON lines elsewhere (RT-016). Add others, such as a sink for your log platform, to the list in the logger's arguments.
-- `Logger` takes the system log's level, here from `LOG_LEVEL`, `$context`, the service's execution context, which the framework provides, and the sinks.
-- Naming `@Logger` among the event subscribers writes the app log. Until a script configures its own, the app log goes to the system log's sinks, from its level (LOG-027).
-
-> **Not available yet.** Layouts, which shape what each sink writes into an organization's logging standard. [examples/extended/services.yaml](../examples/extended/services.yaml) shows the draft.
-
-### Packaging a distribution
-
-A distribution is an npm package that depends on `@tessere/runtime`, or on `@tessere/framework`, and on the components it includes, and holds its `services.yaml`. `Runtime`, from `@tessere/runtime`, runs scripts against any service definition:
-
-```ts
-import { Runtime } from '@tessere/runtime';
-
-const runtime = await Runtime.create(fileURLToPath(new URL('../services.yaml', import.meta.url)));
-const { diagnostics, project } = await runtime.start('index.tess');
-```
-
-The Standard Distribution's command line, in [bin.ts](../packages/runtime/src/bin.ts), is built this way, with `@tessere/cli`. Until a distribution can reuse it, a distribution provides its own `bin`, written the same way.
-
-To check the distribution, validate scripts against it, as [StandardDistribution.test.ts](../packages/runtime/src/StandardDistribution.test.ts) does, and run them end to end, as [Runtime.test.ts](../packages/runtime/src/Runtime.test.ts) does. The scripts are the tests' own, never the examples (NFR-018); the `examples` step of `npm run lint` validates those, each against its distribution.
-
-> **Not available yet.** A template for building a distribution (DIST-002); building one on the runtime's command line and wiring, adding or removing components (DIST-006); a Docker image of each distribution (RT-001); and a distribution's name and version, which scripts declare compatibility with (DIST-004).
+A distribution is the framework wired with a chosen set of components, and what `ServiceLocator.create` loads: a service definition, `services.yaml`, whose component packages and shared services are resolved from the definition's own folder, so that they are the distribution's own dependencies ([From script to running service](#from-script-to-running-service)). The Standard Distribution, [`@tessere/runtime`](../packages/runtime), is one. How to build one, choose its components with `tessere-distro`, and publish it as an npm package or an image is in [Building a distribution](distro.md), for distribution maintainers.
 
 ## Using the framework as a library
 

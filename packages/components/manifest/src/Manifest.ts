@@ -253,12 +253,33 @@ export type ManifestFormat = {
   export?: string;
 };
 
+/**
+ * A shared service a package can provide to a distribution (CORE-044), which
+ * `tessere-distro update` adds to a distribution's service definition when the
+ * distribution depends on the package. The framework doesn't read it: a
+ * distribution's `services.yaml` declares the shared services it creates.
+ */
+export type ManifestService = {
+  /** The class, an export of the package. */
+  export: string;
+  /** The constructor's arguments, as a service definition writes them (CORE-024). */
+  args?: unknown[];
+  /** The names, besides `config`, that the expressions in its arguments read. */
+  scope?: string[];
+  /** The indicator under which it is an expression engine, such as `js` (CORE-035). */
+  expressions?: string;
+  /** Whether it receives every event (CORE-041). */
+  subscriber?: boolean;
+};
+
 /** A component's `manifest.yaml`, as data (CORE-016). */
 export type Manifest = {
   $defs?: Record<string, ManifestSchema>;
   types: Record<string, ManifestType>;
   /** The formats the package adds to the schema language, by name (SCH-021). */
   formats?: Record<string, ManifestFormat>;
+  /** The shared services the package can provide to a distribution, by name (CORE-044). */
+  services?: Record<string, ManifestService>;
 };
 
 const REF_PREFIX = '#/$defs/';

@@ -20,17 +20,19 @@
  */
 import { existsSync, globSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { Runtime, TEST_FILES } from '@tessere/runtime';
+import { Runtime, TEST_FILES } from '@tessere/framework';
+import { distribution as standard } from '@tessere/runtime';
 import { passed, reportLines } from '@tessere/test';
 import { root } from './workspace.mjs';
 
-const standard = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the output.
 const env = { LOG_LEVEL: 'fatal' };
 
-// Each script, with the service definition of the distribution it runs on.
+// Each script, with the distribution it runs on: the Standard Distribution,
+// or one with the service definition of the example's own and the
+// Standard Distribution's packages.
 function scripts() {
-  const found = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), services: standard }];
+  const found = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), distribution: standard }];
   const examples = join(root, 'examples');
   for (const entry of readdirSync(examples, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
@@ -43,7 +45,11 @@ function scripts() {
       process.exit(1);
     }
     const own = join(dir, 'services.yaml');
-    found.push({ dir, script, services: existsSync(own) ? own : standard });
+    found.push({
+      dir,
+      script,
+      distribution: existsSync(own) ? { ...standard, name: relative(root, dir), services: own } : standard,
+    });
   }
   return found;
 }
@@ -57,9 +63,9 @@ function hasTests(dir) {
 let failed = 0;
 let tested = 0;
 const checked = scripts();
-for (const { dir, script, services } of checked) {
-  const runtime = await Runtime.create(services, { env });
-  const on = services === standard ? 'the Standard Distribution' : relative(root, services);
+for (const { dir, script, distribution } of checked) {
+  const runtime = await Runtime.create(distribution, { env });
+  const on = distribution === standard ? 'the Standard Distribution' : relative(root, distribution.services);
   try {
     const { diagnostics } = await runtime.validate(script);
     if (diagnostics.length > 0) {

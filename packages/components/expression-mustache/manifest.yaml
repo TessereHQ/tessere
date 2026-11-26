@@ -1,0 +1,10 @@
+# Manifest of @tessere/expression-mustache. It provides no types to scripts, but a shared
+# service to distributions: the Mustache expression engine, which
+# tessere-distro update adds to a distribution that depends on this package,
+# under the indicator that selects it in a script, (mus){{ ... }} (CORE-044).
+types: {}
+
+services:
+  MustacheExpressions:
+    export: ExpressionEngine
+    expressions: mus

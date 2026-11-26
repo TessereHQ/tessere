@@ -1,7 +1,7 @@
 {
   "name": "@tessere/runtime",
   "version": "0.1.0",
-  "description": "The Tessere runtime: runs Tessere scripts with the tessere command. The Standard Distribution.",
+  "description": "The Standard Distribution of Tessere: the tessere command, with the standard components.",
   "keywords": [
     "tessere",
     "microservices",
@@ -44,7 +44,6 @@
   },
   "dependencies": {
     "@tessere/agent": "^0",
-    "@tessere/cli": "^0",
     "@tessere/config": "^0",
     "@tessere/connector-filesystem": "^0",
     "@tessere/connector-http": "^0",
@@ -52,9 +51,6 @@
     "@tessere/connector-mongodb": "^0",
     "@tessere/connector-mysql": "^0",
     "@tessere/connector-postgres": "^0",
-    "@tessere/console": "^0",
-    "@tessere/core": "^0",
-    "@tessere/dsl": "^0",
     "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/expression-mustache": "^0",
@@ -65,7 +61,6 @@
     "@tessere/listener-openapi": "^0",
     "@tessere/listener-schedule": "^0",
     "@tessere/logger": "^0",
-    "@tessere/manifest": "^0",
     "@tessere/model-anthropic": "^0",
     "@tessere/model-bedrock": "^0",
     "@tessere/model-openai": "^0",
@@ -76,7 +71,8 @@
     "@tessere/workflow": "^0"
   },
   "devDependencies": {
-    "yaml": "^2.9.1"
+    "@tessere/core": "^0",
+    "@tessere/distro": "^0"
   },
   "bin": {
     "tessere": "./dist/bin.js"

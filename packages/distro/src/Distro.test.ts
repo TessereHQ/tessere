@@ -1,0 +1,399 @@
+import { existsSync } from 'node:fs';
+import { mkdir, mkdtemp, readdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
+import { dirname, join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { afterEach, describe, expect, it } from '@jest/globals';
+import { parse } from 'yaml';
+import { check, init, ownVersion, update } from './Distro';
+import { DOCKERFILE, SERVICES } from './Templates';
+
+// Each test builds a distribution of its own, in a folder of this package,
+// from which the workspace's @tessere packages are found as they are from a
+// distribution's own folder: the packages it lists in services.yaml are
+// resolved from there. Packages of the test's own, such as a custom
+// component, are installed in the distribution's own node_modules.
+
+const here = fileURLToPath(new URL('..', import.meta.url));
+const range = `^${ownVersion()}`;
+const dirs: string[] = [];
+
+afterEach(async () => {
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+type PackageJson = {
+  type?: string;
+  bin?: unknown;
+  files?: string[];
+  engines?: Record<string, string>;
+  dependencies: Record<string, string>;
+  devDependencies?: Record<string, string>;
+};
+
+// A folder of the test's own, with a package.json, unless metadata is null.
+async function folder(metadata: object | null = { name: '@acme/tessere', version: '1.0.0' }): Promise<string> {
+  await mkdir(join(here, '.tmp'), { recursive: true });
+  const dir = await mkdtemp(join(here, '.tmp', 'distro-'));
+  dirs.push(dir);
+  if (metadata !== null) {
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata, null, 2));
+  }
+  return dir;
+}
+
+// A distribution that init set up, as it is once its packages are installed.
+async function distribution(): Promise<string> {
+  const dir = await folder();
+  await init(dir);
+  return dir;
+}
+
+async function packageJson(dir: string): Promise<PackageJson> {
+  return JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as PackageJson;
+}
+
+// Changes the dependencies of a distribution's package.json.
+async function dependencies(dir: string, change: (dependencies: Record<string, string>) => void): Promise<void> {
+  const metadata = await packageJson(dir);
+  change(metadata.dependencies);
+  await writeFile(join(dir, 'package.json'), JSON.stringify(metadata, null, 2));
+}
+
+async function services(dir: string): Promise<string> {
+  return readFile(join(dir, 'services.yaml'), 'utf8');
+}
+
+// Installs a package of the test's own in a distribution's node_modules,
+// with its manifest and its module.
+async function install(dir: string, name: string, manifest: string, module: string): Promise<void> {
+  const root = join(dir, 'node_modules', name);
+  await mkdir(root, { recursive: true });
+  await writeFile(
+    join(root, 'package.json'),
+    JSON.stringify({
+      name,
+      version: '1.0.0',
+      type: 'module',
+      main: 'index.js',
+      tessere: { manifest: 'manifest.yaml' },
+    }),
+  );
+  await writeFile(join(root, 'manifest.yaml'), manifest);
+  await writeFile(join(root, 'index.js'), module);
+}
+
+// A custom component: a listener type of an organization's own.
+const MAINFRAME = [
+  'types:',
+  '  MainframeListener:',
+  '    kind: listener',
+  '    export: MainframeListener',
+  '    id: required',
+  '    schema: { type: object }',
+].join('\n');
+
+describe('init', () => {
+  it("adds the bare minimum to a package's dependencies, and writes its bin, services.yaml and Dockerfile", async () => {
+    const dir = await folder();
+    expect(await init(dir)).toEqual({
+      written: ['package.json', 'bin/tessere.js', 'services.yaml', 'Dockerfile'],
+      kept: [],
+    });
+    const metadata = await packageJson(dir);
+    expect(metadata).toMatchObject({
+      type: 'module',
+      bin: { tessere: './bin/tessere.js' },
+      files: ['bin', 'services.yaml'],
+      engines: { node: '>=24' },
+      devDependencies: { '@tessere/distro': range },
+    });
+    expect(metadata.dependencies).toEqual({
+      '@tessere/config': range,
+      '@tessere/expression-javascript': range,
+      '@tessere/framework': range,
+      '@tessere/logger': range,
+      '@tessere/project': range,
+      '@tessere/sink-console': range,
+      '@tessere/test': range,
+      '@tessere/workflow': range,
+    });
+    expect(await services(dir)).toBe(SERVICES);
+    expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe(DOCKERFILE);
+    const bin = join(dir, 'bin/tessere.js');
+    expect(await readFile(bin, 'utf8')).toContain('main(readDistribution(');
+    expect((await stat(bin)).mode & 0o111).not.toBe(0);
+  });
+
+  it('keeps what is there: dependencies, fields and files', async () => {
+    const dir = await folder({
+      name: '@acme/tessere',
+      version: '1.0.0',
+      bin: { audit: './bin/audit.js' },
+      files: ['lib'],
+      engines: { node: '>=26' },
+      dependencies: { '@tessere/project': '^0.1.5' },
+      devDependencies: { typescript: '^5.0.0' },
+    });
+    await mkdir(join(dir, 'bin'));
+    await writeFile(join(dir, 'Dockerfile'), 'FROM scratch\n');
+    expect(await init(dir)).toEqual({
+      written: ['package.json', 'bin/tessere.js', 'services.yaml'],
+      kept: ['Dockerfile'],
+    });
+    const metadata = await packageJson(dir);
+    expect(metadata.bin).toEqual({ tessere: './bin/tessere.js', audit: './bin/audit.js' });
+    expect(metadata.files).toEqual(['lib', 'bin', 'services.yaml']);
+    expect(metadata.engines).toEqual({ node: '>=26' });
+    expect(metadata.dependencies['@tessere/project']).toBe('^0.1.5');
+    expect(metadata.devDependencies).toEqual({ '@tessere/distro': range, typescript: '^5.0.0' });
+    expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe('FROM scratch\n');
+
+    // A second time, it has nothing left to do.
+    expect(await init(dir)).toEqual({ written: [], kept: ['bin/tessere.js', 'services.yaml', 'Dockerfile'] });
+  });
+
+  it('refuses a folder without a package.json, a commonjs package, and a bin given as a path', async () => {
+    const empty = await folder(null);
+    await expect(init(empty)).rejects.toThrow(`There is no package.json in ${empty}`);
+    const commonjs = await folder({ name: 'a', version: '1.0.0', type: 'commonjs' });
+    await expect(init(commonjs)).rejects.toThrow('The package is of type commonjs');
+    const path = await folder({ name: 'a', version: '1.0.0', bin: './cli.js' });
+    await expect(init(path)).rejects.toThrow(
+      "gives its bin as a path, ./cli.js, but a distribution's bin is named tessere",
+    );
+    const broken = await folder(null);
+    await writeFile(join(broken, 'package.json'), '{ "name": ');
+    await expect(init(broken)).rejects.toThrow(`The package.json in ${broken} can't be read`);
+  });
+
+  it('writes the Dockerfile of the Standard Distribution, which has nothing particular to it', async () => {
+    const runtime = join(here, '../runtime/Dockerfile');
+    expect(DOCKERFILE).toBe(await readFile(runtime, 'utf8'));
+  });
+});
+
+describe('update and check', () => {
+  it('find nothing to change in what init wrote, which loads', async () => {
+    const dir = await distribution();
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await update(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await services(dir)).toBe(SERVICES);
+  });
+
+  it('add the components and the shared services of new dependencies, and keep the rest as it is written', async () => {
+    const dir = await distribution();
+    await dependencies(dir, (all) => {
+      all['@tessere/listener-http'] = range;
+      all['@tessere/expression-mustache'] = range;
+    });
+    const changes = [
+      '+ component @tessere/listener-http',
+      '+ service MustacheExpressions (@tessere/expression-mustache#ExpressionEngine)',
+      '+ expression engine mus',
+    ];
+    expect(await check(dir)).toEqual({ changes, warnings: [] });
+    expect(await services(dir)).toBe(SERVICES);
+
+    expect(await update(dir)).toEqual({ changes, warnings: [] });
+    const written = await services(dir);
+    expect(parse(written)).toMatchObject({
+      components: expect.arrayContaining(['@tessere/project', '@tessere/listener-http']) as unknown,
+      services: { MustacheExpressions: { class: '@tessere/expression-mustache#ExpressionEngine' } },
+      expressions: { default: 'js', engines: { js: '@JavaScriptExpressions', mus: '@MustacheExpressions' } },
+    });
+    // The comments and the layout of what didn't change are as they were.
+    expect(written).toContain('# The logger, which the runtime engine writes the system log through: its\n');
+    expect(written).toContain("    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]\n");
+    // No temporary file is left behind.
+    expect((await readdir(dir)).filter((name) => name.startsWith('.services-'))).toEqual([]);
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+  });
+
+  it('remove what depends on a package that is no longer a dependency', async () => {
+    const dir = await distribution();
+    await dependencies(dir, (all) => {
+      all['@tessere/expression-mustache'] = range;
+    });
+    await update(dir);
+    await dependencies(dir, (all) => {
+      delete all['@tessere/expression-mustache'];
+      delete all['@tessere/test'];
+    });
+    expect((await update(dir)).changes).toEqual([
+      '- component @tessere/test',
+      '- testRoot TestSuite',
+      '- service MustacheExpressions',
+      '- expression engine mus',
+    ]);
+    const data = parse(await services(dir)) as Record<string, unknown>;
+    expect(data.testRoot).toBeUndefined();
+    expect(data.components).not.toContain('@tessere/test');
+    expect(data.expressions).toEqual({ default: 'js', engines: { js: '@JavaScriptExpressions' } });
+  });
+
+  it('keep an entry that excludes types, and the order of the components', async () => {
+    const dir = await distribution();
+    const source = (await services(dir)).replace(
+      "  - '@tessere/workflow'\n",
+      "  - package: '@tessere/workflow'\n    exclude: [DelayStep]\n",
+    );
+    await writeFile(join(dir, 'services.yaml'), source);
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    await dependencies(dir, (all) => {
+      all['@tessere/listener-http'] = range;
+    });
+    await update(dir);
+    expect((parse(await services(dir)) as { components: unknown[] }).components).toEqual([
+      '@tessere/project',
+      '@tessere/config',
+      { package: '@tessere/workflow', exclude: ['DelayStep'] },
+      '@tessere/logger',
+      '@tessere/sink-console',
+      '@tessere/test',
+      '@tessere/listener-http',
+    ]);
+  });
+
+  it("add the components of the distribution's own packages, and the subscribers they declare", async () => {
+    const dir = await distribution();
+    await install(dir, '@acme/listener-mainframe', MAINFRAME, 'export class MainframeListener {}\n');
+    await install(
+      dir,
+      '@acme/audit',
+      'types: {}\nservices:\n  Audit:\n    export: Audit\n    args: [$context]\n    subscriber: true\n',
+      'export class Audit {\n  constructor(context) {\n    this.context = context;\n  }\n  receive() {}\n}\n',
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/listener-mainframe'] = '^1.0.0';
+      all['@acme/audit'] = '^1.0.0';
+    });
+    expect((await update(dir)).changes).toEqual([
+      '+ component @acme/listener-mainframe',
+      '+ service Audit (@acme/audit#Audit)',
+      '+ event subscriber @Audit',
+    ]);
+    expect(parse(await services(dir))).toMatchObject({
+      services: { Audit: { class: '@acme/audit#Audit', args: ['$context'] } },
+      events: { subscribers: ['@Logger', '@Audit'] },
+    });
+  });
+
+  it('warn about an engine whose indicator is taken, and a component that is a devDependency', async () => {
+    const dir = await distribution();
+    await install(
+      dir,
+      '@acme/expression-js',
+      'types: {}\nservices:\n  AcmeExpressions:\n    export: Engine\n    scope: [vars]\n    expressions: js\n',
+      'export class Engine {\n  check() {}\n  compile() {\n    return { resolve: () => undefined };\n  }\n}\n',
+    );
+    await install(dir, '@acme/listener-mainframe', MAINFRAME, 'export class MainframeListener {}\n');
+    const metadata = await packageJson(dir);
+    metadata.dependencies['@acme/expression-js'] = '^1.0.0';
+    metadata.devDependencies = { ...metadata.devDependencies, '@acme/listener-mainframe': '^1.0.0' };
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata, null, 2));
+    const { changes, warnings } = await update(dir);
+    expect(changes).toEqual(['+ service AcmeExpressions (@acme/expression-js#Engine)']);
+    expect(warnings).toEqual([
+      "@acme/listener-mainframe is a devDependency, so it isn't wired: a distribution's image installs no devDependencies. Make it a dependency to offer its types.",
+      'The expression engine js is @JavaScriptExpressions already, so the shared service AcmeExpressions is no engine: give it an indicator of its own in expressions.engines',
+    ]);
+    expect(parse(await services(dir))).toMatchObject({
+      services: { AcmeExpressions: { class: '@acme/expression-js#Engine', scope: ['vars'] } },
+    });
+  });
+
+  it('make a new engine the default when there is none', async () => {
+    const dir = await distribution();
+    const source = (await services(dir))
+      .replace('  JavaScriptExpressions:\n', '')
+      .replace("    class: '@tessere/expression-javascript#ExpressionEngine'\n", '')
+      .replace(/expressions:\n {2}default: js\n {2}engines:\n {4}js: '@JavaScriptExpressions'\n/, '');
+    await writeFile(join(dir, 'services.yaml'), source);
+    expect((await update(dir)).changes).toEqual([
+      '+ service JavaScriptExpressions (@tessere/expression-javascript#ExpressionEngine)',
+      '+ expression engine js',
+      '+ default expression engine js',
+    ]);
+    expect(parse(await services(dir))).toMatchObject({
+      expressions: { default: 'js', engines: { js: '@JavaScriptExpressions' } },
+    });
+  });
+
+  it('set the root and the test root a definition leaves out, if its components provide them', async () => {
+    const dir = await distribution();
+    const source = (await services(dir)).replace('root: Project\n', '').replace('testRoot: TestSuite\n', '');
+    await writeFile(join(dir, 'services.yaml'), source);
+    expect((await update(dir)).changes).toEqual(['+ root Project', '+ testRoot TestSuite']);
+  });
+
+  it('refuse to leave a definition without what it refers to', async () => {
+    const dir = await distribution();
+    const refusals: [string, string][] = [
+      [
+        '@tessere/expression-javascript',
+        'The default expression engine, js, is the shared service JavaScriptExpressions',
+      ],
+      ['@tessere/sink-console', 'The shared service Logger refers to @SystemConsole'],
+      ['@tessere/logger', 'A distribution needs a shared service named Logger'],
+      ['@tessere/project', "The root type, Project, isn't provided by any package the distribution depends on"],
+    ];
+    for (const [name, message] of refusals) {
+      await dependencies(dir, (all) => {
+        Reflect.deleteProperty(all, name);
+      });
+      await expect(update(dir)).rejects.toThrow(message);
+      expect(await services(dir)).toBe(SERVICES);
+      await dependencies(dir, (all) => {
+        all[name] = range;
+      });
+    }
+  });
+
+  it("refuse dependencies that aren't installed, and a definition that is missing or can't be read", async () => {
+    const dir = await distribution();
+    await dependencies(dir, (all) => {
+      all['@acme/nope'] = '^1.0.0';
+    });
+    await expect(check(dir)).rejects.toThrow("These dependencies aren't installed: @acme/nope. Run npm install first");
+
+    const missing = await folder();
+    await expect(update(missing)).rejects.toThrow(
+      `There is no services.yaml in ${missing}: run tessere-distro init first`,
+    );
+    const broken = await distribution();
+    await writeFile(join(broken, 'services.yaml'), 'components: [');
+    await expect(check(broken)).rejects.toThrow("services.yaml can't be read");
+  });
+
+  it("refuse, and leave the definition as it was, when what they would make doesn't load", async () => {
+    const dir = await distribution();
+    await install(dir, '@acme/audit', 'types: {}\nservices:\n  Audit:\n    export: Nope\n', 'export class Audit {}\n');
+    await dependencies(dir, (all) => {
+      all['@acme/audit'] = '^1.0.0';
+    });
+    await expect(update(dir)).rejects.toThrow("The service definition doesn't load");
+    expect(await services(dir)).toBe(SERVICES);
+    expect((await readdir(dir)).filter((name) => name.startsWith('.services-'))).toEqual([]);
+  });
+
+  it("fail for a definition that is in step with package.json but doesn't load", async () => {
+    const dir = await distribution();
+    const source = (await services(dir)).replace('@tessere/logger#Logger', '@tessere/logger#Nope');
+    await writeFile(join(dir, 'services.yaml'), source);
+    await expect(check(dir)).rejects.toThrow("The service definition doesn't load");
+    await expect(update(dir)).rejects.toThrow("The service definition doesn't load");
+  });
+
+  it('work on the folder they are given, the working folder by default', async () => {
+    const dir = await distribution();
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(await check()).toEqual({ changes: [], warnings: [] });
+      expect(await update()).toEqual({ changes: [], warnings: [] });
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(existsSync(join(dirname(dir), 'services.yaml'))).toBe(false);
+  });
+});

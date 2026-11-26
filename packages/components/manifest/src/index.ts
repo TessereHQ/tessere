@@ -12,11 +12,13 @@ export type {
   ManifestFormat,
   ManifestLevel,
   ManifestSchema,
+  ManifestService,
   ManifestType,
   SchemaField,
   SchemaOptions,
   TypeTable,
 } from './Manifest';
-export { readManifest } from './Read';
+export { readManifest, readPackage } from './Read';
+export type { PackageInfo } from './Read';
 export { coerce, describeError, instanceSchema, InvalidValuesError, publicPart, ValuesChecker } from './Schema';
 export type { InstanceSchema } from './Schema';

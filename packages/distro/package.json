@@ -1,0 +1,63 @@
+{
+  "name": "@tessere/distro",
+  "version": "0.1.0",
+  "description": "Builds Tessere distributions: creates one, and keeps its services.yaml in step with its package.json.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "distribution"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/distro#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/distro"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/cli": "^0",
+    "@tessere/console": "^0",
+    "@tessere/framework": "^0",
+    "@tessere/manifest": "^0",
+    "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@tessere/config": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/expression-mustache": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/test": "^0",
+    "@tessere/workflow": "^0"
+  },
+  "bin": {
+    "tessere-distro": "./dist/bin.js"
+  }
+}

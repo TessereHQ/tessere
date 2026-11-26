@@ -12,6 +12,7 @@ import {
   propertyOf,
   publicPart,
   readManifest,
+  readPackage,
   selectorsOf,
   ValuesChecker,
 } from './index';
@@ -33,6 +34,19 @@ describe('readManifest', () => {
 
   it('fails for a package that is not installed', async () => {
     await expect(readManifest('@tessere/nope', here)).rejects.toThrow("Cannot find module '@tessere/nope'");
+  });
+});
+
+describe('readPackage', () => {
+  it("finds an installed package's folder and reads its package.json", async () => {
+    const { directory, metadata } = await readPackage('@tessere/listener-http', here);
+    expect(metadata.name).toBe('@tessere/listener-http');
+    expect(metadata.tessere?.manifest).toBe('manifest.yaml');
+    expect(directory).toMatch(/listener-http$/);
+  });
+
+  it('fails for a package that is not installed', async () => {
+    await expect(readPackage('@tessere/nope', here)).rejects.toThrow("Cannot find module '@tessere/nope'");
   });
 });
 

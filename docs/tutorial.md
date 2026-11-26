@@ -45,17 +45,19 @@ To check a script without running it, use `./tessere validate --script <file>`. 
 
 ## 3. What happened
 
-Four packages did the work, in this order:
+These packages did the work, in this order:
 
 ```
 tessere run --script index.tess
 │
-├─ bin.ts             Parses the command line and loads .env.
+├─ bin.ts             The Standard Distribution's command: hands the distribution,
+│                     its name, version and services.yaml, to the framework's.
+├─ main               Parses the command line and loads .env.
 │
 ├─ Runtime.create     Sets up the service locator from packages/runtime/services.yaml:
 │                     the component packages, their manifests and the shared services.
 │
-└─ Runtime.start
+└─ Runtime.start      Logs which distribution, and which version, runs the service.
    ├─ Dsl.process       Parses the script and checks it against the manifests.
    │                    The result is a service model: a tree of blocks.
    ├─ Builder.build     Turns each block into values, and has the service locator
@@ -64,18 +66,19 @@ tessere run --script index.tess
                         The HTTP listener opens port 8080.
 ```
 
-| Step               | Package              | File                                                             |
-| ------------------ | -------------------- | ---------------------------------------------------------------- |
-| Command line       | `@tessere/runtime`   | [bin.ts](../packages/runtime/src/bin.ts)                         |
-| Runtime            | `@tessere/runtime`   | [Runtime.ts](../packages/runtime/src/Runtime.ts)                 |
-| Service locator    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts) |
-| Parse and validate | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                  |
-| Build              | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)               |
-| Run                | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)           |
+| Step               | Package              | File                                                                                         |
+| ------------------ | -------------------- | -------------------------------------------------------------------------------------------- |
+| Distribution       | `@tessere/runtime`   | [bin.ts](../packages/runtime/src/bin.ts), [services.yaml](../packages/runtime/services.yaml) |
+| Command line       | `@tessere/framework` | [Cli.ts](../packages/framework/src/Cli.ts)                                                   |
+| Runtime            | `@tessere/framework` | [Runtime.ts](../packages/framework/src/Runtime.ts)                                           |
+| Service locator    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                             |
+| Parse and validate | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                              |
+| Build              | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                           |
+| Run                | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                       |
 
 ### 3.1 The distribution: `services.yaml`
 
-Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and its service definition is the first thing `Runtime.create` takes. The `tessere` command passes the Standard Distribution's, [`packages/runtime/services.yaml`](../packages/runtime/services.yaml): in [bin.ts](../packages/runtime/src/bin.ts) it is `Runtime.create(STANDARD_SERVICES)`. A different distribution passes its own path instead.
+Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and the distribution is the first thing `Runtime.create` takes: its name, its version and its service definition. The Standard Distribution's [bin.ts](../packages/runtime/src/bin.ts) gives the framework's `tessere` command its own, whose service definition is [`packages/runtime/services.yaml`](../packages/runtime/services.yaml), and the command passes it on as `Runtime.create(distribution)`. A different distribution gives its own instead.
 
 `services.yaml` has four parts:
 
@@ -197,7 +200,7 @@ A workflow that throws gives a 500, and so does a request that no handler answer
 
 ### 3.7 Stopping
 
-On Ctrl+C or SIGTERM, `bin.ts` stops the service. `Processor.stop` stops each listener, which lets requests in progress finish (by default within 10 seconds). Then the distribution flushes the logger.
+On Ctrl+C or SIGTERM, the `tessere` command stops the service. `Processor.stop` stops each listener, which lets requests in progress finish (by default within 10 seconds). Then the distribution flushes the logger.
 
 ## 4. Write your own script
 
@@ -382,6 +385,7 @@ The first place is the `Config` block, the second the `%env(GREETING)%` itself.
 The service writes one record per line to stdout. In a terminal, each line is for reading, in color: the time, the level, the stream and the message, then where the record comes from, and the details as JSON:
 
 ```
+2026-11-24T03:10:52.874Z INFO  system The service is starting {"distribution":"@tessere/runtime","version":"0.1.0","script":"docs/index.tess"}
 2026-11-24T03:10:53.021Z INFO  system The service started {"project":"Tutorial","listeners":["api"]}
 2026-11-24T03:10:53.064Z INFO  app    The request was answered (component=api session.id=faa9…) {"name":"request.completed",…}
 ```
@@ -453,17 +457,16 @@ The system log keeps its own level and sinks: a script can't change them.
 
 ## 6. Use it from code
 
-The runtime is also a library. This is what `tessere run` does:
+The runtime engine is also a library, in `@tessere/framework`. This is what `tessere run` does:
 
 ```ts
 import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
-import { Runtime } from '@tessere/runtime';
+import { Runtime } from '@tessere/framework';
+// The Standard Distribution: its name, its version and its service
+// definition, which ships with the runtime package.
+import { distribution } from '@tessere/runtime';
 
-// The Standard Distribution's service definition, which ships with the
-// runtime package.
-const services = fileURLToPath(import.meta.resolve('@tessere/runtime/services.yaml'));
-const runtime = await Runtime.create(services);
+const runtime = await Runtime.create(distribution);
 const { diagnostics, project } = await runtime.start('examples/hello/index.tess');
 for (const diagnostic of diagnostics) console.error(String(diagnostic));
 
@@ -474,7 +477,7 @@ if (project !== null) {
 await runtime.close();
 ```
 
-`runtime.validate(path)` only checks the script. To put the pieces together yourself, for example with your own distribution, use `ServiceLocator`, `Builder` and `Processor` from `@tessere/framework`; see its [README](../packages/framework/README.md).
+`runtime.validate(path)` only checks the script. Your own distribution is a package like `@tessere/runtime`, with the components you choose; [Building a distribution](distro.md) shows how to build one. To put the pieces together yourself, use `ServiceLocator`, `Builder` and `Processor` from `@tessere/framework`; see its [README](../packages/framework/README.md).
 
 ## 7. What doesn't work yet
 

@@ -14,7 +14,9 @@ This document holds Tessere's product requirements and technical specification. 
   - [packages/components/cli/SPEC.md](packages/components/cli/SPEC.md): the CLI component
   - [packages/components/dsl/SPEC.md](packages/components/dsl/SPEC.md): the DSL component and the structure of scripts
   - [packages/components/logger/SPEC.md](packages/components/logger/SPEC.md): logging, the logger component and log sinks
-  - [packages/runtime/SPEC.md](packages/runtime/SPEC.md): the runtime, the Standard Distribution
+  - [packages/framework/SPEC.md](packages/framework/SPEC.md): the framework, the runtime engine and the `tessere` command
+  - [packages/runtime/SPEC.md](packages/runtime/SPEC.md): the runtime, the Standard Distribution, and its image
+  - [packages/distro/SPEC.md](packages/distro/SPEC.md): `tessere-distro`, the tool that sets a distribution up and keeps its service definition in step with its package
   - [packages/vscode/SPEC.md](packages/vscode/SPEC.md): the VS Code extension
 
   Every other component also has a `SPEC.md` in its package folder, most of them skeletons for now. More will be added as layers and components are specified. When a detail is specified in a layer's `SPEC.md`, this file links to it rather than repeating it, so the two cannot drift apart.
@@ -76,33 +78,33 @@ One person may hold several of these roles. A small team may have a single engin
 
 Tessere is built in four layers, each depending only on the layers below it, plus the VS Code extension, a pillar of its own.
 
-| Layer                 | What it is                                                                                                                                                                                                                                                                 | Section                                      |
-| --------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
-| **Core**              | The interfaces and types that define how Tessere works: workflows, steps, listeners, connectors, errors, logging and debugging. No implementations.                                                                                                                        | [2. Core](#2-core)                           |
-| **Components**        | Implementations of the Core interfaces, each published as its own package: the workflow engine, listeners, connectors, and the DSL and the CLI.                                                                                                                            | [3. Components](#3-components)               |
-| **Framework**         | Using Tessere from TypeScript and Node.js. Anything the runtime can do, a developer can do with the framework, wired up in TypeScript instead of the DSL: the service locator and its service wiring, the service lifecycle and tool integration.                          | [4. Framework](#4-framework)                 |
-| **Runtime**           | A pre-packaged framework: the framework wired with the standard components, the DSL and the CLI. Published as the `@tessere/runtime` npm package, which provides the `tessere` command when installed globally as an NPM package, but is also published as a Docker image. | [5. Runtime](#5-runtime)                     |
-| **VS Code extension** | The editor extension DSL authors use to write, validate and debug scripts. It is a client of a running service and of a distribution's exported service wiring, not part of the service.                                                                                   | [6. VS Code extension](#6-vs-code-extension) |
+| Layer                 | What it is                                                                                                                                                                                                                                                                                                                      | Section                                      |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| **Core**              | The interfaces and types that define how Tessere works: workflows, steps, listeners, connectors, errors, logging and debugging. No implementations.                                                                                                                                                                             | [2. Core](#2-core)                           |
+| **Components**        | Implementations of the Core interfaces, each published as its own package: the workflow engine, listeners, connectors, and the DSL and the CLI.                                                                                                                                                                                 | [3. Components](#3-components)               |
+| **Framework**         | What every distribution is built on, and Tessere from TypeScript and Node.js: the service locator and its service wiring, the service lifecycle, tool integration, the runtime engine and the `tessere` command. Anything the runtime can do, a developer can do with the framework, wired up in TypeScript instead of the DSL. | [4. Framework](#4-framework)                 |
+| **Runtime**           | The Standard Distribution: the framework wired with the standard components. Published as the `@tessere/runtime` npm package, which provides the `tessere` command when installed globally as an NPM package, and as a Docker image built from that package. Custom distributions are built the same way.                       | [5. Runtime](#5-runtime)                     |
+| **VS Code extension** | The editor extension DSL authors use to write, validate and debug scripts. It is a client of a running service and of a distribution's exported service wiring, not part of the service.                                                                                                                                        | [6. VS Code extension](#6-vs-code-extension) |
 
 The **DSL** ([section 7](#7-dsl)) is the script that authors write. It is implemented by a component, `@tessere/dsl`, and is typically used in context of the runtime ([3.5](#35-dsl-and-cli)).
 
 Dependencies flow one way:
 
 ```
-core  <──  components/*  <──  framework  <──  runtime (and other distributions)
+core  <──  components/*  <──  framework  <──  distributions: runtime (the Standard Distribution) and custom ones
 ```
 
-`core` depends on no other package. Components may depend on `core` and on other components, never on the framework. The framework depends on `core`. It does not decide which components a service uses: that is declared in a service definition, which the runtime provides, as does a custom distribution or a developer who uses the framework as a library ([4.2](#42-service-locator-and-service-wiring)). The runtime depends on the framework and on the components it wires in. The VS Code extension sits outside this chain: it connects to a service running in debug mode and reads a distribution's exported service wiring (DIST-005). Which packages it builds on is specified in its own `SPEC.md`.
+`core` depends on no other package. Components may depend on `core` and on other components, never on the framework. The framework depends on `core`, and on the components its runtime engine and `tessere` command are built from: the DSL, the CLI and its console, and the test component. It does not decide which components a service uses: that is declared in a service definition, which each distribution provides, as does a developer who uses the framework as a library ([4.2](#42-service-locator-and-service-wiring)). A distribution, such as the runtime, depends on the framework and on the components it wires in, and on nothing else, so that a component it leaves out is not installed with it. The VS Code extension sits outside this chain: it connects to a service running in debug mode and reads a distribution's exported service wiring (DIST-005). Which packages it builds on is specified in its own `SPEC.md`.
 
 There are three ways to use Tessere:
 
-| Way                                   | For                                | What it needs                                                                                                                                        |
-| ------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
-| The runtime's Docker image            | DSL authors, Platform / Operations | Docker only. Run `tessere` commands with `docker run`, or build a service image `FROM` it ([5.2](#52-docker-image)).                                 |
-| `@tessere/runtime` installed with npm | DSL authors with Node.js installed | `npm install -g @tessere/runtime`, then `tessere <script>` ([5.1](#51-the-runtime-package)).                                                         |
-| `@tessere/framework` as a library     | Software engineers                 | The framework and the components they need as dependencies of their own project, with everything wired up in TypeScript instead of the DSL (FW-009). |
+| Way                                   | For                                | What it needs                                                                                                                                                          |
+| ------------------------------------- | ---------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| The runtime's Docker image            | DSL authors, Platform / Operations | Docker only. Run `tessere` commands with `docker run`, or build a service image `FROM` it ([5.2](#52-docker-image)). A custom distribution's image works the same way. |
+| `@tessere/runtime` installed with npm | DSL authors with Node.js installed | `npm install -g @tessere/runtime`, then `tessere run --script <script>` ([5.1](#51-the-runtime-package)). A custom distribution's package works the same way.          |
+| `@tessere/framework` as a library     | Software engineers                 | The framework and the components they need as dependencies of their own project, with everything wired up in TypeScript instead of the DSL (FW-009).                   |
 
-The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see `README.md`). The list below is a starting point, not final. Each package is scaffolded with placeholder exports, and each component that provides types to scripts has a draft `manifest.yaml`:
+The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see [CONTRIBUTING.md](CONTRIBUTING.md)). The list below is a starting point, not final. Each package is scaffolded with placeholder exports, and each component that provides types to scripts has a draft `manifest.yaml`:
 
 | Package                            | Path                                          | Layer             |
 | ---------------------------------- | --------------------------------------------- | ----------------- |
@@ -150,6 +152,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/test`                    | `packages/components/test`                    | Components        |
 | `@tessere/framework`               | `packages/framework`                          | Framework         |
 | `@tessere/runtime`                 | `packages/runtime`                            | Runtime           |
+| `@tessere/distro`                  | `packages/distro`                             | Runtime (tooling) |
 | `tessere.tessere` (a `.vsix`)      | `packages/vscode`                             | VS Code extension |
 
 In short, a request flows like this: a **listener** receives an event, maps it to the **parameters** of a **workflow** and executes the workflow. The workflow runs its steps, calling external systems through **connectors**, and returns a **result**. The listener maps the result to a response. [2.3 Request flow](#23-request-flow) describes this in terms of the Core interfaces. An **agent** is a workflow whose steps a **model** chooses at run time, with the project's workflows and other agents as its tools ([3.8](#38-models-and-agents)).
@@ -427,11 +430,11 @@ The DSL, the CLI and the manifest reader are components too, but they are tools 
 
 - **`@tessere/dsl`** parses a script, validates it against the distribution's service wiring and the components' configuration schemas, and turns it into a service model (CORE-015) from which the runtime engine starts the service ([5.1](#51-the-runtime-package)). The language itself is described in [section 7](#7-dsl).
 - **`@tessere/manifest`** reads component manifests and checks values against the types they declare. It owns the manifest format: its types, its meta-schema (CORE-030), resolving `$ref`s, and checking an instance's values (FW-003). The DSL component and the framework both use it, so a type's schema means the same in both, and neither depends on the other. Its details are in [packages/components/manifest/SPEC.md](packages/components/manifest/SPEC.md).
-- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. The runtime holds the CLI definition for the `tessere` command ([5.3](#53-the-tessere-command)). Its details are in [packages/components/cli/SPEC.md](packages/components/cli/SPEC.md).
+- **`@tessere/cli`** is a general-purpose CLI. It parses command lines and runs commands, but does not define any: it is given a **CLI definition** that lists the commands and provides the code for each. It knows nothing about Tessere and can be used outside it. The framework holds the CLI definition for the `tessere` command, which every distribution provides ([5.3](#53-the-tessere-command)). Its details are in [packages/components/cli/SPEC.md](packages/components/cli/SPEC.md).
 
-Both are wired in by the runtime ([section 5](#5-runtime)), or by a custom distribution, not by the framework. A developer who uses the framework as a library defines services in code and needs neither (FW-009). Which Core interfaces the DSL component implements is open ([OQ-16](#oq-16-dsl-and-cli-as-components)).
+Neither is a type that scripts use, so a distribution doesn't list them in its service definition. The framework's runtime engine uses the DSL, and its `tessere` command the CLI, so every distribution has them ([section 5](#5-runtime)). A developer who uses the framework as a library defines services in code and uses neither (FW-009). Which Core interfaces the DSL component implements is open ([OQ-16](#oq-16-dsl-and-cli-as-components)).
 
-- **DSL-017** (MUST) The DSL MUST be implemented as a component, `@tessere/dsl`, that produces service models (CORE-015). The framework MUST NOT depend on it.
+- **DSL-017** (MUST) The DSL MUST be implemented as a component, `@tessere/dsl`, that produces service models (CORE-015). It MUST NOT depend on the framework. The framework's runtime engine uses it ([5.1](#51-the-runtime-package)); a service built in TypeScript doesn't need it (FW-009).
 - **CLI-010** (MUST) The CLI MUST be implemented as a general-purpose component, `@tessere/cli`, that runs the commands of a CLI definition it is given. It MUST NOT define any commands itself, and SHOULD NOT depend on any other Tessere package except `@tessere/console`, which it uses for its output and which is general-purpose too, so that it can be used outside Tessere.
 
 ### 3.6 Standard components
@@ -467,11 +470,11 @@ To the framework an agent is a workflow, so listeners, the `Processor` and the l
 
 ### 4.1 Responsibilities
 
-The framework is Tessere for TypeScript and Node.js developers. Anything the runtime does with a DSL script, a developer can do with the framework in TypeScript. It provides the service locator and its service wiring, manages the service lifecycle, and integrates tools such as the debugger and telemetry exporters. The framework is where technology-specific tools meet the technology-agnostic contracts of Core.
+The framework is what every distribution is built on, and Tessere for TypeScript and Node.js developers. Anything the runtime does with a DSL script, a developer can do with the framework in TypeScript. It provides the service locator and its service wiring, manages the service lifecycle, and integrates tools such as the debugger and telemetry exporters. The framework is where technology-specific tools meet the technology-agnostic contracts of Core. It also holds the runtime engine, which runs a script with the DSL component ([5.1](#51-the-runtime-package)), and the `tessere` command, built on the CLI component ([5.3](#53-the-tessere-command)), so that every distribution has the same ones.
 
-The framework does not decide which components a service uses, and knows nothing about the DSL or the CLI. Which components can be instantiated is declared in the service wiring, provided by whoever uses the framework: the runtime ([section 5](#5-runtime)), a custom distribution, or a developer's own project.
+The framework does not decide which components a service uses. Which components can be instantiated is declared in the service wiring, provided by whoever uses the framework: the runtime ([section 5](#5-runtime)), a custom distribution, or a developer's own project. Its details are in [packages/framework/SPEC.md](packages/framework/SPEC.md).
 
-- **FW-009** (MUST) The framework MUST be usable as a library: a developer MUST be able to add `@tessere/framework` and the components they need to their own Node.js project and do anything the runtime can do, wired up in TypeScript: register components, instantiate and configure listeners, connectors and workflows, and start and stop the service, without the DSL, the CLI or the runtime.
+- **FW-009** (MUST) The framework MUST be usable as a library: a developer MUST be able to add `@tessere/framework` and the components they need to their own Node.js project and do anything the runtime can do, wired up in TypeScript: register components, instantiate and configure listeners, connectors and workflows, and start and stop the service, without a script, the `tessere` command or a distribution.
 
 ### 4.2 Service locator and service wiring
 
@@ -534,11 +537,13 @@ Logging is provided by the logger component, which a distribution wires in as a 
 
 `@tessere/framework` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names, and offers them to a run's progress channel (FW-012). `Builder` reads the files of `%file(...)%`, `%json(...)%` and `%yaml(...)%` when the service starts (DSL-052), parsing data as the DSL does when it validates. A block whose id is a reference, `Type(@id)`, receives the instance it refers to as `$target` (CORE-020). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. `Builder` can build substitutes in place of nodes, so that every reference to a node gets its substitute's instance, and can build a model in a session that builds each node when it is asked for, as `tessere test` does; `listenerContext` gives what a listener is started with from any source of the config and the workflows. These follow [the draft proposal for testing scripts](docs/proposals/testing.md). The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. Connectors are not released on shutdown (CONN-005), and the debug session and telemetry integration do not exist yet. The typed TypeScript API (FW-010) does not exist either; library users build a service model by hand.
 
+The framework also holds the runtime engine, `Runtime`, and the `tessere` command, `main`, which every distribution's bin runs with the distribution it is given: a `Distribution`, its name, version and service definition, which `readDistribution` reads from the distribution's package ([5.1](#51-the-runtime-package), [5.3](#53-the-tessere-command), DIST-004). Their details and status are in [packages/framework/SPEC.md](packages/framework/SPEC.md).
+
 ## 5. Runtime
 
-The runtime is a pre-packaged framework: the framework, wired with the standard components, the DSL component and the CLI component. It is what most users install and run. It contains no behavior of its own; everything it does comes from the framework and components it wires together.
+The runtime is the Standard Distribution: the framework, wired with the standard components. It is what most users install and run. It contains no behavior of its own; everything it does comes from the framework and components it wires together, and it is built exactly as a custom distribution is, so it is also the example of how to build one.
 
-The runtime is the Standard Distribution. Organizations that need other components build their own distribution in the same way ([5.4](#54-distributions)).
+Organizations that need other components, or fewer, build their own distribution in the same way ([5.4](#54-distributions)).
 
 ### 5.1 The runtime package
 
@@ -546,56 +551,59 @@ The runtime is the Standard Distribution. Organizations that need other componen
 
 ```sh
 npm install -g @tessere/runtime
-tessere run ./service
+tessere run --script ./service/index.tess
 ```
 
-The end user provides only a DSL script, and the runtime runs it. The logic that does this is the **runtime engine**. When the runtime starts a service, for example with `tessere run`, the runtime engine:
+The package holds the Standard Distribution's service definition, depends on the framework and on the components it wires, and has a bin that runs the framework's `tessere` command with this distribution. Every other part of the command comes from the framework.
+
+The end user provides only a DSL script, and the runtime runs it. The logic that does this is the **runtime engine**, `Runtime` in the framework, which every distribution's `tessere` command runs. When the runtime starts a service, for example with `tessere run`, the runtime engine:
 
 1. Loads the distribution's service definition into the service locator (FW-011).
 2. Has the DSL component parse and validate the script (DSL-012), producing the service model (CORE-015).
 3. Instantiates, through the service locator, each component the service model refers to, by its name in the service wiring and with the parameters the script gives it (FW-003). For example, a script that configures an `HttpListener` on host `localhost` and port `1234` makes the runtime engine instantiate the `HttpListener` entry of the service wiring with that host and port.
 4. Starts the listeners.
 
-The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The framework loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IProject` (`Processor`, CORE-038). The DSL component produces the service model. `@tessere/project` provides `Project`, which only holds the components. The runtime's commands call these in order, so a custom distribution gets the same behavior.
+The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), resolved). The framework loads the distribution into the service locator (`ServiceLocator`), which instantiates and validates each component from its manifest alone, builds the instances a service model describes through it (`Builder`), and runs the root instance, an `IProject` (`Processor`, CORE-038). The DSL component produces the service model. `@tessere/project` provides `Project`, which only holds the components. The framework's `Runtime` calls these in order, and every distribution's commands call it, so a custom distribution gets the same behavior.
 
 - **RT-015** (MUST) The runtime engine MUST validate the whole service model against the service wiring before it starts anything: every component the script refers to MUST exist in the service wiring, its parameters MUST match the component's configuration schema, and references between definitions MUST resolve. A script that fails validation MUST NOT start.
 
-- **RT-010** (MUST) The Tessere project MUST publish `@tessere/runtime` as an npm package that wires the framework with the standard components (DIST-003), the DSL component and the CLI component.
+- **RT-010** (MUST) The Tessere project MUST publish the Standard Distribution as the npm package `@tessere/runtime`: its service definition, which wires the standard components (DIST-003), on the framework (DIST-001).
 - **RT-011** (MUST) Installing `@tessere/runtime` MUST provide the `tessere` command ([5.3](#53-the-tessere-command)), whether it is installed globally or as a dependency of a project.
-- **RT-012** (SHOULD) `@tessere/runtime` SHOULD contain only wiring and its CLI definition (RT-014). Other behavior SHOULD live in the framework and components, so that a custom distribution gets the same behavior by wiring the same packages.
+- **RT-012** (SHOULD) `@tessere/runtime` SHOULD contain only wiring: its service definition, its dependencies and a bin that runs the framework's `tessere` command (RT-014). It SHOULD use only the public exports of the packages it depends on, as a distribution outside this repository would, so that a custom distribution gets the same behavior by wiring the same packages, and the Standard Distribution shows how to build one.
 - **NFR-007** (MUST) The packages MUST run on the Node.js version in `.nvmrc` (Node 24 or later).
 
 ### 5.2 Docker image
 
-The Tessere project also publishes the runtime as a Docker image. It gives users who do not want to install Node.js the same `tessere` command, and it is what service images are built from:
+The Tessere project also publishes the runtime as a Docker image, `ghcr.io/tesserehq/runtime`, on GitHub's container registry. It gives users who do not want to install Node.js the same `tessere` command, and it is what service images are built from. The image is built from the distribution's npm package, as npm installs it, with a Dockerfile that has nothing particular to the Standard Distribution, so a custom distribution builds its image with the same file, and can publish its package, its image, or both:
 
 ```
-┌───────────────────────────────────────────────┐
-│ Service image          FROM tessere/runtime   │  built by Platform / BA team
-│   + Tessere script(s)                         │
-├───────────────────────────────────────────────┤
-│ Runtime image          tessere/runtime        │  published by the Tessere project
-│   Node.js + @tessere/runtime                  │  (or a custom distribution's image)
-│   entrypoint: tessere                         │
-└───────────────────────────────────────────────┘
+┌────────────────────────────────────────────────────────┐
+│ Service image         FROM ghcr.io/tesserehq/runtime   │  built by Platform / BA team
+│   + Tessere script(s)                                  │
+├────────────────────────────────────────────────────────┤
+│ Runtime image         ghcr.io/tesserehq/runtime        │  published by the Tessere project
+│   Node.js + @tessere/runtime                           │  (or a custom distribution's image)
+│   entrypoint: tessere                                  │
+└────────────────────────────────────────────────────────┘
 ```
 
-- **RT-001** (MUST) The Tessere project MUST publish a Docker image of the runtime, containing the Node.js runtime and `@tessere/runtime`, with the `tessere` command as its entrypoint.
-- **RT-013** (MUST) The image MUST be usable in place of an installed `tessere` command: every command ([5.3](#53-the-tessere-command)) MUST work through `docker run`, with scripts mounted from the host, for example `docker run --rm -v "$PWD:/work" tessere/runtime validate /work/service`.
+- **RT-001** (MUST) The Tessere project MUST publish a Docker image of the runtime, containing the Node.js runtime and `@tessere/runtime`, installed from its npm package, with the `tessere` command as its entrypoint. It MUST be published to GitHub's container registry, as `ghcr.io/tesserehq/runtime`, from each change to the `main` branch whose checks pass, tagged `latest` and `sha-<commit>`, and SHOULD be published for each released version, tagged with it.
+- **RT-013** (MUST) The image MUST be usable in place of an installed `tessere` command: every command ([5.3](#53-the-tessere-command)) MUST work through `docker run`, with scripts mounted from the host at its working folder, `/work`, for example `docker run --rm -v "$PWD:/work" ghcr.io/tesserehq/runtime validate --script service/index.tess`.
 - **RT-002** (MUST) A user MUST be able to build a service image with a Dockerfile that only selects the runtime image, or a custom distribution's image, and copies the script in, for example:
 
   ```dockerfile
-  FROM tessere/runtime:1.0
+  FROM ghcr.io/tesserehq/runtime:1.0
   COPY ./service /app/script
   ```
 
-- **RT-003** (MUST) The image's default command MUST validate the script at the image's script location and start the service, failing fast with a clear error if validation fails.
+- **RT-003** (MUST) The image's default command MUST validate the script at the image's script location, `/app/script/index.tess`, and start the service, failing fast with a clear error if validation fails.
+- **RT-017** (SHOULD) The Tessere project SHOULD provide a script that runs the image as the `tessere` command, for users who have Docker but not Node.js: downloaded into a project's folder, it MUST pull the image before its first run, run each command with that folder at the image's working folder (RT-013), as the user where the files a command writes would otherwise not be theirs, and pass its arguments, exit code and signals through, keeping stdout apart from stderr (CLI-008). The image it runs SHOULD be configurable, so that a custom distribution's image runs the same way.
 
 ### 5.3 The `tessere` command
 
-The `tessere` command is provided by the runtime, through its npm package or its image. The runtime holds its CLI definition: the commands below and the code that runs each one, built on the framework and the DSL component. The general-purpose CLI component (CLI-010) parses the command line and runs them. Because the command runs inside a distribution, it knows that distribution's components.
+The `tessere` command is provided by every distribution, through its npm package or its image: the runtime's, and a custom distribution's. The framework holds its CLI definition: the commands below and the code that runs each one, built on the runtime engine and the DSL component. The general-purpose CLI component (CLI-010) parses the command line and runs them. A distribution's bin runs the command with the distribution: its name, its version and its service definition. Because the command runs inside a distribution, it knows that distribution's components. Every distribution's command is named `tessere`, so that scripts, documentation and Dockerfiles work on any of them; two distributions can't both be installed globally on one machine, but each can be installed in a project of its own, or used through its image.
 
-- **RT-014** (MUST) The runtime MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI component with that definition.
+- **RT-014** (MUST) The framework MUST hold the CLI definition for the `tessere` command: the commands in this section and their code. It MUST start the CLI component with that definition, for the distribution it is given, and every distribution's `tessere` command MUST be that definition.
 
 - **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI. It, `tessere run` and `tessere bundle` MUST take the script's project root (DSL-123), which defaults to the script's directory.
 - **CLI-002** (MUST) `tessere run <script>` MUST start the service locally.
@@ -611,14 +619,17 @@ The `tessere` command is provided by the runtime, through its npm package or its
 
 ### 5.4 Distributions
 
-A distribution is a pre-packaged framework: the framework wired with a set of components, the DSL and the CLI. The runtime is the Standard Distribution. Tessere has no plugins: to extend Tessere, you build components, wire them into your own distribution and publish it.
+A distribution is a pre-packaged framework: the framework wired with a chosen set of components. The framework brings the runtime engine, the DSL and the `tessere` command; the distribution chooses the components scripts can use, which may include its own, such as a connector to a system only its organization has. A component it leaves out is not installed with it, so it can't be used, and doesn't add to what is deployed. The runtime is the Standard Distribution, which includes the standard components. Tessere has no plugins: to extend Tessere, or to narrow it, you build components, wire them into your own distribution and publish it.
 
-- **DIST-001** (MUST) A distribution MUST consist of the framework, the wiring of the components it offers, the DSL component and the CLI component. It MUST be published as an npm package that provides the `tessere` command, and SHOULD also be published as a Docker image built the same way as the runtime image (RT-001).
-- **DIST-006** (SHOULD) A custom distribution SHOULD be able to build on `@tessere/runtime`, reusing its wiring and CLI definition (RT-014) and adding, replacing or removing components and commands, rather than wiring the framework from scratch (FW-002, [OQ-5](#oq-5-distribution-build-tooling)).
+- **DIST-001** (MUST) A distribution MUST be an npm package that holds its service definition (DIST-007), depends on the framework and on the component packages it wires, and has a bin that runs the framework's `tessere` command with the distribution (RT-014). It MUST be possible to publish it as an npm package, as a Docker image built from that package the same way as the runtime image (RT-001), or as both.
+- **DIST-006** (SHOULD) A custom distribution SHOULD be built on the framework alone, as the Standard Distribution is, reusing its CLI definition (RT-014) and the runtime engine, and choosing its components in its own service definition (FW-002). Building on another distribution's wiring, such as adding to or removing from the Standard Distribution's, is open ([OQ-5](#oq-5-distribution-build-tooling)).
 - **DIST-002** (MUST) The project MUST document, and provide a template for, building a custom distribution: adding components, building the package and image, and publishing them ([OQ-5](#oq-5-distribution-build-tooling)).
 - **DIST-003** (MUST) The Standard Distribution (`@tessere/runtime`) MUST contain at least the standard workflow component with its built-in durable backend, `listener-http` and `connector-http`.
-- **DIST-004** (MUST) A distribution MUST carry a name and version that it reports at start-up and that scripts declare compatibility with (DSL-007).
+- **DIST-004** (MUST) A distribution MUST carry a name and version, those of its npm package, that it reports at start-up, in the system log, and through `tessere --version`, and that scripts declare compatibility with (DSL-007).
 - **DIST-007** (MUST) A distribution MUST include its service definition (FW-011), provided by the distribution maintainer. DSL authors MUST NOT need to see or change it.
+
+A distribution's maintainer sets it up, and chooses its components, with `tessere-distro`, from `@tessere/distro`, a devDependency of the distribution: `init` writes the bare minimum, and `update` brings the service definition in step with the components installed as its dependencies, while the rest of the definition stays the maintainer's (DIST-008 to DIST-010, [packages/distro/SPEC.md](packages/distro/SPEC.md)).
+
 - **DIST-005** (SHOULD) A distribution SHOULD be able to export its service wiring (FW-004) as a file, so editor tooling (DBG-010) can validate scripts without running the distribution. The export is for tools; DSL authors do not read it.
 - **NFR-010** (SHOULD) Within a major version, a script that validates against a distribution version SHOULD validate and behave the same on later minor versions of that distribution.
 
@@ -632,7 +643,7 @@ A distribution is a pre-packaged framework: the framework wired with a set of co
 
 ### 5.6 Status
 
-`@tessere/runtime` provides the `tessere` command with `validate`, `run`, `bundle` and `test` (CLI-001, CLI-002, CLI-011, CLI-004), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as [the draft proposal](docs/proposals/testing.md) describes; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The other commands, the runtime image and the distribution template do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status).
+`@tessere/runtime` provides the `tessere` command with `validate`, `run`, `bundle` and `test` (CLI-001, CLI-002, CLI-011, CLI-004), using the Standard Distribution's service definition in [packages/runtime/services.yaml](packages/runtime/services.yaml). It holds only its wiring: its bin runs the framework's `tessere` command, which names the distribution and its version with `--version`, and in the system log when a service starts (DIST-004, RT-012, RT-014). A custom distribution is built the same way (DIST-001, DIST-006), as [docs/distro.md](docs/distro.md) describes. [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as [the draft proposal](docs/proposals/testing.md) describes; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The runtime image is built from the npm package with `npm run image`, checked in CI with `npm run test:image` (RT-001 to RT-004, RT-013), and published from each change to `main` as `ghcr.io/tesserehq/runtime:latest` and `:sha-<commit>`, for `linux/amd64` and `linux/arm64` (RT-005); images of released versions are not published yet. [packages/runtime/docker/tessere](packages/runtime/docker/tessere) runs it as the `tessere` command (RT-017). `tessere-distro` sets a distribution up and keeps its service definition in step with its dependencies (DIST-008 to DIST-010), which the `distributions` step of `npm run lint` checks for the Standard Distribution; with it and the Standard Distribution as the example, DIST-002 is met in part. The other commands, and images of released versions, do not exist yet; see [packages/runtime/SPEC.md](packages/runtime/SPEC.md#status) and [packages/distro/SPEC.md](packages/distro/SPEC.md#status).
 
 ## 6. VS Code extension
 
@@ -750,7 +761,9 @@ How does a `TemporalWorkflow` component map Tessere workflows onto Temporal? One
 
 ### OQ-5. Distribution build tooling
 
-What does a distribution maintainer start from: a package that depends on `@tessere/runtime` and changes its service definition (DIST-006), a template repository, a CLI command such as `tessere distribution build`, or a combination? Does a custom distribution provide a command named `tessere`, which clashes with `@tessere/runtime` when both are installed globally, or a command of its own? How is the exported service wiring generated and published (DIST-005)?
+_Resolved in part._ A distribution is an npm package that depends on the framework and on the components it wires, holds its service definition, and has a bin that runs the framework's `tessere` command; its image is built from that package (DIST-001, DIST-006, RT-014, [5.2](#52-docker-image)). The Standard Distribution is built this way and serves as the example. A maintainer starts one with `tessere-distro init`, and chooses its components as its dependencies, which `tessere-distro update` brings its service definition in step with (DIST-008 to DIST-010). Every distribution's command is named `tessere`, so two distributions can't both be installed globally on one machine: each is installed in a project of its own, or used through its image ([5.3](#53-the-tessere-command)).
+
+Still open: whether a distribution can build on another's wiring, for example by extending the Standard Distribution's service definition, without depending on every package the other wires; whether the Standard Distribution moves to a repository of its own, made as `tessere-distro init` makes one; and how the exported service wiring is generated and published (DIST-005).
 
 ### OQ-6. Licensing model
 
@@ -856,14 +869,14 @@ The choice also decides how the release tooling is configured, such as Changeset
 
 The DSL and the CLI are components (DSL-017, CLI-010), and components never depend on the framework. Questions this raises:
 
-- **How does the CLI drive the framework?** _Resolved._ The CLI is a general-purpose component that does not drive the framework. The runtime holds the CLI definition, including the code of each command, and that code uses the framework and the DSL component directly (CLI-010, RT-014).
+- **How does the CLI drive the framework?** _Resolved._ The CLI is a general-purpose component that does not drive the framework. The framework holds the CLI definition, including the code of each command, and that code uses the runtime engine and the DSL component directly (CLI-010, RT-014). Every distribution runs it.
 - **Which Core interfaces does the DSL component implement?** It produces service models (CORE-015) and validates scripts against the service wiring (DSL-013), so Core also needs an interface for reading the service wiring.
-- **Does the framework still depend on any component?** For example, it could provide the standard `Workflow` as a default, so that library users (FW-009) do not have to register one. The current code re-exports `Workflow` and `HttpConnector` from the framework.
+- **Does the framework still depend on any component?** _Resolved._ It depends on the components its runtime engine and `tessere` command are built from: `@tessere/dsl`, `@tessere/cli` with `@tessere/console`, and `@tessere/test`, and on `@tessere/manifest` and `@tessere/schema`, which it reads manifests and values with. It provides no component types: a library user, or a distribution, wires every type it uses, `Workflow` included (FW-009).
 - **How do services defined in code debug?** Debug points carry the source location of their definition in the script (CORE-011). For a service defined in TypeScript, the location could be the TypeScript source, debugged with the standard Node.js debugger, or library users may not get Tessere debugging at all.
 
 ### OQ-17. The runtime engine
 
-_Resolved:_ the framework provides the loading, building and running of a service, which needs no knowledge of the root type beyond `IProject` (CORE-038), and the runtime's commands call them ([5.1](#51-the-runtime-package)).
+_Resolved:_ the framework provides the loading, building and running of a service, which needs no knowledge of the root type beyond `IProject` (CORE-038), and its runtime engine, `Runtime`, calls them for the `tessere` command of every distribution ([5.1](#51-the-runtime-package)).
 
 The runtime engine loads the service definition into the service locator, has the DSL component parse the script, and instantiates and starts the components the service model refers to ([5.1](#51-the-runtime-package)). Where does it live?
 
@@ -1020,13 +1033,13 @@ Until this is decided, a value that must match live data is checked in a step, w
 | **Script**                | One or more DSL documents that together define a service: its listeners, routes, workflows and component configuration.                                                                                                                                                                                                             |
 | **Service**               | Has two meanings, so it is always used with the words around it. On its own, and in _service model_ and _service lifecycle_, it means the microservice a script defines. In _service locator_, _service definition_ and _service wiring_, it has its dependency injection meaning: a component the service locator can instantiate. |
 | **Service model**         | The parsed form of a script: the components it configures and their parameters, workflows, and listeners with their routes and mappings. Produced by the DSL component; the runtime engine starts the service from it. Defined in Core.                                                                                             |
-| **Runtime engine**        | The logic in the runtime that loads the service definition, has the DSL component parse the script, and instantiates and starts the components the script configures. Not to be confused with the workflow engine. Where it lives is open (OQ-17).                                                                                  |
+| **Runtime engine**        | `Runtime`, in the framework: the logic that loads a distribution's service definition, has the DSL component parse the script, and instantiates and starts the components the script configures. Every distribution's `tessere` command runs it. Not to be confused with the workflow engine.                                       |
 | **Service definition**    | A YAML file, part of a distribution, that configures the service locator: which component packages are included, and the shared services injected into their components. Provided by the distribution maintainer; DSL authors never see it.                                                                                         |
 | **Service wiring**        | The components a distribution can instantiate and how they are injected into one another, as declared by its service definition and its components' manifests. Scripts are validated against it.                                                                                                                                    |
 | **Service Locator**       | The framework's dependency injection container. It is configured from a service definition and instantiates components by name, injecting their dependencies.                                                                                                                                                                       |
-| **Framework**             | Tessere for TypeScript and Node.js: anything the runtime can do, wired up in TypeScript. Provides the service locator and its service wiring, the service lifecycle and tool integration.                                                                                                                                           |
-| **Runtime**               | `@tessere/runtime`: a pre-packaged framework, wired with the standard components, the DSL and the CLI. It provides the `tessere` command and is also published as a Docker image. It is the Standard Distribution.                                                                                                                  |
-| **Distribution**          | A pre-packaged framework: the framework wired with a specific set of components, the DSL and the CLI, published as an npm package that provides the `tessere` command and usually as a Docker image. To customize Tessere, an organization builds its own.                                                                          |
+| **Framework**             | What every distribution is built on, and Tessere for TypeScript and Node.js: anything the runtime can do, wired up in TypeScript. Provides the service locator and its service wiring, the service lifecycle, tool integration, the runtime engine and the `tessere` command.                                                       |
+| **Runtime**               | `@tessere/runtime`: the Standard Distribution, the framework wired with the standard components. It provides the `tessere` command and is also published as a Docker image built from its package.                                                                                                                                  |
+| **Distribution**          | A pre-packaged framework: an npm package that holds a service definition, depends on the framework and on the components it wires, and provides the `tessere` command; published as that package, as a Docker image built from it, or as both. To customize Tessere, an organization builds its own.                                |
 | **Standard Distribution** | The distribution published by the Tessere project: the runtime. Most users start here.                                                                                                                                                                                                                                              |
 | **Durable workflow**      | A workflow whose execution state is persisted so that it can resume after a crash or restart, and can wait for long periods.                                                                                                                                                                                                        |
 | **Durable backend**       | The mechanism a workflow implementation uses to persist and resume durable executions: the built-in backend of `Workflow`, or an external platform such as Temporal used by `TemporalWorkflow`.                                                                                                                                     |

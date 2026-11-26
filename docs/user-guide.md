@@ -109,9 +109,44 @@ Tessere needs Node.js 24 or later. Install the `@tessere/runtime` npm package gl
 npm install -g @tessere/runtime
 ```
 
-Running `tessere` without arguments lists its commands. To work from a checkout of the Tessere repository instead, follow [Set up](tutorial.md#1-set-up) in the tutorial.
+Running `tessere` without arguments lists its commands, and `tessere --version` names the distribution and its version. To work from a checkout of the Tessere repository instead, follow [Set up](tutorial.md#1-set-up) in the tutorial.
 
-> **Not available yet.** A Docker image of the runtime, to run `tessere` without installing Node.js and to build service images from, is planned.
+`@tessere/runtime` is the Standard Distribution: Tessere with the standard components. Your organization may give you a distribution of its own instead, with the components it uses, and perhaps some of its own. It provides the same `tessere` command, and its documentation says which blocks it offers.
+
+### With Docker
+
+The runtime is also an image, with Node.js and the `tessere` command in it, so you can run Tessere without installing Node.js: all you need is Docker. A script, [`tessere`](../packages/runtime/docker/tessere), runs the image as the `tessere` command. Download it into your project's folder, and make it executable:
+
+```bash
+curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+chmod +x tessere
+./tessere validate --script service/index.tess
+./tessere run --script service/index.tess
+```
+
+It runs `ghcr.io/tesserehq/runtime:latest`, the image that each change to Tessere's `main` branch publishes to GitHub's container registry. It pulls the image the first time it runs, and from then on runs the one it has; `docker pull ghcr.io/tesserehq/runtime:latest` gets a newer one. Each command runs in a container that has the folder you run it in, and only that folder, so name your files relative to it, and run it from your project's root. The container uses the host's network, so a service's ports are your machine's, and the service reaches databases on your machine at `localhost`. On Linux, it runs as you, so the files a command writes, such as a bundle, are yours. It runs on Linux, on macOS and in WSL on Windows.
+
+Three environment variables change what it does:
+
+| Variable              | What it does                                                                                                                                                                                                              |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TESSERE_IMAGE`       | The image to run, `ghcr.io/tesserehq/runtime:latest` by default. Set it to pin a build, such as `ghcr.io/tesserehq/runtime:sha-1a2b3c4`, named after the commit it was built from, or to your organization's distribution |
+| `TESSERE_NETWORK`     | The container's network, `host` by default. Set it to `bridge`, and publish the ports, where host networking isn't available                                                                                              |
+| `TESSERE_DOCKER_OPTS` | More options for `docker run`, separated by spaces, such as `-e PG_PASS -p 8080:8080`                                                                                                                                     |
+
+`LOG_LEVEL`, `LOG_FORMAT` and `TZ` are passed on to the container when they are set. Any other variable a script reads, `tessere` doesn't see unless you give it: put it in a `.env` file in the folder, which `tessere` reads, or pass it with `TESSERE_DOCKER_OPTS="-e PG_PASS"`.
+
+On Docker Desktop, for macOS and Windows, host networking is a setting that is off by default (Settings, Resources, Network). Without it, run with `TESSERE_NETWORK=bridge TESSERE_DOCKER_OPTS="-p 8080:8080"`, and reach databases on your machine at `host.docker.internal` rather than `localhost`.
+
+Without the script, every command works through `docker run` too: mount your project at `/work`, the image's working folder, and name the files in it as you would on your machine:
+
+```bash
+docker run --rm -v "$PWD:/work" ghcr.io/tesserehq/runtime:latest validate --script service/index.tess
+```
+
+In a checkout of the repository, `npm run image` builds the image from your own changes, under the same name, so the script runs that one instead.
+
+> **Not available yet.** Images of released versions, such as `ghcr.io/tesserehq/runtime:0.1.0`: for now, there are the latest build of `main`, and the build of each of its commits.
 
 ### Editor support
 
@@ -1809,7 +1844,16 @@ What works today:
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
 
-> **Not available yet.** A Docker image to build service images from, health and readiness endpoints, OpenTelemetry traces and metrics, and secrets managers are planned.
+- **A service image** is the runtime's image, or your distribution's, with your script in `/app/script`. By default, the image validates `/app/script/index.tess` and runs it, and stops with the problems if it has any. The Dockerfile needs two lines:
+
+  ```dockerfile
+  FROM ghcr.io/tesserehq/runtime:latest
+  COPY ./service /app/script
+  ```
+
+  Run it as any other image, with the environment variables its `Config` reads: `docker run -p 8080:8080 -e PG_PASS my-service`. `docker stop` sends `SIGTERM`, and the service stops as above.
+
+> **Not available yet.** A published image, health and readiness endpoints, OpenTelemetry traces and metrics, and secrets managers are planned.
 
 ## Testing and debugging
 
@@ -1846,7 +1890,7 @@ A script can only use the blocks that Tessere offers, and those come from [compo
 
 What you installed is the **Standard Distribution**, which has the components listed in [Components](#components). Scripts are written the same way for every distribution, but a script can only use the blocks of the distribution it runs on.
 
-Building components and distributions is beyond the scope of this guide. [Internals](internals.md) covers both: [writing a component](internals.md#writing-a-component) and [building a distribution](internals.md#building-a-distribution).
+Building components and distributions is beyond the scope of this guide: [Internals](internals.md) covers [writing a component](internals.md#writing-a-component), and [Building a distribution](distro.md) covers distributions.
 
 ## Where to go next
 

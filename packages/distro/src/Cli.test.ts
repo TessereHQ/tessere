@@ -1,0 +1,146 @@
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { join } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { stripVTControlCharacters } from 'node:util';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { main } from './Cli';
+import { ownVersion } from './Distro';
+
+// The tessere-distro command, on distributions in folders of this package,
+// from which the workspace's @tessere packages are found.
+
+const here = fileURLToPath(new URL('..', import.meta.url));
+const output = { results: [] as string[], logs: [] as string[], errors: [] as string[] };
+const dirs: string[] = [];
+
+function text(args: unknown[]): string {
+  return stripVTControlCharacters(args.map(String).join(' '));
+}
+
+beforeEach(() => {
+  output.results = [];
+  output.logs = [];
+  output.errors = [];
+  jest.spyOn(console, 'info').mockImplementation((...args: unknown[]) => {
+    output.results.push(text(args));
+  });
+  jest.spyOn(console, 'error').mockImplementation((...args: unknown[]) => {
+    output.errors.push(text(args));
+  });
+  jest.spyOn(process.stderr, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+    output.logs.push(text([chunk]));
+    const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+    done?.();
+    return true;
+  });
+});
+
+afterEach(async () => {
+  jest.restoreAllMocks();
+  await Promise.all(dirs.splice(0).map((dir) => rm(dir, { recursive: true, force: true })));
+});
+
+async function folder(): Promise<string> {
+  await mkdir(join(here, '.tmp'), { recursive: true });
+  const dir = await mkdtemp(join(here, '.tmp', 'cli-'));
+  dirs.push(dir);
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ name: '@acme/tessere', version: '1.0.0' }));
+  return dir;
+}
+
+async function addDependency(dir: string, name: string): Promise<void> {
+  const metadata = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as {
+    dependencies: Record<string, string>;
+    devDependencies: Record<string, string>;
+  };
+  metadata.dependencies[name] = `^${ownVersion()}`;
+  await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
+}
+
+describe('the tessere-distro command', () => {
+  it('shows its version, and its help when asked or given nothing', async () => {
+    expect(await main(['--version'])).toBe(0);
+    expect(output.results).toEqual([`@tessere/distro ${ownVersion()}`]);
+    expect(await main([])).toBe(0);
+    expect(await main(['-h'])).toBe(0);
+    const help = output.results.join('\n');
+    for (const command of ['init', 'update', 'check', '--dir']) {
+      expect(help).toContain(command);
+    }
+  });
+
+  it('refuses a command it does not have', async () => {
+    expect(await main(['build'])).toBe(1);
+    expect(output.errors).toEqual([expect.stringContaining("Unknown command: 'build'")]);
+    expect(await main(['init', '--dir'])).toBe(1);
+    expect(output.errors.at(-1)).toContain('Missing or invalid arguments for command: init');
+  });
+
+  it('sets up a distribution, says what it wrote and kept, and what comes next', async () => {
+    const dir = await folder();
+    expect(await main(['init', '--dir', dir])).toBe(0);
+    expect(output.results.slice(0, 4)).toEqual([
+      'Wrote package.json',
+      'Wrote bin/tessere.js',
+      'Wrote services.yaml',
+      'Wrote Dockerfile',
+    ]);
+    expect(output.results.join('\n')).toContain('npx tessere-distro update');
+    expect(await main(['init', '-d', dir])).toBe(0);
+    expect(output.logs.join('')).toContain('Kept services.yaml, which was there already');
+  });
+
+  it('updates services.yaml, and says what changed or that nothing had to', async () => {
+    const dir = await folder();
+    await main(['init', '--dir', dir]);
+    output.results = [];
+    expect(await main(['update', '--dir', dir])).toBe(0);
+    expect(output.results).toEqual(['services.yaml is up to date']);
+
+    await addDependency(dir, '@tessere/listener-http');
+    output.results = [];
+    expect(await main(['update', '--dir', dir])).toBe(0);
+    expect(output.results).toEqual(['Updated services.yaml:', '  + component @tessere/listener-http']);
+  });
+
+  it('fails a check when services.yaml is not in step, naming the changes, and passes one when it is', async () => {
+    const dir = await folder();
+    await main(['init', '--dir', dir]);
+    await addDependency(dir, '@tessere/listener-http');
+    expect(await main(['check', '--dir', dir])).toBe(1);
+    expect(output.errors).toEqual([
+      'services.yaml is not in step with package.json. tessere-distro update would make these changes:',
+      '  + component @tessere/listener-http',
+    ]);
+    await main(['update', '--dir', dir]);
+    output.results = [];
+    expect(await main(['check', '--dir', dir, '--quiet'])).toBe(0);
+    expect(output.results).toEqual([]);
+  });
+
+  it('writes warnings to stderr, and fails with the reason when it cannot go on', async () => {
+    const dir = await folder();
+    await main(['init', '--dir', dir]);
+    const metadata = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>;
+    metadata.devDependencies = { '@tessere/listener-http': `^${ownVersion()}` };
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
+    expect(await main(['check', '--dir', dir])).toBe(0);
+    expect(output.logs.join('')).toContain("Warning @tessere/listener-http is a devDependency, so it isn't wired");
+
+    await addDependency(dir, '@acme/nope');
+    expect(await main(['update', '--dir', dir])).toBe(1);
+    expect(output.errors).toEqual(["These dependencies aren't installed: @acme/nope. Run npm install first"]);
+  });
+
+  it('works on the working folder by default', async () => {
+    const dir = await folder();
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(await main(['init'])).toBe(0);
+      expect(await main(['check'])).toBe(0);
+    } finally {
+      process.chdir(cwd);
+    }
+  });
+});

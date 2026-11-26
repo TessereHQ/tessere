@@ -27,6 +27,35 @@ function packageRoot(entry: string, name: string): string {
   }
 }
 
+/** An installed package: its folder, and its `package.json`. */
+export type PackageInfo = {
+  /** The folder that holds its `package.json`. */
+  directory: string;
+  /** Its `package.json`, as data. */
+  metadata: {
+    name?: string;
+    version?: string;
+    /** Where its component manifest is, relative to its folder (CORE-016). */
+    tessere?: { manifest?: string };
+    [key: string]: unknown;
+  };
+};
+
+/**
+ * Finds an installed package as Node.js finds it for a file in `from`'s
+ * folder, and reads its `package.json`, without loading its code.
+ *
+ * @param name The package name, such as `@tessere/listener-http`.
+ * @param from A file the package is found from, such as a distribution's
+ *   `services.yaml` or `package.json`.
+ * @throws Error if the package cannot be found.
+ */
+export async function readPackage(name: string, from: string): Promise<PackageInfo> {
+  const directory = packageRoot(createRequire(from).resolve(name), name);
+  const metadata = JSON.parse(await readFile(join(directory, 'package.json'), 'utf8')) as PackageInfo['metadata'];
+  return { directory, metadata };
+}
+
 /**
  * Reads the component manifest of an installed package: the YAML file its
  * `package.json` names under `tessere.manifest` (CORE-016). The package's code
@@ -38,13 +67,10 @@ function packageRoot(entry: string, name: string): string {
  * @throws Error if the package cannot be found or has no component manifest.
  */
 export async function readManifest(name: string, from: string): Promise<Manifest> {
-  const root = packageRoot(createRequire(from).resolve(name), name);
-  const packageJson = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')) as {
-    tessere?: { manifest?: string };
-  };
-  const path = packageJson.tessere?.manifest;
+  const { directory, metadata } = await readPackage(name, from);
+  const path = metadata.tessere?.manifest;
   if (path === undefined) {
     throw new Error(`The package '${name}' has no component manifest`);
   }
-  return parse(await readFile(join(root, path), 'utf8')) as Manifest;
+  return parse(await readFile(join(directory, path), 'utf8')) as Manifest;
 }

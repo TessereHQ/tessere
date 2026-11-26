@@ -21,7 +21,8 @@
     "packages/core",
     "packages/components/*",
     "packages/framework",
-    "packages/runtime"
+    "packages/runtime",
+    "packages/distro"
   ],
   "scripts": {
     "dev": "npx tsc -b --watch",
@@ -32,9 +33,11 @@
     "format": "prettier --write .",
     "pack": "node scripts/package.mjs pack",
     "publish:packages": "node scripts/package.mjs publish",
+    "image": "node scripts/image.mjs",
     "test": "node scripts/test.mjs",
     "test:cov": "node scripts/test.mjs --coverage",
     "test:packages": "node scripts/test-packages.mjs",
+    "test:image": "node scripts/test-image.mjs",
     "prepare": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {

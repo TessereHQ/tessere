@@ -1,0 +1,49 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../components/cli"
+    },
+    {
+      "path": "../components/console"
+    },
+    {
+      "path": "../framework"
+    },
+    {
+      "path": "../components/manifest"
+    },
+    {
+      "path": "../components/config"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/listener-http"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/project"
+    },
+    {
+      "path": "../components/sink-console"
+    },
+    {
+      "path": "../components/test"
+    },
+    {
+      "path": "../components/workflow"
+    }
+  ]
+}

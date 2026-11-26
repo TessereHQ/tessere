@@ -1,0 +1,525 @@
+import { randomUUID } from 'node:crypto';
+import { existsSync, readFileSync } from 'node:fs';
+import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
+import { dirname, join, resolve } from 'node:path';
+import { ServiceLocator } from '@tessere/framework';
+import { readManifest, readPackage } from '@tessere/manifest';
+import type { Manifest } from '@tessere/manifest';
+import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
+import type { Document, Pair, YAMLMap, YAMLSeq } from 'yaml';
+import { BARE_MINIMUM, BIN, DOCKERFILE, SERVICES } from './Templates';
+
+/** What `init` did in a distribution's folder. */
+export type InitResult = {
+  /** The files it wrote, relative to the folder, `package.json` among them if it changed it. */
+  written: string[];
+  /** The files that were there already, which it left as they were. */
+  kept: string[];
+};
+
+/** What `update` changed in a distribution's service definition, or `check` found it would change. */
+export type UpdateResult = {
+  /**
+   * Each change, such as `+ component @tessere/connector-postgres` or
+   * `- service MustacheExpressions`. Empty if the definition was up to date.
+   */
+  changes: string[];
+  /** What the distribution's package.json gets wrong without it being an error, such as a component that is a devDependency. */
+  warnings: string[];
+};
+
+// The parts of a package.json that a distribution's tools read and write.
+type PackageJson = {
+  type?: string;
+  bin?: string | Record<string, string>;
+  files?: string[];
+  engines?: Record<string, string>;
+  dependencies?: Record<string, string>;
+  devDependencies?: Record<string, string>;
+  [key: string]: unknown;
+};
+
+// A dependency that is a Tessere package: one whose package.json names a
+// manifest (CORE-016).
+type TesserePackage = { name: string; manifest: Manifest };
+
+// What a service definition is read as, for the checks that need its data
+// rather than its document.
+type ServiceDefinitionData = { services?: Record<string, { class?: unknown; args?: unknown }> };
+
+const SERVICES_FILE = 'services.yaml';
+
+// How a service definition is written: as the Standard Distribution's is, so
+// that the parts update doesn't change come out as they were read.
+const RENDER = { singleQuote: true, lineWidth: 0, flowCollectionPadding: false } as const;
+
+function messageOf(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+/** The version of this package, which the dependencies `init` writes target (VER-004, VER-008). */
+export function ownVersion(): string {
+  const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+    version: string;
+  };
+  return version;
+}
+
+async function readPackageJson(directory: string): Promise<PackageJson> {
+  const file = join(directory, 'package.json');
+  let source: string;
+  try {
+    source = await readFile(file, 'utf8');
+  } catch {
+    throw new Error(
+      `There is no package.json in ${directory}: a distribution is an npm package, so create one first, with npm init`,
+    );
+  }
+  try {
+    return JSON.parse(source) as PackageJson;
+  } catch (error) {
+    throw new Error(`The package.json in ${directory} can't be read: ${messageOf(error)}`, { cause: error });
+  }
+}
+
+function sorted(record: Record<string, string>): Record<string, string> {
+  return Object.fromEntries(Object.entries(record).sort(([a], [b]) => a.localeCompare(b)));
+}
+
+/**
+ * Sets up a distribution in a folder that holds a package.json (DIST-008): it
+ * adds the bare minimum of Tessere packages to its dependencies, at the
+ * version of this tool, a bin named `tessere`, and writes `bin/tessere.js`,
+ * a `services.yaml` that wires the bare minimum, and a `Dockerfile` that
+ * builds the distribution's image from its package. It never changes what is
+ * there: a dependency, a field or a file that exists is kept.
+ *
+ * @throws Error if the folder has no package.json, or its package is of
+ *   type commonjs.
+ */
+export async function init(directory = '.'): Promise<InitResult> {
+  const folder = resolve(directory);
+  const metadata = await readPackageJson(folder);
+  if (metadata.type === 'commonjs') {
+    throw new Error(
+      'The package is of type commonjs, but a distribution\'s bin is an ES module: set "type": "module" in its package.json',
+    );
+  }
+  if (typeof metadata.bin === 'string') {
+    throw new Error(
+      `The package.json gives its bin as a path, ${metadata.bin}, but a distribution's bin is named tessere: give it as { "tessere": "${metadata.bin}" }`,
+    );
+  }
+
+  const before = JSON.stringify(metadata);
+  const range = `^${ownVersion()}`;
+  metadata.type ??= 'module';
+  metadata.bin = { tessere: './bin/tessere.js', ...metadata.bin };
+  metadata.files = [...new Set([...(metadata.files ?? []), 'bin', SERVICES_FILE])];
+  metadata.engines = { node: '>=24', ...metadata.engines };
+  const dependencies = { ...metadata.dependencies };
+  for (const name of BARE_MINIMUM) {
+    dependencies[name] ??= range;
+  }
+  metadata.dependencies = sorted(dependencies);
+  if (metadata.dependencies['@tessere/distro'] === undefined) {
+    metadata.devDependencies = sorted({ '@tessere/distro': range, ...metadata.devDependencies });
+  }
+
+  const written: string[] = [];
+  const kept: string[] = [];
+  if (JSON.stringify(metadata) !== before) {
+    await writeFile(join(folder, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
+    written.push('package.json');
+  }
+  for (const [path, content] of [
+    ['bin/tessere.js', BIN],
+    [SERVICES_FILE, SERVICES],
+    ['Dockerfile', DOCKERFILE],
+  ] as const) {
+    const file = join(folder, path);
+    if (existsSync(file)) {
+      kept.push(path);
+      continue;
+    }
+    await mkdir(dirname(file), { recursive: true });
+    await writeFile(file, content);
+    written.push(path);
+  }
+  if (written.includes('bin/tessere.js')) {
+    await chmod(join(folder, 'bin/tessere.js'), 0o755);
+  }
+  return { written, kept };
+}
+
+// The dependencies that are Tessere packages, with their manifests, and those
+// that aren't installed.
+async function tesserePackages(
+  from: string,
+  names: readonly string[],
+): Promise<{ found: TesserePackage[]; missing: string[] }> {
+  const found: TesserePackage[] = [];
+  const missing: string[] = [];
+  for (const name of names) {
+    let metadata;
+    try {
+      ({ metadata } = await readPackage(name, from));
+    } catch {
+      missing.push(name);
+      continue;
+    }
+    if (metadata.tessere?.manifest !== undefined) {
+      found.push({ name, manifest: await readManifest(name, from) });
+    }
+  }
+  return { found, missing };
+}
+
+// The Tessere components among the devDependencies, which aren't wired: the
+// image installs no devDependencies.
+async function devDependencyWarnings(from: string, metadata: PackageJson): Promise<string[]> {
+  const names = Object.keys(metadata.devDependencies ?? {}).filter(
+    (name) => name !== '@tessere/distro' && metadata.dependencies?.[name] === undefined,
+  );
+  const { found } = await tesserePackages(from, names);
+  return found
+    .filter(({ manifest }) => Object.keys(manifest.types).length > 0)
+    .map(
+      ({ name }) =>
+        `${name} is a devDependency, so it isn't wired: a distribution's image installs no devDependencies. Make it a dependency to offer its types.`,
+    );
+}
+
+// A value of a service definition, as a message names it.
+function textOf(value: unknown): string {
+  return typeof value === 'string' ? value : JSON.stringify(value);
+}
+
+function valueOf(node: unknown): unknown {
+  return isScalar(node) ? node.value : node;
+}
+
+// The package of an entry of `components`: a name, or `{ package, exclude }`.
+function packageOfEntry(item: unknown): string | undefined {
+  if (isScalar(item)) {
+    return String(item.value);
+  }
+  if (isMap(item)) {
+    const name = item.get('package');
+    return typeof name === 'string' ? name : undefined;
+  }
+  return undefined;
+}
+
+function keyOf(pair: Pair): string {
+  return String(valueOf(pair.key));
+}
+
+// The map at `key` of a map, created if it isn't there.
+function mapAt(document: Document, parent: YAMLMap | Document, key: string): YAMLMap {
+  const found = parent.get(key, true);
+  if (isMap(found)) {
+    return found;
+  }
+  const created = document.createNode({}) as YAMLMap;
+  parent.set(key, created);
+  return created;
+}
+
+// The list at `key` of a map, created if it isn't there.
+function seqAt(document: Document, parent: YAMLMap | Document, key: string): YAMLSeq {
+  const found = parent.get(key, true);
+  if (isSeq(found)) {
+    return found;
+  }
+  const created = document.createNode([]) as YAMLSeq;
+  parent.set(key, created);
+  return created;
+}
+
+// Every string at any depth of a value.
+function stringsIn(value: unknown): string[] {
+  if (typeof value === 'string') {
+    return [value];
+  }
+  if (Array.isArray(value)) {
+    return value.flatMap(stringsIn);
+  }
+  if (typeof value === 'object' && value !== null) {
+    return Object.values(value).flatMap(stringsIn);
+  }
+  return [];
+}
+
+// `components`: the dependencies whose manifests declare types, in the
+// order they are listed, those that are new after them.
+function updateComponents(document: Document, found: readonly TesserePackage[], changes: string[]): void {
+  const components = found.filter(({ manifest }) => Object.keys(manifest.types).length > 0).map(({ name }) => name);
+  const list = seqAt(document, document, 'components');
+  const listed = new Set<string>();
+  list.items = list.items.filter((item) => {
+    const name = packageOfEntry(item);
+    if (name === undefined) {
+      return true;
+    }
+    if (!components.includes(name)) {
+      changes.push(`- component ${name}`);
+      return false;
+    }
+    listed.add(name);
+    return true;
+  });
+  for (const name of components) {
+    if (!listed.has(name)) {
+      list.items.push(document.createNode(name));
+      changes.push(`+ component ${name}`);
+    }
+  }
+}
+
+// `root` and `testRoot`, from the types the components provide.
+function updateRoots(document: Document, found: readonly TesserePackage[], changes: string[]): void {
+  const types = new Set(found.flatMap(({ manifest }) => Object.keys(manifest.types)));
+  const root = document.get('root');
+  if (root === undefined) {
+    if (types.has('Project')) {
+      document.set('root', 'Project');
+      changes.push('+ root Project');
+    }
+  } else if (!types.has(textOf(root))) {
+    throw new Error(`The root type, ${textOf(root)}, isn't provided by any package the distribution depends on`);
+  }
+  const testRoot = document.get('testRoot');
+  if (testRoot === undefined) {
+    if (types.has('TestSuite')) {
+      document.set('testRoot', 'TestSuite');
+      changes.push('+ testRoot TestSuite');
+    }
+  } else if (!types.has(textOf(testRoot))) {
+    document.delete('testRoot');
+    changes.push(`- testRoot ${textOf(testRoot)}`);
+  }
+}
+
+// The shared services: those whose package is no longer a dependency go, with
+// their entries among the expression engines and the event subscribers, and
+// those the packages declare that aren't there yet come (CORE-044).
+function updateServices(
+  document: Document,
+  found: readonly TesserePackage[],
+  dependencies: ReadonlySet<string>,
+  changes: string[],
+  warnings: string[],
+): void {
+  const services = mapAt(document, document, 'services');
+  const removed = new Set<string>();
+  for (const pair of [...services.items]) {
+    const name = keyOf(pair);
+    const definition = isMap(pair.value) ? pair.value.get('class') : undefined;
+    const owner = typeof definition === 'string' ? definition.split('#')[0] : undefined;
+    if (owner !== undefined && !dependencies.has(owner)) {
+      services.delete(pair.key);
+      removed.add(name);
+      changes.push(`- service ${name}`);
+    }
+  }
+  const removedRef = (value: unknown) => {
+    const ref = String(valueOf(value));
+    return ref.startsWith('@') && removed.has(ref.slice(1)) ? ref.slice(1) : undefined;
+  };
+
+  const expressions = document.get('expressions', true);
+  const engines = isMap(expressions) ? expressions.get('engines', true) : undefined;
+  if (isMap(expressions) && isMap(engines)) {
+    for (const pair of [...engines.items]) {
+      const service = removedRef(pair.value);
+      if (service === undefined) {
+        continue;
+      }
+      const indicator = keyOf(pair);
+      if (String(expressions.get('default')) === indicator) {
+        throw new Error(
+          `The default expression engine, ${indicator}, is the shared service ${service}, whose package is no longer a dependency: set expressions.default to another engine, or keep the package`,
+        );
+      }
+      engines.delete(pair.key);
+      changes.push(`- expression engine ${indicator}`);
+    }
+  }
+  const events = document.get('events', true);
+  const subscribers = isMap(events) ? events.get('subscribers', true) : undefined;
+  if (isSeq(subscribers)) {
+    subscribers.items = subscribers.items.filter((item) => {
+      if (removedRef(item) === undefined) {
+        return true;
+      }
+      changes.push(`- event subscriber ${String(valueOf(item))}`);
+      return false;
+    });
+  }
+  const data = document.toJS() as ServiceDefinitionData;
+  for (const [name, service] of Object.entries(data.services ?? {})) {
+    for (const value of stringsIn(service.args)) {
+      const gone = removedRef(value);
+      if (gone !== undefined) {
+        throw new Error(
+          `The shared service ${name} refers to @${gone}, whose package is no longer a dependency: change its args, or keep the package`,
+        );
+      }
+    }
+  }
+
+  for (const { name: owner, manifest } of found) {
+    for (const [name, declared] of Object.entries(manifest.services ?? {})) {
+      if (services.has(name)) {
+        continue;
+      }
+      const definition = `${owner}#${declared.export}`;
+      services.set(
+        name,
+        document.createNode({
+          class: definition,
+          ...(declared.args === undefined ? {} : { args: declared.args }),
+          ...(declared.scope === undefined ? {} : { scope: declared.scope }),
+        }),
+      );
+      changes.push(`+ service ${name} (${definition})`);
+      if (declared.expressions !== undefined) {
+        addEngine(document, declared.expressions, name, changes, warnings);
+      }
+      if (declared.subscriber === true) {
+        const list = seqAt(document, mapAt(document, document, 'events'), 'subscribers');
+        if (!list.items.some((item) => valueOf(item) === `@${name}`)) {
+          list.items.push(document.createNode(`@${name}`));
+          changes.push(`+ event subscriber @${name}`);
+        }
+      }
+    }
+  }
+
+  if (!services.has('Logger')) {
+    throw new Error(
+      "A distribution needs a shared service named Logger, such as @tessere/logger's, which the runtime engine writes the system log through",
+    );
+  }
+}
+
+// Registers a new shared service as the expression engine of an indicator,
+// and as the default engine if there is none.
+function addEngine(
+  document: Document,
+  indicator: string,
+  service: string,
+  changes: string[],
+  warnings: string[],
+): void {
+  const expressions = mapAt(document, document, 'expressions');
+  const engines = mapAt(document, expressions, 'engines');
+  const taken = engines.get(indicator);
+  if (taken !== undefined) {
+    warnings.push(
+      `The expression engine ${indicator} is ${textOf(taken)} already, so the shared service ${service} is no engine: give it an indicator of its own in expressions.engines`,
+    );
+    return;
+  }
+  engines.set(indicator, `@${service}`);
+  changes.push(`+ expression engine ${indicator}`);
+  if (expressions.get('default') === undefined) {
+    expressions.set('default', indicator);
+    changes.push(`+ default expression engine ${indicator}`);
+  }
+}
+
+// What update would make of a distribution's service definition, and the
+// changes it would make.
+async function plan(directory: string): Promise<{ document: Document; file: string } & UpdateResult> {
+  const folder = resolve(directory);
+  const metadata = await readPackageJson(folder);
+  const from = join(folder, 'package.json');
+  const file = join(folder, SERVICES_FILE);
+  let source: string;
+  try {
+    source = await readFile(file, 'utf8');
+  } catch {
+    throw new Error(`There is no ${SERVICES_FILE} in ${folder}: run tessere-distro init first`);
+  }
+  const document = parseDocument(source);
+  const [problem] = document.errors;
+  if (problem !== undefined) {
+    throw new Error(`${file} can't be read: ${problem.message}`);
+  }
+
+  const dependencies = Object.keys(metadata.dependencies ?? {});
+  const { found, missing } = await tesserePackages(from, dependencies);
+  if (missing.length > 0) {
+    throw new Error(`These dependencies aren't installed: ${missing.join(', ')}. Run npm install first`);
+  }
+  const changes: string[] = [];
+  const warnings = await devDependencyWarnings(from, metadata);
+  updateComponents(document, found, changes);
+  updateRoots(document, found, changes);
+  updateServices(document, found, new Set(dependencies), changes, warnings);
+  return { document, file, changes, warnings };
+}
+
+// Loads a service definition as a distribution's command does, and closes it
+// again, so that a definition that doesn't load is found here.
+async function load(file: string): Promise<void> {
+  let locator: ServiceLocator;
+  try {
+    locator = await ServiceLocator.create(file, process.env);
+  } catch (error) {
+    throw new Error(`The service definition doesn't load: ${messageOf(error)}`, { cause: error });
+  }
+  await locator.close();
+}
+
+/**
+ * Brings a distribution's `services.yaml` in step with its package.json
+ * (DIST-009): its `components` become the Tessere packages among its
+ * dependencies whose manifests declare types, `root` and `testRoot` follow
+ * the types they provide, and the shared services the packages declare are
+ * added, while those whose package is no longer a dependency are removed.
+ * Everything else is kept as it is written, comments included. The new
+ * definition is loaded before it replaces the old one, which is not
+ * rewritten if nothing changed.
+ *
+ * @throws Error if a dependency isn't installed, a removal would leave a
+ *   reference or the default expression engine without its service, there
+ *   would be no `Logger`, or the definition doesn't load.
+ */
+export async function update(directory = '.'): Promise<UpdateResult> {
+  const { document, file, changes, warnings } = await plan(directory);
+  if (changes.length === 0) {
+    await load(file);
+    return { changes, warnings };
+  }
+  // In the definition's own folder, so that its packages are found from
+  // there too.
+  const temporary = join(dirname(file), `.services-${randomUUID()}.yaml`);
+  await writeFile(temporary, document.toString(RENDER));
+  try {
+    await load(temporary);
+  } catch (error) {
+    await rm(temporary, { force: true });
+    throw error;
+  }
+  await rename(temporary, file);
+  return { changes, warnings };
+}
+
+/**
+ * Finds what `update` would change in a distribution's `services.yaml`,
+ * without changing it (DIST-010), and, if nothing, that it loads. It is
+ * meant for CI: the definition is in step with the package.json if the
+ * changes are empty.
+ *
+ * @throws Error as `update` does.
+ */
+export async function check(directory = '.'): Promise<UpdateResult> {
+  const { file, changes, warnings } = await plan(directory);
+  if (changes.length === 0) {
+    await load(file);
+  }
+  return { changes, warnings };
+}
