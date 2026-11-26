@@ -2,18 +2,20 @@
 #
 # The tessere command, run in the Docker image of the Standard Distribution
 # (RT-017), for those who would rather use Docker than install Node.js.
-# Download it into a project's folder, make it executable, and run it as
-# you would run tessere:
+# Download it into a folder on the PATH, such as /usr/local/bin, or into a
+# project's folder, make it executable, and run it as you would run tessere:
 #
-#   curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
-#   chmod +x tessere
-#   ./tessere validate --script service/index.tess
+#   sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+#   sudo chmod +x /usr/local/bin/tessere
+#   tessere validate --script service/index.tess
 #
-# It runs tessere in a container, with the working folder mounted at the
-# image's working folder, /work, so that the files a command names relative
-# to the working folder are the same in the container. Files outside it,
-# such as a --root above it, are not there. It pulls the image before its
-# first run; `docker pull` it again for a newer one.
+# It runs tessere in a container, with the user's home folder, and the
+# working folder if it is outside it, mounted at the same paths as on the
+# host, and the working folder as the container's. So a path a command
+# names, relative or absolute, means the same in the container as on the
+# host, as long as it is in one of those folders. Mount any other folder with
+# -v in TESSERE_DOCKER_OPTS. It pulls the image before its first run;
+# `docker pull` it again for a newer one.
 #
 # Environment:
 #   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/runtime:latest by
@@ -43,7 +45,33 @@ if ! command -v docker >/dev/null 2>&1; then
   exit 127
 fi
 
-options=(--rm --network "$network" --mount "type=bind,src=$(pwd),dst=/work" --workdir /work)
+# Whether a folder, mounted at the same path as on the host, would hide the
+# image's own files, as /, /usr or /opt would.
+hides_image() {
+  case "$1" in
+    / | /bin | /bin/* | /etc | /lib | /lib/* | /lib64 | /opt | /opt/tessere | /opt/tessere/* | /sbin | /usr | /usr/bin | /usr/lib | /usr/local | /usr/local/bin | /usr/local/lib) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+options=(--rm --network "$network")
+working=$(pwd)
+home=${HOME:-}
+home=${home%/}
+shared=""
+if [ -n "$home" ] && [ -d "$home" ] && ! hides_image "$home"; then
+  options+=(--mount "type=bind,src=$home,dst=$home")
+  shared=$home
+fi
+# The working folder, unless it is in the home folder, which holds it.
+if [ -z "$shared" ] || [[ "$working/" != "$shared"/* ]]; then
+  if hides_image "$working"; then
+    echo "tessere: $working can't be mounted in the container, since it would hide the image's own files. Run tessere from a project's folder" >&2
+    exit 2
+  fi
+  options+=(--mount "type=bind,src=$working,dst=$working")
+fi
+options+=(--workdir "$working")
 
 case "$(uname -s)" in
   Linux*)

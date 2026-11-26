@@ -12,6 +12,8 @@
  * - `validate` works on files mounted at the working folder, `/work`, and fails for a script
  *   with errors;
  * - the image doesn't run as root;
+ * - it holds no type declarations or source maps, which Node doesn't load, but the licences of
+ *   its packages;
  * - a service image that only copies a script to `/app/script` validates and starts it, answers
  *   on its port, and exits with 0 when `docker stop` sends SIGTERM;
  * - a service image whose script has errors exits with 1, naming them;
@@ -130,6 +132,17 @@ try {
 
   step("The image doesn't run as root (RT-004)");
   assert.notEqual(dockerOk(['run', '--rm', '--entrypoint', 'id', image, '-u']), '0');
+
+  step("The image holds the licences of its packages, but none of the files Node doesn't load");
+  const files = (...test) =>
+    dockerOk(['run', '--rm', '--entrypoint', 'find', image, '/opt/tessere/node_modules', '-type', 'f', ...test]);
+  const unused = files('(', '-name', '*.d.ts', '-o', '-name', '*.map', '-o', '-name', '*.ts', ')');
+  assert.equal(
+    unused,
+    '',
+    `The image holds files Node doesn't load, such as:\n${unused.split('\n').slice(0, 5).join('\n')}`,
+  );
+  assert.notEqual(files('-iname', 'license*'), '', 'The image holds no licence files');
 
   step('A service image starts its script, and stops on SIGTERM (RT-002, RT-003)');
   dockerOk(['build', '--file', join(dir, 'service.Dockerfile'), '--tag', service, dir]);

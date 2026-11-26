@@ -115,16 +115,18 @@ Running `tessere` without arguments lists its commands, and `tessere --version` 
 
 ### With Docker
 
-The runtime is also an image, with Node.js and the `tessere` command in it, so you can run Tessere without installing Node.js: all you need is Docker. A script, [`tessere`](../packages/runtime/docker/tessere), runs the image as the `tessere` command. Download it into your project's folder, and make it executable:
+The runtime is also an image, with Node.js and the `tessere` command in it, so you can run Tessere without installing Node.js: all you need is Docker. A script, [`tessere`](../packages/runtime/docker/tessere), runs the image as the `tessere` command. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and make it executable, and it is the `tessere` command in every folder:
 
 ```bash
-curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
-chmod +x tessere
-./tessere validate --script service/index.tess
-./tessere run --script service/index.tess
+sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+sudo chmod +x /usr/local/bin/tessere
+tessere validate --script service/index.tess
+tessere run --script service/index.tess
 ```
 
-It runs `ghcr.io/tesserehq/runtime:latest`, the image that each change to Tessere's `main` branch publishes to GitHub's container registry. It pulls the image the first time it runs, and from then on runs the one it has; `docker pull ghcr.io/tesserehq/runtime:latest` gets a newer one. Each command runs in a container that has the folder you run it in, and only that folder, so name your files relative to it, and run it from your project's root. The container uses the host's network, so a service's ports are your machine's, and the service reaches databases on your machine at `localhost`. On Linux, it runs as you, so the files a command writes, such as a bundle, are yours. It runs on Linux, on macOS and in WSL on Windows.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. If `@tessere/runtime` is installed with npm too, the `tessere` that comes first on your `PATH` is the one that runs.
+
+It runs `ghcr.io/tesserehq/runtime:latest`, the image that each change to Tessere's `main` branch publishes to GitHub's container registry. It pulls the image the first time it runs, and from then on runs the one it has; `docker pull ghcr.io/tesserehq/runtime:latest` gets a newer one. Each command runs in a container that has your home folder, and the folder you run it in, at the same paths as on your machine, so name your files as you would for an installed `tessere`, relative or absolute. A file elsewhere isn't there: mount its folder with `TESSERE_DOCKER_OPTS="-v /srv/data:/srv/data"`. The command can read and write what you can in those folders, as an installed `tessere` can. The container uses the host's network, so a service's ports are your machine's, and the service reaches databases on your machine at `localhost`. On Linux, it runs as you, so the files a command writes, such as a bundle, are yours. It runs on Linux, on macOS and in WSL on Windows.
 
 Three environment variables change what it does:
 

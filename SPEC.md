@@ -597,7 +597,7 @@ The Tessere project also publishes the runtime as a Docker image, `ghcr.io/tesse
   ```
 
 - **RT-003** (MUST) The image's default command MUST validate the script at the image's script location, `/app/script/index.tess`, and start the service, failing fast with a clear error if validation fails.
-- **RT-017** (SHOULD) The Tessere project SHOULD provide a script that runs the image as the `tessere` command, for users who have Docker but not Node.js: downloaded into a project's folder, it MUST pull the image before its first run, run each command with that folder at the image's working folder (RT-013), as the user where the files a command writes would otherwise not be theirs, and pass its arguments, exit code and signals through, keeping stdout apart from stderr (CLI-008). The image it runs SHOULD be configurable, so that a custom distribution's image runs the same way.
+- **RT-017** (SHOULD) The Tessere project SHOULD provide a script that runs the image as the `tessere` command, for users who have Docker but not Node.js: downloaded into a folder on the `PATH`, or into a project's folder, it MUST pull the image before its first run, run each command in the folder it is run from, with the folders a command's files are in mounted at the same paths as on the host, so that a path means the same in the container as on the host, as the user where the files a command writes would otherwise not be theirs, and pass its arguments, exit code and signals through, keeping stdout apart from stderr (CLI-008). The image it runs SHOULD be configurable, so that a custom distribution's image runs the same way.
 
 ### 5.3 The `tessere` command
 
