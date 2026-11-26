@@ -3,10 +3,14 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import type { ILogger, ILogSink, IProject, IWorkflow } from '@tessere/core';
 import { Dsl } from '@tessere/dsl';
 import type { DslResult, SourceReader } from '@tessere/dsl';
-import { Builder, listenerContext, Processor, ServiceLocator } from '@tessere/framework';
-import type { Environment, IBuildSession } from '@tessere/framework';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
 import type { FileResult, Plan, PlannedTest, Test, TestResult } from '@tessere/test';
+import { Builder } from './Builder';
+import type { IBuildSession } from './Builder';
+import type { Distribution } from './Distribution';
+import type { Environment } from './IServiceLocator';
+import { listenerContext, Processor } from './Processor';
+import { ServiceLocator } from './ServiceLocator';
 import { TestFileFinder } from './TestFiles';
 
 export { TEST_FILES } from './TestFiles';
@@ -117,9 +121,10 @@ function isProject(value: unknown): value is IProject {
 }
 
 /**
- * The runtime engine (section 5.1). It ties the other packages together:
+ * The runtime engine (section 5.1), which the `tessere` command of every
+ * distribution runs. It ties the other packages together:
  *
- * 1. `create` sets up the framework's service locator from a distribution's
+ * 1. `create` sets up the service locator from a distribution's
  *    `services.yaml`: the component packages and shared services it lists.
  * 2. `validate` has the DSL component parse a script and check it against the
  *    distribution's manifests, which gives a service model. `bundle` also
@@ -136,22 +141,27 @@ export class Runtime {
   private processor: Processor | undefined;
 
   private constructor(
+    /** The distribution the runtime runs scripts on. */
+    readonly distribution: Distribution,
     private readonly serviceLocator: ServiceLocator,
     private readonly env: Environment,
     private readonly read: SourceReader,
   ) {}
 
   /**
-   * Creates a runtime for a distribution.
+   * Creates a runtime for a distribution: loads its service definition, the
+   * manifests and modules of the component packages it lists, and creates its
+   * shared services. The distribution must declare a `Logger` shared service,
+   * as `@tessere/logger` provides, which receives the system log.
    *
-   * @param servicesFile The path of the distribution's service definition. The
-   *   Standard Distribution's is `@tessere/runtime/services.yaml`.
+   * @throws Error if the service definition, or a package it lists, can't be
+   *   loaded.
    */
-  static async create(servicesFile: string, options: RuntimeOptions = {}): Promise<Runtime> {
+  static async create(distribution: Distribution, options: RuntimeOptions = {}): Promise<Runtime> {
     const env = options.env ?? process.env;
-    const serviceLocator = await ServiceLocator.create(servicesFile, env);
+    const serviceLocator = await ServiceLocator.create(distribution.services, env);
 
-    return new Runtime(serviceLocator, env, options.read ?? ((path) => readFile(path, 'utf8')));
+    return new Runtime(distribution, serviceLocator, env, options.read ?? ((path) => readFile(path, 'utf8')));
   }
 
   /** Parses and validates a script (CLI-001). */
@@ -193,6 +203,11 @@ export class Runtime {
     if (this.processor !== undefined) {
       throw new Error('The runtime is already running a service');
     }
+
+    // Which distribution runs the service, and its version (DIST-004), first,
+    // so that the log of a script that doesn't start names them too.
+    const { name, version } = this.distribution;
+    this.logger().info('The service is starting', { distribution: name, version, script });
 
     // Parse and validate. A script with errors has no service model.
     const { diagnostics, model } = await this.validate(script, options);

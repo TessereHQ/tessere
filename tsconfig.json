@@ -132,6 +132,9 @@
     },
     {
       "path": "packages/runtime"
+    },
+    {
+      "path": "packages/distro"
     }
   ]
 }

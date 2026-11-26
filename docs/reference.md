@@ -35,10 +35,12 @@ tessere <command> [arguments] [options]
 | `--script`, `-s` `<file>` | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
 | `--only` `<ids>`          | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
 
-| Option            | What it does     |
-| ----------------- | ---------------- |
-| `--quiet`, `-q`   | Only show errors |
-| `--nocolor`, `-c` | Don't use colors |
+| Option            | What it does                                       |
+| ----------------- | -------------------------------------------------- |
+| `--quiet`, `-q`   | Only show errors                                   |
+| `--nocolor`, `-c` | Don't use colors                                   |
+| `--version`, `-v` | Shows the name and version of the distribution     |
+| `--help`, `-h`    | Shows the commands and options, as no arguments do |
 
 Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 

@@ -1,0 +1,10 @@
+# Manifest of @tessere/expression-javascript. It provides no types to scripts, but a shared
+# service to distributions: the JavaScript expression engine, which
+# tessere-distro update adds to a distribution that depends on this package,
+# under the indicator that selects it in a script, (js){{ ... }} (CORE-044).
+types: {}
+
+services:
+  JavaScriptExpressions:
+    export: ExpressionEngine
+    expressions: js

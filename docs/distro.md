@@ -1,0 +1,243 @@
+# Building a distribution
+
+This guide is for distribution maintainers: the engineers who decide which components an organization's scripts can use, and who build, version and publish the Tessere that runs them. It explains what a distribution is, how to set one up and choose its components, and how to publish it as an npm package, a Docker image, or both. It assumes you know npm and, for images, Docker. You don't need to know how Tessere works inside; to write a component of your own, see [Writing a component](internals.md#writing-a-component) in Internals.
+
+> Tessere is in early development. The service definition and the tools described here can still change between minor versions.
+
+## Contents
+
+- [What a distribution is](#what-a-distribution-is)
+- [Setting one up](#setting-one-up)
+- [Choosing its components](#choosing-its-components)
+- [The service definition](#the-service-definition)
+- [The system log](#the-system-log)
+- [The tessere command](#the-tessere-command)
+- [Publishing it](#publishing-it)
+- [Testing it](#testing-it)
+- [The Standard Distribution](#the-standard-distribution)
+
+## What a distribution is
+
+A **distribution** is Tessere packaged for an organization: `@tessere/framework` and a chosen set of components. The framework brings what every distribution needs: the runtime engine, which validates and runs a script, the DSL, and the `tessere` command. The distribution brings the choice of components, which decides which blocks scripts can use.
+
+Build your own to offer other components, such as a connector to a system only your organization has, or fewer, such as leaving out a listener your services must never offer. Tessere has no plugins: a distribution runs only the components built into it (RT-008), and a component package it doesn't depend on isn't even installed with it, so it adds nothing to what you deploy.
+
+A distribution is an npm package of four files:
+
+| File                   | What it holds                                                                                                                                                                             |
+| ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `package.json`         | The name and version the distribution reports (DIST-004), a `bin` named `tessere`, and as dependencies `@tessere/framework` and every component the distribution offers, and nothing else |
+| `services.yaml`        | Its **service definition**: the components scripts can use, and the shared services, such as the logger, that are injected into them                                                      |
+| `bin/tessere.js`       | Runs the framework's `tessere` command with the distribution                                                                                                                              |
+| `Dockerfile`, optional | Builds the distribution's image from its package                                                                                                                                          |
+
+The components are listed twice, as dependencies in `package.json`, which decide what is installed, and in `services.yaml`, which decides what scripts can use, and the two must agree. Each package `services.yaml` names is loaded from the distribution's own folder, as Node.js finds packages for a file there, so it must be a dependency of the distribution, even one that another dependency also brings. You don't keep the two in step by hand: [`tessere-distro`](../packages/distro) does, from `package.json`.
+
+## Setting one up
+
+`tessere-distro` comes in `@tessere/distro`. Install it as a devDependency of the distribution, so that it isn't part of the distribution's image, and set the distribution up:
+
+```bash
+mkdir acme-tessere && cd acme-tessere
+npm init -y
+npm install --save-dev @tessere/distro
+npx tessere-distro init
+npm install
+```
+
+`init` adds to the package:
+
+- **The bare minimum, as dependencies:** `@tessere/framework`, and the components every script needs: `project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at a range of the tool's own version: before 1.0, the Tessere packages of one minor version are the ones that work together (VER-002, VER-008).
+- **The fields of a distribution:** `"type": "module"`, a `bin` named `tessere`, `files` and `engines`.
+- **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and a `Dockerfile`.
+
+It never changes what is there already: a dependency, a field or a file that exists is kept. Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version. Run `npx tessere-distro check` to see that `services.yaml` loads.
+
+The bare minimum runs no script yet, because a script's `Project` needs at least one listener, which is the first component to choose.
+
+## Choosing its components
+
+Choose the components as the dependencies of the package: install those the distribution offers, uninstall those it doesn't, then bring `services.yaml` in step:
+
+```bash
+npm install @tessere/listener-http @tessere/connector-http @tessere/connector-postgres @acme/connector-mainframe
+npx tessere-distro update
+```
+
+`update` prints each change it made, such as `+ component @tessere/connector-postgres`, or that `services.yaml` was up to date. It changes only the parts of the file that follow from the dependencies:
+
+- **Components.** `components` lists every Tessere package among the dependencies whose manifest declares types. An entry that is there keeps its place and form, a new one is appended, and one whose package is no longer a dependency is removed.
+- **Root types.** `root` and `testRoot` follow the types the components provide: without `@tessere/test`, there is no `testRoot`, and no `tessere test`.
+- **Shared services that packages declare.** A package can declare shared services in its manifest (CORE-044), as the expression engines do: install `@tessere/expression-mustache`, and `update` adds its engine under the indicator `mus`; uninstall it, and `update` removes it again.
+
+Everything else in `services.yaml` is yours, such as where the system log goes, and `update` keeps it as you write it, comments included. A shared service that is there is never changed. Only `dependencies` count: a component that is a devDependency isn't wired, since the image installs no devDependencies, and `update` warns about it.
+
+`update` refuses a change that would break the definition, and says why, without changing anything:
+
+- removing the package of the default expression engine, or of a shared service another one refers to, such as `@tessere/sink-console`, whose `SystemConsole` the logger writes to;
+- leaving no shared service named `Logger`, which [the system log](#the-system-log) needs;
+- a dependency that isn't installed;
+- a definition that doesn't load, which `update` finds by loading the new definition before it writes it.
+
+Commit `services.yaml`: it is part of the distribution's source, and a change to what the distribution offers shows in review. In CI, check that the two are in step:
+
+```bash
+npx tessere-distro check
+```
+
+It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load.
+
+For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's mainframe, and nothing else: no agents, no MCP, no filesystem. After the commands above, its `package.json`, without the fields `npm init` writes, is:
+
+```json
+{
+  "name": "@acme/tessere",
+  "version": "1.0.0",
+  "type": "module",
+  "bin": { "tessere": "./bin/tessere.js" },
+  "files": ["bin", "services.yaml"],
+  "engines": { "node": ">=24" },
+  "dependencies": {
+    "@acme/connector-mainframe": "^2.0.0",
+    "@tessere/config": "^0.1.0",
+    "@tessere/connector-http": "^0.1.0",
+    "@tessere/connector-postgres": "^0.1.0",
+    "@tessere/expression-javascript": "^0.1.0",
+    "@tessere/framework": "^0.1.0",
+    "@tessere/listener-http": "^0.1.0",
+    "@tessere/logger": "^0.1.0",
+    "@tessere/project": "^0.1.0",
+    "@tessere/sink-console": "^0.1.0",
+    "@tessere/test": "^0.1.0",
+    "@tessere/workflow": "^0.1.0"
+  },
+  "devDependencies": {
+    "@tessere/distro": "^0.1.0"
+  }
+}
+```
+
+And its `services.yaml`, without the comments `init` writes in it:
+
+```yaml
+root: Project
+testRoot: TestSuite
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+  - '@acme/connector-mainframe'
+  - '@tessere/connector-http'
+  - '@tessere/connector-postgres'
+  - '@tessere/listener-http'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']
+```
+
+## The service definition
+
+`services.yaml` is the distribution's half of the **service wiring**, the components a distribution can create and how they are injected into one another. The other half is the manifest of each component package, which declares the types the package provides and how each is built. Script authors never see the service definition (DIST-007); their scripts name the types it makes available.
+
+| Key           | What it holds                                                                                                                                                                                                                                                                                                                                                                                                | Kept by `update`       |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| `root`        | The type of a script's root block, `Project` (CORE-023)                                                                                                                                                                                                                                                                                                                                                      | Yes                    |
+| `testRoot`    | The type of a test file's root block, `TestSuite`, which `tessere test` checks as part of the script it tests                                                                                                                                                                                                                                                                                                | Yes                    |
+| `components`  | The component packages. The distribution's types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)                                                                                                                                                                                        | Yes                    |
+| `services`    | Shared services, created once and injected wherever a manifest names them: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service, `%env(NAME)%` an environment variable, `$context` the service's execution context, and a whole value `{{ ... }}` an expression. An argument can be a list or an object of these, at any depth (CORE-024) | Those packages declare |
+| `expressions` | The expression engines, each a shared service under the indicator that selects it in a script, as in `(mus){{ ... }}`, and the indicator of the default (CORE-035)                                                                                                                                                                                                                                           | Those packages declare |
+| `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                                                                                                                                                           | Those packages declare |
+
+When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong, which is why `update` and `check` load it.
+
+> **Not available yet.** Renaming a type with `rename` (CORE-022).
+
+## The system log
+
+The system log is what Tessere writes about itself as it runs, for the engineers who run it in production. It is the distribution's to configure: a script can't change it (LOG-020). In the definition above:
+
+- `SystemConsole` is the system log's sink. It writes to stdout in the format `LOG_FORMAT` names, `auto` when it is not set: for reading on a terminal, and JSON lines elsewhere (RT-016). Add others, such as a sink for your log platform, to the list in the logger's arguments.
+- `Logger` takes the system log's level, here from `LOG_LEVEL`, `$context`, the service's execution context, which the framework provides, and the sinks.
+- Naming `@Logger` among the event subscribers writes the app log, what the application a script describes does. Until a script configures its own, the app log goes to the system log's sinks, from its level (LOG-027).
+
+Every distribution declares a shared service named `Logger`, and it must be `@tessere/logger`'s, or offer the same methods: the runtime engine writes the system log through it, such as the record that names the distribution and its version when a service starts (DIST-004), and `tessere test` records each test's app log through it. `init` writes the logger and its sink, and `update` doesn't add them for you.
+
+> **Not available yet.** Layouts, which shape what each sink writes into an organization's logging standard. [examples/extended/services.yaml](../examples/extended/services.yaml) shows the draft.
+
+## The tessere command
+
+The bin that `init` writes reads the distribution from its own package, with `readDistribution`, and hands it to `main`, the framework's `tessere` command, whose exit code becomes the process's:
+
+```js
+#!/usr/bin/env node
+// bin/tessere.js
+import { fileURLToPath } from 'node:url';
+import { main, readDistribution } from '@tessere/framework';
+
+process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
+```
+
+`readDistribution` takes the name and version from `package.json`, and the `services.yaml` beside it. So `tessere --version` prints `@acme/tessere 1.0.0`, and the system log names it when a service starts. Every distribution's command is named `tessere`, so scripts, documentation and Dockerfiles work on any of them. Two distributions can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
+
+## Publishing it
+
+As an npm package, publish it as any other: `npm publish`. Its users install it with `npm install -g @acme/tessere`, and get its `tessere` command.
+
+As a Docker image, build it from the package with the `Dockerfile` that `init` wrote. It installs the package as npm would, so the image holds the distribution's dependencies and nothing else. Either pack the package, and any dependency that isn't on a registry the build can reach, into the `packages/` folder of the build context, or name the package on the registry:
+
+```bash
+# From the package, without publishing it:
+npm pack --pack-destination image/packages
+docker build --file Dockerfile --tag acme/tessere:1.0.0 image
+
+# From the registry, once it is published:
+docker build --file Dockerfile --build-arg DISTRIBUTION=@acme/tessere@1.0.0 --tag acme/tessere:1.0.0 .
+```
+
+So a distribution can be published as an npm package, as an image, or as both. On GitHub, a workflow can push the image to GitHub's container registry with its own token, as the [`publish-image` job](../.github/workflows/ci.yml) of Tessere's repository does for the Standard Distribution. For users who have Docker but not Node.js, the Standard Distribution's [`tessere` script](../packages/runtime/docker/tessere) runs an image as the `tessere` command, from a project's folder. It runs any distribution's image: set `TESSERE_IMAGE=acme/tessere:1.0.0`, or ship a copy of the script whose default image is yours. The image runs `tessere` as the entrypoint, as a user that isn't root, in the working folder `/work`, and by default validates and runs the script a service image copies to `/app/script` ([packages/runtime/SPEC.md](../packages/runtime/SPEC.md#4-docker-image)). A service image needs only:
+
+```dockerfile
+FROM acme/tessere:1.0.0
+COPY ./service /app/script
+```
+
+## Testing it
+
+Check the distribution with scripts of your own: validate them against it, and run them end to end. `Runtime`, the runtime engine, runs scripts on a distribution without its command:
+
+```ts
+import { fileURLToPath } from 'node:url';
+import { readDistribution, Runtime } from '@tessere/framework';
+
+const distribution = readDistribution(fileURLToPath(new URL('..', import.meta.url)));
+const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
+const { diagnostics } = await runtime.validate('test/index.tess');
+await runtime.close();
+```
+
+The Standard Distribution does this in [StandardDistribution.test.ts](../packages/runtime/src/StandardDistribution.test.ts), which validates a script that uses much of what its components offer, and [StandardComponents.test.ts](../packages/runtime/src/StandardComponents.test.ts), which runs its components end to end.
+
+## The Standard Distribution
+
+The Standard Distribution, [`@tessere/runtime`](../packages/runtime), is the distribution the Tessere project publishes, with the standard components. It is built as yours is: a `services.yaml`, the framework and the components it wires as dependencies, `@tessere/distro` as a devDependency, and a bin that runs the framework's command. The `distributions` step of the repository's `npm run lint` runs `tessere-distro check` on it. It differs from what `init` writes only in how it fits the repository: its bin is TypeScript, built into `dist/`, it exports its `distribution` for the repository's scripts and tests, and it has tests of its own.
+
+> **Not available yet.** Building on another distribution's wiring, such as adding to the Standard Distribution's without depending on all of its packages ([OQ-5](../SPEC.md#oq-5-distribution-build-tooling)); declarations of the system log's sinks and the logger, so that `update` wires them as it wires expression engines; exporting the service wiring for editors (DIST-005); and published images. Outside this repository, a distribution needs the `@tessere/*` packages from a registry.

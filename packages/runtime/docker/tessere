@@ -1,0 +1,91 @@
+#!/usr/bin/env bash
+#
+# The tessere command, run in the Docker image of the Standard Distribution
+# (RT-017), for those who would rather use Docker than install Node.js.
+# Download it into a project's folder, make it executable, and run it as
+# you would run tessere:
+#
+#   curl -fsSL -o tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+#   chmod +x tessere
+#   ./tessere validate --script service/index.tess
+#
+# It runs tessere in a container, with the working folder mounted at the
+# image's working folder, /work, so that the files a command names relative
+# to the working folder are the same in the container. Files outside it,
+# such as a --root above it, are not there. It pulls the image before its
+# first run; `docker pull` it again for a newer one.
+#
+# Environment:
+#   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/runtime:latest by
+#                        default, which every change to Tessere's main branch
+#                        publishes. A custom distribution's image works the
+#                        same way.
+#   TESSERE_NETWORK      The container's network. host by default, so that a
+#                        service's ports are the host's, and it reaches the
+#                        host's databases on localhost. Where host networking
+#                        isn't available, as on Docker Desktop without it
+#                        turned on, set it to bridge, and publish the ports in
+#                        TESSERE_DOCKER_OPTS.
+#   TESSERE_DOCKER_OPTS  More options for docker run, separated by spaces,
+#                        such as "-e PG_PASS -p 8080:8080".
+#
+# LOG_LEVEL, LOG_FORMAT and TZ are passed on when they are set. Give the
+# other variables a script reads in a .env file in the working folder, which
+# tessere reads, or as -e NAME in TESSERE_DOCKER_OPTS.
+
+set -euo pipefail
+
+image=${TESSERE_IMAGE:-ghcr.io/tesserehq/runtime:latest}
+network=${TESSERE_NETWORK:-host}
+
+if ! command -v docker >/dev/null 2>&1; then
+  echo "tessere: Docker isn't installed, or isn't on the PATH. See https://docs.docker.com/get-docker/" >&2
+  exit 127
+fi
+
+options=(--rm --network "$network" --mount "type=bind,src=$(pwd),dst=/work" --workdir /work)
+
+case "$(uname -s)" in
+  Linux*)
+    # As the user, so that the files a command writes, such as a bundle, are
+    # theirs.
+    options+=(--user "$(id -u):$(id -g)")
+    ;;
+  Darwin*)
+    # Docker Desktop gives the files it shares the user's ownership itself.
+    ;;
+  *)
+    echo "tessere: $(uname -s) isn't supported. Run this script in WSL, or install @tessere/runtime with npm" >&2
+    exit 2
+    ;;
+esac
+
+# A terminal, when the command runs in one, so that the log is written for
+# reading and Ctrl+C reaches it. Only when stdout and stderr are both
+# terminals, since a container's terminal joins them into one, and results
+# must stay apart from logs and errors (CLI-008).
+if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
+  options+=(--interactive --tty)
+fi
+
+for name in LOG_LEVEL LOG_FORMAT TZ; do
+  if [ -n "${!name:-}" ]; then
+    options+=(--env "$name")
+  fi
+done
+
+if [ -n "${TESSERE_DOCKER_OPTS:-}" ]; then
+  read -r -a extra <<<"$TESSERE_DOCKER_OPTS"
+  if [ "${#extra[@]}" -gt 0 ]; then
+    options+=("${extra[@]}")
+  fi
+fi
+
+# The image, pulled before its first run. Its progress goes to stderr, so
+# that stdout holds only what tessere gives.
+if ! docker image inspect "$image" >/dev/null 2>&1; then
+  echo "tessere: pulling $image" >&2
+  docker pull "$image" >&2
+fi
+
+exec docker run "${options[@]}" "$image" "$@"

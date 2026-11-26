@@ -1,8 +1,8 @@
 # @tessere/framework
 
-Loads a Tessere distribution, builds the components a service describes, and runs them.
+Loads a Tessere distribution, builds the components a service describes, and runs them. It also holds the runtime engine and the `tessere` command that every distribution is built on.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Most people use it through [`@tessere/runtime`](../runtime) and the `tessere` command; use it directly to run Tessere services from your own code.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Most people use it through a distribution, such as [`@tessere/runtime`](../runtime), and its `tessere` command; use it directly to build a distribution, or to run Tessere services from your own code.
 
 ## Installation
 
@@ -12,9 +12,42 @@ npm install @tessere/framework
 
 Requires Node.js 24 or later.
 
+## Building a distribution
+
+A distribution is an npm package that holds a `services.yaml`, depends on this package and on the components it wires, and has a bin that runs the `tessere` command with the distribution. [`tessere-distro init`](../distro) writes them for you, and `tessere-distro update` keeps `services.yaml` in step with the components you install. The bin is:
+
+```js
+#!/usr/bin/env node
+import { fileURLToPath } from 'node:url';
+import { main, readDistribution } from '@tessere/framework';
+
+// The distribution of this package: its name and version from package.json,
+// and the services.yaml beside it.
+process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
+```
+
+`main` parses the command line and runs the command, `validate`, `run`, `bundle` or `test`, and resolves with the exit code. `tessere --version` prints the distribution's name and version, and the system log names them when a service starts. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
+
+## Running scripts
+
+`Runtime`, the runtime engine, runs scripts on a distribution, as the `tessere` command does:
+
+```ts
+import { Runtime } from '@tessere/framework';
+import { distribution } from '@tessere/runtime';
+
+const runtime = await Runtime.create(distribution);
+const { diagnostics, project } = await runtime.start('index.tess');
+for (const diagnostic of diagnostics) console.error(String(diagnostic));
+// ...
+await runtime.close();
+```
+
+`runtime.validate(script)` only checks a script, `runtime.bundle(script, { target })` writes it as one file, and `runtime.test(path)` runs the tests of a path. A distribution must declare a `Logger` shared service, such as `@tessere/logger`'s.
+
 ## Usage
 
-A service starts in three steps:
+Without a script, a service starts in three steps:
 
 ```ts
 import { once } from 'node:events';

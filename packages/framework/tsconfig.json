@@ -17,6 +17,42 @@
     },
     {
       "path": "../components/schema"
+    },
+    {
+      "path": "../components/cli"
+    },
+    {
+      "path": "../components/console"
+    },
+    {
+      "path": "../components/test"
+    },
+    {
+      "path": "../components/config"
+    },
+    {
+      "path": "../components/connector-http"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/listener-http"
+    },
+    {
+      "path": "../components/listener-schedule"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/project"
+    },
+    {
+      "path": "../components/sink-console"
+    },
+    {
+      "path": "../components/workflow"
     }
   ]
 }

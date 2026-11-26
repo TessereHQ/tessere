@@ -1,12 +1,13 @@
 {
   "name": "@tessere/framework",
   "version": "0.1.0",
-  "description": "The Tessere framework: a runtime for microservices.",
+  "description": "The Tessere framework: the service locator, the runtime engine and the tessere command that every distribution is built on.",
   "keywords": [
     "tessere",
     "microservices",
     "framework",
-    "runtime"
+    "runtime",
+    "distribution"
   ],
   "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/framework#readme",
   "bugs": {
@@ -41,10 +42,24 @@
     "access": "public"
   },
   "dependencies": {
+    "@tessere/cli": "^0",
+    "@tessere/console": "^0",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",
     "@tessere/manifest": "^0",
     "@tessere/schema": "^0",
+    "@tessere/test": "^0",
     "yaml": "^2.9.1"
+  },
+  "devDependencies": {
+    "@tessere/config": "^0",
+    "@tessere/connector-http": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/listener-schedule": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/workflow": "^0"
   }
 }

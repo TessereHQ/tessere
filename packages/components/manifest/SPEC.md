@@ -149,6 +149,18 @@ Requirements:
 
   A manifest MAY also declare, at its top level beside `types`, the `formats` the package adds to the schema language of scripts (SCH-021): each by name, with its `type`, an optional `description`, and either a `pattern` or the `export` of the package that checks a value.
 
+- **CORE-044** (SHOULD) A manifest MAY declare, at its top level beside `types`, the `services` the package can provide to a distribution as shared services: each by the name it has in a service definition, with the `export` of the package that is its class, and optionally its `args` and `scope`, written as a service definition writes them (CORE-024), `expressions`, the indicator under which it is an expression engine (CORE-035), and `subscriber: true`, if it receives every event (CORE-041). The framework doesn't read them: `tessere-distro update` adds them to the service definition of a distribution that depends on the package ([packages/distro/SPEC.md](../../distro/SPEC.md#3-keeping-servicesyaml-in-step)). A package that provides no types, such as an expression engine, has a manifest for its services alone, with `types: {}`. For example:
+
+  ```yaml
+  # packages/components/expression-javascript/manifest.yaml
+  types: {}
+
+  services:
+    JavaScriptExpressions:
+      export: ExpressionEngine
+      expressions: js
+  ```
+
 - **CORE-017** (MUST) A manifest MUST be data only. Tools MUST be able to read it without loading or running the component's code.
 - **CORE-018** (MUST) Schemas in manifests MUST be written in JSON Schema, draft 2020-12, restricted to the profile in CORE-029, so that component authors use a notation they know and its tooling. Tessere adds one keyword, `x-tessere`, and no others. Its value is an object whose options say how a value may be written in a script:
 

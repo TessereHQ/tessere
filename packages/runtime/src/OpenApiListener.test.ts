@@ -2,17 +2,15 @@ import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode } from '@tessere/core';
-import { Runtime } from './Runtime';
+import { Runtime } from '@tessere/framework';
+import { distribution } from './index';
 
 // The OpenAPI listener on the Standard Distribution, from a script and a
 // document of the test's own, written to a directory of its own, so that
 // what the examples hold can't change what is tested.
 
-const root = fileURLToPath(new URL('../../..', import.meta.url));
-const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
 
@@ -131,7 +129,7 @@ function collection(node: ServiceModelNode | undefined, name: string): ServiceMo
 
 describe('an OpenApiListener on the Standard Distribution', () => {
   it("validates, with the types nested in it its own, and its document as a file's data", async () => {
-    const runtime = await Runtime.create(services, { env });
+    const runtime = await Runtime.create(distribution, { env });
     const { diagnostics, model } = await runtime.validate(await written());
     await runtime.close();
     expect(diagnostics).toEqual([]);
@@ -156,7 +154,7 @@ describe('an OpenApiListener on the Standard Distribution', () => {
     ['Route(sayHello)\n', 'Route(sayHello)\n        operation = 42\n', 'DSL_INVALID_VALUE'],
     ['Route(sayHello)\n', 'Route(sayHello)\n        method = "POST"\n', 'DSL_UNKNOWN_ATTRIBUTE'],
   ])('refuses %j changed to %j', async (from, to, code) => {
-    const runtime = await Runtime.create(services, { env });
+    const runtime = await Runtime.create(distribution, { env });
     const { diagnostics } = await runtime.validate(await written(replacing(from, to)));
     await runtime.close();
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toContain(code);
@@ -164,7 +162,7 @@ describe('an OpenApiListener on the Standard Distribution', () => {
 
   it('answers the operation of its document, and refuses a request the document does not allow', async () => {
     const port = await freePort();
-    const runtime = await Runtime.create(services, { env: { ...env, PORT: String(port) } });
+    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
     running.push(runtime);
     const { diagnostics, project } = await runtime.start(await written());
     expect(diagnostics).toEqual([]);
@@ -210,7 +208,7 @@ describe('an OpenApiListener on the Standard Distribution', () => {
   });
 
   it("doesn't start the service for a route whose operation the document doesn't have", async () => {
-    const runtime = await Runtime.create(services, { env: { ...env, PORT: String(await freePort()) } });
+    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(await freePort()) } });
     running.push(runtime);
     await expect(runtime.start(await written(replacing('Route(sayHello)', 'Route(sayHelo)')))).rejects.toThrow(
       /Cannot build OpenApiListener 'api' at .*: The OpenAPI listener 'api' can't start: The route 'sayHelo' implements the operation 'sayHelo', which the document doesn't have\. Available: sayHello/,

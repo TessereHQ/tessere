@@ -6,14 +6,21 @@ import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { passed, reportLines } from '@tessere/test';
 import type { FileResult } from '@tessere/test';
+import type { Distribution } from './Distribution';
 import { Runtime } from './Runtime';
 
-// `Runtime.test`: the tests of a script, in its *.test.tess files, run on the
-// Standard Distribution, with every connector and model mocked. Each test
+// `Runtime.test`: the tests of a script, in its *.test.tess files, run on a
+// distribution of the tests' own, with every connector and model mocked. Each test
 // here writes a project of its own (NFR-018).
 
-const root = fileURLToPath(new URL('../../..', import.meta.url));
-const services = join(root, 'packages/runtime/services.yaml');
+// The distribution these tests run scripts on: their own, test/services.yaml,
+// with only the components they use, so that what the Standard Distribution
+// wires can't change what they test.
+const distribution: Distribution = {
+  name: '@tessere/test-distribution',
+  version: '0.0.0',
+  services: fileURLToPath(new URL('../test/services.yaml', import.meta.url)),
+};
 
 const runtimes: Runtime[] = [];
 const dirs: string[] = [];
@@ -48,7 +55,7 @@ function freePort(): Promise<number> {
 }
 
 async function runtime(): Promise<Runtime> {
-  const created = await Runtime.create(services, { env: { LOG_LEVEL: 'fatal' } });
+  const created = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
   runtimes.push(created);
   return created;
 }

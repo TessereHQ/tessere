@@ -1,10 +1,12 @@
+import { readFileSync } from 'node:fs';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
-import { Runtime } from './Runtime';
+import { Runtime } from '@tessere/framework';
+import { distribution } from './index';
 
 // What the manifests of the Standard Distribution accept and refuse, and the
 // service model they build, for a project of the test's own that uses much
@@ -12,8 +14,6 @@ import { Runtime } from './Runtime';
 // that what the examples and the docs hold can't change what is tested
 // (NFR-018).
 
-const root = fileURLToPath(new URL('../../..', import.meta.url));
-const services = join(root, 'packages/runtime/services.yaml');
 // Keeps the system log out of the test output.
 const env = { LOG_LEVEL: 'fatal' };
 
@@ -361,7 +361,7 @@ async function written(edit: (source: string) => string): Promise<string> {
 }
 
 async function validate(edit: (source: string) => string = (source) => source) {
-  const runtime = await Runtime.create(services, { env });
+  const runtime = await Runtime.create(distribution, { env });
   try {
     return await runtime.validate(await written(edit));
   } finally {
@@ -377,6 +377,21 @@ function replacing(from: string, to: string): (source: string) => string {
     return source.replace(from, to);
   };
 }
+
+describe('the Standard Distribution', () => {
+  it('is this package, by its name and version (DIST-004), with its services.yaml (DIST-007)', () => {
+    const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
+      name: string;
+      version: string;
+    };
+    expect(distribution).toEqual({
+      name,
+      version,
+      services: fileURLToPath(new URL('../services.yaml', import.meta.url)),
+    });
+    expect(name).toBe('@tessere/runtime');
+  });
+});
 
 describe('a script on the Standard Distribution', () => {
   it('matches the manifests of the distribution', async () => {
