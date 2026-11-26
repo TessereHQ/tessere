@@ -1,0 +1,34 @@
+# @tessere/qa
+
+The end-to-end tests of the Tessere components: scripts that use them, validated and run by the runtime engine, as a service would run them. A private package of the [Tessere](https://github.com/TessereHQ/tessere) repository, which is never packed or published.
+
+## Why a package of its own
+
+A component's own tests can't run a script: components never depend on the framework, so the DSL, the service locator and the runtime engine aren't available to them. Those tests check the component's classes directly, with stand-ins for what they're given. Whether a script that uses the component validates, and whether the service it describes behaves as it should, can only be checked above the framework.
+
+That isn't a distribution's job either. A distribution's tests cover only what it adds: its name and version, its bin, and its wiring (NFR-019 in [SPEC.md](../../SPEC.md)). So the end-to-end tests live here, on a distribution of their own, [services.yaml](services.yaml), which wires the components they use. What the Standard Distribution wires, or where it lives, can't change what they test.
+
+## The tests
+
+- [Scripts.test.ts](src/Scripts.test.ts): what the components' manifests accept and refuse, and the service model they build, for a script that uses much of what they declare.
+- [Components.test.ts](src/Components.test.ts): an agent, an MCP server and client, the filesystem listener and connector, and the system log, run end to end.
+- [OpenApiListener.test.ts](src/OpenApiListener.test.ts): the OpenAPI listener, from a script and a document of its own.
+
+They follow the repository's rules for tests. Every script, document and data file a test uses is its own, written to a temporary directory, never one of the examples or the docs (NFR-018). Every external system, such as a model provider or a database, is a stand-in that runs in the test, so they run wherever `npm test` does (NFR-017).
+
+## Adding a test
+
+Import the distribution and run a script on it with `Runtime`, from `@tessere/framework`:
+
+```ts
+import { Runtime } from '@tessere/framework';
+import { distribution } from './index';
+
+const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
+const { diagnostics } = await runtime.validate(file);
+await runtime.close();
+```
+
+When a test needs a component that the distribution doesn't wire yet, add it to the `dependencies` in [package.json](package.json), run `npm install`, and then `npx tessere-distro update --dir packages/qa`, which adds it to `services.yaml`. The `distributions` step of `npm run lint` checks that the two stay in step.
+
+Run the tests with `npm test qa`.

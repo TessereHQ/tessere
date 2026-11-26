@@ -375,7 +375,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 - **An execution context** on `AsyncLocalStorage`, as the framework's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
 - **A memory sink**, which keeps each batch it is given: see [logger's tests](../packages/components/logger/src/index.test.ts).
 - **Creating a type through the service locator**, to test the manifest and the class together: see [framework's tests](../packages/framework/src/ServiceLocator.test.ts).
-- **Running a script end to end** with the runtime engine: see [the framework's tests](../packages/framework/src/Runtime.test.ts), on a distribution of their own, and [the Standard Distribution's](../packages/runtime/src/StandardComponents.test.ts).
+- **Running a script end to end** with the runtime engine: see [the framework's tests](../packages/framework/src/Runtime.test.ts), on a distribution of their own, and [the components' end-to-end tests](../packages/qa/src/Components.test.ts), in `packages/qa` (NFR-019).
 
 ### Documentation
 

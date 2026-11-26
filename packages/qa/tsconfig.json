@@ -1,0 +1,91 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../components/agent"
+    },
+    {
+      "path": "../components/config"
+    },
+    {
+      "path": "../components/connector-filesystem"
+    },
+    {
+      "path": "../components/connector-http"
+    },
+    {
+      "path": "../components/connector-mcp"
+    },
+    {
+      "path": "../components/connector-mongodb"
+    },
+    {
+      "path": "../components/connector-mysql"
+    },
+    {
+      "path": "../components/connector-postgres"
+    },
+    {
+      "path": "../components/expression-coffeescript"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/listener-filesystem"
+    },
+    {
+      "path": "../components/listener-http"
+    },
+    {
+      "path": "../components/listener-mcp"
+    },
+    {
+      "path": "../components/listener-openapi"
+    },
+    {
+      "path": "../components/listener-schedule"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/model-anthropic"
+    },
+    {
+      "path": "../components/model-bedrock"
+    },
+    {
+      "path": "../components/model-openai"
+    },
+    {
+      "path": "../components/project"
+    },
+    {
+      "path": "../components/sink-console"
+    },
+    {
+      "path": "../components/test"
+    },
+    {
+      "path": "../components/validator-jsonschema"
+    },
+    {
+      "path": "../components/workflow"
+    },
+    {
+      "path": "../framework"
+    },
+    {
+      "path": "../core"
+    }
+  ]
+}

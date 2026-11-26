@@ -22,7 +22,8 @@
     "packages/components/*",
     "packages/framework",
     "packages/runtime",
-    "packages/distro"
+    "packages/distro",
+    "packages/qa"
   ],
   "scripts": {
     "dev": "npx tsc -b --watch",

@@ -8,8 +8,9 @@
  *
  * `npm run lint` runs this as its `distributions` step, after the build; run directly, it needs
  * the packages built. It accepts no arguments. A distribution is a workspace package with a
- * `services.yaml` and a bin named `tessere`, such as the Standard Distribution in
- * `packages/runtime`. A component it wires that isn't one of its dependencies, a dependency it
+ * `services.yaml` that depends on `@tessere/framework`: the Standard Distribution in
+ * `packages/runtime`, and the distribution of the end-to-end tests in `packages/qa`, which has no
+ * bin. A component it wires that isn't one of its dependencies, a dependency it
  * doesn't wire, or a definition that doesn't load fails the check, and so does a warning, such as
  * a component that is a devDependency.
  */
@@ -20,7 +21,7 @@ import { packages, root } from './workspace.mjs';
 
 const distributions = packages.filter(({ path }) => {
   const metadata = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8'));
-  return existsSync(join(root, path, 'services.yaml')) && typeof metadata.bin?.tessere === 'string';
+  return existsSync(join(root, path, 'services.yaml')) && metadata.dependencies?.['@tessere/framework'] !== undefined;
 });
 
 let failed = 0;
@@ -46,5 +47,5 @@ if (failed > 0) {
   process.exit(1);
 }
 process.stderr.write(
-  `The services.yaml of ${distributions.map(({ path }) => path).join(', ')} ${distributions.length === 1 ? 'is' : 'are'} in step with ${distributions.length === 1 ? 'its' : 'their'} package.json.\n`,
+  `The services.yaml of ${new Intl.ListFormat('en').format(distributions.map(({ path }) => path))} ${distributions.length === 1 ? 'is' : 'are'} in step with ${distributions.length === 1 ? 'its' : 'their'} package.json.\n`,
 );

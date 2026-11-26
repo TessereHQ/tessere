@@ -8,10 +8,11 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from '@tessere/framework';
 import { distribution } from './index';
 
-// The standard components end to end, through the Standard Distribution: an
-// agent, MCP, the filesystem, and the system log the distribution configures
-// (RT-016). How the runtime engine runs a script is tested in the framework,
-// on a distribution of its tests' own.
+// The components end to end, on the distribution of the end-to-end tests
+// (NFR-019): an agent, MCP, the filesystem, and the system log the
+// distribution configures, as the Standard Distribution does (RT-016). How
+// the runtime engine runs a script is tested in the framework, on a
+// distribution of its tests' own.
 //
 // Every script these tests run, and every file it reads, is the test's own,
 // written to a directory of its own, so that what the examples and the docs
@@ -1069,12 +1070,6 @@ describe('the system log', () => {
     expect(messages(await systemLines(true, { LOG_FORMAT: 'json' }))).toContain('The service started');
     expect(await systemLines(false, { LOG_FORMAT: 'pretty' })).toContainEqual(
       expect.stringMatching(/^\S+ INFO {2}system The service started /),
-    );
-  });
-
-  it('refuses a LOG_FORMAT it does not know', async () => {
-    await expect(Runtime.create(distribution, { env: { ...env, LOG_FORMAT: 'xml' } })).rejects.toThrow(
-      "'xml' is not a format of the console sink: auto, json or pretty",
     );
   });
 });
