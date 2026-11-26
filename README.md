@@ -30,7 +30,7 @@ The preffered way of running Tessere is with Docker but its also possible to ins
 The [`tessere`](packages/runtime/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and it is the `tessere` command in every folder. It pulls the image before its first run:
 
 ```bash
-sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+sudo curl -fsSL -o /usr/local/bin/tessere https://tessere.dev/tessere
 sudo chmod +x /usr/local/bin/tessere
 tessere --version
 ```
