@@ -1632,10 +1632,12 @@ A workflow whose steps a model chooses at run time. It takes an id, which handle
 | `Tools`         | `Workflow(@id)` and `Agent(@id)`, each with `description` and `params`; `Connector(@id)`, below |          | None           | Per run    |
 | `maxTurns`      | Integer                                                                                         |          | `10`           | At start   |
 | `timeout`       | Integer, milliseconds                                                                           |          | `120000`       | At start   |
-| `tokenBudget`   | Integer, tokens, with the agents it calls                                                       |          | None           | At start   |
+| `tokenBudget`   | Integer, tokens, with the agents it calls and the prompt steps of its tools                     |          | None           | At start   |
 | `parallelTools` | Boolean                                                                                         |          | `true`         | —          |
 
-Expressions in `prompt`, `messages` and the tools' `params` read `config` and `params`. A tool's `params` are values the model neither chooses nor sees; their keys must be parameters of what the tool calls.
+Expressions in `prompt`, `messages` and the tools' `params` read `config` and `params`. A tool's `params` are values the model neither chooses nor sees; their keys must be parameters of what the tool calls. A key stays bound in a run in which its value is undefined, such as one read from a parameter the agent wasn't given: the model still doesn't see it, and a call of the tool fails without running it.
+
+A `tokenBudget` counts the tokens of every model call of a run, read and written, those read from the provider's cache included. It is checked before each call, so a run can go over it by the calls in flight when it runs out. When a run ends, at its `timeout` or because nobody follows it any more, the agents it called end too, as `AGENT_CANCELLED`, and so do the calls of the prompt steps in its tools' workflows; the other steps of those workflows finish on their own.
 
 `Connector(@id)` offers the tools of a connector that provides them, such as an [McpConnector](#mcpconnector). The agent lists them when a run starts, and the model sees each one with the name, description and input the connector's system gives it. A connector that provides no tools, such as an `HttpConnector`, is refused when the service starts.
 
@@ -1675,6 +1677,8 @@ Asks a model once, and stores its answer in the state under the step's id: the t
 | `prompt`       | The message                                                                                               | Yes      | Per step   |
 | `Result`       | A [schema](#schemas) of the answer, which the model is asked for, and which the answer is checked against |          | —          |
 
+In a workflow that an agent runs as a tool, the step spends from the agent's `tokenBudget`, and fails with `AGENT_BUDGET` when nothing is left. When the agent's run ends, the step's call is stopped, and the step fails with `AGENT_CANCELLED`.
+
 ### McpListener
 
 Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol. It takes an id. [Manifest](../packages/components/listener-mcp/manifest.yaml)
@@ -1689,7 +1693,7 @@ Lets agents elsewhere use workflows and agents as tools, over the Model Context 
 | `Config.drainTimeout` | Integer, milliseconds                                                              |          | `10000`   | At start    |
 | `Tools`               | `Workflow(@id)` and `Agent(@id)`, each with `description`, `params` and `Progress` | Yes      |           | Per request |
 
-`request` holds the MCP request's `method`, `path` and `headers`. A tool's `params` read `request` and `session`.
+`request` holds the MCP request's `method`, `path` and `headers`. A tool's `params` read `request` and `session`. A key of them stays bound for a request in which its value is undefined, such as one read from a header the request doesn't have: the client doesn't see the parameter, and a call of the tool is rejected, as `tool.rejected` with the reason `mapping`.
 
 A tool's `Progress` block tells a client that asks for progress on a call, with a progress token, of the run's events, as progress notifications before the result. It takes `events`, `nested` and [Event](#event) blocks, as a [Stream](#stream) does, but no `nestedText`: an agent's text isn't sent over MCP. A notification's message is the event's message, its name and its public data as JSON, or what an `Event` block's `data` gives: a string as it is, anything else as JSON.
 
@@ -2034,17 +2038,17 @@ The workflow also emits the events of its steps.
 
 ### Agent events
 
-| Event               | Level | Data                                                                                  |
-| ------------------- | ----- | ------------------------------------------------------------------------------------- |
-| `agent.started`     | debug | `params`                                                                              |
-| `agent.completed`   | debug | `result`, **`turns`**, **`duration`**                                                 |
-| `agent.failed`      | error | `error`, with its **`code`** and `message`; **`duration`**                            |
-| `agent.cancelled`   | info  | **`duration`**: nobody follows the run any more, as when a streaming client went away |
-| `turn.completed`    | debug | **`turn`**, **`stop`**, **`tools`**, **`duration`**                                   |
-| `tool.started`      | debug | **`tool`**, **`turn`**                                                                |
-| `tool.completed`    | debug | **`tool`**, **`turn`**, **`duration`**                                                |
-| `tool.failed`       | warn  | **`tool`**, **`turn`**, `error`, **`duration`**                                       |
-| `message.generated` | trace | `turn`, `text`, `calls`                                                               |
+| Event               | Level | Data                                                                                                                   |
+| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------- |
+| `agent.started`     | debug | `params`                                                                                                               |
+| `agent.completed`   | debug | `result`, **`turns`**, **`duration`**                                                                                  |
+| `agent.failed`      | error | `error`, with its **`code`** and `message`; **`duration`**                                                             |
+| `agent.cancelled`   | info  | **`duration`**: nobody follows the run any more, as when a streaming client went away, or the run that called it ended |
+| `turn.completed`    | debug | **`turn`**, **`stop`**, **`tools`**, **`duration`**                                                                    |
+| `tool.started`      | debug | **`tool`**, **`turn`**                                                                                                 |
+| `tool.completed`    | debug | **`tool`**, **`turn`**, **`duration`**                                                                                 |
+| `tool.failed`       | warn  | **`tool`**, **`turn`**, `error`, **`duration`**                                                                        |
+| `message.generated` | trace | `turn`, `text`, `calls`                                                                                                |
 
 ### Model events
 

@@ -270,17 +270,17 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
-| Event               | Level | When                                                                                  | Data                                                             |
-| ------------------- | ----- | ------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
-| `agent.started`     | debug | A run started                                                                         | `params`                                                         |
-| `agent.completed`   | debug | A run ended with an answer                                                            | `result`, `turns`, `duration`                                    |
-| `agent.failed`      | error | A run failed                                                                          | `error` (code and message), `duration`                           |
-| `agent.cancelled`   | info  | A run was cancelled: nobody follows it any more, as when a streaming client went away | `duration`                                                       |
-| `turn.completed`    | debug | The model replied                                                                     | `turn`, `stop`, `tools` it called, `duration`                    |
-| `tool.started`      | debug | The agent runs a tool the model asked for                                             | `tool`, `turn`                                                   |
-| `tool.completed`    | debug | A tool returned                                                                       | `tool`, `turn`, `duration`                                       |
-| `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told                            | `tool`, `turn`, `error`, `duration`                              |
-| `message.generated` | trace | The model's reply                                                                     | `turn`, `text`, `calls`. The only event with what the model said |
+| Event               | Level | When                                                                                                                   | Data                                                             |
+| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- |
+| `agent.started`     | debug | A run started                                                                                                          | `params`                                                         |
+| `agent.completed`   | debug | A run ended with an answer                                                                                             | `result`, `turns`, `duration`                                    |
+| `agent.failed`      | error | A run failed                                                                                                           | `error` (code and message), `duration`                           |
+| `agent.cancelled`   | info  | A run was cancelled: nobody follows it any more, as when a streaming client went away, or the run that called it ended | `duration`                                                       |
+| `turn.completed`    | debug | The model replied                                                                                                      | `turn`, `stop`, `tools` it called, `duration`                    |
+| `tool.started`      | debug | The agent runs a tool the model asked for                                                                              | `tool`, `turn`                                                   |
+| `tool.completed`    | debug | A tool returned                                                                                                        | `tool`, `turn`, `duration`                                       |
+| `tool.failed`       | warn  | A tool failed or rejected its arguments; the model is told                                                             | `tool`, `turn`, `error`, `duration`                              |
+| `message.generated` | trace | The model's reply                                                                                                      | `turn`, `text`, `calls`. The only event with what the model said |
 
 **`AnthropicModel`**, **`OpenAIModel`**, **`BedrockModel`** and every model type (MDL-005).
 

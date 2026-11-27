@@ -51,11 +51,36 @@ describe('McpTool', () => {
     expect(tool.paramsFor({ a: 2, b: 3 }, { a: 1 })).toEqual({ a: 1, b: 3 });
   });
 
-  it('wraps parameters that are not an object in a value, and leaves out undefined bound values', async () => {
-    const tool = new McpTool('w', workflow({ type: 'string' }), undefined, {
-      resolve: () => Promise.resolve({ a: undefined, b: 1 }),
+  it('keeps a parameter bound that the script gives no value, and cannot be called then', async () => {
+    const tool = new McpTool(
+      'w',
+      workflow({
+        type: 'object',
+        properties: [
+          { name: 'a', schema: { type: 'any' }, required: true },
+          { name: 'b', schema: { type: 'any' } },
+        ],
+      }),
+      undefined,
+      { resolve: () => Promise.resolve({ a: undefined }) },
+    );
+    const bound = await tool.getBound({});
+    expect(Object.keys(bound)).toEqual(['a']);
+    // A client does not see the parameter, and a value it gives all the same
+    // is not used.
+    expect(tool.definition(bound).inputSchema).toEqual({
+      type: 'object',
+      properties: { b: {} },
+      additionalProperties: false,
     });
-    expect(await tool.getBound({})).toEqual({ b: 1 });
+    expect(() => tool.paramsFor({ a: 'chosen', b: 1 }, bound)).toThrow(
+      "The params of the tool 'w' give no value for 'a'",
+    );
+  });
+
+  it('wraps parameters that are not an object in a value', async () => {
+    const tool = new McpTool('w', workflow({ type: 'string' }), undefined, undefined);
+    expect(await tool.getBound({})).toEqual({});
     expect(tool.definition({}).inputSchema).toEqual({
       type: 'object',
       properties: { value: { type: 'string' } },

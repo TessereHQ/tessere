@@ -162,11 +162,19 @@ function prettyLine(line: string) {
 }
 
 // A stand-in for the OpenAI Responses API, which answers with the next of the
-// responses it is given and keeps each request it receives.
+// responses it is given and keeps each request it receives. A response that
+// is `'never'` is not given: the request waits, until its client gives up on
+// it, which `abandoned` counts.
 async function openAIStandIn(
-  replies: ((request: { input: Record<string, unknown>[] }) => Record<string, unknown>[])[],
-): Promise<{ url: string; requests: Record<string, unknown>[]; close: () => Promise<void> }> {
+  replies: (((request: { input: Record<string, unknown>[] }) => Record<string, unknown>[]) | 'never')[],
+): Promise<{
+  url: string;
+  requests: Record<string, unknown>[];
+  abandoned: () => number;
+  close: () => Promise<void>;
+}> {
   const requests: Record<string, unknown>[] = [];
+  let abandoned = 0;
   const server = createHttpServer((request, response) => {
     let body = '';
     request.on('data', (chunk: Buffer) => (body += chunk.toString()));
@@ -180,7 +188,14 @@ async function openAIStandIn(
       }
       const parsed = JSON.parse(body) as { input: Record<string, unknown>[] };
       requests.push(parsed);
-      const output = replies.shift()?.(parsed) ?? [];
+      const next = replies.shift();
+      if (next === 'never') {
+        response.on('close', () => {
+          abandoned += 1;
+        });
+        return;
+      }
+      const output = next?.(parsed) ?? [];
       const reply = {
         id: 'resp',
         object: 'response',
@@ -234,12 +249,15 @@ async function openAIStandIn(
   return {
     url: `http://127.0.0.1:${port}/v1`,
     requests,
+    abandoned: () => abandoned,
     close: () =>
-      new Promise((resolve) =>
+      new Promise((resolve) => {
         server.close(() => {
           resolve();
-        }),
-      ),
+        });
+        // A request that was never answered would keep the server open.
+        server.closeAllConnections();
+      }),
   };
 }
 
@@ -1207,6 +1225,337 @@ describe('the steps of a workflow', () => {
       step: 'reply',
       error: { code: 'WORKFLOW_STEP_INVALID_PARAMS' },
     });
+  });
+});
+
+// Agents whose runs the script bounds: a tool with a parameter the script
+// binds, which an MCP listener offers too; a budget, with a tool whose
+// workflow asks a model itself; and a short timeout, with another agent as a
+// tool.
+const BOUNDS = `Project
+  title = "Order desk"
+
+  Config
+    port = %env(PORT, "8080")%
+    mcp_port = %env(MCP_PORT, "8090")%
+    openai_url = %env(OPENAI_BASE_URL)%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(orders)
+        method = "POST"
+        path = "/orders"
+
+        Handlers
+          Handler
+            Agent(@order-desk)
+              params
+                question = {{ request.body?.question }}
+                // The customer the request is for, which not every request names.
+                customerId = {{ request.headers["x-customer-id"] }}
+
+            Responders
+              Responder(answer)
+                body = {{ agent }}
+
+      Route(ticket)
+        method = "POST"
+        path = "/ticket"
+
+        Handlers
+          Handler
+            Agent(@ticket-desk)
+              params
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder(answer)
+                body = {{ agent }}
+
+      Route(packing)
+        method = "POST"
+        path = "/packing"
+
+        Handlers
+          Handler
+            Agent(@packing-desk)
+              params
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder(answer)
+                body = {{ agent }}
+
+  McpListener(tools)
+    Config
+      port = {{ config.mcp_port }}
+
+    Session
+      customerId = {{ request.headers["x-customer-id"] }}
+
+    Tools
+      Workflow(@find-orders)
+        params
+          customerId = {{ session.customerId }}
+
+  OpenAIModel(model)
+    Config
+      apiKey = "test-key"
+      model = "gpt-test"
+      baseUrl = {{ config.openai_url }}
+
+  Agent(order-desk)
+    description = "Answers a customer's questions about their orders"
+    model = @model
+    instructions = "Answer the customer's question."
+    prompt = {{ params.question }}
+
+    Params
+      question: string
+      customerId?: string
+
+    Result
+      answer: string
+
+    Tools
+      // The model can look up orders, but only those of the customer the
+      // request is for.
+      Workflow(@find-orders)
+        params
+          customerId = {{ params.customerId }}
+
+  // Each call of the tests' model counts for 120 tokens.
+  Agent(ticket-desk)
+    description = "Answers a support ticket"
+    model = @model
+    instructions = "Answer the ticket."
+    prompt = {{ params.question }}
+    tokenBudget = 200
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Workflow(@triage)
+
+  Agent(packing-desk)
+    description = "Answers questions about packing"
+    model = @model
+    instructions = "Answer the question."
+    prompt = {{ params.question }}
+    timeout = 1000
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Agent(@packaging-advisor)
+
+  // Its own timeout is the default, of two minutes.
+  Agent(packaging-advisor)
+    description = "Advises how to pack an item"
+    model = @model
+    instructions = "Advise on packing."
+    prompt = {{ params.item }}
+
+    Params
+      item: string
+
+  Workflow(find-orders)
+    description = "Counts a customer's orders"
+
+    Params
+      customerId: string
+      status?: string
+
+    Result
+      customer: string
+      orders: integer
+
+      resolver = {{ ({ customer: params.customerId, orders: 2 }) }}
+
+  Workflow(triage)
+    description = "Says which team handles a ticket"
+
+    Params
+      text: string
+
+    Result: any
+
+    Steps
+      PromptStep(team)
+        model = @model
+        prompt = "Which team handles this ticket? {{ params.text }}"
+`;
+
+// What the tests' model says: a call of a tool, or a text.
+const toolCall = (name: string, args: Record<string, unknown>) => ({
+  type: 'function_call',
+  id: 'fc_1',
+  call_id: 'call_1',
+  name,
+  arguments: JSON.stringify(args),
+});
+const said = (text: string) => ({
+  type: 'message',
+  id: 'msg_1',
+  role: 'assistant',
+  status: 'completed',
+  content: [{ type: 'output_text', text, annotations: [] }],
+});
+
+describe("the bounds of an agent's run", () => {
+  it('keeps a parameter the script binds from the model, and from an MCP client, also when it has no value', async () => {
+    // The model asks for another customer's orders, each time.
+    const asksForAnother = () => [toolCall('find-orders', { customerId: 'c2' })];
+    const answers = () => [said(JSON.stringify({ answer: 'Done' }))];
+    const openAI = await openAIStandIn([asksForAnother, answers, asksForAnother, answers]);
+    try {
+      const [port, mcpPort] = [await freePort(), await freePort()];
+      const runtime = await Runtime.create(distribution, {
+        env: { ...env, PORT: String(port), MCP_PORT: String(mcpPort), OPENAI_BASE_URL: openAI.url },
+      });
+      running.push(runtime);
+      const { diagnostics } = await runtime.start(await writeScript(BOUNDS));
+      expect(diagnostics).toEqual([]);
+
+      const ask = (headers: Record<string, string>) =>
+        fetch(`http://127.0.0.1:${port}/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json', ...headers },
+          body: JSON.stringify({ question: 'How many orders do I have?' }),
+        });
+      // What the model was given as the result of its one tool call.
+      const toolOutput = (request: Record<string, unknown> | undefined) => {
+        const items = (request?.input ?? []) as { type?: string; output?: string }[];
+        return JSON.parse(items.find(({ type }) => type === 'function_call_output')?.output ?? 'null') as unknown;
+      };
+
+      // A request for a customer: the model's choice of customer is not used.
+      expect((await ask({ 'x-customer-id': 'c1' })).status).toBe(200);
+      expect(toolOutput(openAI.requests[1])).toEqual({ customer: 'c1', orders: 2 });
+
+      // A request that names no customer: the model still does not see the
+      // parameter, and the tool does not run with the customer it chose.
+      expect((await ask({})).status).toBe(200);
+      const offered = openAI.requests.map(
+        (request) => (request.tools as { parameters: { properties: Record<string, unknown> } }[])[0]?.parameters,
+      );
+      expect(offered.map((parameters) => Object.keys(parameters?.properties ?? {}))).toEqual([
+        ['status'],
+        ['status'],
+        ['status'],
+        ['status'],
+      ]);
+      expect(toolOutput(openAI.requests[3])).toEqual({ error: 'The tool failed' });
+
+      // The same tool, for agents elsewhere.
+      const rpc = async (method: string, params: Record<string, unknown>, headers: Record<string, string> = {}) => {
+        const response = await fetch(`http://127.0.0.1:${mcpPort}/mcp`, {
+          method: 'POST',
+          headers: {
+            'content-type': 'application/json',
+            accept: 'application/json, text/event-stream',
+            'mcp-protocol-version': '2025-06-18',
+            ...headers,
+          },
+          body: JSON.stringify({ jsonrpc: '2.0', id: 1, method, params }),
+        });
+        const text = await response.text();
+        const data = text.split('\n').find((line) => line.startsWith('data: '));
+        return (JSON.parse(data === undefined ? text : data.slice(6)) as { result: Record<string, unknown> }).result;
+      };
+      const another = { name: 'find-orders', arguments: { customerId: 'c2' } };
+      expect(await rpc('tools/list', {})).toMatchObject({
+        tools: [{ name: 'find-orders', inputSchema: { properties: { status: { type: 'string' } } } }],
+      });
+      expect(JSON.stringify(await rpc('tools/list', {}))).not.toContain('customerId');
+      expect(await rpc('tools/call', another, { 'x-customer-id': 'c1' })).toMatchObject({
+        structuredContent: { customer: 'c1', orders: 2 },
+      });
+      expect(await rpc('tools/call', another)).toEqual({
+        content: [{ type: 'text', text: '{"error":"The arguments could not be mapped"}' }],
+        isError: true,
+      });
+    } finally {
+      await openAI.close();
+    }
+  });
+
+  it("counts a prompt step of a tool's workflow against the budget, and stops an agent it called when it is out of time", async () => {
+    const openAI = await openAIStandIn([
+      // The ticket desk: its first turn, then the prompt step of its tool,
+      // which together use up its budget, so that it is not asked again.
+      () => [toolCall('triage', { text: 'My parcel is late' })],
+      () => [said('orders')],
+      // The packing desk: its first turn, then the advisor it calls, whose
+      // model never answers.
+      () => [toolCall('packaging-advisor', { item: 'a glass vase' })],
+      'never',
+    ]);
+    const port = await freePort();
+    const runtime = await Runtime.create(distribution, {
+      env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port), OPENAI_BASE_URL: openAI.url },
+    });
+    const file = await writeScript(BOUNDS);
+    const statuses: number[] = [];
+    // How often the model had been asked after each request.
+    const asked: number[] = [];
+    let abandoned = 0;
+    const lines = await linesOn(process.stdout, async () => {
+      try {
+        const { diagnostics } = await runtime.start(file);
+        expect(diagnostics).toEqual([]);
+        for (const path of ['/ticket', '/packing']) {
+          const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ question: 'Can you help?' }),
+          });
+          statuses.push(response.status);
+          asked.push(openAI.requests.length);
+        }
+        // The advisor's call ends with the packing desk's run, long before
+        // its own two minutes are over.
+        for (let waited = 0; openAI.abandoned() === 0 && waited < 2000; waited += 20) {
+          await new Promise((resolve) => setTimeout(resolve, 20));
+        }
+        abandoned = openAI.abandoned();
+      } finally {
+        await runtime.close();
+        await openAI.close();
+      }
+    });
+    expect(statuses).toEqual([500, 500]);
+    // Two calls each: the ticket desk's second turn was never asked for,
+    // since its tool's prompt step had spent what its first turn left.
+    expect(asked).toEqual([2, 4]);
+    expect(abandoned).toBe(1);
+
+    const records = lines.map((line) => JSON.parse(line) as LogLine & { workflow?: { id?: string } });
+    const ended = records
+      .filter(({ event }) => event?.name === 'agent.failed' || event?.name === 'agent.cancelled')
+      .map(({ workflow, event }) => [
+        workflow?.id,
+        event?.name,
+        (event?.data?.error as { code?: string } | undefined)?.code,
+      ]);
+    expect(ended).toEqual(
+      expect.arrayContaining([
+        ['ticket-desk', 'agent.failed', 'AGENT_BUDGET'],
+        ['packing-desk', 'agent.failed', 'AGENT_TIMEOUT'],
+        ['packaging-advisor', 'agent.cancelled', undefined],
+      ]),
+    );
   });
 });
 

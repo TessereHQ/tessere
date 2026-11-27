@@ -18,11 +18,13 @@ import type {
 } from '@tessere/core';
 import { APP_LOG_LEVEL, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
-import { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';
+import { Agent } from './Agent';
 import type { AgentParams, AgentResult, AgentTool } from './Agent';
 import { ConnectorTools } from './ConnectorTools';
 import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ModelRequest, ToolCallPart } from './Model';
+import { PromptStep } from './PromptStep';
+import { TOKEN_BUDGET, TokenBudget } from './Run';
 import { ToolCall } from './ToolCall';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
@@ -358,6 +360,39 @@ describe('Agent', () => {
     expect(seen).toMatchObject([{ params: { weight: 1, country: 'NL' } }]);
   });
 
+  it('does not let the model give a parameter the script binds without a value', async () => {
+    const seen: unknown[] = [];
+    const events = new Events();
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 1, country: 'FR' })] },
+      { text: '{"answer":"Sorry"}' },
+    );
+    const tool = new ToolCall(
+      'shipping-cost',
+      shippingCost(seen),
+      undefined,
+      resolver(({ params }) => ({ country: (params as { home?: string }).home })),
+    );
+    const params = { schema: object({ question: { type: 'any' }, home: { type: 'any' } }, ['question', 'home']) };
+    // The agent is not given the home that the script binds the country to.
+    await agent(model, { tools: [tool], params, events }).run({ question: '?' }, {});
+    // The model still does not see the country, so it cannot choose one.
+    expect(model.requests[0]?.tools[0]?.inputSchema).toEqual({
+      type: 'object',
+      properties: { weight: { type: 'number', exclusiveMinimum: 0 } },
+      required: ['weight'],
+      additionalProperties: false,
+    });
+    // And the one it gave all the same is not used: the tool does not run.
+    const results = (model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>).results;
+    expect(results).toEqual([{ id: 'call-shipping-cost', output: '{"error":"The tool failed"}', isError: true }]);
+    expect(seen).toEqual([]);
+    expect(events.named('tool.failed')[0]?.data).toMatchObject({
+      tool: 'shipping-cost',
+      error: "The params of the tool 'shipping-cost' give no value for 'country'",
+    });
+  });
+
   it('runs tool calls one after another when parallel tools are off', async () => {
     const model = scripted(
       {
@@ -527,6 +562,110 @@ describe('Agent', () => {
     ]);
     // The advisor drew on the shipping assistant's budget: 100 - 20 - 30.
     expect(budget?.remaining()).toBe(40);
+  });
+
+  it('stops the agents it called when its run ends, which report that they were cancelled', async () => {
+    const signals: (AbortSignal | undefined)[] = [];
+    // A model that only stops when its call is aborted.
+    const waiting: IModel = {
+      getId: () => 'waiting',
+      generate: (request) =>
+        new Promise((_, reject) => {
+          signals.push(request.signal);
+          request.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('The request was aborted'));
+            },
+            { once: true },
+          );
+        }),
+    };
+    const advisorEvents = new Events();
+    // The advisor's own timeout, of two minutes, is far off.
+    const advisor = agent(waiting, { id: 'packaging-advisor', events: advisorEvents });
+    const model = scripted({ calls: [call('packaging-advisor', { question: 'Box or bag?' })] });
+    const assistant = agent(model, {
+      tools: [new ToolCall('packaging-advisor', advisor, undefined, undefined)],
+      timeout: 30,
+    });
+    await expect(assistant.run(ask('How do I pack it?'), {})).rejects.toMatchObject({ code: 'AGENT_TIMEOUT' });
+    // The advisor's run ends in its own time, just after its caller's.
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(signals.map((signal) => signal?.aborted)).toEqual([true]);
+    expect(advisorEvents.emitted.map(({ name }) => name)).toEqual(['agent.started', 'agent.cancelled']);
+  });
+
+  it("counts the prompt steps of its tools' workflows against its budget, and stops them with its run", async () => {
+    const text = resolver(() => 'Which team handles this ticket?');
+    const triage = (stepModel: IModel) =>
+      new ToolCall(
+        'triage',
+        new Workflow(
+          'triage',
+          'Says which team handles a ticket',
+          undefined,
+          undefined,
+          [
+            new PromptStep(
+              'team',
+              undefined,
+              stepModel,
+              undefined,
+              text,
+              undefined,
+              undefined,
+              undefined,
+              undefined,
+              store,
+            ),
+          ],
+          store,
+          new Events(),
+        ),
+        undefined,
+        undefined,
+      );
+
+    let budget: TokenBudget | undefined;
+    const stepModel = scripted(() => {
+      budget = store.get(TOKEN_BUDGET);
+      return { text: 'orders', usage: 30 };
+    });
+    const model = scripted({ calls: [call('triage', {})], usage: 20 }, { text: '{"answer":"Orders"}', usage: 10 });
+    await agent(model, { tools: [triage(stepModel)], tokenBudget: 100 }).run(ask('?'), {});
+    // The step drew on the agent's budget: 100 - 20 - 30 - 10.
+    expect(budget?.remaining()).toBe(40);
+
+    // With nothing left, the step does not ask its model, and the run ends.
+    const unasked = scripted({ text: 'orders' });
+    const spent = scripted({ calls: [call('triage', {})], usage: 20 });
+    await expect(agent(spent, { tools: [triage(unasked)], tokenBudget: 15 }).run(ask('?'), {})).rejects.toMatchObject({
+      code: 'AGENT_BUDGET',
+    });
+    expect(unasked.requests).toEqual([]);
+
+    // A step that is still asking its model stops when the run is out of time.
+    let signal: AbortSignal | undefined;
+    const waiting: IModel = {
+      getId: () => 'waiting',
+      generate: (request) =>
+        new Promise((_, reject) => {
+          signal = request.signal;
+          request.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('The request was aborted'));
+            },
+            { once: true },
+          );
+        }),
+    };
+    const late = scripted({ calls: [call('triage', {})] });
+    await expect(agent(late, { tools: [triage(waiting)], timeout: 30 }).run(ask('?'), {})).rejects.toMatchObject({
+      code: 'AGENT_TIMEOUT',
+    });
+    expect(signal?.aborted).toBe(true);
   });
 });
 

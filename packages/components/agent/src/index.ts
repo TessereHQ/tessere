@@ -23,5 +23,6 @@ export { ToolCall } from './ToolCall';
 export { ConnectorTools } from './ConnectorTools';
 export type { ConnectorTool } from './ConnectorTools';
 export { AgentStep } from './AgentStep';
-export { Agent, TOKEN_BUDGET, TokenBudget } from './Agent';
+export { Agent } from './Agent';
+export { RUN_SIGNAL, TOKEN_BUDGET, TokenBudget, tokensOf } from './Run';
 export type { AgentEvent, AgentParams, AgentResult, AgentTool } from './Agent';
