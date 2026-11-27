@@ -5,5 +5,15 @@
     "outDir": "dist"
   },
   "include": ["src"],
-  "references": [{ "path": "../../core" }, { "path": "../listener-http" }, { "path": "../schema" }]
+  "references": [
+    {
+      "path": "../../core"
+    },
+    {
+      "path": "../listener-http"
+    },
+    {
+      "path": "../openapi"
+    }
+  ]
 }

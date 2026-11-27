@@ -1,4 +1,3 @@
-import type { ValidateFunction } from 'ajv';
 import type {
   CheckError,
   HttpRequest,
@@ -8,20 +7,30 @@ import type {
   ResponseCheckResult,
   ResponseOrigin,
 } from '@tessere/listener-http';
-import type { Compiler } from './Compiler';
-import { errorsOf } from './Explain';
-import type { Place } from './Explain';
+import {
+  checkBody,
+  checkParameter,
+  compileOperation,
+  contentTypeError,
+  cookiesOf,
+  decode,
+  documentedFor,
+  errorsOf,
+  isJson,
+  matchOf,
+  mediaKey,
+  rawValueOf,
+  requiredError,
+} from '@tessere/openapi';
 import type {
-  DocumentedResponse,
-  MediaType,
+  CompiledOperation,
+  CompiledResponse,
+  Compiler,
   Operation,
   Parameter,
   ParameterLocation,
-  ResponseHeader,
-} from './Operations';
-import { cookiesOf, decode, rawValueOf } from './Parameters';
-import { isRecord } from './Pointer';
-import type { Direction } from './Schemas';
+  Place,
+} from '@tessere/openapi';
 
 /** A request as the handlers of an operation read it, once the listener has checked it (section 4 of the proposal). */
 export type OpenApiRequest = Omit<HttpRequest, 'params' | 'query' | 'headers'> & {
@@ -37,137 +46,15 @@ export type OpenApiRequest = Omit<HttpRequest, 'params' | 'query' | 'headers'> &
   operation: string | undefined;
 };
 
-// A place of the document, compiled: its schema, as the copy for its
-// direction has it, and a validator for it. Both undefined for a place
-// without a schema, whose values aren't checked.
-type Compiled = { readonly schema?: unknown; readonly validate?: ValidateFunction | undefined };
-
-type CompiledParameter = Compiled & { readonly parameter: Parameter };
-type CompiledMedia = Compiled & { readonly type: string };
-type CompiledHeader = Compiled & { readonly header: ResponseHeader };
-type CompiledResponse = {
-  readonly key: string;
-  readonly headers: readonly CompiledHeader[];
-  readonly content?: readonly CompiledMedia[] | undefined;
-};
+// The errors `@tessere/openapi` gives are those a route's check gives. Each
+// package declares the form, since the HTTP listener knows nothing of
+// OpenAPI, and this module gives the one as the other, so it fails to compile
+// if one changes without the other.
 
 const ORDER: readonly CheckError['in'][] = ['path', 'query', 'header', 'cookie', 'body'];
 
-/** Whether a media type is one whose body the listener reads as JSON. */
-export function isJson(type: string): boolean {
-  return type === 'application/json' || /^[^/]+\/[^;]+\+json$/.test(type);
-}
-
-/** Whether the listener reads bodies of a media type: JSON, or text. */
-export function isReadable(type: string): boolean {
-  return isJson(type) || type === 'text/plain';
-}
-
-/** A media type's type, without its parameters, in lower case. */
-export function mediaKey(type: unknown): string {
-  return typeof type === 'string' ? (type.split(';', 1)[0] ?? '').trim().toLowerCase() : '';
-}
-
-// The documented media type that a type matches: itself, else a range of
-// it, such as application/*, else */*.
-function matchOf<T extends { readonly type: string }>(content: readonly T[], type: string): T | undefined {
-  const range = `${type.split('/', 1)[0] ?? ''}/*`;
-  return (
-    content.find((media) => media.type === type) ??
-    content.find((media) => media.type === range) ??
-    content.find((media) => media.type === '*/*')
-  );
-}
-
-/** The documented response for a status: its own, its range's, such as 4XX, or the default. */
-export function documentedFor<T extends { readonly key: string }>(
-  responses: readonly T[],
-  status: number,
-): T | undefined {
-  return (
-    responses.find(({ key }) => key === String(status)) ??
-    responses.find(({ key }) => key === `${Math.floor(status / 100)}XX`) ??
-    responses.find(({ key }) => key === 'DEFAULT')
-  );
-}
-
-function contentTypeError(types: readonly string[], where: string): CheckError {
-  return {
-    in: 'header',
-    name: 'content-type',
-    path: '',
-    pointer: '/content-type',
-    problems: [
-      {
-        code: 'contentType',
-        message:
-          types.length === 0
-            ? `${where} has no body in the document`
-            : `content-type must be one of ${types.join(', ')}`,
-        allowed: types,
-      },
-    ],
-  };
-}
-
-function requiredError(place: Place): CheckError {
-  return {
-    in: place.in,
-    ...(place.name === undefined ? {} : { name: place.name }),
-    path: '',
-    pointer: place.name === undefined ? '' : `/${place.name.replaceAll('~', '~0').replaceAll('/', '~1')}`,
-    problems: [{ code: 'required', message: `${place.what} is required` }],
-  };
-}
-
 function lowerCaseKeys<T>(record: Readonly<Record<string, T>>): Record<string, T> {
   return Object.fromEntries(Object.entries(record).map(([key, value]) => [key.toLowerCase(), value]));
-}
-
-/**
- * Compiles the places of an operation that a check reads: its parameters'
- * and its body's schemas, and with `checkResponses`, its responses'.
- *
- * @throws Error if a schema can't be compiled, naming where it is.
- */
-export function compileOperation(
-  operation: Operation,
-  compiler: Compiler,
-  checkResponses: boolean,
-): {
-  parameters: CompiledParameter[];
-  body?: { required: boolean; content: CompiledMedia[] } | undefined;
-  responses: CompiledResponse[];
-} {
-  const place = (direction: Direction, pointer: string | undefined): Compiled => {
-    if (pointer === undefined) {
-      return {};
-    }
-    try {
-      return { schema: compiler.schemaAt(direction, pointer), validate: compiler.compile(direction, pointer) };
-    } catch (error) {
-      throw new Error(
-        `The schema at ${pointer} can't be compiled: ${error instanceof Error ? error.message : String(error)}`,
-        { cause: error },
-      );
-    }
-  };
-  const media = (direction: Direction, content: readonly MediaType[]): CompiledMedia[] =>
-    content.map(({ type, schema }) => ({ type, ...place(direction, schema) }));
-  return {
-    parameters: operation.parameters.map((parameter) => ({ parameter, ...place('request', parameter.schema) })),
-    body:
-      operation.body === undefined
-        ? undefined
-        : { required: operation.body.required, content: media('request', operation.body.content) },
-    responses: checkResponses
-      ? operation.responses.map((response: DocumentedResponse) => ({
-          key: response.key,
-          headers: response.headers.map((header) => ({ header, ...place('response', header.schema) })),
-          content: response.content === undefined ? undefined : media('response', response.content),
-        }))
-      : [],
-  };
 }
 
 /**
@@ -178,7 +65,7 @@ export function compileOperation(
  */
 export class OperationCheck implements IRouteCheck {
   readonly checkResponse?: (response: HttpResponse, origin: ResponseOrigin) => Promise<ResponseCheckResult>;
-  private readonly compiled: ReturnType<typeof compileOperation>;
+  private readonly compiled: CompiledOperation;
 
   /**
    * @param aliases The name the route gives each path parameter whose name
@@ -191,7 +78,9 @@ export class OperationCheck implements IRouteCheck {
     private readonly aliases: ReadonlyMap<string, string>,
     private readonly options: { readonly implemented: boolean; readonly checkResponses: boolean },
   ) {
-    this.compiled = compileOperation(operation, compiler, options.checkResponses && options.implemented);
+    this.compiled = compileOperation(operation, compiler, {
+      responses: options.checkResponses && options.implemented,
+    });
     if (options.checkResponses) {
       this.checkResponse = (response, origin) => Promise.resolve(this.response(response, origin));
     }
@@ -205,62 +94,37 @@ export class OperationCheck implements IRouteCheck {
     if (!this.options.implemented) {
       return { kind: 'unimplemented' };
     }
-    const { explainer, resolve } = this.compiler;
     const found = new Map<CheckError['in'], CheckError[]>(ORDER.map((where) => [where, []]));
-    const add = (...errors: CheckError[]) => {
+    const add = (errors: readonly CheckError[]) => {
       errors.forEach((error) => found.get(error.in)?.push(error));
     };
-    let statusCode = 400;
 
     // The body, against the media type it is of.
-    const { body } = this.compiled;
-    const given = request.body !== null && request.body !== undefined;
-    if (body !== undefined && !given && body.required) {
-      add(requiredError({ in: 'body', what: 'The body' }));
-    } else if (body !== undefined && given) {
-      const type = mediaKey(request.headers['content-type']);
-      const media = matchOf(body.content, type);
-      if (media === undefined || !isReadable(type)) {
-        statusCode = 415;
-        add(
-          contentTypeError(
-            body.content.map(({ type: documented }) => documented),
-            'The request',
-          ),
-        );
-      } else if (media.validate !== undefined && !media.validate(request.body)) {
-        add(...errorsOf(explainer.explain(media.schema, request.body), { in: 'body', what: 'The body' }));
-      }
-    }
+    const body = checkBody(this.compiled.body, request.body, request.headers['content-type'], this.compiler);
+    add(body.errors);
 
     // The parameters: decoded, converted, defaulted and checked.
     const cookies = cookiesOf(request.headers.cookie);
     const values: Record<ParameterLocation, Record<string, unknown>> = { path: {}, query: {}, header: {}, cookie: {} };
-    for (const { parameter, schema, validate } of this.compiled.parameters) {
-      const place: Place = { in: parameter.in, name: parameter.name, what: parameter.name };
-      const raw = rawValueOf(parameter, schema, resolve, { ...request, cookies }, this.aliases.get(parameter.name));
-      if (raw === undefined) {
-        const fallback = isRecord(schema) ? defaultOf(schema, resolve) : undefined;
-        if (parameter.required) {
-          add(requiredError(place));
-        } else if (fallback !== undefined) {
-          values[parameter.in][parameter.name] = structuredClone(fallback);
-        }
-        continue;
-      }
-      const decoded = decode(parameter, raw, schema, resolve);
-      if (!decoded.ok) {
-        add(...errorsOf([{ keys: [], code: 'type', text: decoded.text }], place));
-      } else if (validate !== undefined && !validate(decoded.value)) {
-        add(...errorsOf(explainer.explain(schema, decoded.value), place));
-      } else {
-        values[parameter.in][parameter.name] = decoded.value;
+    for (const compiled of this.compiled.parameters) {
+      const { parameter, schema } = compiled;
+      const raw = rawValueOf(
+        parameter,
+        schema,
+        this.compiler.resolve,
+        { ...request, cookies },
+        this.aliases.get(parameter.name),
+      );
+      const checked = checkParameter(compiled, raw, this.compiler);
+      add(checked.errors);
+      if (checked.given) {
+        values[parameter.in][parameter.name] = checked.value;
       }
     }
 
     const errors = ORDER.flatMap((where) => found.get(where) ?? []);
     if (errors.length > 0) {
-      return { kind: 'rejected', statusCode, errors };
+      return { kind: 'rejected', statusCode: body.unsupported ? 415 : 400, errors };
     }
     const accepted: OpenApiRequest = {
       ...request,
@@ -376,19 +240,4 @@ export class OperationCheck implements IRouteCheck {
     }
     return errorsOf(this.compiler.explainer.explain(media.schema, value), { in: 'body', what: 'The body' });
   }
-}
-
-// The default of a parameter's schema, through its `$ref`s.
-function defaultOf(schema: Record<string, unknown>, resolve: (ref: string) => unknown): unknown {
-  let current: unknown = schema;
-  for (let hops = 0; hops < 32 && isRecord(current); hops += 1) {
-    if (Object.hasOwn(current, 'default')) {
-      return current.default;
-    }
-    if (typeof current.$ref !== 'string') {
-      return undefined;
-    }
-    current = resolve(current.$ref);
-  }
-  return undefined;
 }

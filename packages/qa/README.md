@@ -13,6 +13,7 @@ That isn't a distribution's job either. A distribution's tests cover only what i
 - [Scripts.test.ts](src/Scripts.test.ts): what the components' manifests accept and refuse, and the service model they build, for a script that uses much of what they declare.
 - [Components.test.ts](src/Components.test.ts): an agent, an MCP server and client, the filesystem listener and connector, and the system log, run end to end.
 - [OpenApiListener.test.ts](src/OpenApiListener.test.ts): the OpenAPI listener, from a script and a document of its own.
+- [OpenApiConnector.test.ts](src/OpenApiConnector.test.ts): the OpenAPI connector, calling an OpenAPI listener of the same document over a real socket, from a script and documents of its own.
 
 They follow the repository's rules for tests. Every script, document and data file a test uses is its own, written to a temporary directory, never one of the examples or the docs (NFR-018). Every external system, such as a model provider or a database, is a stand-in that runs in the test, so they run wherever `npm test` does (NFR-017).
 

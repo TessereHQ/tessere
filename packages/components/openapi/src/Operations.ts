@@ -3,7 +3,7 @@ import { isRecord, toPointer, valueAt } from './Pointer';
 /** Where a parameter is. */
 export type ParameterLocation = 'path' | 'query' | 'header' | 'cookie';
 
-/** A parameter of an operation, as the listener reads it. */
+/** A parameter of an operation. */
 export type Parameter = {
   readonly name: string;
   readonly in: ParameterLocation;
@@ -195,6 +195,20 @@ export function operationsOf(data: Readonly<Record<string, unknown>>): Operation
       ];
     });
   });
+}
+
+/**
+ * The operationIds that more than one operation has, in the order the
+ * document first writes them, each with the operations that have it.
+ */
+export function duplicateIds(operations: readonly Operation[]): { id: string; operations: Operation[] }[] {
+  const byId = new Map<string, Operation[]>();
+  for (const operation of operations) {
+    if (operation.id !== undefined) {
+      byId.set(operation.id, [...(byId.get(operation.id) ?? []), operation]);
+    }
+  }
+  return [...byId].flatMap(([id, having]) => (having.length > 1 ? [{ id, operations: having }] : []));
 }
 
 /** How an operation is named in messages: by its operationId, or else by its method and path. */

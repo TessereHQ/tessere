@@ -89,6 +89,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/listener-filesystem`  | `FilesystemListener`, `Watcher`                                                                                         | [Working with files](#working-with-files)                                         |
 | `@tessere/listener-mcp`         | `McpListener`                                                                                                           | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 | `@tessere/connector-http`       | `HttpConnector`                                                                                                         | [Calling other systems](#calling-other-systems)                                   |
+| `@tessere/connector-openapi`    | `OpenApiConnector`                                                                                                      | [Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document) |
 | `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                                   | [Working with files](#working-with-files)                                         |
 | `@tessere/connector-mcp`        | `McpConnector`                                                                                                          | [Using tools from MCP servers](#using-tools-from-mcp-servers)                     |
 | `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                            | [Working with a database](#working-with-a-database)                               |
@@ -1018,13 +1019,15 @@ Requests are always checked, since they come from outside.
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has five:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has seven:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
+- `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
 - `McpConnector` calls the tools of MCP servers ([Using tools from MCP servers](#using-tools-from-mcp-servers)).
 - `FilesystemConnector` reads and writes files ([Working with files](#working-with-files)).
 - `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
 - `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
+- `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
@@ -1096,6 +1099,84 @@ To send a body, give `body` in `options`. How it is sent depends on the content 
 - With `application/json`, or another JSON type such as `application/problem+json`, the body is sent as JSON.
 - With `application/x-www-form-urlencoded`, an object is sent as a form.
 - With any other content type, the body must be text, such as XML built with a template.
+
+### Calling an API by its OpenAPI document
+
+Many APIs publish an OpenAPI document: a description of their operations, with the parameters and the body each one takes. With an `HttpConnector`, a step writes the method, the path and the body of a call itself, and nothing checks them. A missing parameter or a wrong body is only found when the other system answers 400.
+
+An `OpenApiConnector` is an HTTP connector that reads that document. A step names an operation, and gives its parameters and its body as values. The connector writes them into the request the way the document says, and checks the request against the document before it sends anything.
+
+> A draft, described in [the proposal](proposals/openapi-connector.md).
+
+Keep a copy of the API's document in your project, and declare the connector with it:
+
+```text
+OpenApiConnector(warehouse)
+  Config
+    spec = %yaml("warehouse.yaml")%
+    baseUrl = {{ config.warehouse_url }}
+    headers
+      Authorization = "Bearer {{ config.warehouse_token }}"
+```
+
+`spec` is the document: OpenAPI 3.0 or 3.1, in one file. It is read when the service starts, and a document that isn't valid stops the start. `baseUrl` is where every call goes. The servers the document lists are not used, so a test environment never calls production because a file says so. `headers`, `timeout`, `retryCount` and `retryDelay` work as an `HttpConnector`'s do.
+
+A step names its operation by the `operationId` the document gives it:
+
+```text
+ConnectorStep(stock)
+  connector = @warehouse
+  options
+    operationId = "getStock"
+    params
+      item = {{ params.item }}
+    query
+      warehouses = ["north", "south"]
+```
+
+The rest of `options` is the request, by where its values go:
+
+| In `options` | What it holds                                                 |
+| ------------ | ------------------------------------------------------------- |
+| `params`     | The parameters in the path, such as `item` of `/stock/{item}` |
+| `query`      | The query parameters                                          |
+| `headers`    | Headers, which replace the connector's of the same name       |
+| `cookies`    | The cookie parameters                                         |
+| `body`       | The body                                                      |
+
+You give values, not text. A list is written as a list, and the connector writes it the way the document says: here as `warehouses=north&warehouses=south`. A value in the path is percent-encoded, so it can't change which path is called.
+
+An operation without an `operationId` is named by its method and its path. The path is written as the document writes it, with the names of its parameters, whose values stay in `params`:
+
+```text
+ConnectorStep(reservation)
+  connector = @warehouse
+  options
+    method = "POST"
+    path = "/stock/{item}/reservations"
+    params
+      item = {{ params.item }}
+    body
+      quantity = {{ params.quantity }}
+```
+
+`operationId`, `method` and `path` can't be expressions: which operation a step calls is fixed in the script.
+
+Before each call, the connector checks:
+
+- every parameter the operation declares, against its schema, and that the required ones are there;
+- that `params`, `query` and `cookies` hold no name the operation doesn't declare, which is most often a typo;
+- the body: that one the operation requires is there, and that it matches its schema.
+
+A request that doesn't match is never sent. The step fails, and so the workflow, with the code `OPENAPI_INVALID_REQUEST` and a message that says what is wrong, such as `quantity must be at least 1`. The log has the same, as a `call.rejected` event. A workflow can't catch a step that fails, so when its values come from a caller, check them in the workflow's own `Params` first: a caller's mistake is then answered as theirs, with a 400, rather than as a failure.
+
+Three things are not checked, and are good to know:
+
+- **The operation's name, before the step runs.** `tessere validate` doesn't read the document, so a misspelt `operationId` passes it, and fails when its step first runs.
+- **Responses.** The step stores the response as an `HttpConnector`'s step does ([The response](#the-response)), whatever the document says of it. A response with an error status doesn't fail the step.
+- **Requests in tests.** In `tessere test`, a mock stands in for the connector, so a test's requests are not checked against the document.
+
+The [Reference](reference.md#openapiconnector) has every rule, and [examples/hello-openapi-client](../examples/hello-openapi-client/index.tess) is a service that calls another by its document.
 
 ## Running workflows on a schedule
 
@@ -1901,6 +1982,6 @@ Building components and distributions is beyond the scope of this guide: [Intern
 - The [Reference](reference.md): every block, attribute, command and event.
 - [Testing Tessere scripts](testing.md), to test a script before you run it.
 - The examples: [hello](../examples/hello/index.tess), the smallest service; the [tutorial's script](index.tess); [logging](../examples/logging); [tea-shop](../examples/tea-shop), for bundles, sub-workflows and delays, and a project of many files; and [extended](../examples/extended/index.tess), which shows every feature, including some that don't run yet.
-- The smallest example of each feature: [hello-schedule](../examples/hello-schedule/index.tess), [hello-files](../examples/hello-files/index.tess), [hello-agent](../examples/hello-agent/index.tess), [hello-mcp](../examples/hello-mcp/index.tess) and [hello-mcp-client](../examples/hello-mcp-client/index.tess).
+- The smallest example of each feature: [hello-schedule](../examples/hello-schedule/index.tess), [hello-files](../examples/hello-files/index.tess), [hello-agent](../examples/hello-agent/index.tess), [hello-mcp](../examples/hello-mcp/index.tess), [hello-mcp-client](../examples/hello-mcp-client/index.tess), [hello-openapi](../examples/hello-openapi/index.tess) and [hello-openapi-client](../examples/hello-openapi-client/index.tess).
 - [Internals](internals.md), to build components and distributions.
 - The [specification](../SPEC.md), for the whole design and what is planned.

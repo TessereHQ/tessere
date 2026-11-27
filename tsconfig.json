@@ -41,6 +41,9 @@
       "path": "packages/components/connector-mysql"
     },
     {
+      "path": "packages/components/connector-openapi"
+    },
+    {
       "path": "packages/components/connector-postgres"
     },
     {
@@ -105,6 +108,9 @@
     },
     {
       "path": "packages/components/model-openai"
+    },
+    {
+      "path": "packages/components/openapi"
     },
     {
       "path": "packages/components/project"

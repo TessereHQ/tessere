@@ -34,6 +34,7 @@
     "@tessere/connector-mcp": "^0",
     "@tessere/connector-mongodb": "^0",
     "@tessere/connector-mysql": "^0",
+    "@tessere/connector-openapi": "^0",
     "@tessere/connector-postgres": "^0",
     "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",

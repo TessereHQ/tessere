@@ -1,5 +1,5 @@
 import type { Handler } from '@tessere/listener-http';
-import type { Operation } from './Operations';
+import type { Operation } from '@tessere/openapi';
 
 /** A status a route's responders give, and how a message names the responder that gives it. */
 export type GivenStatus = { readonly status: number; readonly responder: string };

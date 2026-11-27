@@ -1,0 +1,8 @@
+# Start examples/hello-openapi first, then this service with PORT=8081.
+GET http://localhost:8081/greet/Bob
+
+###
+
+# Never sent to the API: the name is longer than its document allows. Answered
+# with 500, and the log says what is wrong with the request.
+GET http://localhost:8081/greet/a-name-that-is-longer-than-the-forty-characters-allowed

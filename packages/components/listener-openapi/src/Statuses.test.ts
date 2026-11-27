@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { Handler, HttpResponder } from '@tessere/listener-http';
-import type { Operation } from './Operations';
+import type { Operation } from '@tessere/openapi';
 import { givenStatuses, keyCovers, unanswered } from './Statuses';
 
 function responder(id: string | undefined, status: number | undefined): HttpResponder {

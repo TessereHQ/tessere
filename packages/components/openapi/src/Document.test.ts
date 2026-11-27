@@ -54,4 +54,19 @@ describe('reading a document', () => {
     expect(problems).toHaveLength(1);
     expect(problems[0]).toMatch(/^The document isn't valid OpenAPI 3\.1: \/ must have required property 'info'/);
   });
+
+  it('refuses an operationId that more than one operation has, naming them', async () => {
+    const response = { responses: { '200': { description: 'ok' } } };
+    const spec = {
+      openapi: '3.1.0',
+      info,
+      paths: {
+        '/orders': { get: { operationId: 'orders', ...response }, post: { operationId: 'orders', ...response } },
+        '/items': { get: { operationId: 'items', ...response } },
+      },
+    };
+    await expect(problemsOf(spec)).resolves.toEqual([
+      "The document gives the operationId 'orders' to more than one operation: GET /orders, POST /orders",
+    ]);
+  });
 });
