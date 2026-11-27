@@ -4,6 +4,8 @@ export { Handler } from './Handler';
 export { Route } from './Route';
 export type { HttpMethod, RouteExtension } from './Route';
 export { HttpResponder } from './HttpResponder';
+export { Validator, ValidatorResponder } from './Validator';
+export type { ValidatorPart, ValidatorResult } from './Validator';
 export { AgentCall, WorkflowCall } from './WorkflowCall';
 export type {
   CheckError,

@@ -9,6 +9,7 @@ import type {
   ILogger,
   IResolver,
   ListenerContext,
+  Schema,
   Session,
   WorkflowRequest,
   WorkflowResolver,
@@ -21,6 +22,7 @@ import type { HttpListenerConfig, HttpListenerOptions } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
 import type { HttpMethod } from './Route';
+import { Validator, ValidatorResponder } from './Validator';
 import { AgentCall, WorkflowCall } from './WorkflowCall';
 
 type LogEntry = {
@@ -177,7 +179,14 @@ function responder(
 
 function handler(
   workflowId: string,
-  options: { id?: string; params?: Read; store?: Read; responders?: HttpResponder[]; agent?: boolean } = {},
+  options: {
+    id?: string;
+    params?: Read;
+    store?: Read;
+    responders?: HttpResponder[];
+    agent?: boolean;
+    validators?: Validator[];
+  } = {},
 ): Handler {
   const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
   const call = new WorkflowCall(workflowId, optional(options.params));
@@ -187,6 +196,36 @@ function handler(
     options.agent === true ? new AgentCall(workflowId, optional(options.params)) : undefined,
     optional(options.store),
     options.responders ?? [responder('ok', { body: () => ({ done: true }) })],
+    options.validators,
+  );
+}
+
+// A validator whose responder says what was wrong, as `errors` gives it.
+function validator(
+  id: string | undefined,
+  options: {
+    body?: Schema;
+    query?: Schema;
+    condition?: Read;
+    responder?: string;
+    statusCode?: number;
+    answer?: Read;
+  } = {},
+): Validator {
+  const part = (schema: Schema | undefined) => (schema === undefined ? undefined : { schema });
+  return new Validator(
+    id,
+    part(options.body),
+    part(options.query),
+    undefined,
+    undefined,
+    options.condition === undefined ? undefined : resolver(options.condition),
+    new ValidatorResponder(
+      options.responder,
+      options.statusCode,
+      undefined,
+      resolver(options.answer ?? (({ errors }) => ({ errors: errors ?? 'none' }))),
+    ),
   );
 }
 
@@ -600,6 +639,214 @@ describe('handlers', () => {
         data: { workflow: 'w', reason: 'store', error: 'The store of a handler must give an object' },
       },
     ]);
+  });
+});
+
+describe('validators', () => {
+  const named: Schema = {
+    type: 'object',
+    properties: [{ name: 'name', schema: { type: 'string', minLength: 1 }, required: true }],
+  };
+  const paged: Schema = {
+    type: 'object',
+    properties: [{ name: 'page', schema: { type: 'integer' }, default: 1 }],
+  };
+
+  it("answer a request that doesn't pass with their responder, before the handler calls anything", async () => {
+    const { url, events, calls } = await serve([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            id: 'register',
+            validators: [validator('has-name', { body: named, responder: 'no-name', statusCode: 422 })],
+          }),
+        ],
+      }),
+    ]);
+    const response = await post(`${url}/things`, { name: '' });
+    expect(response.status).toBe(422);
+    expect(await response.json()).toEqual({
+      errors: [
+        {
+          in: 'body',
+          path: 'name',
+          pointer: '/name',
+          problems: [{ code: 'minLength', message: 'name must be at least 1 characters long' }],
+        },
+      ],
+    });
+    expect(calls.workflows).toEqual([]);
+    expect(events.outcomes()).toEqual([
+      {
+        name: 'request.rejected',
+        data: {
+          route: 'my-route',
+          handler: 'register',
+          validator: 'has-name',
+          responder: 'no-name',
+          reason: 'validation',
+          problems: [
+            { in: 'body', path: 'name', code: 'minLength', message: 'name must be at least 1 characters long' },
+          ],
+          method: 'POST',
+          path: '/things',
+          statusCode: 422,
+          duration: expect.any(Number),
+        },
+        session: { id: 's1' },
+      },
+    ]);
+  });
+
+  it('answer 400 unless their responder sets a status, and name neither a validator nor a responder without an id', async () => {
+    const { url, events } = await serve([
+      route({ handlers: [handler('my-workflow', { validators: [validator(undefined, { body: named })] })] }),
+    ]);
+    expect((await post(`${url}/things`, {})).status).toBe(400);
+    const data = events.outcomes()[0]?.data as Record<string, unknown>;
+    expect(data).toMatchObject({ reason: 'validation', statusCode: 400 });
+    expect(Object.keys(data)).toEqual(expect.not.arrayContaining(['handler', 'validator', 'responder']));
+  });
+
+  it('let a request that passes go on, with its values converted for what follows', async () => {
+    const { url, calls } = await serve([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            validators: [validator('paged', { query: paged })],
+            params: ({ request }) => ({ page: (request as HttpRequest).query.page }),
+            responders: [responder('ok', { body: ({ request }) => (request as HttpRequest).query })],
+          }),
+        ],
+      }),
+    ]);
+    const second = await post(`${url}/things?page=2`, {});
+    expect(second.status).toBe(200);
+    expect(await second.json()).toEqual({ page: 2 });
+    // A parameter that is left out gets its default.
+    expect(await (await post(`${url}/things`, {})).json()).toEqual({ page: 1 });
+    expect(calls.workflows.map(({ params }) => params)).toEqual([{ page: 2 }, { page: 1 }]);
+  });
+
+  it('are checked in order, and stop at the first that the request does not pass', async () => {
+    const checked: string[] = [];
+    const condition = (id: string, holds: boolean) =>
+      validator(id, {
+        condition: () => {
+          checked.push(id);
+          return holds;
+        },
+        answer: ({ errors }) => ({ refusedBy: id, errors: errors ?? 'none' }),
+      });
+    const { url, calls } = await serve([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            validators: [condition('first', true), condition('second', false), condition('third', false)],
+          }),
+        ],
+      }),
+    ]);
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(400);
+    // A condition that doesn't hold has nothing to list as errors.
+    expect(await response.json()).toEqual({ refusedBy: 'second', errors: 'none' });
+    expect(checked).toEqual(['first', 'second']);
+    expect(calls.workflows).toEqual([]);
+  });
+
+  it("fail the request when a condition can't be evaluated, naming the validator", async () => {
+    const { url, events, calls } = await serve([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            validators: [
+              validator('in-order', {
+                condition: ({ request }) => ((request as HttpRequest).body as { until: string }).until.length > 0,
+              }),
+            ],
+          }),
+        ],
+      }),
+    ]);
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(calls.workflows).toEqual([]);
+    expect(events.outcomes()).toMatchObject([
+      {
+        name: 'request.failed',
+        data: { reason: 'validator', validator: 'in-order', error: expect.stringContaining('length') },
+      },
+    ]);
+  });
+
+  it('fail the request when their responder fails, naming it', async () => {
+    const { url, events } = await serve([
+      route({
+        handlers: [
+          handler('my-workflow', {
+            validators: [
+              validator('has-name', {
+                body: named,
+                responder: 'no-name',
+                answer: () => {
+                  throw new Error('boom');
+                },
+              }),
+            ],
+          }),
+        ],
+      }),
+    ]);
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect(events.outcomes()).toMatchObject([
+      {
+        name: 'request.failed',
+        data: { reason: 'responder', validator: 'has-name', responder: 'no-name', error: 'boom' },
+      },
+    ]);
+  });
+
+  it('of a later handler are checked after the handlers before it have run, and read what those left', async () => {
+    const lookup = handler('find-limit', {
+      store: ({ workflow }) => ({ limit: (workflow as { limit: number }).limit }),
+      responders: [],
+    });
+    const order = handler('place-order', {
+      validators: [
+        validator('within-limit', {
+          condition: ({ request, vars, workflow }) =>
+            ((request as HttpRequest).body as { quantity: number }).quantity <= (vars as { limit: number }).limit &&
+            (workflow as { limit: number }).limit === 5,
+          statusCode: 409,
+        }),
+      ],
+    });
+    const { url, calls } = await serve([route({ handlers: [lookup, order] })], () => ({ limit: 5 }));
+
+    expect((await post(`${url}/things`, { quantity: 9 })).status).toBe(409);
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['find-limit']);
+
+    expect((await post(`${url}/things`, { quantity: 3 })).status).toBe(200);
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['find-limit', 'find-limit', 'place-order']);
+  });
+
+  it('alone make a handler that passes a request on to the next, so that routes can share checks', async () => {
+    const checks = new Handler('checks', undefined, undefined, undefined, undefined, [
+      validator('has-name', { body: named }),
+    ]);
+    const { url, calls, events } = await serve([route({ handlers: [checks, handler('my-workflow')] })]);
+
+    expect((await post(`${url}/things`, { name: 'Ada' })).status).toBe(200);
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['my-workflow']);
+
+    expect((await post(`${url}/things`, {})).status).toBe(400);
+    expect(calls.workflows).toHaveLength(1);
+    expect(events.outcomes()[1]).toMatchObject({
+      name: 'request.rejected',
+      data: { handler: 'checks', validator: 'has-name', reason: 'validation' },
+    });
   });
 });
 

@@ -474,7 +474,8 @@ An expression can read only the names that are in scope where it is written. `co
 | The project's `Config`                                                  | `config`, with the keys above the expression                |
 | Values evaluated when the service starts, such as a listener's `Config` | `config`                                                    |
 | An HTTP listener's `Session`                                            | `config`, `request`                                         |
-| An HTTP listener's handlers, their calls and responders                 | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
+| An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
+| The `Responder` of a validator                                          | The same, and `errors`                                      |
 | A schedule listener's `Session`                                         | `config`, `schedule`                                        |
 | A schedule listener's schedules                                         | `config`, `schedule`, `session`                             |
 | A filesystem listener's `Session`                                       | `config`, `file`                                            |
@@ -496,6 +497,7 @@ Each name holds this:
 | `workflow` | The result of the last workflow a handler ran                                                                                                    |
 | `agent`    | The result of the last agent a handler ran                                                                                                       |
 | `vars`     | What handlers stored with `store`                                                                                                                |
+| `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                        |
 | `schedule` | The schedule that is due, and when ([What a run knows](#what-a-run-knows))                                                                       |
 | `file`     | The file that changed, and how ([Reacting to files](#reacting-to-files))                                                                         |
 | `params`   | A workflow's or an agent's parameters, with defaults applied                                                                                     |
@@ -822,7 +824,7 @@ The handler then proceeds as follows:
 3. Otherwise the workflow's result becomes `workflow`, and the handler tries its [responders](#responders).
 4. If none of the responders matches, the next handler runs.
 
-So a first handler can check a request, such as its token, and answer only when the check fails. A handler's `store` keeps values in `vars` for the handlers after it:
+So a first handler can check a request, such as its token, and answer only when the check fails. A check that needs no workflow, such as the shape of a body, is written as a [validator](#validators) instead, which a handler checks before these steps. A handler's `store` keeps values in `vars` for the handlers after it:
 
 ```text
 HttpListener(api)
@@ -880,18 +882,143 @@ A responder sets the response's `statusCode` (200 by default), its `headers` and
 
 To reuse a responder, either put it in a file of its own and import it into each handler that needs it, or write it once in the listener's `Responders` with an id and refer to it in a handler as `Responder(@id)`.
 
+### Validators
+
+> **A draft.** Validators work as described here. Their design is in [the proposal](proposals/http-validators.md), and may still change.
+
+A validator checks a request before a handler calls its workflow. It says what your API accepts from a client: which headers a request must carry, what its body looks like, which values go together. A workflow's `Params` say something else: what the workflow needs from whoever calls it, which can also be a schedule or an agent. Checking a request in the listener keeps the two apart, and lets you choose what a client is told.
+
+A handler checks its `Validators` in order, before it does anything else. Each validator has a `Responder`, which answers a request that doesn't pass:
+
+```text
+Route(book)
+  method = "POST"
+  path = "/bookings"
+  Handlers
+    Handler
+      Validators
+        Validator
+          Body
+            from: date
+            until: date
+          Responder
+            statusCode = 422
+            body
+              message = "The booking is not valid"
+              errors = {{ errors }}
+
+        Validator
+          condition = {{ request.body.until > request.body.from }}
+          Responder
+            statusCode = 422
+            body
+              message = "until must be after from"
+
+      Workflow(@book)
+        params
+          from = {{ request.body.from }}
+          until = {{ request.body.until }}
+      Responders
+        Responder
+          statusCode = 201
+          body = {{ workflow }}
+```
+
+The first validator that the request doesn't pass answers it, and nothing else of the route runs: the workflow is never called. That is why the second validator can read `request.body.until` without care. When it is checked, the first one has passed, so `from` and `until` are dates.
+
+A validator checks the shape of parts of the request, a condition, or both.
+
+**Parts.** `Body`, `Query`, `Headers` and `Path` each give the shape of one part of the request, as a schema, written as a workflow's `Params` are ([Parameters and result](#parameters-and-result)). A validator checks every part it has, and reports all their problems together, so that a client can fix them in one go.
+
+| Part      | Checks                                | A value the schema doesn't declare                              |
+| --------- | ------------------------------------- | --------------------------------------------------------------- |
+| `Body`    | `request.body`                        | Refused, unless the schema says `additionalProperties = true`   |
+| `Query`   | `request.query`                       | Refused, unless the schema says `additionalProperties = true`   |
+| `Headers` | `request.headers`, by lower-case name | Accepted: every client sends headers of its own, such as `host` |
+| `Path`    | `request.params`, the path parameters | Refused, unless the schema says `additionalProperties = true`   |
+
+**Text becomes the type you declare.** Query parameters, path parameters and headers arrive as text: `?page=2` gives `"2"`. A validator converts a text to a number, an integer or a boolean where its schema asks for one, and the rest of the route reads the converted value, with the schema's defaults:
+
+```text
+Handler
+  Validators
+    Validator
+      Query
+        page: integer = 1
+        size: integer = 20
+          maximum = 100
+      Responder
+        body
+          message = "page and size are whole numbers, and size is at most 100"
+
+  Workflow(@list-bookings)
+    params
+      page = {{ request.query.page }}
+      size = {{ request.query.size }}
+```
+
+For `GET /bookings?page=2`, the workflow gets `page` as the number 2 and `size` as 20. Only text written as JSON writes the value is converted, such as `"2"`, `"1.5"` and `"true"`. Anything else, such as `"two"` or `"yes"`, is refused. A parameter given more than once, as in `?tag=a&tag=b`, is a list, which a property declared as a list takes: `tag: [string]`. Without a validator, a parameter stays text, and the handler converts it itself, as in `{{ Number(request.query.page) }}`.
+
+**A condition.** A `condition` holds for a request that passes, and states what a shape can't, such as two values that must agree. It reads the same names as the rest of the handler. In a validator that also has parts, the condition is checked only when the parts pass. A condition that can't be evaluated, such as one that reads `request.body.until` of a request without a body, is a mistake in the script, not in the request: the listener answers 500. So check the shape first, as the example above does, or write `request.body?.until`.
+
+**The response.** A validator's `Responder` sets `statusCode`, `headers` and `body`, as any responder does. It has no `condition`, since the validator decides whether it answers, and without a `statusCode` it answers 400. Its expressions can read `errors`, which says what the parts found wrong, one entry for each value:
+
+```json
+[
+  {
+    "in": "body",
+    "path": "until",
+    "pointer": "/until",
+    "problems": [{ "code": "format", "message": "until must be a date" }]
+  }
+]
+```
+
+`in` says which part the value is in, `path` and `pointer` where inside it, and a query parameter, a path parameter or a header also has its `name`. A message never shows the value. `errors` is undefined when it is the `condition` that doesn't hold, so a responder that serves both writes `errors ?? []`.
+
+**Reusing validators.** Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@id)`. A handler that holds only validators hands a request that passes over to the next handler, so a handler in the listener's `Handlers` gives several routes the same checks:
+
+```text
+HttpListener(api)
+  Validators
+    Validator(valid-request-id)
+      Headers
+        x-request-id: uuid
+      Responder
+        body
+          message = "Send a valid x-request-id header"
+
+  Handlers
+    Handler(checks)
+      Validators
+        Validator(@valid-request-id)
+
+  Routes
+    Route(book)
+      method = "POST"
+      path = "/bookings"
+      Handlers
+        Handler(@checks)
+        Handler
+          // ...
+```
+
+A validator doesn't call anything. A check that needs another system, such as whether a token is valid, is a handler that calls a workflow, as in [Handlers](#handlers). The validators of a second handler are checked after the first handler has run, so they can read its result as `workflow`, and what it stored as `vars`.
+
+The app log records a request that a validator refuses as `request.rejected`, with the reason `validation`, the validator's id and the problems.
+
 ### Responses the listener sends itself
 
 In some cases the listener answers on its own, with a body such as `{ "message": "Not Found" }`. The details go to the log, never to the caller:
 
-| Status | When                                                                                         |
-| ------ | -------------------------------------------------------------------------------------------- |
-| 400    | The body isn't valid JSON, or a handler can't build valid parameters for its workflow        |
-| 404    | No route matches the request                                                                 |
-| 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes |
-| 413    | The request body is too large                                                                |
-| 415    | The content type of the request isn't one the listener reads                                 |
-| 500    | A workflow or a `store` fails, a responder fails, or no handler answers                      |
+| Status | When                                                                                                                |
+| ------ | ------------------------------------------------------------------------------------------------------------------- |
+| 400    | The body isn't valid JSON, or a handler can't build valid parameters for its workflow                               |
+| 404    | No route matches the request                                                                                        |
+| 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes                        |
+| 413    | The request body is too large                                                                                       |
+| 415    | The content type of the request isn't one the listener reads                                                        |
+| 500    | A workflow or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers |
 
 To answer with your own response instead, give the listener a responder whose id is the response's: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status:
 
@@ -1954,18 +2081,18 @@ What helps today:
 
 ## Troubleshooting
 
-| What you see                                                                                             | What to do                                                                                                                                 |
-| -------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                                        | Check the id. The message lists the ids that are available                                                                                 |
-| `DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'`                                               | Check the name and its case. The message lists what the block accepts                                                                      |
-| `DSL_UNKNOWN_NAME`                                                                                       | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter              |
-| `DSL_UNKNOWN_CONFIG_KEY`                                                                                 | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                      |
-| `The environment variable 'X', read at ..., is not set`                                                  | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                       |
-| `Config.port must be an integer, not 'abc'`                                                              | A value, often from an environment variable, doesn't fit what the block expects                                                            |
-| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use`                      | Stop the other service on that port, or set another port                                                                                   |
-| Requests get 400                                                                                         | The app log's `request.rejected` record says why, in its `reason` and `problems`, such as a parameter that is missing or of the wrong type |
-| Requests get 500                                                                                         | The app log's `request.failed` record gives the `reason`: the workflow failed, no responder matched, or something failed unexpectedly      |
-| A `call.failed` record with `The body of a request whose content-type is 'application/xml' must be text` | A connector step's body is an object, but its content type is for text. Build the text, such as with a template, or send JSON              |
+| What you see                                                                                             | What to do                                                                                                                                                                                               |
+| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                                        | Check the id. The message lists the ids that are available                                                                                                                                               |
+| `DSL_UNKNOWN_ATTRIBUTE: HttpResponder has no 'statuscode'`                                               | Check the name and its case. The message lists what the block accepts                                                                                                                                    |
+| `DSL_UNKNOWN_NAME`                                                                                       | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter                                                                            |
+| `DSL_UNKNOWN_CONFIG_KEY`                                                                                 | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                                                                                    |
+| `The environment variable 'X', read at ..., is not set`                                                  | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                                                                                     |
+| `Config.port must be an integer, not 'abc'`                                                              | A value, often from an environment variable, doesn't fit what the block expects                                                                                                                          |
+| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use`                      | Stop the other service on that port, or set another port                                                                                                                                                 |
+| Requests get 400                                                                                         | The app log's `request.rejected` record says why, in its `reason` and `problems`, such as a parameter that is missing or of the wrong type, and names the validator that refused the request, if one did |
+| Requests get 500                                                                                         | The app log's `request.failed` record gives the `reason`: the workflow failed, no responder matched, or something failed unexpectedly                                                                    |
+| A `call.failed` record with `The body of a request whose content-type is 'application/xml' must be text` | A connector step's body is an object, but its content type is for text. Build the text, such as with a template, or send JSON                                                                            |
 
 The Reference lists [every diagnostic code](reference.md#diagnostics).
 

@@ -113,6 +113,53 @@ The listener's other responders can be reused in a handler, as `Responder(@my-re
 
 A responder can live in a file of its own and be imported into several routes, as in `import "./server-error.responder.tess"`.
 
+### Validators
+
+> A draft: validators work as described here, and their design may still change.
+
+A validator checks a request before a handler calls its workflow. It says what your API accepts from a client, apart from what a workflow needs from any caller, which the workflow's `Params` say. A handler checks its `Validators` in order, before anything else, and the first one the request doesn't pass answers with its `Responder`:
+
+```text
+Handler
+  Validators
+    Validator
+      Query
+        page: integer = 1
+      Body
+        from: date
+        until: date
+      Responder
+        statusCode = 422
+        body
+          message = "The booking is not valid"
+          errors = {{ errors }}
+
+    Validator
+      condition = {{ request.body.until > request.body.from }}
+      Responder
+        statusCode = 422
+        body
+          message = "until must be after from"
+
+  Workflow(@book)
+    // ...
+```
+
+| Entry                              | Meaning                                                                                                     |
+| ---------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| `Body`, `Query`, `Headers`, `Path` | The shape of that part of the request, as a schema, written as a workflow's `Params` are.                   |
+| `condition`                        | Holds for a request that passes. Checked only when the parts pass.                                          |
+| `Responder`                        | Required. Answers a request that doesn't pass, with 400 unless it sets a `statusCode`. It has no condition. |
+
+A validator gives at least one part or a `condition`.
+
+- **Parts.** `Path` checks `request.params`, and `Headers` are declared by their lower-case names. A part refuses what its schema doesn't declare, unless the schema says `additionalProperties = true`; only `Headers` accepts the rest, since every client sends headers of its own. All of a validator's parts are checked, and every problem is reported.
+- **Text is converted.** Query parameters, path parameters and headers arrive as text. A text written as JSON writes a number or a boolean, such as `"2"` or `"true"`, becomes one where the schema asks for it, and the rest of the route reads the converted values, with the schemas' defaults: `request.query.page` is the number 2 for `?page=2`, and 1 without it.
+- **`errors`.** The validator's responder reads `errors`: one entry for each value that is wrong, with `in` (`body`, `query`, `header` or `path`), the `name` of a parameter or a header, the `path` and `pointer` inside the value, and its `problems`, each a `code` and a `message` that never shows the value. It is undefined when it is the `condition` that doesn't hold.
+- **A condition that can't be evaluated,** such as one that reads a field of a body that isn't there, is a mistake in the script: the request is answered with 500.
+
+Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@my-validator)`. A handler that holds only `Validators` hands a request that passes over to the next handler, so one in the listener's `Handlers` gives several routes the same checks.
+
 ### Sessions
 
 Each request is handled in an execution of its own, whose session ties its log records together by `session.id`. That includes a request that matches no route. Tessere gives a session nothing else. To add values of your own, such as the id the request came in with, give the listener a `Session` block. Its expressions can read `config` and `request`, and are evaluated once for each request, before anything else:
@@ -135,7 +182,7 @@ The listener answers on its own in these cases, with a body such as `{ "message"
 | 404    | No route matches the request.                                                                                                             |
 | 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes.                                             |
 | 400    | The body isn't valid JSON, or a handler can't build its workflow's parameters, or the workflow rejects them, for example a missing field. |
-| 500    | A workflow or a `store` fails, a responder fails, or no handler answers.                                                                  |
+| 500    | A workflow or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers.                      |
 
 ### Streaming
 

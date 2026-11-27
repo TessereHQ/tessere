@@ -264,6 +264,7 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | Other values evaluated at start                    | `config`                                                                        |
 | A listener's `Session`                             | `config`, `request`                                                             |
 | A listener's `Handlers`, `Responders` and `Routes` | `config`, `request`, `session`, `workflow`, `vars`                              |
+| The `Responder` of a [Validator](#validator)       | `config`, `request`, `session`, `workflow`, `vars`, `errors`                    |
 | A `ScheduleListener`'s `Session`                   | `config`, `schedule`                                                            |
 | A `ScheduleListener`'s `Schedules`                 | `config`, `schedule`, `session`                                                 |
 | A `FilesystemListener`'s `Session`                 | `config`, `file`                                                                |
@@ -282,6 +283,7 @@ The project's `Config` is evaluated first, from top to bottom, so that every oth
 | `session`  | The request's session: its `id`, and what the listener's `Session` gave                     |
 | `workflow` | The result of the last workflow a handler ran; undefined before the first                   |
 | `vars`     | What handlers stored with `store`                                                           |
+| `errors`   | What a [Validator](#validator) found wrong with the request, for its responder              |
 | `params`   | The workflow's parameters, with defaults applied                                            |
 | `state`    | The value of each step that has run so far, under the step's id                             |
 | `log`      | The log record being written, with `log.workflow`, the workflow and step it belongs to      |
@@ -479,46 +481,47 @@ Each section below describes one block: the package that provides it, where it g
 
 In the tables, **Expression** says whether a value can be an expression, and when it is evaluated: at start, per request or per step. A dash means it must be written as a plain value.
 
-| Block                                       | Package                                                   | Goes in                                               |
-| ------------------------------------------- | --------------------------------------------------------- | ----------------------------------------------------- |
-| [Project](#project)                         | `@tessere/project`                                        | The root of the script                                |
-| [Config](#config)                           | `@tessere/config`                                         | `Project`                                             |
-| [Logger](#logger)                           | `@tessere/logger`                                         | `Project`                                             |
-| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`                                   | `Logger.Sinks`                                        |
-| [HttpListener](#httplistener)               | `@tessere/listener-http`                                  | `Project`                                             |
-| [Route](#route)                             | `@tessere/listener-http`                                  | `HttpListener.Routes`                                 |
-| [Handler](#handler)                         | `@tessere/listener-http`                                  | `HttpListener.Handlers`, `Route.Handlers`             |
-| [Responder](#responder)                     | `@tessere/listener-http`                                  | `HttpListener.Responders`, `Handler.Responders`       |
-| [OpenApiListener](#openapilistener)         | `@tessere/listener-openapi`                               | `Project`                                             |
-| [HttpConnector](#httpconnector)             | `@tessere/connector-http`                                 | `Project`                                             |
-| [OpenApiConnector](#openapiconnector)       | `@tessere/connector-openapi`                              | `Project`                                             |
-| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`                                  | `Project`                                             |
-| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem`                           | `Project`                                             |
-| [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`                             | `Project`                                             |
-| [MysqlConnector](#mysqlconnector)           | `@tessere/connector-mysql`                                | `Project`                                             |
-| [Query](#query)                             | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries` |
-| [MongodbConnector](#mongodbconnector)       | `@tessere/connector-mongodb`                              | `Project`                                             |
-| [Query](#queries-of-a-mongodbconnector)     | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                            |
-| [Workflow](#workflow)                       | `@tessere/workflow`                                       | `Project`                                             |
-| [DataStep](#datastep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [HaltStep](#haltstep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [AssertStep](#assertstep)                   | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [DelayStep](#delaystep)                     | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [BundleStep](#bundlestep)                   | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                  |
-| [ConnectorStep](#connectorstep)             | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [LogStep](#logstep)                         | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [WorkflowStep](#workflowstep)               | `@tessere/workflow`                                       | `Workflow.Steps`                                      |
-| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`                                | `Project`                                             |
-| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`                                   | `Project`                                             |
-| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`                                  | `Project`                                             |
-| [Agent](#agent)                             | `@tessere/agent`                                          | `Project`                                             |
-| [AgentStep](#agentstep)                     | `@tessere/agent`                                          | `Workflow.Steps`                                      |
-| [PromptStep](#promptstep)                   | `@tessere/agent`                                          | `Workflow.Steps`                                      |
-| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`                                   | `Project`                                             |
-| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`                              | `Project`                                             |
-| [Schedule](#schedule)                       | `@tessere/listener-schedule`                              | `ScheduleListener.Schedules`                          |
-| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`                            | `Project`                                             |
-| [Watcher](#watcher)                         | `@tessere/listener-filesystem`                            | `FilesystemListener.Watchers`                         |
+| Block                                       | Package                                                   | Goes in                                                      |
+| ------------------------------------------- | --------------------------------------------------------- | ------------------------------------------------------------ |
+| [Project](#project)                         | `@tessere/project`                                        | The root of the script                                       |
+| [Config](#config)                           | `@tessere/config`                                         | `Project`                                                    |
+| [Logger](#logger)                           | `@tessere/logger`                                         | `Project`                                                    |
+| [ConsoleSink](#consolesink)                 | `@tessere/sink-console`                                   | `Logger.Sinks`                                               |
+| [HttpListener](#httplistener)               | `@tessere/listener-http`                                  | `Project`                                                    |
+| [Route](#route)                             | `@tessere/listener-http`                                  | `HttpListener.Routes`                                        |
+| [Handler](#handler)                         | `@tessere/listener-http`                                  | `HttpListener.Handlers`, `Route.Handlers`                    |
+| [Validator](#validator)                     | `@tessere/listener-http`                                  | `HttpListener.Validators`, `Handler.Validators`              |
+| [Responder](#responder)                     | `@tessere/listener-http`                                  | `HttpListener.Responders`, `Handler.Responders`, `Validator` |
+| [OpenApiListener](#openapilistener)         | `@tessere/listener-openapi`                               | `Project`                                                    |
+| [HttpConnector](#httpconnector)             | `@tessere/connector-http`                                 | `Project`                                                    |
+| [OpenApiConnector](#openapiconnector)       | `@tessere/connector-openapi`                              | `Project`                                                    |
+| [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`                                  | `Project`                                                    |
+| [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem`                           | `Project`                                                    |
+| [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`                             | `Project`                                                    |
+| [MysqlConnector](#mysqlconnector)           | `@tessere/connector-mysql`                                | `Project`                                                    |
+| [Query](#query)                             | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries`        |
+| [MongodbConnector](#mongodbconnector)       | `@tessere/connector-mongodb`                              | `Project`                                                    |
+| [Query](#queries-of-a-mongodbconnector)     | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                   |
+| [Workflow](#workflow)                       | `@tessere/workflow`                                       | `Project`                                                    |
+| [DataStep](#datastep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [HaltStep](#haltstep)                       | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [AssertStep](#assertstep)                   | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [DelayStep](#delaystep)                     | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [BundleStep](#bundlestep)                   | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                         |
+| [ConnectorStep](#connectorstep)             | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [LogStep](#logstep)                         | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [WorkflowStep](#workflowstep)               | `@tessere/workflow`                                       | `Workflow.Steps`                                             |
+| [AnthropicModel](#anthropicmodel)           | `@tessere/model-anthropic`                                | `Project`                                                    |
+| [OpenAIModel](#openaimodel)                 | `@tessere/model-openai`                                   | `Project`                                                    |
+| [BedrockModel](#bedrockmodel)               | `@tessere/model-bedrock`                                  | `Project`                                                    |
+| [Agent](#agent)                             | `@tessere/agent`                                          | `Project`                                                    |
+| [AgentStep](#agentstep)                     | `@tessere/agent`                                          | `Workflow.Steps`                                             |
+| [PromptStep](#promptstep)                   | `@tessere/agent`                                          | `Workflow.Steps`                                             |
+| [McpListener](#mcplistener)                 | `@tessere/listener-mcp`                                   | `Project`                                                    |
+| [ScheduleListener](#schedulelistener)       | `@tessere/listener-schedule`                              | `Project`                                                    |
+| [Schedule](#schedule)                       | `@tessere/listener-schedule`                              | `ScheduleListener.Schedules`                                 |
+| [FilesystemListener](#filesystemlistener)   | `@tessere/listener-filesystem`                            | `Project`                                                    |
+| [Watcher](#watcher)                         | `@tessere/listener-filesystem`                            | `FilesystemListener.Watchers`                                |
 
 ### Project
 
@@ -613,6 +616,7 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 | `Session`    | The attributes of each request's session, below, per request                                                                   | No                |
 | `Config`     | The listener's settings, below                                                                                                 | Yes               |
 | `Handlers`   | Reusable [Handler](#handler) blocks, each with an id, which run where a route refers to them                                   | No                |
+| `Validators` | Reusable [Validator](#validator) blocks, each with an id, which check a request where a handler refers to them                 | No                |
 | `Responders` | [Responder](#responder) blocks, each with an id, which replace a response the listener sends itself, or are reused in handlers | No                |
 | `Routes`     | [Route](#route) blocks                                                                                                         | Yes, at least one |
 
@@ -625,14 +629,14 @@ Receives HTTP requests and routes them to workflows. It takes an id. [Manifest](
 | `drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more      |          | `10000`   | At start   |
 | `keepAlive`    | Milliseconds without an event after which a stream sends a comment, so proxies keep it open |          | `15000`   | At start   |
 
-A request that matches a route runs its handlers in order: each maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
+A request that matches a route runs its handlers in order. Each first checks the request with its validators, if it has any, the first of which that the request doesn't pass answers it. Then it maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
-| Status | When                                                                                             |
-| ------ | ------------------------------------------------------------------------------------------------ |
-| 404    | No route matches the request                                                                     |
-| 405    | A route matches the path with another method; the `Allow` header lists the methods it takes      |
-| 400    | The body isn't valid JSON, a handler's `params` can't be evaluated, or the workflow rejects them |
-| 500    | A workflow or a `store` fails, a responder fails, or no handler answers                          |
+| Status | When                                                                                                                  |
+| ------ | --------------------------------------------------------------------------------------------------------------------- |
+| 404    | No route matches the request                                                                                          |
+| 405    | A route matches the path with another method; the `Allow` header lists the methods it takes                           |
+| 400    | The body isn't valid JSON, a handler's `params` can't be evaluated, or the workflow rejects them                      |
+| 500    | A workflow or a `store` fails, a responder fails, a validator's `condition` can't be evaluated, or no handler answers |
 
 A responder in the listener's `Responders` whose id is that of one of these responses replaces it: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the response's status.
 
@@ -676,19 +680,22 @@ A path parameter matches one segment of the path, or part of one, as in `/files/
 | `headers` | The headers, with lower-case names; one given more than once is a list            |
 | `body`    | The parsed body: an object or a list for JSON, a string for text, `null` for none |
 
+Path parameters, query parameters and headers are strings, as HTTP sends them. A [Validator](#validator) that declares them converts them to the types its schemas give, for everything that reads the request after it.
+
 ### Handler
 
-One step of answering a request: it calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
+One step of answering a request: it checks the request with its validators, if it has any, calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener`. It takes an id in the listener's `Handlers`, and none in a route. [Manifest](../packages/components/listener-http/manifest.yaml)
 
 | Attribute | Value                                                               | Expression  |
 | --------- | ------------------------------------------------------------------- | ----------- |
 | `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
 
-| Entry        | Holds                                                                                         | Required               |
-| ------------ | --------------------------------------------------------------------------------------------- | ---------------------- |
-| `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow` | At most one of the two |
-| `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`         | At most one of the two |
-| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id     |                        |
+| Entry        | Holds                                                                                                                            | Required               |
+| ------------ | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `Validators` | [Validator](#validator) blocks, checked in order before anything else; `Validator(@id)` is the listener's validator with that id |                        |
+| `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow`                                    | At most one of the two |
+| `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`                                            | At most one of the two |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id                                        |                        |
 
 ```text
 Handler
@@ -705,9 +712,76 @@ Handler
 
 `Workflow(@id)` refers to a [Workflow](#workflow) of the project; it isn't the workflow itself. When its `params` is an object, validation checks that each key is a property of the workflow's `Params`, that every required one without a default is given, and that each value written as a literal, at any depth, matches its property's schema. `params` can also be one expression, such as `params = {{ request.body }}`, or a single value, such as `params = {{ request.headers["x-request-id"] }}` for a workflow whose `Params` is a string, which is checked only when it runs. Either way, the workflow checks the parameters it is given; if it rejects them, the request is answered with 400, and if the workflow fails, with 500, without trying the handler's responders. The workflow's result is then `workflow`, for this handler's responders and everything after it.
 
-A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect.
+A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect. One that holds only `Validators` checks them and hands a request that passes over to the next handler: written in the listener's `Handlers`, it gives several routes the same checks.
 
 A call can have a [Stream](#stream) block, which answers a client that asks for server-sent events with a stream of the run.
+
+### Validator
+
+Checks a request before a handler calls anything: it states what a request must look like, and holds the responder that answers one that doesn't pass. Only valid inside an `HttpListener`. It takes an id in the listener's `Validators`, and may take one in a handler. A draft, described in [the proposal](proposals/http-validators.md). [Manifest](../packages/components/listener-http/manifest.yaml)
+
+| Entry                              | Holds                                                                                     | Required                             | Expression  |
+| ---------------------------------- | ----------------------------------------------------------------------------------------- | ------------------------------------ | ----------- |
+| `Body`, `Query`, `Headers`, `Path` | The shape of that part of the request: a [schema](#schemas), as a workflow's `Params` are | At least one of these or `condition` | —           |
+| `condition`                        | Any value, taken as true or false: whether the request passes                             | At least one of the parts or this    | Per request |
+| `Responder`                        | The [Responder](#responder) that answers a request that doesn't pass                      | Yes                                  |             |
+
+```text
+Validator
+  Query
+    page: integer = 1
+    size: integer = 20
+      maximum = 100
+
+  Responder
+    statusCode = 422
+    body
+      message = "The paging is not valid"
+      errors = {{ errors }}
+```
+
+A handler checks its validators in the order they are written. The first one the request doesn't pass answers with its responder, and nothing else of the route runs: not the handler's call, not a stream, and not the handlers after it. The validators of a later handler are checked after the handlers before it have run, so they can read `workflow` and `vars`.
+
+Each part is checked against its schema, and all of a validator's parts are checked, so that a client learns every problem at once:
+
+| Part      | Checks            | A key the schema doesn't declare                |
+| --------- | ----------------- | ----------------------------------------------- |
+| `Body`    | `request.body`    | Refused, unless `additionalProperties = true`   |
+| `Query`   | `request.query`   | Refused, unless `additionalProperties = true`   |
+| `Headers` | `request.headers` | Accepted: every client sends headers of its own |
+| `Path`    | `request.params`  | Refused, unless `additionalProperties = true`   |
+
+- **Text is converted.** Query parameters, path parameters and headers arrive as text. Where a property's schema asks for a number, an integer or a boolean, a text written exactly as JSON writes that value is converted: `"2"`, `"1.5"`, `"true"`. Anything else stays text, such as `" 2"`, `"0x1F"` and `"yes"`, and is refused as a value of the wrong type. A body is never converted.
+- **Lists.** A parameter or a header given more than once is a list. A property declared as a list, such as `tag: [string]`, takes a single value as a list of one. Any other property refuses a list.
+- **Headers** are declared by their lower-case names, such as `x-request-id: uuid`.
+- **No body** is `null`, which a `Body` refuses unless its schema says `nullable = true`.
+- **What follows reads the result.** When a request passes, `request` holds the converted values and the defaults of the schemas, for the handler's call, its responders and the handlers after it: `request.query.page` is the number `2` for `?page=2`, and `1` without it.
+
+A `condition` holds for a request that passes. In a validator that also gives parts, it is checked only when the parts pass, and reads the request as they leave it. A condition that can't be evaluated, such as one that reads `request.body.name` of a request without a body, is a mistake in the script: the request is answered with 500, and ends as `request.failed` with the reason `validator`.
+
+The validator's `Responder` takes `statusCode`, `headers` and `body`, and no `condition`. Without a `statusCode`, it answers 400. It reads `errors`: a list with one entry for each value the parts found wrong, and undefined when it is the `condition` that doesn't hold:
+
+| Key        | Contents                                                                                                         |
+| ---------- | ---------------------------------------------------------------------------------------------------------------- |
+| `in`       | Where the value is: `body`, `query`, `header` or `path`                                                          |
+| `name`     | The parameter or the header, such as `page`. Absent for the body                                                 |
+| `path`     | Where the value is inside the body or the parameter, as an expression reads it, such as `items[0].price`         |
+| `pointer`  | The same as a JSON Pointer, with the parameter's name first, such as `/items/0/price`                            |
+| `problems` | The problems of the value, each with a `code` ([Problems](#problems)) and a `message` that never shows the value |
+
+```json
+[
+  {
+    "in": "query",
+    "name": "size",
+    "path": "",
+    "pointer": "/size",
+    "problems": [{ "code": "maximum", "message": "size must be at most 100" }]
+  }
+]
+```
+
+A request that a validator refuses ends as `request.rejected` with the reason `validation` ([Events](#httplistener-events)). An [OpenApiListener](#openapilistener)'s handlers take no validators: its document checks every request.
 
 ### Stream
 
@@ -774,6 +848,8 @@ Turns what a request's handlers found, such as `workflow`, into an HTTP response
 | `body`       | Any value                                   | No body                                          | Per request |
 
 A handler tries its responders in order, and the first one whose `condition` holds sends the response, so put a responder without a condition last: `tessere validate` warns about every responder after it, which is never reached. A `body` that is an object or a list is sent as JSON, and a string as plain text.
+
+The `Responder` of a [Validator](#validator) differs in two ways: it takes no `condition`, since the validator decides whether it answers, and its `statusCode` is `400` by default. It can't be written as `Responder(@id)`.
 
 ### OpenApiListener
 
@@ -2056,21 +2132,23 @@ The events the blocks of the Standard Distribution emit, which the logger writes
 
 Each request ends in exactly one of the outcomes after `request.received`. All of them have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets.
 
-| Event                 | Level   | When                                                                                | Further data                                                                             |
-| --------------------- | ------- | ----------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| `request.received`    | `debug` | A request matched a route, before anything else happens                             | `route`. No `statusCode` or `duration` yet                                               |
-| `session.unmapped`    | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                | `route`, if the request matches one; `error`. Comes first. No `statusCode` or `duration` |
-| `request.completed`   | `info`  | A handler's responder answered the request                                          | `route`, `workflow`; `handler` and `responder`, if they have ids                         |
-| `request.unmatched`   | `info`  | No route matches the request (404), or only with another method (405)               | `allow`, for a 405; `responder`, if one replaced the response                            |
-| `request.malformed`   | `info`  | The request can't be read, such as a body that isn't valid JSON (400)               | `error`                                                                                  |
-| `request.rejected`    | `info`  | A handler can't give its workflow valid parameters (400)                            | `route`, `handler`, `workflow`; `reason`: `mapping` or `parameters`; `problems`          |
-| `request.failed`      | `error` | The request was answered with a 500                                                 | `route`; `reason`: `workflow`, `store`, `responder` or `internal`                        |
-| `request.cancelled`   | `info`  | The client of a stream went away before its run ended                               | `route`, `handler`, `workflow` or `agent`. No `statusCode`                               |
-| `stream.event.failed` | `warn`  | An expression of a `Stream`'s `Event` block failed; nothing was sent for that event | `route`, `form`, `event`, `error`. No `statusCode` or `duration`                         |
+| Event                 | Level   | When                                                                                         | Further data                                                                                                                                 |
+| --------------------- | ------- | -------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request.received`    | `debug` | A request matched a route, before anything else happens                                      | `route`. No `statusCode` or `duration` yet                                                                                                   |
+| `session.unmapped`    | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                         | `route`, if the request matches one; `error`. Comes first. No `statusCode` or `duration`                                                     |
+| `request.completed`   | `info`  | A handler's responder answered the request                                                   | `route`, `workflow`; `handler` and `responder`, if they have ids                                                                             |
+| `request.unmatched`   | `info`  | No route matches the request (404), or only with another method (405)                        | `allow`, for a 405; `responder`, if one replaced the response                                                                                |
+| `request.malformed`   | `info`  | The request can't be read, such as a body that isn't valid JSON (400)                        | `error`                                                                                                                                      |
+| `request.rejected`    | `info`  | A validator refused the request, or a handler can't give its workflow valid parameters (400) | `route`, `handler`, `workflow`; `validator` and `responder`, if they have ids; `reason`: `validation`, `mapping` or `parameters`; `problems` |
+| `request.failed`      | `error` | The request was answered with a 500                                                          | `route`; `reason`: `validator`, `workflow`, `store`, `responder` or `internal`                                                               |
+| `request.cancelled`   | `info`  | The client of a stream went away before its run ended                                        | `route`, `handler`, `workflow` or `agent`. No `statusCode`                                                                                   |
+| `stream.event.failed` | `warn`  | An expression of a `Stream`'s `Event` block failed; nothing was sent for that event          | `route`, `form`, `event`, `error`. No `statusCode` or `duration`                                                                             |
 
 `request.completed` and `request.failed` have `streamed: true` for a request answered with a stream.
 
-For `request.failed`: with reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
+For `request.rejected`: with reason `validation`, a [Validator](#validator) refused the request and its responder answered, with the status it chose; `problems` has each problem's `in`, `name`, `path`, `code` and `message`, and is empty when it was the validator's `condition` that didn't hold. With the other reasons, the request was answered with 400.
+
+For `request.failed`: with reason `validator`, a validator's `condition` couldn't be evaluated, and `validator` and `error` say which and why. With reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log.
 
 ### OpenApiListener events
 
@@ -2269,7 +2347,7 @@ That is the file, line and column; the severity, `error` or `warning`; the code;
 | `DSL_TYPE_NOT_ACCEPTED`    | A block's type isn't accepted where it is written                                                                                                                               |
 | `DSL_ID_REQUIRED`          | A block's type requires an id and none is given, or takes none and one is                                                                                                       |
 | `DSL_UNKNOWN_ATTRIBUTE`    | An attribute, child block or collection isn't declared by the block's type, or blocks that go directly in a block, such as `Project`'s definitions, are written in a collection |
-| `DSL_MISSING_REQUIRED`     | A required attribute, child block or collection is missing                                                                                                                      |
+| `DSL_MISSING_REQUIRED`     | A required attribute, child block or collection is missing, or a block gives none of the entries it needs one of, such as a validator without a part or a `condition`           |
 | `DSL_INVALID_VALUE`        | A value doesn't match what its attribute accepts                                                                                                                                |
 | `DSL_DUPLICATE_NAME`       | A name appears twice in a block, or a key twice in an object                                                                                                                    |
 | `DSL_DUPLICATE_ID`         | An id isn't unique where it must be                                                                                                                                             |

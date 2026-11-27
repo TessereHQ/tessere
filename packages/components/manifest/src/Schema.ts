@@ -193,18 +193,25 @@ export class InvalidValuesError extends Error {
 // A block that must give exactly one of some entries
 // (`x-tessere.exactlyOne`), and gives none or several; or
 // at most one of them (`x-tessere.atMostOne`), such as a handler's Workflow or
-// Agent, and gives several.
+// Agent, and gives several; or at least one of them (`x-tessere.atLeastOne`),
+// such as a validator's parts and condition, and gives none.
 function exclusiveProblems(schema: ManifestSchema, values: Readonly<Record<string, unknown>>): string[] {
   const options = schema['x-tessere'];
+  const problems: string[] = [];
   const names = options?.exactlyOne ?? options?.atMostOne;
-  if (names === undefined) {
-    return [];
+  if (names !== undefined) {
+    const given = names.filter((name) => values[name] !== undefined);
+    if (given.length === 0 && options?.exactlyOne !== undefined) {
+      problems.push(`One of ${names.join(', ')} is required`);
+    } else if (given.length > 1) {
+      problems.push(`Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`);
+    }
   }
-  const given = names.filter((name) => values[name] !== undefined);
-  if (given.length === 0 && options?.exactlyOne !== undefined) {
-    return [`One of ${names.join(', ')} is required`];
+  const some = options?.atLeastOne ?? [];
+  if (some.length > 0 && some.every((name) => values[name] === undefined)) {
+    problems.push(`At least one of ${some.join(', ')} is required`);
   }
-  return given.length > 1 ? [`Only one of ${names.join(', ')} can be given, not ${given.join(' and ')}`] : [];
+  return problems;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

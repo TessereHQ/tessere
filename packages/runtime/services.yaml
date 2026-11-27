@@ -28,7 +28,6 @@ components:
   - '@tessere/model-anthropic'
   - '@tessere/model-bedrock'
   - '@tessere/model-openai'
-  - '@tessere/validator-jsonschema'
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/test'

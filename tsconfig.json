@@ -128,9 +128,6 @@
       "path": "packages/components/test"
     },
     {
-      "path": "packages/components/validator-jsonschema"
-    },
-    {
       "path": "packages/components/workflow"
     },
     {
