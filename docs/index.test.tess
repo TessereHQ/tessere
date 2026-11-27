@@ -1,0 +1,63 @@
+// The tests of the tutorial's service (docs/tutorial.md).
+//
+// Run them with:  tessere test --path docs
+TestSuite
+  description = "The tutorial's greeter"
+
+  // A workflow, called with params: no listener, and no port.
+  Test(greets-by-name)
+    Workflow(@greet)
+      params
+        name = "Ada"
+
+    Expect
+      result
+        message = "Hello, Ada!"
+        refused = false
+
+  Test(shouts)
+    Workflow(@greet)
+      params
+        name = "Ada"
+        shout = true
+
+    Expect
+      result
+        message = "HELLO, ADA!"
+
+  // One step: the halt, which ends the workflow for a stranger.
+  Test(halts-for-a-stranger)
+    Workflow(@greet)
+      step = "stranger"
+      params
+        name = "stranger"
+
+    Expect
+      outcome = "halted"
+      result
+        refused = true
+
+  // The listener, from a request to its response.
+  Test(a-stranger-gets-403)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/greet/stranger"
+
+    Expect
+      reply
+        statusCode = 403
+        body
+          message = "I don't talk to strangers"
+
+  Test(shout-must-be-a-boolean)
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/greet/Ada"
+        query
+          shout = "loud"
+
+    Expect
+      reply
+        statusCode = 400

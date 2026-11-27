@@ -37,9 +37,10 @@ Project
 
     Config
       url = {{ config.shipping_url }}
-      // A server that needs a token gets it in a header, such as:
+      // A server that needs a token gets it in a header, built from a key of
+      // the project's Config, such as shipping_token = %secret(SHIPPING_TOKEN)%:
       // headers
-      //   Authorization = "Bearer %env(SHIPPING_TOKEN)%"
+      //   Authorization = "Bearer {{ config.shipping_token }}"
       timeout = 10000
 
   OpenAIModel(openai)

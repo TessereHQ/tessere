@@ -66,6 +66,7 @@ Workflow(quote-shipping)
   Steps
     DataStep(rate)
       resolver = {{ config.shop.shipping[params.country] ?? config.shop.shipping.default }}
+
     DataStep(quote)
       resolver = {{
         const cost = state.rate.base + state.rate.perKg * params.weight
@@ -311,8 +312,8 @@ The system log goes to its sinks from the level `LOG_LEVEL` gives, and only from
 `Workflow(@id)` with `params` runs the workflow as a handler calls it, with every step, and `Expect` says what it must give. Besides its `result`, a test can check:
 
 - **`outcome`**, how the run ended: `completed`, when the workflow gave its result; `rejected`, when its parameters don't match its `Params` or break one of its rules; or `failed`, when a step failed or the result didn't match the workflow's `Result`. An `Expect` without an `outcome` expects `completed`, and a test without `Expect` only expects its call to complete.
-- **`state`**, the value of each step that ran, by its id.
-- **`error`**, the error the run ended with: its `message`, its `code`, and its other fields, such as the `problems` of rejected parameters.
+- **`state`**, the value of each step of the workflow's `Steps` that ran, by its id: of every step for a run that completed, and of the steps before the halt or the failure for one that a `HaltStep` ended or that failed. The steps inside a `BundleStep` aren't in it, only the bundle's value. A rejected run has no state.
+- **`error`**, the error the run ended with: its `message`, its `code`, and its other fields. Rejected parameters have `problems`; a failed step has `stepId`, and with it `problems` for a value that doesn't match its `Result`, `assertion` and `data` for a failed assertion, and `workflowId` and `problems` for a `WorkflowStep` whose workflow rejected its parameters ([Errors of a workflow](reference.md#errors-of-a-workflow)).
 
 This test checks the rate that `quote-shipping`'s first step found:
 
@@ -375,6 +376,10 @@ The step runs as its workflow would run it: its condition first, then the step, 
 - **`skipped`**, when its condition gave `false`.
 - **`halted`**, when a `HaltStep` ended the workflow, with the `result`.
 - **`rejected`** or **`failed`**, as for a workflow.
+
+A skipped step gives `value = null`, as it stores, or no value if it never stores one, as a `LogStep`. A `LogStep` or an `AssertStep` that ran completes without a value. A `BundleStep` under test runs its steps too. `Expect` has no `state` for a step: check its `value`.
+
+A step test is refused before it runs, and reported as failed, when its `step` is not a step of the workflow (`@steps has no step 'nosuch'. Its steps: …`), when a key of its `state` is not the id of one of its steps (`state gives 'anything', which is not a step of @steps`), or when it gives `state` without `step`. A step also can't run in a test that [mocks its workflow](#mocking-a-workflow-or-an-agent).
 
 `customer-overview` ends with a `HaltStep`, `missing`, for a customer that the shop doesn't know: its condition holds when the bundle before it, `sources`, gave `null`. These two tests show it both ways:
 
@@ -514,9 +519,9 @@ TestSuite
 
 Each request the connector gets is answered by the first `Call` whose `request` matches it. Its id, if it has one, names it in the report.
 
-- **`request`** is an example of a request: every value it gives must be equal to the request's, and an object checks only the keys it gives. The orders step also sends `query.customer`, which `Call(orders)` doesn't check. A `request` is checked against what the connector takes, as a step's `options` are, so a request that no step could send is reported. It can refer to what a step's options can, such as a query of a database connector, `query = @order-by-id`. For an `OpenApiConnector`, it names the operation as a step does, with `operationId`, or `method` and `path`. The mock stands in for the connector, so a test's requests are not checked against the OpenAPI document: that happens when the service runs.
+- **`request`** is an example of a request: every value it gives must be equal to the request's, and an object checks only the keys it gives. A request is compared as the step's `options` give it, before the connector would do anything with it: for an `HttpConnector`, `path = "/orders"` and `path = "orders"` call the same URL when the service runs, but a mock's `path = "orders"` only answers a step that writes it that way. For an `McpConnector`, the request is the `tool` and its `arguments`. The orders step also sends `query.customer`, which `Call(orders)` doesn't check. A `request` is checked against what the connector takes, as a step's `options` are, so a request that no step could send is reported. It can refer to what a step's options can, such as a query of a database connector, `query = @order-by-id`. For an `OpenApiConnector`, it names the operation as a step does, with `operationId`, or `method` and `path`. The mock stands in for the connector, so a test's requests are not checked against the OpenAPI document: that happens when the service runs. To test what a workflow does when the connector fails, give the call an `error` with the connector's `code`, such as `code = "OPENAPI_CALL_FAILED"`.
 - **`condition`**, an expression with `request` in scope, makes a call answer only the requests it gives `true` for.
-- **`response`** is what the connector gives the step, never what the system sends on the wire. For an `HttpConnector`, that's its `status` and `data`, with `statusText`, `headers` and `data` given `""`, `{}` and `null` if you leave them out. An `OpenApiConnector` gives the same. For a `PostgresConnector`, it's `rows`, `rowCount` and `row`. It is checked against what the connector's type says it gives.
+- **`response`** is what the connector gives the step, never what the system sends on the wire. For an `HttpConnector`, that's its `status` and `data`, with `statusText`, `headers` and `data` given `""`, `{}` and `null` if you leave them out. An `OpenApiConnector` gives the same. For a `PostgresConnector`, it's `rows`, `rowCount` and `row`. For a `FilesystemConnector`, it's what the operation stores, such as `path`, `content`, `size` and `modified` for a `read` ([Reference](reference.md#filesystemconnector)); an entry of `entries` needs its `path`, `name`, `type` and `modified`. For an `McpConnector`, it's `content`, `structuredContent`, `isError` and `text`, with `content`, `isError` and `text` given `[]`, `false` and `""` if you leave them out; `text` isn't worked out from `content` here, so give what the workflow reads. It is checked against what the connector's type says it gives. A mock's response reaches the step as you write it: an `HttpConnector`'s real `headers` have lower-case names, and a value with a comma is a list ([HttpConnector](reference.md#httpconnector)), so write a mock's the same way, and the workflow reads in the test what it reads in production.
 - **`error`**, in place of a `response`, makes the call fail as the connector would, with a `message`, and a `code` if you like.
 
 A `response` can be an expression of the `request`:
@@ -651,6 +656,52 @@ A mock keeps the id, description and `Params` of what it replaces, and rejects p
   ! src/workflow/web/checkout.test.tess:12:11: error DSL_INVALID_VALUE: 'result.found' must be true or false
 ```
 
+### Mocking the tools of an MCP server
+
+A mock of an `McpConnector` answers a step's call by its `tool` and `arguments`:
+
+```text
+Mocks
+  Connector(@shipping)
+    Call(cost)
+      request
+        tool = "shipping-cost"
+      response
+        structuredContent
+          cost = 9.5
+          currency = "EUR"
+        text = "9.50 euros"
+```
+
+For an agent that offers the connector's tools with `Connector(@id)`, the mock also says which tools the server lists, in `tools`: each with its `name`, and if you like its `description` and its `input`, a JSON Schema. Without them the agent finds no tools: a run whose `include` names one ends with `AGENT_TOOLS_UNAVAILABLE`, as it does for a connector with no mock at all.
+
+```text
+Mocks
+  Connector(@shipping)
+    tools
+      - name = "shipping-cost"
+        description = "Calculates the cost of shipping a parcel"
+        input
+          type = "object"
+          properties
+            weight
+              type = "number"
+      - name = "delivery-time"
+
+    Call(time)
+      request
+        tool = "delivery-time"
+        arguments
+          country = "FR"
+      response
+        content
+          - type = "text"
+            text = "3 days"
+        text = "3 days"
+```
+
+The model's mock asks for a tool by the name the model sees, with the agent's `prefix`, such as `ship_delivery-time`. The connector's mock gets the call under the tool's own name, `delivery-time`, with the model's `input` as its `arguments`. The model is given the response's `structuredContent` as JSON, or else its `text`, and with `isError = true` it is told that the tool failed, with that text. [Testing an agent](#testing-an-agent) shows a model's mock.
+
 ### Sharing mocks between files
 
 A test file can import files, as a script can, and an import puts the blocks of its file in its place. So mocks that several test files need can be written once. If the `Mocks` of `customer-overview.test.tess`, what the backend answers about Ada, were in `src/test/backend-mocks.tess`, any test file could use them:
@@ -756,6 +807,8 @@ A reply gives one of these:
 
 A reply's `condition`, with `request` in scope, checks what the agent tells the model, such as a tool's result. A reply whose condition gives `false` fails the run. A `Reply` can also give `stop`, as `max_tokens` or `refusal`, to test how a run fails, and `usage`, the tokens it counts, to test a `tokenBudget`.
 
+An agent that offers a connector's tools, with `Connector(@id)` in its `Tools`, gets them from the connector's mock, which lists them in `tools` ([Mocking the tools of an MCP server](#mocking-the-tools-of-an-mcp-server)).
+
 A model's replies are one conversation, so a model's mock in a test or a suite replaces one around it as a whole, rather than adding to it. A request after the last reply fails the test, and so does a reply left unused. The same mocks serve a `PromptStep`, whose model replies with an `answer`.
 
 A test like this shows that the agent's tools, their parameters and its `Result` work together. It can't show that a real model would ask for those tools, or answer well.
@@ -818,14 +871,66 @@ Its other test mocks the workflow its route calls, to show which responder answe
 
 Each type of listener takes an event and gives a reply of its own shape, which the test's `event` is checked against before it runs:
 
-| Listener                             | `event`                                                                                                     | `reply`                                                                           |
-| ------------------------------------ | ----------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `HttpListener` and `OpenApiListener` | `method`, `path`, and `query`, `headers` and `body`. An object or a list is sent as JSON, a text as text    | `statusCode`, `headers` and `body`, parsed when it is JSON                        |
-| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due, which its cron expression must give | `outcome`: `completed`, `rejected` or `failed`; and the `result`                  |
-| `FilesystemListener`                 | `event` (`created`, `changed` or `deleted`), `path`, and `size`, `modified` and `time`                      | `watcher`, the one that handled it, if any; `outcome`; and the `result`           |
-| `McpListener`                        | `tool`, its `arguments`, and `headers`                                                                      | `content`, `structuredContent` and `isError`, as the calling agent would get them |
+| Listener                             | `event`                                                                                                                    | `reply`                                                                                                                      |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
+| `HttpListener` and `OpenApiListener` | `method`, one of `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`, and `path`; and `query`, `headers` and `body` | `statusCode`; `headers`, by lower-case name; and `body`, parsed when the response is JSON, a text otherwise, `null` for none |
+| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due, which its cron expression must give                | `outcome`: `completed`, `rejected` or `failed`; and the `result`                                                             |
+| `FilesystemListener`                 | `event` (`created`, `changed` or `deleted`), `path`, and `size`, `modified` and `time`                                     | `watcher`, the one that handled it, if any; `outcome`; and the `result`                                                      |
+| `McpListener`                        | `tool`, its `arguments`, and `headers`                                                                                     | `content`, `structuredContent` and `isError`, as the calling agent would get them                                            |
 
-An `OpenApiListener` checks the event against its document, as it does a request. A schedule's run gets the values it would have when it is due, such as `schedule.date`, so a test can check the parameters a schedule gives the workflow it runs, with a mock of the workflow. The extended example's `daily-report-is-about-yesterday` does that.
+A request sent to an `HttpListener` goes through everything a real one does: routes, the reading of the body with its limits, validators, handlers and responders, so a test can also check a 404, a 405 with its `Allow` header, or a 415. In the `event`:
+
+- `query` and `headers` give each name a text or a list of texts, so write `page = "2"`, not `page = 2`. A header given as a list arrives as one text, joined with `, `, as a repeated header does.
+- `body`: an object, a list, a number or a boolean is sent as JSON, and a text as `text/plain`, unless `headers` gives another `content-type`.
+- The request also has the headers `host`, as `localhost:80`, and `user-agent`, and no `accept`.
+
+In the `reply`, `headers` holds the response's headers as texts, such as `content-type = "application/json; charset=utf-8"`. When a test fails, the report shows the app log of the run, with the request's events.
+
+A `FilesystemListener` is sent one change. `event` and `path` are required; `size`, `modified` and `time` are what the run reads as `file.size`, `file.modified` and `file.time`, and `time` is now if you leave it out. The first watcher that takes the change runs its workflow or agent, as for a change it sees itself. Nothing is read from disk, so the root needn't exist.
+
+- **The run's outcome is in the reply.** The test's own `outcome` is `completed` whenever the listener took the event, so check `reply.outcome`: `completed`, `rejected` or `failed`. `result` is given only for `completed`.
+- **A change no watcher takes** gives an empty reply, without `watcher` or `outcome`: check it with `that = {{ reply.watcher === undefined }}`.
+- **`enabled`.** A listener with `enabled = false` still handles the event. A watcher with `enabled = false` takes nothing.
+- **`existing`** plays no part: the change is never a file that was there at the start.
+- **`path`** is cleaned up, so `./inbox//a.json` is `inbox/a.json`.
+
+A mock of a `FilesystemConnector` reads no file and applies none of its rules: it answers a path that leaves the root like any other. To show what a workflow does when the connector refuses or fails, give the call an `error` with the code, such as `code = "FS_NOT_FOUND"`. A `request` is compared with what the step gives, so a path is matched as the step wrote it.
+
+An `McpListener`'s event is one call of a tool: `tool`, the id of its workflow or agent, its `arguments`, and the `headers` of the request, which the listener's `Session` and the tools' `params` read. The reply is what the calling agent would get: `content`, with `structuredContent` for a result that is an object, and `isError` when the call was rejected or failed. A `tool` the listener doesn't offer fails the test. No progress is sent, so a `Progress` block is not something a test can check.
+
+```text
+Test(listener-call)
+  Listener(@tools)
+    event
+      tool = "quote"
+      arguments
+        weight = 2
+        country = "DE"
+      headers
+        x-client-id = "c1"
+
+  Expect
+    reply
+      structuredContent
+        text = "9.50 euros"
+
+Test(listener-call-without-header)
+  Listener(@tools)
+    event
+      tool = "quote"
+      arguments
+        weight = 2
+        country = "DE"
+
+  Expect
+    reply
+      isError = true
+      content
+        - type = "text"
+          text = "{\"error\":\"The arguments could not be mapped\"}"
+```
+
+An `OpenApiListener` handles the event as it does a request: the `path` is the document's path after the listener's `basePath`, the event is checked against its operation, and an event that doesn't match gives the reply a client would get, with `statusCode` 400 and the problems in `body.errors`. With `checkResponses`, the response is checked too: if a mocked workflow gives a result that doesn't fit the documented response, the `reply` has `statusCode` 500. So a test of an `OpenApiListener` also tests the script against the document. A schedule's run gets the values it would have when it is due, such as `schedule.date`, so a test can check the parameters a schedule gives the workflow it runs, with a mock of the workflow. The extended example's `daily-report-is-about-yesterday` does that.
 
 ## Environment and determinism
 
