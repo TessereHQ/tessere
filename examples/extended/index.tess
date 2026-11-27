@@ -1016,7 +1016,8 @@ Project
   // checks the answer against its Result, and returns it. A tool that rejects
   // its arguments tells the model what is wrong, so that it can correct them.
   // A run ends after maxTurns turns, after its timeout, or when it has spent
-  // its tokenBudget, which covers the agents it calls too.
+  // its tokenBudget, which covers the agents it calls too, and the prompt
+  // steps of the workflows that are its tools.
   Agent(shipping-assistant)
     description = "Answers questions about shipping parcels"
     model = @claude

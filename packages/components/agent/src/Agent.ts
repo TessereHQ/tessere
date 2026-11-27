@@ -14,7 +14,7 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, parseLogLevel, PROGRESS, ScopeKey, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { redact, toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { assertSchema, ParamsChecker, WorkflowResultError } from '@tessere/workflow';
@@ -24,6 +24,7 @@ import { AgentError } from './Errors';
 import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
 import { parsePartial } from './Partial';
 import { ConnectorTools } from './ConnectorTools';
+import { RUN_SIGNAL, TOKEN_BUDGET, TokenBudget, tokensOf } from './Run';
 import type { ToolCall } from './ToolCall';
 
 /** The events an agent emits (AGT-008). */
@@ -43,35 +44,6 @@ export type AgentParams = WorkflowParams;
 
 /** An agent's `Result` block: the shape of its answer (WF-008). */
 export type AgentResult = { schema?: Schema | undefined };
-
-/**
- * The tokens an agent's run may still spend, shared with the agents it calls
- * (AGT-012). A nested budget draws on the one around it too.
- */
-export class TokenBudget {
-  private left: number;
-
-  /** @param limit The tokens this run may spend. Undefined for no limit of its own. */
-  constructor(
-    limit: number | undefined,
-    private readonly outer: TokenBudget | undefined,
-  ) {
-    this.left = limit ?? Number.POSITIVE_INFINITY;
-  }
-
-  /** The tokens left: this budget's, or the one around it, whichever is less. */
-  remaining(): number {
-    return Math.min(this.left, this.outer?.remaining() ?? Number.POSITIVE_INFINITY);
-  }
-
-  spend(tokens: number): void {
-    this.left -= tokens;
-    this.outer?.spend(tokens);
-  }
-}
-
-/** The key under which an agent keeps its budget for the code it runs, such as the agents it calls (EXC-006). */
-export const TOKEN_BUDGET = new ScopeKey<TokenBudget>('agentTokenBudget');
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -254,13 +226,23 @@ export class Agent implements IWorkflow {
   ): Promise<{ result: unknown; turns: number }> {
     const who = `agent '${this.id}'`;
     const context = { config, params };
-    // The run ends when it is out of time, or when nobody follows it any more.
+    // The run ends when it is out of time, when nobody follows it any more,
+    // or when the run of the agent that called it ends, which no longer
+    // waits for it.
     const timeout = AbortSignal.timeout(this.timeout ?? 120_000);
-    const signal = progress === undefined ? timeout : AbortSignal.any([timeout, progress.signal]);
-    const stopped = (): AgentError =>
-      progress?.signal.aborted === true
-        ? new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since nobody follows its run any more`)
-        : new AgentError('AGENT_TIMEOUT', `The ${who} took longer than ${this.timeout ?? 120_000} ms`);
+    const outer = this.context.get(RUN_SIGNAL);
+    const signal = AbortSignal.any(
+      [timeout, progress?.signal, outer].filter((each): each is AbortSignal => each !== undefined),
+    );
+    const stopped = (): AgentError => {
+      if (progress?.signal.aborted === true) {
+        return new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since nobody follows its run any more`);
+      }
+      if (outer?.aborted === true && !timeout.aborted) {
+        return new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since the run that called it ended`);
+      }
+      return new AgentError('AGENT_TIMEOUT', `The ${who} took longer than ${this.timeout ?? 120_000} ms`);
+    };
     const budget =
       this.tokenBudget === undefined
         ? this.context.get(TOKEN_BUDGET)
@@ -296,7 +278,7 @@ export class Agent implements IWorkflow {
         stopped,
       );
       text?.end();
-      budget?.spend(reply.usage.input + reply.usage.output);
+      budget?.spend(tokensOf(reply.usage));
       messages.push(reply.message);
       this.report(turn, reply, start);
       checkStop(reply, who);
@@ -304,7 +286,7 @@ export class Agent implements IWorkflow {
       const { calls } = reply.message;
       if (calls.length > 0) {
         const results = await this.inTime(
-          this.withBudget(budget, () => this.callTools(calls, byName, turn, config, signal)),
+          this.withRun(budget, signal, () => this.callTools(calls, byName, turn, config, signal)),
           signal,
           stopped,
         );
@@ -526,14 +508,18 @@ export class Agent implements IWorkflow {
     }
   }
 
-  // Runs `fn` with the budget the agents it calls draw on.
-  private withBudget<T>(budget: TokenBudget | undefined, fn: () => Promise<T>): Promise<T> {
-    return budget === undefined ? fn() : this.context.withValue(TOKEN_BUDGET, budget, fn);
+  // Runs `fn`, the tools of a turn, with what this run shares with the code
+  // they run: its signal, which stops the agents and prompt steps among it
+  // when the run stops, and its budget, which they draw on.
+  private withRun<T>(budget: TokenBudget | undefined, signal: AbortSignal, fn: () => Promise<T>): Promise<T> {
+    const signalled = () => this.context.withValue(RUN_SIGNAL, signal, fn);
+    return budget === undefined ? signalled() : this.context.withValue(TOKEN_BUDGET, budget, signalled);
   }
 
   // Waits for `promise`, unless the run is stopped first: out of time, or
   // cancelled. A tool's workflow cannot be cancelled yet (WF-007), so it
-  // finishes on its own.
+  // finishes on its own, apart from the agents and prompt steps in it, which
+  // the run's signal stops.
   private inTime<T>(promise: Promise<T>, signal: AbortSignal, stopped: () => AgentError): Promise<T> {
     if (signal.aborted) {
       // What the promise gives no longer matters, but its failure must not

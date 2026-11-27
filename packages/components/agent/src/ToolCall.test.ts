@@ -22,7 +22,7 @@ const orders: Schema = {
 describe('ToolCall', () => {
   it('describes its workflow as a tool, without the parameters the script binds', async () => {
     const call = new ToolCall('find-orders', workflow(orders, 'Lists orders'), undefined, {
-      resolve: (context) => Promise.resolve({ customerId: (context.params as { id: string }).id, other: undefined }),
+      resolve: (context) => Promise.resolve({ customerId: (context.params as { id: string }).id }),
     });
     const bound = await call.getBound({ params: { id: 'c1' } });
     expect(bound).toEqual({ customerId: 'c1' });
@@ -41,6 +41,26 @@ describe('ToolCall', () => {
       customerId: 'c1',
     });
     expect(call.getId()).toBe('find-orders');
+  });
+
+  it('keeps a parameter bound that the script gives no value, and cannot be called then', async () => {
+    const call = new ToolCall('find-orders', workflow(orders, 'Lists orders'), undefined, {
+      resolve: (context) => Promise.resolve({ customerId: (context.params as { id?: string }).id }),
+    });
+    // The agent was not given the id the script binds the customer to.
+    const bound = await call.getBound({ params: {} });
+    expect(Object.keys(bound)).toEqual(['customerId']);
+    // The model does not see the parameter, so it cannot choose a customer.
+    expect(call.definition(bound).inputSchema).toEqual({
+      type: 'object',
+      properties: { status: { type: 'string' } },
+      required: ['status'],
+      additionalProperties: false,
+    });
+    // And a value it gives all the same is not used: the tool does not run.
+    expect(() => call.paramsFor({ status: 'open', customerId: 'someone else' }, bound)).toThrow(
+      "The params of the tool 'find-orders' give no value for 'customerId'",
+    );
   });
 
   it('replaces the description, and takes no parameters for a workflow without Params', async () => {

@@ -1594,7 +1594,7 @@ Agent(shipping-assistant)
 - `Params` and `Result` work as they do for a workflow. The model is asked for an answer in the shape of the `Result`. An answer that doesn't have that shape gets one more turn, in which the model is told what is wrong with it. Without a `Result`, the answer is text.
 - `Tools` lists what the model may call: `Workflow(@id)` for a workflow, and `Agent(@id)` for another agent. There is nothing else to define. The model sees a tool as the workflow describes itself: its id is the tool's name, its `description` is the tool's description, and its `Params` schema is the tool's input. So write a workflow's `description` for the model too, saying what the workflow does and when to call it, or give the tool a `description` of its own.
 
-A run stops after `maxTurns` turns (10 by default) or `timeout` milliseconds (120,000 by default), or when it has spent its `tokenBudget`. It fails when the model declines to answer.
+A run stops after `maxTurns` turns (10 by default) or `timeout` milliseconds (120,000 by default), or when it has spent its `tokenBudget`: the tokens its model calls read and wrote. The budget is checked before each call, so a run can go over it by the last one. A run fails when the model declines to answer.
 
 ### Calling an agent
 
@@ -1628,13 +1628,15 @@ A model decides what to call and with what. Three things keep it to what the scr
         customerId = {{ params.customerId }}
   ```
 
+  A parameter the script fixes stays fixed in a run in which it has no value, such as a `customerId` the request didn't give. The model still can't see or choose it, and a call of the tool fails rather than run without it. To give such a run a value all the same, write the default in the expression, as in `{{ params.region ?? "EU" }}`.
+
 - **Every tool checks its arguments.** A workflow rejects parameters that don't match its `Params`, and the model is told what is wrong.
 
 Tessere can't yet ask a person to approve an action, so give agents tools that only read, or that are safe to repeat.
 
 ### Agents that work together
 
-An agent can be another agent's tool, as `Agent(@id)` in its `Tools`: a specialist, perhaps on a cheaper model, which works out its answer with its own instructions and tools, and gives back only that answer. The agents a run calls share its `tokenBudget`, and its `timeout` bounds them. Agents can't call each other in a cycle, and `tessere validate` reports it.
+An agent can be another agent's tool, as `Agent(@id)` in its `Tools`: a specialist, perhaps on a cheaper model, which works out its answer with its own instructions and tools, and gives back only that answer. The agents a run calls share its `tokenBudget`, and its `timeout` bounds them: when the run ends, they stop calling their models too, and report that they were cancelled. A `PromptStep` in a workflow that is a tool draws on the budget, and stops, in the same way. The other steps of such a workflow finish on their own. Agents can't call each other in a cycle, and `tessere validate` reports it.
 
 ### Streaming a run to a client
 

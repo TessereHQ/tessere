@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
-import type { Schema } from '@tessere/core';
+import type { IExecutionContext, Schema, ScopeKey } from '@tessere/core';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
 import { PromptStep } from './PromptStep';
+import { RUN_SIGNAL, TOKEN_BUDGET, TokenBudget } from './Run';
 
 // A model that gives these replies in turn, and keeps what it was asked.
 // Each is a reply's text, or a stop reason, 'refusal' or 'max_tokens'.
@@ -32,6 +33,31 @@ const output: { schema: Schema } = {
     properties: [{ name: 'team', schema: { type: 'string', enum: ['orders', 'returns'] }, required: true }],
   },
 };
+
+// An execution context inside an agent's run, with the budget and the signal
+// the agent keeps for the code it runs.
+function inRun(budget: TokenBudget | undefined, signal?: AbortSignal): IExecutionContext {
+  const kept = new Map<ScopeKey<unknown>, unknown>([
+    [TOKEN_BUDGET, budget],
+    [RUN_SIGNAL, signal],
+  ]);
+  return { get: (key: ScopeKey<unknown>) => kept.get(key) } as unknown as IExecutionContext;
+}
+
+function stepIn(execution: IExecutionContext, model: IModel, result?: { schema: Schema }): PromptStep {
+  return new PromptStep(
+    'triage',
+    undefined,
+    model,
+    undefined,
+    prompt,
+    result,
+    undefined,
+    undefined,
+    undefined,
+    execution,
+  );
+}
 
 describe('PromptStep', () => {
   it('asks once, and stores the text without a Result schema', async () => {
@@ -75,6 +101,52 @@ describe('PromptStep', () => {
     await expect(refused.run(context)).rejects.toBeInstanceOf(AgentError);
     const truncated = new PromptStep('triage', undefined, scripted('max_tokens'), undefined, prompt, undefined);
     await expect(truncated.run(context)).rejects.toMatchObject({ code: 'MODEL_TRUNCATED' });
+  });
+
+  it("spends from the budget of an agent's run around it, and fails when nothing is left", async () => {
+    // Each call of the scripted model counts for 2 tokens: one read, one written.
+    const budget = new TokenBudget(3, undefined);
+    const repaired = scripted('{"team":"sales"}', '{"team":"returns"}');
+    expect(await stepIn(inRun(budget), repaired, output).run(context)).toEqual({
+      kind: 'value',
+      value: { team: 'returns' },
+    });
+    // Both calls were paid for. The second started with a token left, and
+    // what it used beyond that is not known until it has answered.
+    expect(budget.remaining()).toBe(-1);
+
+    const unasked = scripted('{"team":"orders"}');
+    await expect(stepIn(inRun(budget), unasked, output).run(context)).rejects.toEqual(
+      new AgentError('AGENT_BUDGET', "The token budget of the run around step 'triage' is used up"),
+    );
+    expect(unasked.requests).toEqual([]);
+  });
+
+  it('stops with the run of an agent around it, and fails as before for a call that fails', async () => {
+    const controller = new AbortController();
+    const waiting: IModel = {
+      getId: () => 'model',
+      generate: (request) =>
+        new Promise((_, reject) => {
+          request.signal?.addEventListener(
+            'abort',
+            () => {
+              reject(new Error('The request was aborted'));
+            },
+            { once: true },
+          );
+          controller.abort();
+        }),
+    };
+    await expect(stepIn(inRun(undefined, controller.signal), waiting).run(context)).rejects.toMatchObject({
+      code: 'AGENT_CANCELLED',
+      message: "The step 'triage' was cancelled, since the run around it ended",
+    });
+
+    const failing: IModel = { getId: () => 'model', generate: () => Promise.reject(new Error('rate limited')) };
+    await expect(stepIn(inRun(undefined, new AbortController().signal), failing).run(context)).rejects.toThrow(
+      'rate limited',
+    );
   });
 
   it('refuses a Result schema that is not valid', () => {

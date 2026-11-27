@@ -49,7 +49,9 @@ export class McpTool {
   }
 
   /**
-   * The parameters the script binds.
+   * The parameters the script binds. Every key the script writes is bound,
+   * also one whose value is `undefined`, such as one read from a header the
+   * request does not have: a client neither sees nor gives it (LMCP-003).
    *
    * @throws Error if they are not an object.
    */
@@ -61,7 +63,7 @@ export class McpTool {
     if (!isRecord(bound)) {
       throw new Error(`The params of the tool '${this.id}' must give an object`);
     }
-    return Object.fromEntries(Object.entries(bound).filter(([, value]) => value !== undefined));
+    return bound;
   }
 
   // Whether the parameters of what the tool calls are not an object, such as
@@ -95,8 +97,20 @@ export class McpTool {
     };
   }
 
-  /** The parameters to run with: the client's arguments, with those the script binds over them. */
+  /**
+   * The parameters to run with: the client's arguments, with those the script
+   * binds over them.
+   *
+   * @throws Error if a parameter the script binds has no value. The tool
+   *   cannot be called then: the client's value for it must not be used, and
+   *   running without it could give more than the script meant.
+   */
   paramsFor(args: Readonly<Record<string, unknown>>, bound: Readonly<Record<string, unknown>>): unknown {
+    const unbound = Object.keys(bound).filter((name) => bound[name] === undefined);
+    if (unbound.length > 0) {
+      const names = unbound.map((name) => `'${name}'`).join(', ');
+      throw new Error(`The params of the tool '${this.id}' give no value for ${names}`);
+    }
     return this.isWrapped() ? args.value : { ...args, ...bound };
   }
 }

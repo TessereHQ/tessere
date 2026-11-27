@@ -21,7 +21,8 @@ $defs:
   # The call of a workflow or an agent as a tool (AGT-010). Its params are
   # values the script binds: the model neither chooses nor sees them. Their
   # keys must be parameters of what the tool calls, but need not include the
-  # required ones, which the model gives.
+  # required ones, which the model gives. A key whose value is undefined for
+  # a run stays bound: the tool cannot be called in that run (AGT-011).
   toolSchema:
     type: object
     properties:
@@ -94,7 +95,7 @@ types:
         tokenBudget:
           type: integer
           minimum: 1
-          description: The most tokens one run may spend, with the agents it calls.
+          description: The most tokens one run may spend, with the agents it calls and the prompt steps of its tools.
           x-tessere: { expression: instantiation }
         parallelTools:
           type: boolean
@@ -134,7 +135,7 @@ types:
       agent.cancelled:
         level: info
         message: The agent was cancelled
-        description: Nobody follows its run any more, such as when a client went away.
+        description: Nobody follows its run any more, such as when a client went away, or the run of the agent that called it ended.
         data:
           type: object
           properties:
@@ -279,7 +280,9 @@ types:
     construct:
       args: [$id, description, agent, params, Result, condition, logLevel]
 
-  # Asks a model once, in a workflow (AGT-030).
+  # Asks a model once, in a workflow (AGT-030). Inside an agent's run, such as
+  # in a workflow that is one of its tools, it spends from the run's budget
+  # and stops when the run does.
   PromptStep:
     kind: step
     export: PromptStep
@@ -303,4 +306,4 @@ types:
       required: [model, prompt]
       additionalProperties: false
     construct:
-      args: [$id, description, model, instructions, prompt, Result, condition, logLevel, $formats]
+      args: [$id, description, model, instructions, prompt, Result, condition, logLevel, $formats, $context]

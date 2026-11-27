@@ -36,7 +36,7 @@ Agent(shipping-assistant)
 | `Tools`         |                | `Workflow(@id)` and `Agent(@id)`, each with an optional `description` and `params`                       |
 | `maxTurns`      | `10`           | The most turns one run may take                                                                          |
 | `timeout`       | `120_000`      | Milliseconds one run may take, with its tools                                                            |
-| `tokenBudget`   |                | The most tokens one run may spend, with the agents it calls                                              |
+| `tokenBudget`   |                | The most tokens one run may spend, with the agents it calls and the prompt steps of its tools            |
 | `parallelTools` | `true`         | Whether the model may call several tools in one turn                                                     |
 | `logLevel`      |                | The app log's level while the agent runs                                                                 |
 
@@ -49,6 +49,8 @@ Tools
     params
       customerId = {{ params.customerId }}
 ```
+
+A parameter the script fixes stays fixed in a run in which its value is undefined: the model still can't see or choose it, and a call of the tool fails without running it.
 
 A tool that rejects its arguments tells the model what is wrong, so that it can correct them. A run fails, and the listener answers with its error response, when the model declines, when a reply is cut off, or after `maxTurns`, `timeout` or `tokenBudget`.
 
@@ -73,17 +75,17 @@ Steps
 
 ## Events
 
-| Event               | Level | When                                                                   |
-| ------------------- | ----- | ---------------------------------------------------------------------- |
-| `agent.started`     | debug | A run started, with its `params`                                       |
-| `agent.completed`   | debug | A run ended, with its `result`, `turns` and `duration`                 |
-| `agent.failed`      | error | A run failed, with its `error`                                         |
-| `agent.cancelled`   | info  | A run was cancelled, since nobody follows it any more                  |
-| `turn.completed`    | debug | The model replied, with `turn`, why it stopped and the tools it called |
-| `tool.started`      | debug | The agent runs a tool                                                  |
-| `tool.completed`    | debug | A tool returned                                                        |
-| `tool.failed`       | warn  | A tool failed or rejected its arguments. The model is told             |
-| `message.generated` | trace | What the model said. The only event that holds it                      |
+| Event               | Level | When                                                                    |
+| ------------------- | ----- | ----------------------------------------------------------------------- |
+| `agent.started`     | debug | A run started, with its `params`                                        |
+| `agent.completed`   | debug | A run ended, with its `result`, `turns` and `duration`                  |
+| `agent.failed`      | error | A run failed, with its `error`                                          |
+| `agent.cancelled`   | info  | A run was cancelled: nobody follows it, or the run that called it ended |
+| `turn.completed`    | debug | The model replied, with `turn`, why it stopped and the tools it called  |
+| `tool.started`      | debug | The agent runs a tool                                                   |
+| `tool.completed`    | debug | A tool returned                                                         |
+| `tool.failed`       | warn  | A tool failed or rejected its arguments. The model is told              |
+| `message.generated` | trace | What the model said. The only event that holds it                       |
 
 A client can follow a run as it happens, where a listener's `Stream` or `Progress` block lets it: the agent reports its start, its answer as the model writes it, and its retries, and the client sees the events above that the script names, with their public fields: `turns`, `duration`, `error.code`, `turn`, `stop`, `tools` and `tool`.
 

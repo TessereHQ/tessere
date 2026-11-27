@@ -295,6 +295,39 @@ describe('McpListener', () => {
     ]);
   });
 
+  it('neither lists nor takes from a client a parameter the script binds without a value', async () => {
+    const calls: unknown[] = [];
+    // The session mapping gives no customer, as for a request without the
+    // header it reads.
+    const { rpc, events } = await serve([boundCustomer], (id, params) => {
+      calls.push({ id, params });
+      return Promise.resolve({ orders: [] });
+    });
+    expect((await rpc('tools/list')).result).toMatchObject({
+      tools: [
+        { name: 'find-orders', inputSchema: { properties: { status: { type: 'string' } }, required: ['status'] } },
+      ],
+    });
+    expect(
+      (await rpc('tools/call', { name: 'find-orders', arguments: { status: 'open', customerId: 'c2' } })).result,
+    ).toEqual({
+      content: [{ type: 'text', text: '{"error":"The arguments could not be mapped"}' }],
+      isError: true,
+    });
+    // The workflow did not run, with the client's customer or without one.
+    expect(calls).toEqual([]);
+    expect(events.emitted).toMatchObject([
+      {
+        name: 'tool.rejected',
+        data: {
+          tool: 'find-orders',
+          reason: 'mapping',
+          problems: ["The params of the tool 'find-orders' give no value for 'customerId'"],
+        },
+      },
+    ]);
+  });
+
   it('reports a session mapping that fails, and answers other paths with a 404', async () => {
     const { rpc, events, base } = await serve([boundCustomer], () => Promise.resolve({}), {
       path: '/tools',

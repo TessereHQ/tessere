@@ -16,7 +16,7 @@ McpListener(shipping-tools)
       description = "Advises how to pack an item so that it arrives undamaged."
 ```
 
-A tool's name, description and input are those of the workflow or agent it calls: its id, its description and its `Params` schema. A tool's `description` replaces the one clients see, and its `params` fix values clients neither choose nor see, from `request` and `session`.
+A tool's name, description and input are those of the workflow or agent it calls: its id, its description and its `Params` schema. A tool's `description` replaces the one clients see, and its `params` fix values clients neither choose nor see, from `request` and `session`. A value that is undefined for a request, such as one read from a header the request doesn't have, stays fixed: the client doesn't see the parameter, and a call of the tool is rejected.
 
 | Setting        | Default   | Meaning                                                              |
 | -------------- | --------- | -------------------------------------------------------------------- |
