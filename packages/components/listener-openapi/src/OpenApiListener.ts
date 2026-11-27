@@ -16,12 +16,18 @@ import type {
   HttpReply,
   IHttpResponder,
 } from '@tessere/listener-http';
-import { documentedFor, isReadable, OperationCheck } from './Check';
-import { Compiler } from './Compiler';
-import { OpenApiDocumentError, readDocument } from './Document';
+import {
+  Compiler,
+  documentedFor,
+  isReadable,
+  nameOf,
+  OpenApiDocumentError,
+  operationsOf,
+  readDocument,
+} from '@tessere/openapi';
+import type { Operation } from '@tessere/openapi';
+import { OperationCheck } from './Check';
 import type { OpenApiRoute } from './OpenApiRoute';
-import { nameOf, operationsOf } from './Operations';
-import type { Operation } from './Operations';
 import { givenStatuses, unanswered } from './Statuses';
 
 /** An `OpenApiListener`'s `Config`: the HTTP listener's, and the document. */

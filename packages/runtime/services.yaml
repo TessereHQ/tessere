@@ -32,6 +32,7 @@ components:
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/test'
+  - '@tessere/connector-openapi'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

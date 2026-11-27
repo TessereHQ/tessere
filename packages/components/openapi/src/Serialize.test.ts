@@ -1,0 +1,205 @@
+import { describe, expect, it } from '@jest/globals';
+import type { Parameter } from './Operations';
+import { cookiesOf, decode } from './Parameters';
+import { cookieHeader, encode, expandPath, pathNames, queryPairs } from './Serialize';
+
+const none = () => undefined;
+
+function parameter(options: Partial<Parameter> & Pick<Parameter, 'in'>): Parameter {
+  const style = options.style ?? (options.in === 'query' || options.in === 'cookie' ? 'form' : 'simple');
+  return { name: 'id', required: false, style, explode: style === 'form', schema: '/s', ...options };
+}
+
+const INTEGER = { type: 'integer' };
+const TEXT = { type: 'string' };
+const ARRAY = { type: 'array', items: { type: 'integer' } };
+const OBJECT = { type: 'object', properties: { role: { type: 'string' }, size: { type: 'integer' } } };
+
+describe('writing a parameter', () => {
+  it.each([
+    // In a path, and in a header, as simple.
+    [{ in: 'path' }, INTEGER, 5, '5'],
+    [{ in: 'path' }, ARRAY, [3, 4, 5], '3,4,5'],
+    [{ in: 'path' }, OBJECT, { role: 'admin', size: 2 }, 'role,admin,size,2'],
+    [{ in: 'path', explode: true }, OBJECT, { role: 'admin', size: 2 }, 'role=admin,size=2'],
+    [{ in: 'header' }, ARRAY, [1, 2], '1,2'],
+    [{ in: 'header' }, { type: 'boolean' }, true, 'true'],
+    // As label and matrix.
+    [{ in: 'path', style: 'label' }, INTEGER, 5, '.5'],
+    [{ in: 'path', style: 'label' }, ARRAY, [3, 4], '.3,4'],
+    [{ in: 'path', style: 'label', explode: true }, ARRAY, [3, 4], '.3.4'],
+    [{ in: 'path', style: 'label' }, OBJECT, { role: 'a', size: 2 }, '.role,a,size,2'],
+    [{ in: 'path', style: 'label', explode: true }, OBJECT, { role: 'a', size: 2 }, '.role=a.size=2'],
+    [{ in: 'path', style: 'matrix' }, INTEGER, 5, ';id=5'],
+    [{ in: 'path', style: 'matrix' }, ARRAY, [3, 4], ';id=3,4'],
+    [{ in: 'path', style: 'matrix', explode: true }, ARRAY, [3, 4], ';id=3;id=4'],
+    [{ in: 'path', style: 'matrix' }, OBJECT, { role: 'a', size: 2 }, ';id=role,a,size,2'],
+    [{ in: 'path', style: 'matrix', explode: true }, OBJECT, { role: 'a', size: 2 }, ';role=a;size=2'],
+    // In a query, as form and as delimited lists.
+    [{ in: 'query' }, INTEGER, 3, '3'],
+    [{ in: 'query' }, ARRAY, [3, 4], ['3', '4']],
+    [{ in: 'query', explode: false }, ARRAY, [3, 4], '3,4'],
+    [{ in: 'query', explode: false }, ARRAY, [], ''],
+    [{ in: 'query', explode: false }, OBJECT, { role: 'a', size: 2 }, 'role,a,size,2'],
+    [{ in: 'query' }, OBJECT, { role: 'a', size: 2 }, { role: 'a', size: '2' }],
+    [{ in: 'query', style: 'deepObject', explode: true }, OBJECT, { role: 'a', size: 2 }, { role: 'a', size: '2' }],
+    [{ in: 'query', style: 'spaceDelimited', explode: false }, ARRAY, [3, 4], '3 4'],
+    [{ in: 'query', style: 'pipeDelimited', explode: false }, ARRAY, [3, 4], '3|4'],
+    // In a cookie, whose lists are always one text.
+    [{ in: 'cookie' }, ARRAY, [3, 4], '3,4'],
+    [{ in: 'cookie' }, OBJECT, { role: 'a', size: 2 }, 'role=a,size=2'],
+  ])('%j of %j writes %j as %j, which is read back as it was', (options, schema, value, raw) => {
+    const described = parameter(options as Pick<Parameter, 'in'>);
+    expect(encode(described, value, schema, none)).toEqual({ ok: true, raw });
+    expect(decode(described, raw, schema, none)).toEqual({ ok: true, value });
+  });
+
+  it('writes nothing for a value that is left out, and for a list or an object with nothing under its keys', () => {
+    expect(encode(parameter({ in: 'query' }), undefined, INTEGER, none)).toEqual({ ok: true });
+    expect(encode(parameter({ in: 'query' }), [], ARRAY, none)).toEqual({ ok: true });
+    expect(encode(parameter({ in: 'query' }), {}, OBJECT, none)).toEqual({ ok: true });
+    expect(encode(parameter({ in: 'query' }), { role: undefined }, OBJECT, none)).toEqual({ ok: true });
+    expect(encode(parameter({ in: 'query', style: 'deepObject' }), {}, OBJECT, none)).toEqual({ ok: true });
+  });
+
+  it('writes null as the empty text, which is null again where the schema allows it', () => {
+    const nullable = { type: ['integer', 'null'] };
+    const query = parameter({ in: 'query' });
+    expect(encode(query, null, nullable, none)).toEqual({ ok: true, raw: '' });
+    expect(decode(query, '', nullable, none)).toEqual({ ok: true, value: null });
+  });
+
+  it('writes a value of any shape for a schema that gives no type', () => {
+    const query = parameter({ in: 'query', explode: false });
+    expect(encode(query, [1, 'a'], {}, none)).toEqual({ ok: true, raw: '1,a' });
+    expect(encode(query, { a: 1 }, {}, none)).toEqual({ ok: true, raw: 'a,1' });
+    expect(encode(query, 10n, {}, none)).toEqual({ ok: true, raw: '10' });
+  });
+
+  it('writes a parameter given with content as JSON when its media type is JSON, and as text otherwise', () => {
+    const json = parameter({ in: 'query', mediaType: 'application/json' });
+    expect(encode(json, { a: [1] }, { type: 'object' }, none)).toEqual({ ok: true, raw: '{"a":[1]}' });
+    const text = parameter({ in: 'header', mediaType: 'text/plain' });
+    expect(encode(text, 'hi', {}, none)).toEqual({ ok: true, raw: 'hi' });
+    expect(encode(text, 1, {}, none)).toEqual({ ok: false, code: 'type', text: 'must be a string' });
+  });
+
+  it.each([
+    [{ in: 'query' }, ARRAY, 3, 'must be a list'],
+    [{ in: 'query' }, ARRAY, { a: 1 }, 'must be a list'],
+    [{ in: 'query' }, OBJECT, [1], 'must be an object'],
+    [{ in: 'query' }, OBJECT, 'a', 'must be an object'],
+    [{ in: 'query' }, INTEGER, [1], 'must be an integer'],
+    [{ in: 'query' }, { type: ['string', 'null'] }, { a: 1 }, 'must be a string or null'],
+    [{ in: 'query' }, ARRAY, [[1]], 'must be a list of single values'],
+    [{ in: 'query' }, OBJECT, { role: { a: 1 } }, 'must be an object of single values'],
+  ])('refuses for %j of %j the value %j, whose shape is another: %s', (options, schema, value, text) => {
+    expect(encode(parameter(options as Pick<Parameter, 'in'>), value, schema, none)).toEqual({
+      ok: false,
+      code: 'type',
+      text,
+    });
+  });
+
+  it("refuses a value that isn't data, for a schema that gives no type", () => {
+    expect(encode(parameter({ in: 'query' }), () => 1, {}, none)).toEqual({
+      ok: false,
+      code: 'type',
+      text: 'must be a single value, a list or an object',
+    });
+  });
+
+  it.each([
+    [{ in: 'path' }, ARRAY, ['a,b'], ','],
+    [{ in: 'path', style: 'label', explode: true }, ARRAY, ['a.b'], '.'],
+    [{ in: 'path', style: 'matrix', explode: true }, ARRAY, ['a;b'], ';'],
+    [{ in: 'path', style: 'matrix', explode: true }, OBJECT, { role: 'a=b' }, '='],
+    [{ in: 'query', style: 'spaceDelimited', explode: false }, ARRAY, ['a b'], ' '],
+    [{ in: 'query', style: 'pipeDelimited', explode: false }, ARRAY, ['a|b'], '|'],
+    [{ in: 'header', explode: true }, OBJECT, { role: 'a=b' }, '='],
+    [{ in: 'header' }, OBJECT, { 'ro,le': 'a' }, ','],
+  ])("refuses for %j of %j the value %j, which its style can't separate at '%s'", (options, schema, value, mark) => {
+    expect(encode(parameter(options as Pick<Parameter, 'in'>), value, schema, none)).toEqual({
+      ok: false,
+      code: 'style',
+      text: `has a value with '${mark}' in it, which its style separates values with`,
+    });
+  });
+
+  it("refuses a property that an object written as its own keys doesn't declare", () => {
+    expect(encode(parameter({ in: 'query' }), { role: 'a', other: 1 }, OBJECT, none)).toEqual({
+      ok: false,
+      code: 'style',
+      text: "has the property 'other', which its schema doesn't declare and its style can't carry",
+    });
+    // With the parameter's name before each key, any property can be carried.
+    expect(encode(parameter({ in: 'query', style: 'deepObject' }), { other: 1 }, OBJECT, none)).toEqual({
+      ok: true,
+      raw: { other: '1' },
+    });
+  });
+
+  it('refuses a path parameter that would change the path, and a header with a line break', () => {
+    const path = parameter({ in: 'path' });
+    expect(encode(path, '', TEXT, none)).toEqual({ ok: false, code: 'style', text: 'must not be empty' });
+    expect(encode(path, [], ARRAY, none)).toEqual({ ok: false, code: 'style', text: 'must not be empty' });
+    for (const step of ['.', '..']) {
+      expect(encode(path, step, TEXT, none)).toEqual({ ok: false, code: 'style', text: "must not be '.' or '..'" });
+    }
+    expect(encode(path, '...', TEXT, none)).toEqual({ ok: true, raw: '...' });
+    expect(encode(parameter({ in: 'header' }), 'a\r\nb: c', TEXT, none)).toEqual({
+      ok: false,
+      code: 'style',
+      text: 'must not have a line break in it',
+    });
+    // Elsewhere, an empty text is a value.
+    expect(encode(parameter({ in: 'query' }), '', TEXT, none)).toEqual({ ok: true, raw: '' });
+  });
+});
+
+describe('the keys and texts of a query parameter', () => {
+  it('are its name and text, its name for each item, or a key for each property', () => {
+    expect(queryPairs(parameter({ in: 'query' }), '3')).toEqual([['id', '3']]);
+    expect(queryPairs(parameter({ in: 'query' }), ['3', '4'])).toEqual([
+      ['id', '3'],
+      ['id', '4'],
+    ]);
+    expect(queryPairs(parameter({ in: 'query' }), { role: 'a', size: '2' })).toEqual([
+      ['role', 'a'],
+      ['size', '2'],
+    ]);
+    expect(queryPairs(parameter({ in: 'query', style: 'deepObject' }), { role: 'a' })).toEqual([['id[role]', 'a']]);
+  });
+});
+
+describe('a path with its parameters', () => {
+  it('has each name replaced by its text, percent-encoded as a whole', () => {
+    expect(expandPath('/orders/{id}/items/{item-id}', { id: '7', 'item-id': 'a/b c' })).toBe(
+      '/orders/7/items/a%2Fb%20c',
+    );
+    expect(expandPath('/files/{name}.{ext}', { name: '../x', ext: 'y?z#' })).toBe('/files/..%2Fx.y%3Fz%23');
+    expect(expandPath('/orders/{id}', { id: '%2e%2e' })).toBe('/orders/%252e%252e');
+  });
+
+  it('keeps a name without a text as it is written', () => {
+    expect(expandPath('/orders/{id}', {})).toBe('/orders/{id}');
+    expect(expandPath('/orders/{toString}', {})).toBe('/orders/{toString}');
+  });
+
+  it('names its parameters in the order it writes them', () => {
+    expect(pathNames('/orders/{id}/items/{item-id}')).toEqual(['id', 'item-id']);
+    expect(pathNames('/orders')).toEqual([]);
+  });
+});
+
+describe('a Cookie header', () => {
+  it('holds each cookie, percent-encoded, as a server reads them back', () => {
+    const header = cookieHeader([
+      ['session', 'a b;c'],
+      ['theme', 'dark'],
+    ]);
+    expect(header).toBe('session=a%20b%3Bc; theme=dark');
+    expect(cookiesOf(header)).toEqual({ session: 'a b;c', theme: 'dark' });
+    expect(cookieHeader([])).toBe('');
+  });
+});

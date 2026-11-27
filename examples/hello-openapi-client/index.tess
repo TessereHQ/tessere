@@ -1,0 +1,86 @@
+/*
+The smallest client of an API that has an OpenAPI document: a workflow calls
+the service of examples/hello-openapi, by the copy of its document beside
+this script, openapi.yaml. The connector checks each request against the
+document before it sends it.
+
+Start the API first:
+  tessere run --script examples/hello-openapi/index.tess
+
+Then this service, on another port:
+  PORT=8081 tessere run --script examples/hello-openapi-client/index.tess
+
+Ask it to greet someone, which its workflow does by calling the API:
+  curl localhost:8081/greet/Ada
+
+A name the document doesn't allow, here one of more than 40 characters, is
+never sent. The connector refuses the request, the step fails, the request
+is answered with 500, and the log says what is wrong, as call.rejected:
+  curl localhost:8081/greet/a-name-that-is-longer-than-the-forty-characters-allowed
+
+Or use the RESTClient script in this directory.
+*/
+Project
+  title = "Hello, OpenAPI client"
+
+  Config
+    port = %env(PORT, "8081")%
+    // Where the API is. Every call goes there, whatever servers the
+    // document lists.
+    hello_url = %env(HELLO_URL, "http://localhost:8080")%
+
+  // The API of examples/hello-openapi, by its document. Its settings beside
+  // the document are an HttpConnector's: baseUrl, headers, timeout and
+  // retries.
+  OpenApiConnector(hello)
+    description = "The greeting API of examples/hello-openapi"
+
+    Config
+      // The client's copy of the API's document, read when the service
+      // starts. A document that isn't valid stops the start.
+      spec = %yaml("openapi.yaml")%
+      baseUrl = {{ config.hello_url }}
+      timeout = 5000
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(greet)
+        method = "GET"
+        path = "/greet/{name}"
+
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.params.name }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      greeting: string
+
+      // The step stores the response, as an HttpConnector's step does: its
+      // status, statusText, headers and data.
+      resolver = {{ ({ greeting: state.hello.data.message }) }}
+
+    Steps
+      ConnectorStep(hello)
+        connector = @hello
+        options
+          // The operation of the document whose operationId is sayHello:
+          // POST /hello. An operation without an operationId is named by
+          // method and path instead.
+          operationId = "sayHello"
+          // Checked against the schema of the operation's body before the
+          // call: a name has 1 to 40 characters.
+          body
+            name = {{ params.name }}

@@ -21,8 +21,9 @@ const DEFAULT_TIMEOUT = 30_000;
 /** The events an HTTP connector emits, one for each call and each retry. */
 export type HttpConnectorEvent = 'call.completed' | 'call.retried' | 'call.failed';
 
-// A call as its events report it.
-type Call = { method: HttpConnectorMethod; url: string };
+// A call as its events report it, with the fields of a connector built on
+// this one.
+type Call = Readonly<Record<string, unknown>> & { method: HttpConnectorMethod; url: string };
 
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
@@ -52,6 +53,25 @@ export type HttpConnectorRequest = {
   path: string;
   query?: Record<string, string>;
   body?: unknown;
+};
+
+/**
+ * What a connector built on the HTTP connector, such as the OpenAPI
+ * connector, adds to a call. A script's `ConnectorStep` gives none of it.
+ */
+export type HttpCallOptions = {
+  /**
+   * Keys and values added to the URL after the request's `query`, in order.
+   * A key may repeat, as for a list whose items each have it.
+   */
+  readonly query?: readonly (readonly [string, string])[] | undefined;
+  /**
+   * The path the call's events report, in place of the request's: such as
+   * one with the names of its parameters, whose values can be personal data.
+   */
+  readonly eventPath?: string | undefined;
+  /** More data for each of the call's events, such as the operation it is of. */
+  readonly eventFields?: Readonly<Record<string, unknown>> | undefined;
 };
 
 export type HttpConnectorResponse = {
@@ -178,7 +198,10 @@ export class HttpConnector implements IConnector {
     return this.config;
   }
 
-  async do(request: HttpConnectorRequest): Promise<HttpConnectorResponse> {
+  /**
+   * @param options What a connector built on this one adds to the call.
+   */
+  async do(request: HttpConnectorRequest, options: HttpCallOptions = {}): Promise<HttpConnectorResponse> {
     // Ensure path starts with a slash for consistent URL construction
     const path = request.path.startsWith('/') ? request.path : `/${request.path}`;
     // Construct the full URL
@@ -190,6 +213,9 @@ export class HttpConnector implements IConnector {
         url.searchParams.append(key, value);
       }
     }
+    for (const [key, value] of options.query ?? []) {
+      url.searchParams.append(key, value);
+    }
 
     const maxAttempts = this.retryCount + 1;
     const canRetry = shouldRetry(request.method);
@@ -198,8 +224,10 @@ export class HttpConnector implements IConnector {
     const timeout =
       this.config.timeout === undefined || this.config.timeout === 0 ? DEFAULT_TIMEOUT : this.config.timeout;
 
-    // What the events report: the URL without its query string.
-    const call: Call = { method: request.method, url: `${this.baseUrl}${path}` };
+    // What the events report: the URL without its query string, which a
+    // request's path can hold too.
+    const reported = options.eventPath ?? path.split(/[?#]/, 1)[0] ?? path;
+    const call: Call = { ...options.eventFields, method: request.method, url: `${this.baseUrl}${reported}` };
     const start = performance.now();
 
     // The request is the same for every attempt. One that cannot be built,

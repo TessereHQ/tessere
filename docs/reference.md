@@ -491,6 +491,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Responder](#responder)                     | `@tessere/listener-http`                                  | `HttpListener.Responders`, `Handler.Responders`       |
 | [OpenApiListener](#openapilistener)         | `@tessere/listener-openapi`                               | `Project`                                             |
 | [HttpConnector](#httpconnector)             | `@tessere/connector-http`                                 | `Project`                                             |
+| [OpenApiConnector](#openapiconnector)       | `@tessere/connector-openapi`                              | `Project`                                             |
 | [McpConnector](#mcpconnector)               | `@tessere/connector-mcp`                                  | `Project`                                             |
 | [FilesystemConnector](#filesystemconnector) | `@tessere/connector-filesystem`                           | `Project`                                             |
 | [PostgresConnector](#postgresconnector)     | `@tessere/connector-postgres`                             | `Project`                                             |
@@ -891,6 +892,67 @@ A response with an error status, such as 404 or 500, is a response like any othe
 - If it still fails, it emits `call.failed`, and the step fails.
 
 A request that can't be sent at all, such as a body that doesn't fit its content type, fails at once, without being tried again.
+
+### OpenApiConnector
+
+Calls the operations an OpenAPI document describes, for the [ConnectorSteps](#connectorstep) that refer to it, and checks each request against the document before it is sent. It takes an id. A draft, described in [the proposal](proposals/openapi-connector.md). [Manifest](../packages/components/connector-openapi/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute    | Value                                                                                                                              | Required | Default | Expression          |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ------------------- |
+| `spec`       | The OpenAPI document of the API the connector calls, as data: `%yaml("warehouse.yaml")%` or `%json(...)%` of a file of the project | Yes      |         | —                   |
+| `baseUrl`    | A URL, which every call's path is added to. The document's `servers` are not read                                                  | Yes      |         | At start            |
+| `timeout`    | Milliseconds a call may take before it fails, 1 or more                                                                            |          | `30000` | At start            |
+| `headers`    | An object of header names and string values, sent with every call                                                                  |          |         | At start, per value |
+| `retryCount` | How many times a call that fails is tried again, 0 or more                                                                         |          | `0`     | At start            |
+| `retryDelay` | Milliseconds to wait before each retry, 0 or more, such as `500`                                                                   |          | `0`     | At start            |
+
+The document must be one an [OpenApiListener](#openapilistener) takes: OpenAPI 3.0 or 3.1, valid against the specification's schema, in one file, and with operationIds that each name one operation. A document that isn't stops the service from starting, and the error lists every reason.
+
+A [ConnectorStep](#connectorstep)'s `options` give the request. It names its operation in one of two ways: by `operationId`, or by `method` and `path`.
+
+| Field         | Value                                                                                                                            | Expression |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `operationId` | The operationId of the operation, as the document gives it                                                                       | —          |
+| `method`      | The method of an operation that is named by its `path`: `GET`, `POST`, `PUT`, `PATCH`, `DELETE`, `HEAD`, `OPTIONS` or `TRACE`    | —          |
+| `path`        | The path of the operation as the document writes it, such as `/stock/{item}`: with the names of its parameters, not their values | —          |
+| `params`      | An object: the path parameters, by name                                                                                          | Per step   |
+| `query`       | An object: the query parameters, by name                                                                                         | Per step   |
+| `headers`     | An object of header names and values. They replace the connector's of the same name                                              | Per step   |
+| `cookies`     | An object: the cookie parameters, by name, sent in one `Cookie` header                                                           | Per step   |
+| `body`        | Any value, sent as the media type the operation documents, below                                                                 | Per step   |
+
+`operationId`, `method` and `path` are written in the script, never computed, so that data can't choose the operation.
+
+Before the call, the connector writes the request as the document says, and checks it:
+
+- **Parameters.** Each parameter the operation declares is written as its `style` and `explode` say, so a list or an object is given as a list or an object, not as text. It is then checked against its schema as a server reads it back, so `"2"` passes for an integer, as it would on the wire. A required parameter that is missing is a problem. A header parameter may come from the connector's `headers`.
+- **Names the operation doesn't declare.** A name in `params`, `query` or `cookies` that the operation doesn't declare is a problem, since it is most often a mistake. The exception is the name of an API key of the document, a security scheme of type `apiKey` in the query or a cookie. A header the operation doesn't declare is sent as it is.
+- **Path parameters.** A value is percent-encoded as a whole, so it can't add a segment to the path. One that is empty, `.` or `..` is a problem.
+- **The body.** A body the operation requires must be there, and an operation that documents no body takes none. The media type is the `content-type` of the step's `headers`, or else of the connector's. Without one, it is the operation's first JSON media type, or else the first the connector can send: JSON, `text/plain` and `application/x-www-form-urlencoded`. The body is checked against that media type's schema. A property the schema marks `readOnly` isn't required.
+- **Defaults.** The defaults of the document's schemas are not applied: the request is sent as the script wrote it.
+
+A request with a problem isn't sent, and isn't tried again. The connector emits `call.rejected`, and the step fails with the code `OPENAPI_INVALID_REQUEST` and a message that names each problem without showing a value. A step also fails with:
+
+| Code                            | When                                                                                                                                                                   |
+| ------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OPENAPI_INVALID_REQUEST`       | The request doesn't match the document, or doesn't name its operation one way                                                                                          |
+| `OPENAPI_UNKNOWN_OPERATION`     | The document has no operation with that `operationId`, or that `method` and `path`                                                                                     |
+| `OPENAPI_UNSUPPORTED_OPERATION` | The connector can't call the operation: its body has only media types the connector can't send, such as `multipart/form-data`, or one of its schemas can't be compiled |
+| `OPENAPI_CALL_FAILED`           | The request was sent, and got no answer, after the retries                                                                                                             |
+
+An operation is checked when a step first calls it, not when the service starts or the script is validated: a connector doesn't know which operations its steps name. So a misspelt `operationId` passes `tessere validate`, and fails when its step runs.
+
+The step stores the response, which has the fields of an [HttpConnector](#httpconnector)'s: `status`, `statusText`, `headers` and `data`. It isn't checked against the document. A response with an error status is a response like any other, and a call that gets no answer is tried again as an HttpConnector's is.
 
 ### McpConnector
 
@@ -1542,7 +1604,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 
 A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as an empty object, so a connector that requires a field reports it missing. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
 
-For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. For a [MongodbConnector](#mongodbconnector), `options` name one of its queries or give an operation, with the values of its parameters, and the step stores the documents. Every field of the first three may be an expression; the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
+For an [HttpConnector](#httpconnector), `options` are its request, and the step stores its response. For an [OpenApiConnector](#openapiconnector), `options` name an operation of its document and give its parameters and its body, and the step stores the response. For an [McpConnector](#mcpconnector), `options` name a tool and give its `arguments`, and the step stores what the tool gave. For a [FilesystemConnector](#filesystemconnector), `options` name an `operation`, such as `read`, and give its arguments, and the step stores what it gave. For a [PostgresConnector](#postgresconnector) or a [MysqlConnector](#mysqlconnector), `options` name one of its queries or give SQL, with the values of its parameters, and the step stores the rows. For a [MongodbConnector](#mongodbconnector), `options` name one of its queries or give an operation, with the values of its parameters, and the step stores the documents. Every field of an HttpConnector's, an McpConnector's and a FilesystemConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
 
 ### LogStep
 
@@ -2114,6 +2176,20 @@ The `url` is without its query string, which can hold secrets.
 | `call.completed` | `debug` | The other system answered            | `method`, `url`, `statusCode`, `duration` |
 | `call.retried`   | `info`  | A call failed and is tried again     | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | `warn`  | A call failed for good, or timed out | `method`, `url`, `error`, `duration`      |
+
+### OpenApiConnector events
+
+The events of an [HttpConnector](#httpconnector-events), with the `operationId` of an operation that has one, and its own. The `url` is the base URL and the path as the document writes it, such as `/stock/{item}`: without the values of its parameters, which can be personal data, and without the query string.
+
+| Event              | Level   | When                                                  | Data                                                     |
+| ------------------ | ------- | ----------------------------------------------------- | -------------------------------------------------------- |
+| `document.checked` | `info`  | The document was read, when the service starts        | `version`, `operations`                                  |
+| `call.completed`   | `debug` | The other system answered                             | `operationId`, `method`, `url`, `statusCode`, `duration` |
+| `call.retried`     | `info`  | A call failed and is tried again                      | `operationId`, `method`, `url`, `attempt`, `error`       |
+| `call.failed`      | `warn`  | A call failed for good, or timed out                  | `operationId`, `method`, `url`, `error`, `duration`      |
+| `call.rejected`    | `warn`  | A request doesn't match the document, and wasn't sent | `operationId`, `method`, `url`, `problems`               |
+
+Each of `problems` says where it is (`in`, `name` and `path`), and gives its `code` and its `message`, which shows no value.
 
 ### McpConnector events
 

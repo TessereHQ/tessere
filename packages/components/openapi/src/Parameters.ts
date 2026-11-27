@@ -13,8 +13,8 @@ function isList(raw: RawValue): raw is readonly string[] {
 /** A parameter's value, decoded, or what is wrong with it. */
 export type Decoded = { readonly ok: true; readonly value: unknown } | { readonly ok: false; readonly text: string };
 
-// The schema a schema's `$ref`s lead to.
-function target(schema: unknown, resolve: (ref: string) => unknown): Record<string, unknown> {
+/** The schema a schema's `$ref`s lead to. Empty for one that leads nowhere. */
+export function target(schema: unknown, resolve: (ref: string) => unknown): Record<string, unknown> {
   let current = schema;
   for (let hops = 0; hops < 32 && isRecord(current) && typeof current.$ref === 'string'; hops += 1) {
     current = resolve(current.$ref);
@@ -22,12 +22,13 @@ function target(schema: unknown, resolve: (ref: string) => unknown): Record<stri
   return isRecord(current) ? current : {};
 }
 
-function typesOf(schema: Record<string, unknown>): string[] {
+/** The types a schema gives its values. Empty for a schema without `type`. */
+export function typesOf(schema: Record<string, unknown>): string[] {
   return [schema.type].flat().filter((type): type is string => typeof type === 'string');
 }
 
-// Whether a parameter's schema makes its value a list, an object, or one value.
-function shapeOf(schema: Record<string, unknown>): 'array' | 'object' | 'value' {
+/** Whether a parameter's schema makes its value a list, an object, or one value. */
+export function shapeOf(schema: Record<string, unknown>): 'array' | 'object' | 'value' {
   const types = typesOf(schema);
   if (types.includes('array') || (types.length === 0 && schema.items !== undefined)) {
     return 'array';

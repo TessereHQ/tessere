@@ -116,6 +116,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/sink-splunk`             | `packages/components/sink-splunk`             | Components        |
 | `@tessere/config`                  | `packages/components/config`                  | Components        |
 | `@tessere/listener-http`           | `packages/components/listener-http`           | Components        |
+| `@tessere/openapi`                 | `packages/components/openapi`                 | Components        |
 | `@tessere/listener-openapi`        | `packages/components/listener-openapi`        | Components        |
 | `@tessere/listener-graphql`        | `packages/components/listener-graphql`        | Components        |
 | `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
@@ -126,6 +127,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-schedule`       | `packages/components/listener-schedule`       | Components        |
 | `@tessere/listener-filesystem`     | `packages/components/listener-filesystem`     | Components        |
 | `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
+| `@tessere/connector-openapi`       | `packages/components/connector-openapi`       | Components        |
 | `@tessere/connector-mcp`           | `packages/components/connector-mcp`           | Components        |
 | `@tessere/connector-filesystem`    | `packages/components/connector-filesystem`    | Components        |
 | `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
@@ -374,6 +376,8 @@ A connector performs operations against another system on a workflow's behalf. A
 - **CONN-005** (MUST) A connector MUST release its resources (connections, pools) when the service shuts down.
 - **CONN-006** (SHOULD) A connector SHOULD report whether it is healthy, for use in readiness checks (RT-006).
 - **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
+
+A draft of the OpenAPI connector, `OpenApiConnector`, which calls the operations of an OpenAPI document, each named in a step by its operationId or by its method and path, and checks every request against the document before it is sent, is in [the proposal](docs/proposals/openapi-connector.md) and the [connector-openapi SPEC](packages/components/connector-openapi/SPEC.md). It shares the reading of documents with the OpenAPI listener, in `@tessere/openapi`.
 
 A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
 

@@ -15,7 +15,7 @@ The Tessere you install is the **Standard Distribution**, which comes with:
 
 - **Listeners**, which start workflows: HTTP routes, the operations of an OpenAPI document, MCP tools for other agents, cron schedules, and files arriving in a folder.
 - **Workflows** of steps that compute data, call connectors and other workflows, run one after another or at once, and wait.
-- **Connectors**, which workflows call: HTTP APIs, MCP servers, files, PostgreSQL, MySQL and MongoDB.
+- **Connectors**, which workflows call: HTTP APIs, also by their OpenAPI document, MCP servers, files, PostgreSQL, MySQL and MongoDB.
 - **Agents**, on models from Anthropic, OpenAI or Amazon Bedrock, whose tools are workflows and MCP servers.
 - **Expressions** in JavaScript, Mustache or CoffeeScript, **schemas** that check what each workflow receives and returns, **logs** for both the service and the application, and **tests** of scripts.
 

@@ -1,0 +1,186 @@
+# Manifest of @tessere/connector-openapi: the types it provides to scripts (CORE-016).
+#
+# An OpenApiConnector calls through an HttpConnector, so the HTTP connector's
+# part of its Config, its response and its events are the HTTP connector's.
+# Manifests can't refer to each other's types (CORE-029, CORE-031), so these
+# are copies of those in packages/components/connector-http/manifest.yaml,
+# which a test compares with them (src/Manifest.test.ts).
+types:
+  OpenApiConnector:
+    kind: connector
+    export: OpenApiConnector
+    description: Calls the operations of an OpenAPI document, checking each request against it before it is sent.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        Config:
+          type: object
+          properties:
+            # The OpenAPI document of the API the connector calls, as data:
+            # %yaml("warehouse.yaml")% or %json(...)% of a file of the
+            # project, in one file. Never an expression, so that it is the
+            # same on every start.
+            spec:
+              type: object
+              description: The OpenAPI 3.0 or 3.1 document whose operations the connector calls.
+            # The HTTP connector's, each of which may be an expression
+            # evaluated when the service starts. Every call goes to baseUrl:
+            # the document's servers are not read.
+            baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
+            timeout:
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds a call may take before it fails.
+              x-tessere: { expression: instantiation }
+            headers:
+              type: object
+              additionalProperties: { type: string, x-tessere: { expression: instantiation } }
+            # A call that fails, such as one that times out or can't connect, is
+            # tried again only if its method is safe to repeat: GET, HEAD,
+            # OPTIONS, TRACE, PUT and DELETE. A response, whatever its status,
+            # is never tried again, and neither is a request that doesn't
+            # match the document, which isn't sent.
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: How many times a call that fails is tried again.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 0
+              description: Milliseconds to wait before each retry, such as 500.
+              x-tessere: { expression: instantiation }
+          required: [spec, baseUrl]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008).
+    # The operation is named by its operationId, or else by its method and
+    # its path as the document writes it, such as /stock/{item}. Those three
+    # are fixed in the script, so that data can't choose the operation; the
+    # rest may be expressions, evaluated for each call.
+    request:
+      type: object
+      properties:
+        operationId:
+          type: string
+          minLength: 1
+          description: The operationId of the operation, as the document gives it.
+        method:
+          enum: [GET, HEAD, OPTIONS, TRACE, PUT, DELETE, POST, PATCH]
+          description: The method of an operation that is named by its path.
+        path:
+          type: string
+          pattern: '^/'
+          description: The path of the operation as the document writes it, with the names of its parameters.
+        params:
+          type: object
+          description: The path parameters, by name.
+          x-tessere: { expression: runtime }
+        query:
+          type: object
+          description: The query parameters, by name; a list or an object is written as the document says.
+          x-tessere: { expression: runtime }
+        headers:
+          type: object
+          description: Header names and values, which replace the connector's of the same name.
+          x-tessere: { expression: runtime }
+        cookies:
+          type: object
+          description: The cookie parameters, by name.
+          x-tessere: { expression: runtime }
+        body:
+          description: Any value, sent as the media type the operation documents.
+          x-tessere: { expression: runtime }
+      additionalProperties: false
+      x-tessere: { exactlyOne: [operationId, path] }
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. It is the HTTP connector's, and isn't checked
+    # against the document.
+    response:
+      type: object
+      properties:
+        status: { type: integer, description: The HTTP status code. }
+        statusText: { type: string, default: '' }
+        headers:
+          type: object
+          description: Header names, in lower case, and values; set-cookie and headers that repeat as lists.
+          additionalProperties: { type: [string, array] }
+          default: {}
+        data:
+          description: The body, parsed when it is JSON, and as text otherwise.
+          default: null
+      required: [status]
+      additionalProperties: false
+    # The HTTP connector's events, one for each call and one for each retry,
+    # with the operation; and the connector's own. The url is the base URL
+    # and the path as the document writes it, without the values of its
+    # parameters, which can be personal data, and without the query string.
+    events:
+      document.checked:
+        level: info
+        message: The OpenAPI document was read
+        description: The document is valid, when the service starts.
+        data:
+          type: object
+          properties:
+            version: { type: string, description: The document's version of OpenAPI, 3.0 or 3.1 }
+            operations: { type: integer, description: How many operations it has }
+      call.completed:
+        level: debug
+        message: The call was answered
+        data:
+          type: object
+          properties:
+            operationId: { type: string }
+            method: { type: string }
+            url: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The call failed and is tried again
+        data:
+          type: object
+          properties:
+            operationId: { type: string }
+            method: { type: string }
+            url: { type: string }
+            attempt: { type: integer, description: The attempt that failed, from 1 }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The call failed
+        description: A call failed for good, or timed out.
+        data:
+          type: object
+          properties:
+            operationId: { type: string }
+            method: { type: string }
+            url: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+      call.rejected:
+        level: warn
+        message: The request doesn't match the document
+        description: The request doesn't match its operation in the document, and wasn't sent.
+        data:
+          type: object
+          properties:
+            operationId: { type: string }
+            method: { type: string }
+            url: { type: string }
+            problems:
+              type: array
+              description: >-
+                What is wrong: each problem with where it is (in, name and path), its code and its message, which
+                shows no value.
+    construct:
+      args: [$id, description, Config, $events]
+      calls:
+        - method: checkDocument

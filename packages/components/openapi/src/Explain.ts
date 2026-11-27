@@ -1,8 +1,8 @@
 import type { Ajv2020 } from 'ajv/dist/2020.js';
 import type { ErrorObject, ValidateFunction } from 'ajv';
-import type { CheckError, CheckProblem } from '@tessere/listener-http';
 import { formatNoun, itemPath, keyPath, typeNoun } from '@tessere/schema';
 import type { SchemaType } from '@tessere/schema';
+import type { CheckError, CheckProblem } from './Errors';
 import { isRecord, toPointer } from './Pointer';
 
 /**
@@ -27,7 +27,7 @@ export type Place = {
 
 // The keywords that are about the value itself, rather than what is inside
 // it, which Ajv checks for the explanation. `required` is not among them,
-// since a missing property is a problem of its own place (section 6).
+// since a missing property is a problem of its own place (section 6 of the OpenAPI listener's proposal).
 const LOCAL = [
   'type',
   'enum',
@@ -204,7 +204,7 @@ export function errorsOf(found: readonly Found[], place: Place): CheckError[] {
 /**
  * Says what is wrong with a value that doesn't match a schema of the
  * document, as the problems of each value inside it (section 6 of the
- * proposal). Ajv decides what is valid; the explanation walks the schema
+ * OpenAPI listener's proposal). Ajv decides what is valid; the explanation walks the schema
  * alongside the value, into the parts that aren't, and asks Ajv about each
  * part, so that every problem is found at its own place, and a `oneOf` or an
  * `anyOf` is explained by the alternative the client meant.

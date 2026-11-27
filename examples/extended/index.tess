@@ -55,6 +55,8 @@ Project
     // shipping-cost workflow's resolver. The path is relative to this
     // script, and cannot leave its directory.
     shipping_rates = %yaml("data/shipping-rates.yaml")%
+    // Where the warehouse's API is, which the OpenApiConnector calls.
+    warehouse_url = %env(WAREHOUSE_URL, "https://warehouse.example.com")%
 
     // An object value is written with `=`, as every attribute is. A
     // placeholder's default is a string, since environment variables are.
@@ -173,6 +175,35 @@ Project
         // Evaluated once, when the connector is instantiated: the manifest
         // marks these values as "instantiation" expressions.
         x-custom = {{ config.key_b }}
+        Authorization = "Bearer {{ config.key_a }}"
+
+  /*
+  OpenApiConnector calls the operations of an OpenAPI document: here
+  warehouse.yaml, the project's copy of the document the warehouse publishes
+  for its API. It is an HttpConnector that knows the API's contract. A step
+  names an operation, by its operationId or by its method and path, and gives
+  its parameters and its body as values. The connector writes them into the
+  URL, the headers and the body as the document says, and checks the request
+  against the document before it sends anything. A request that doesn't match
+  isn't sent: its step fails, as OPENAPI_INVALID_REQUEST, with every problem.
+
+  The document is read when the service starts, and one that isn't valid
+  stops the start. An operation is checked when a step first calls it, since
+  a connector doesn't know which operations its steps name. Everything else
+  is an HttpConnector's: baseUrl, which every call goes to, whatever servers
+  the document lists, the headers sent with every call, the timeout and the
+  retries.
+  */
+  OpenApiConnector(my-warehouse-api)
+    description = "The warehouse's stock, by its OpenAPI document"
+
+    Config
+      // The document, read when the service starts. Never an expression, so
+      // that it is the same on every start.
+      spec = %yaml("warehouse.yaml")%
+      baseUrl = {{ config.warehouse_url }}
+      timeout = 5_000
+      headers
         Authorization = "Bearer {{ config.key_a }}"
 
   /*
@@ -1380,6 +1411,59 @@ Project
   // A workflow that a schedule runs. It is given the day it is about,
   // rather than reading the current time, so that running it again for a
   // day, such as one that failed, gives the same report.
+  // A workflow that calls an API by its OpenAPI document. Each step names an
+  // operation of the document and gives the request as values, which the
+  // connector writes as the document says: `item` takes its place in the
+  // path, percent-encoded, and `warehouses`, a list, becomes
+  // warehouses=north&warehouses=south. What names the operation,
+  // operationId, method and path, is written here, never computed, so that
+  // data can't choose the operation. A step stores the response, as an
+  // HttpConnector's step does: its status, statusText, headers and data.
+  Workflow(reserve-stock)
+    description = "Reserves stock of an item, if the warehouses have enough"
+
+    Params
+      item: string
+      quantity: integer
+        minimum = 1
+
+    Result
+      reserved: boolean
+
+      resolver = {{ ({ reserved: state.reservation.status === 201 }) }}
+
+    Steps
+      ConnectorStep(stock)
+        connector = @my-warehouse-api
+        options
+          // The operation whose operationId is getStock: GET /stock/{item}.
+          operationId = "getStock"
+          params
+            item = {{ params.item }}
+          query
+            warehouses = ["north", "south"]
+
+      // A response with an error status, such as the 404 of an item the
+      // warehouse doesn't have, is an answer: the step doesn't fail.
+      HaltStep(not_enough)
+        condition = {{ state.stock.status !== 200 || state.stock.data.quantity < params.quantity }}
+        resolver = {{ ({ reserved: false }) }}
+
+      ConnectorStep(reservation)
+        connector = @my-warehouse-api
+        options
+          // An operation without an operationId is named by its method and
+          // its path, as the document writes it: with the names of its
+          // parameters, whose values are in params.
+          method = "POST"
+          path = "/stock/{item}/reservations"
+          params
+            item = {{ params.item }}
+          // Checked against the schema of the operation's body. A quantity
+          // of 0 would be refused here, before the warehouse is called.
+          body
+            quantity = {{ params.quantity }}
+
   Workflow(shipping-report)
     description = "Sends the report of a day's shipments"
 

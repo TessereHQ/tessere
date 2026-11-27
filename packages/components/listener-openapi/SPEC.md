@@ -27,7 +27,9 @@ The listener runs an `HttpListener` of `@tessere/listener-http`, which it builds
 
 ### The document
 
-- `Config.spec` must be an object, an OpenAPI 3.0.x or 3.1.x document, valid against the specification's schema, as [`@seriousme/openapi-schema-validator`](https://github.com/seriousme/openapi-schema-validator) checks it, and in one file: a `$ref` that doesn't start with `#` is refused, saying where it is. Swagger 2.0 is refused.
+The document is read, its schemas compiled and a request's parameters and body checked by [`@tessere/openapi`](../openapi/README.md), which the OpenAPI connector uses too, for the requests it sends ([connector-openapi SPEC](../connector-openapi/SPEC.md)).
+
+- `Config.spec` must be an object, an OpenAPI 3.0.x or 3.1.x document, valid against the specification's schema, as [`@seriousme/openapi-schema-validator`](https://github.com/seriousme/openapi-schema-validator) checks it, and in one file: a `$ref` that doesn't start with `#` is refused, saying where it is. Swagger 2.0 is refused. An operationId that more than one operation has is refused, naming them: it would name either.
 - The schemas of 3.0 are read as JSON Schema 2020-12, which those of 3.1 are: `nullable` as a type that allows `null`, and `exclusiveMinimum` and `exclusiveMaximum` as numbers. In a request, `readOnly` properties aren't required, and in a response, `writeOnly` ones, though a schema lists them in `required`.
 - Requests and responses are checked with [Ajv](https://ajv.js.org), with the formats of `ajv-formats` and `int32`. Other formats, such as `int64` and `password`, aren't checked. A schema that Ajv can't compile stops the start.
 

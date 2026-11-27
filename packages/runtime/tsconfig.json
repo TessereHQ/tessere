@@ -28,6 +28,9 @@
       "path": "../components/connector-mysql"
     },
     {
+      "path": "../components/connector-openapi"
+    },
+    {
       "path": "../components/connector-postgres"
     },
     {

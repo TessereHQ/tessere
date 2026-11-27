@@ -1,0 +1,67 @@
+# The OpenAPI document of the warehouse's API, which the script's
+# OpenApiConnector calls: the project's copy of the document the warehouse
+# publishes. The connector checks every request against it before it sends
+# one, and writes each parameter as the document says.
+openapi: 3.1.0
+info:
+  title: Warehouse
+  version: 1.0.0
+paths:
+  /stock/{item}:
+    get:
+      operationId: getStock
+      summary: The stock of an item
+      parameters:
+        - name: item
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+        # A list in a query is written once for each item, unless the
+        # document says otherwise: warehouses=north&warehouses=south.
+        - name: warehouses
+          in: query
+          schema:
+            type: array
+            items: { enum: [north, south, east] }
+      responses:
+        '200':
+          description: The stock
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [item, quantity]
+                properties:
+                  item: { type: string }
+                  quantity: { type: integer, minimum: 0 }
+        '404':
+          description: No such item
+  /stock/{item}/reservations:
+    # An operation without an operationId, which a step names by its method
+    # and its path.
+    post:
+      summary: Reserves stock of an item
+      parameters:
+        - name: item
+          in: path
+          required: true
+          schema: { type: string, minLength: 1 }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Reservation' }
+      responses:
+        '201':
+          description: The reservation
+        '409':
+          description: Not enough stock
+components:
+  schemas:
+    Reservation:
+      type: object
+      required: [quantity]
+      additionalProperties: false
+      properties:
+        quantity: { type: integer, minimum: 1 }
+        note: { type: string, maxLength: 200 }

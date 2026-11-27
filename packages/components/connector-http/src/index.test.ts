@@ -1,3 +1,5 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
 import { jest } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
 import type { HttpConnectorConfig, HttpConnectorRequest } from '.';
@@ -9,6 +11,10 @@ import {
   HttpConnectorRequestError,
   HttpConnectorMethod,
 } from '.';
+
+// The real fetch, for the tests that call a server of their own: the others
+// replace it.
+const realFetch = global.fetch;
 
 const createMockResponse = (options: {
   status?: number;
@@ -872,5 +878,115 @@ describe('HttpConnector', () => {
         },
       ]);
     });
+  });
+});
+
+// What a connector built on this one, such as the OpenAPI connector, adds to
+// a call, against a server of the test's own (NFR-017).
+describe('HttpConnector, for a connector built on it', () => {
+  const received: { method: string | undefined; url: string | undefined }[] = [];
+  const server = createServer((request, response) => {
+    received.push({ method: request.method, url: request.url });
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ ok: true }));
+  });
+  let baseUrl = '';
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    baseUrl = `http://127.0.0.1:${(server.address() as AddressInfo).port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    global.fetch = realFetch;
+    received.length = 0;
+  });
+
+  const connect = (url = baseUrl): { connector: HttpConnector; events: Events } => {
+    const events = new Events();
+    return { connector: new HttpConnector('stock', 'Stock', { baseUrl: url }, events), events };
+  };
+
+  it("adds the call's keys and values to the URL after the request's query, a key as often as it is given", async () => {
+    const { connector } = connect();
+
+    const response = await connector.do(
+      { method: HttpConnectorMethod.GET, path: '/stock', query: { warehouse: 'north' } },
+      {
+        query: [
+          ['tag', 'a b'],
+          ['tag', 'c&d'],
+          ['filter[role]', 'x'],
+        ],
+      },
+    );
+
+    expect(response.data).toEqual({ ok: true });
+    expect(received).toEqual([{ method: 'GET', url: '/stock?warehouse=north&tag=a+b&tag=c%26d&filter%5Brole%5D=x' }]);
+  });
+
+  it("reports the call's path and fields in its events, in place of the path it sent", async () => {
+    const { connector, events } = connect();
+
+    await connector.do(
+      { method: HttpConnectorMethod.GET, path: '/stock/ada%40example.com' },
+      { eventPath: '/stock/{customer}', eventFields: { operationId: 'getStock' } },
+    );
+
+    expect(received).toEqual([{ method: 'GET', url: '/stock/ada%40example.com' }]);
+    expect(events.emitted).toEqual([
+      {
+        name: 'call.completed',
+        data: {
+          operationId: 'getStock',
+          method: 'GET',
+          url: `${baseUrl}/stock/{customer}`,
+          statusCode: 200,
+          duration: expect.any(Number) as number,
+        },
+      },
+    ]);
+  });
+
+  it('reports them for a call that fails, too', async () => {
+    // A port that nothing listens on: one of a server that has closed.
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+    await new Promise((resolve) => closed.close(resolve));
+    const { connector, events } = connect(url);
+
+    await expect(
+      connector.do(
+        { method: HttpConnectorMethod.POST, path: '/stock/7' },
+        { eventPath: '/stock/{item}', eventFields: { operationId: 'reserve' } },
+      ),
+    ).rejects.toThrow(HttpConnectorRequestError);
+
+    expect(events.emitted).toEqual([
+      {
+        name: 'call.failed',
+        data: {
+          operationId: 'reserve',
+          method: 'POST',
+          url: `${url}/stock/{item}`,
+          error: expect.any(String) as string,
+          duration: expect.any(Number) as number,
+        },
+      },
+    ]);
+  });
+
+  it("doesn't report a query string that a request writes in its path", async () => {
+    const { connector, events } = connect();
+
+    await connector.do({ method: HttpConnectorMethod.GET, path: '/stock?token=secret#top' });
+
+    expect(received).toEqual([{ method: 'GET', url: '/stock?token=secret' }]);
+    expect(events.emitted.map(({ data }) => (data as { url: string }).url)).toEqual([`${baseUrl}/stock`]);
   });
 });

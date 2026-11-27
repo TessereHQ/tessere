@@ -222,6 +222,13 @@ The reasons a request fails: `workflow`, a handler's workflow failed, with `work
 | `call.retried`   | info  | A call failed and is tried again (CONN-003) | `method`, `url`, `attempt`, `error`       |
 | `call.failed`    | warn  | A call failed for good, or timed out        | `method`, `url`, `error`, `duration`      |
 
+**`OpenApiConnector`** (`@tessere/connector-openapi`), a draft of [its proposal](../../../docs/proposals/openapi-connector.md). The `HttpConnector`'s events, which it emits through the HTTP connector it calls with, with the `operationId` of an operation that has one. The `url` is the base URL and the path as the document writes it, such as `/stock/{item}`: without the values of its parameters, which can be personal data, and without the query string.
+
+| Event              | Level | When                                                                   | Data                                                                                                 |
+| ------------------ | ----- | ---------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `document.checked` | info  | The document was read, when the service starts                         | `version`, `operations`                                                                              |
+| `call.rejected`    | warn  | A request doesn't match its operation in the document, and wasn't sent | `operationId`, `method`, `url`, `problems`, each with its `in`, `name`, `path`, `code` and `message` |
+
 **`McpConnector`** (`@tessere/connector-mcp`). No event holds a call's arguments or result, and the `url` is given without its query string. `operation` is `tools/list` or `tools/call`; `tool` is left out of a listing's.
 
 | Event            | Level | When                                                 | Data                                     |

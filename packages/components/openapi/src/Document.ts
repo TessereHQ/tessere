@@ -1,16 +1,17 @@
 import { Validator } from '@seriousme/openapi-schema-validator';
+import { duplicateIds, operationsOf } from './Operations';
 import { isRecord, toPointer } from './Pointer';
 
-/** The versions of OpenAPI the listener reads. */
+/** The versions of OpenAPI that are read. */
 export type OpenApiVersion = '3.0' | '3.1';
 
-/** An OpenAPI document that the listener checked: its version, and its data. */
+/** An OpenAPI document that `readDocument` checked: its version, and its data. */
 export type OpenApiDocument = {
   readonly version: OpenApiVersion;
   readonly data: Readonly<Record<string, unknown>>;
 };
 
-/** A document the listener can't serve, with every reason. */
+/** A document that can't be used, with every reason. */
 export class OpenApiDocumentError extends Error {
   constructor(readonly problems: readonly string[]) {
     super(problems.join('\n'));
@@ -33,7 +34,7 @@ function externalRefs(value: unknown, keys: (string | number)[] = []): { ref: st
   );
 }
 
-// The document's version, or why the listener can't read it.
+// The document's version, or why it can't be read.
 function versionOf(data: Record<string, unknown>): { version: OpenApiVersion } | { problem: string } {
   const { openapi, swagger } = data;
   if (typeof openapi === 'string') {
@@ -52,8 +53,10 @@ function versionOf(data: Record<string, unknown>): { version: OpenApiVersion } |
 }
 
 /**
- * Checks that `spec` is an OpenAPI 3.0 or 3.1 document that the listener can
- * serve: valid against the specification's schema, and in one file.
+ * Checks that `spec` is an OpenAPI 3.0 or 3.1 document that can be used:
+ * valid against the specification's schema, in one file, and with
+ * operationIds that each name one operation, which the specification asks
+ * for and its schema can't say.
  *
  * @throws OpenApiDocumentError if it isn't, with every reason.
  */
@@ -85,6 +88,16 @@ export async function readDocument(spec: unknown): Promise<OpenApiDocument> {
         ? [errors]
         : (errors ?? []).map(({ instancePath, message }) => `${instancePath || '/'} ${message ?? 'is not valid'}`);
     throw new OpenApiDocumentError([`The document isn't valid OpenAPI ${version}: ${listed.join('; ')}`]);
+  }
+  // An operationId that two operations have would name either of them.
+  const duplicates = duplicateIds(operationsOf(spec));
+  if (duplicates.length > 0) {
+    throw new OpenApiDocumentError(
+      duplicates.map(
+        ({ id, operations }) =>
+          `The document gives the operationId '${id}' to more than one operation: ${operations.map(({ method, path }) => `${method} ${path}`).join(', ')}`,
+      ),
+    );
   }
   return { version, data: spec };
 }

@@ -395,6 +395,44 @@ TestSuite
         body
           message = {{ fixtures.message }}
 
+  // A workflow that calls an OpenApiConnector. Its mock's calls name the
+  // operation as the workflow's steps do, by operationId or by method and
+  // path, and their responses are an HttpConnector's. A mock stands in for
+  // the connector, so a test doesn't check its requests against the
+  // document: that happens when the service runs.
+  Test(reserves-stock-that-is-there)
+    Mocks
+      Connector(@my-warehouse-api)
+        Call(stock)
+          request
+            operationId = "getStock"
+            params
+              item = "green-tea"
+          response
+            status = 200
+            data
+              item = "green-tea"
+              quantity = 12
+
+        Call(reservation)
+          times = 1
+          request
+            method = "POST"
+            path = "/stock/{item}/reservations"
+            body
+              quantity = 2
+          response
+            status = 201
+
+    Workflow(@reserve-stock)
+      params
+        item = "green-tea"
+        quantity = 2
+
+    Expect
+      result
+        reserved = true
+
   // A schedule: the params it gives the workflow it runs, from the day it
   // was due.
   Test(daily-report-is-about-yesterday)

@@ -1,0 +1,61 @@
+# The client's copy of the document of the API it calls: that of
+# examples/hello-openapi, whose openapi.yaml this is. The connector checks
+# each request against it before it sends it.
+openapi: 3.1.0
+info:
+  title: Hello
+  version: 1.0.0
+paths:
+  /hello:
+    post:
+      operationId: sayHello
+      summary: Greets someone by name
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name:
+                  type: string
+                  minLength: 1
+                  maxLength: 40
+      responses:
+        '200':
+          description: The greeting
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [message]
+                properties:
+                  message:
+                    type: string
+        '400':
+          description: The request is not valid. The body says what is wrong with it.
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  type: object
+                  properties:
+                    in:
+                      type: string
+                    path:
+                      type: string
+                    pointer:
+                      type: string
+                    problems:
+                      type: array
+                      items:
+                        type: object
+                        properties:
+                          code:
+                            type: string
+                          message:
+                            type: string
+                        additionalProperties: true

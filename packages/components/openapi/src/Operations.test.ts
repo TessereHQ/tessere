@@ -1,5 +1,5 @@
 import { describe, expect, it } from '@jest/globals';
-import { nameOf, operationsOf } from './Operations';
+import { duplicateIds, nameOf, operationsOf } from './Operations';
 
 describe('the operations of a document', () => {
   it('have their parameters, those of their path merged in, their body and their responses', () => {
@@ -124,5 +124,26 @@ describe('the operations of a document', () => {
   it('are none for a document without paths', () => {
     expect(operationsOf({})).toEqual([]);
     expect(operationsOf({ paths: { '/a': 1 } })).toEqual([]);
+  });
+});
+
+describe('the operationIds that more than one operation has', () => {
+  it('are given with their operations, in the order the document writes them', () => {
+    const operations = operationsOf({
+      paths: {
+        '/a': { get: { operationId: 'list', responses: {} }, post: { operationId: 'add', responses: {} } },
+        '/b': { get: { operationId: 'list', responses: {} }, delete: { responses: {} } },
+        '/c': { get: { responses: {} } },
+      },
+    });
+    expect(duplicateIds(operations).map(({ id, operations: having }) => [id, having.map(({ path }) => path)])).toEqual([
+      ['list', ['/a', '/b']],
+    ]);
+  });
+
+  it('are none when every operationId names one operation', () => {
+    expect(duplicateIds(operationsOf({ paths: { '/a': { get: { operationId: 'list', responses: {} } } } }))).toEqual(
+      [],
+    );
   });
 });

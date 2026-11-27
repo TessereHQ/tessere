@@ -24,6 +24,7 @@ components:
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/connector-http'
+  - '@tessere/connector-openapi'
   - '@tessere/connector-postgres'
   - '@tessere/connector-mysql'
   - '@tessere/connector-mongodb'
