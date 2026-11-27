@@ -1,23 +1,25 @@
 # Tessere documentation
 
-| Document                             | For                      | What it covers                                                                                                                  |
-| ------------------------------------ | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- |
-| [Tutorial](tutorial.md)              | Anyone new to Tessere    | Run a first service, follow a request through the code, and build a script step by step. Its script is [index.tess](index.tess) |
-| [User Guide](user-guide.md)          | Script authors           | How to write scripts and run the services they describe                                                                         |
-| [Testing](testing.md)                | Script authors           | How to write tests for a script, with mocks in place of the systems it calls, run them, and read what they report               |
-| [Reference](reference.md)            | Script authors           | Every command, block, attribute, event and diagnostic, in detail                                                                |
-| [Building a distribution](distro.md) | Distribution maintainers | How to set a distribution up, choose its components with `tessere-distro`, and publish it as an npm package, an image, or both  |
-| [Internals](internals.md)            | Component developers     | How Tessere is built, and how to write components                                                                               |
+| Document                             | For                      | What it covers                                                                                                                                                                                           |
+| ------------------------------------ | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [Tutorial](tutorial.md)              | Anyone new to Tessere    | Build a first service step by step: a route, a workflow, configuration, a check of each request, and tests. Its script is [index.tess](index.tess), with its tests in [index.test.tess](index.test.tess) |
+| [User Guide](user-guide.md)          | Script authors           | How to write scripts and run the services they describe                                                                                                                                                  |
+| [Testing](testing.md)                | Script authors           | How to write tests for a script, with mocks in place of the systems it calls, run them, and read what they report                                                                                        |
+| [Reference](reference.md)            | Script authors           | Every command, block, attribute, event and diagnostic, in detail                                                                                                                                         |
+| [Building a distribution](distro.md) | Distribution maintainers | How to set a distribution up, choose its components with `tessere-distro`, and publish it as an npm package, an image, or both                                                                           |
+| [Internals](internals.md)            | Component developers     | How Tessere is built, and how to write components                                                                                                                                                        |
 
 The [examples](../examples):
 
-- [hello](../examples/hello/index.tess), the smallest service that does something;
+- [hello](../examples/hello/index.tess), the smallest service;
+- [hello-workflow](../examples/hello-workflow/index.tess), the smallest service that does something: a route whose handler runs a workflow;
 - [hello-agent](../examples/hello-agent/index.tess), the smallest agent, which answers questions with a workflow as its tool, with a chat page that shows the answer as it is written;
 - [hello-mcp](../examples/hello-mcp/index.tess), the smallest MCP server, which offers workflows as tools to agents elsewhere;
 - [hello-mcp-client](../examples/hello-mcp-client/index.tess), the smallest MCP client, whose workflow and agent use the tools of hello-mcp;
 - [hello-openapi](../examples/hello-openapi/index.tess), the smallest service with an OpenAPI document, whose listener checks each request against it;
 - [hello-openapi-client](../examples/hello-openapi-client/index.tess), the smallest client of such a service, whose connector checks each request against the document before it sends it;
 - [hello-schedule](../examples/hello-schedule/index.tess), the smallest scheduled service, whose workflows run on a timetable of cron expressions;
+- [hello-postgres](../examples/hello-postgres/index.tess), [hello-mysql](../examples/hello-mysql/index.tess) and [hello-mongodb](../examples/hello-mongodb/index.tess), the smallest services that read and write a database, each with a `compose.yaml` that starts one;
 - [hello-files](../examples/hello-files/index.tess), the smallest service that handles files, whose workflow turns each order dropped into an inbox into a receipt, and whose routes show that no path can leave its root;
 - [logging](../examples/logging), which shows what a service logs, and how a script shapes its app log;
 - [tea-shop](../examples/tea-shop), a small shop whose workflows run steps at once and one after another in bundles, call other workflows, and wait, laid out in several files and bundled into one;

@@ -10,6 +10,7 @@ The specifications are the authority on what each part must do. This guide expla
 
 - [Architecture](#architecture)
 - [From script to running service](#from-script-to-running-service)
+- [Following one request through the code](#following-one-request-through-the-code)
 - [Working in the repository](#working-in-the-repository)
 - [Writing a component](#writing-a-component)
 - [Core contracts](#core-contracts)
@@ -45,7 +46,7 @@ The rules that keep the layers apart:
 
 ## From script to running service
 
-`tessere run --script index.tess` goes through these steps. The [tutorial](tutorial.md#3-what-happened) follows one request through them in more detail.
+`tessere run --script index.tess` goes through these steps. [Following one request through the code](#following-one-request-through-the-code) does so in more detail.
 
 1. **Load the distribution.** `ServiceLocator.create(services.yaml)` reads the service definition, loads the manifest and the module of each component package it lists, checks that every type's class is exported, and creates the shared services. The result is the **service locator**, which can create an instance of any type by name.
 2. **Read the script.** `Dsl.process` parses the script and the files it imports, checks them against the manifests, and produces the **service model**: a tree of nodes, one per block, each with its type, kind, id, attributes and children. Expressions, placeholders and references stay marked objects, with a `$__value__` key, because nothing is evaluated yet.
@@ -67,6 +68,167 @@ Two halves make up the **service wiring** the script is checked against and buil
 
 - The **manifests**, one per component package, declare the types the package provides, and how each is built. A component's author writes it.
 - The **service definition**, `services.yaml`, one per distribution, lists the packages and declares the shared services. The distribution maintainer writes it.
+
+## Following one request through the code
+
+This section follows `tessere run --script examples/hello-workflow/index.tess`, and one `POST /hello` request to it, through the packages that do the work. [`examples/hello-workflow/index.tess`](../examples/hello-workflow/index.tess) has one route, `Route(hello)`, whose handler calls the workflow `greet`.
+
+These packages did the work, in this order:
+
+```
+tessere run --script index.tess
+│
+├─ bin.ts             The Standard Distribution's command: hands the distribution,
+│                     its name, version and services.yaml, to the framework's.
+├─ main               Parses the command line and loads .env.
+│
+├─ Runtime.create     Sets up the service locator from packages/runtime/services.yaml:
+│                     the component packages, their manifests and the shared services.
+│
+└─ Runtime.start      Logs which distribution, and which version, runs the service.
+   ├─ Dsl.process       Parses the script and checks it against the manifests.
+   │                    The result is a service model: a tree of blocks.
+   ├─ Builder.build     Turns each block into values, and has the service locator
+   │                    check them and create the instance. The root block gives a Project.
+   └─ Processor.start   Starts the project's listeners.
+                        The HTTP listener opens port 8080.
+```
+
+| Step               | Package              | File                                                                                         |
+| ------------------ | -------------------- | -------------------------------------------------------------------------------------------- |
+| Distribution       | `@tessere/runtime`   | [bin.ts](../packages/runtime/src/bin.ts), [services.yaml](../packages/runtime/services.yaml) |
+| Command line       | `@tessere/framework` | [Cli.ts](../packages/framework/src/Cli.ts)                                                   |
+| Runtime            | `@tessere/framework` | [Runtime.ts](../packages/framework/src/Runtime.ts)                                           |
+| Service locator    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                             |
+| Parse and validate | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                              |
+| Build              | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                           |
+| Run                | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                       |
+
+### The distribution: `services.yaml`
+
+Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and the distribution is the first thing `Runtime.create` takes: its name, its version and its service definition. The Standard Distribution's [bin.ts](../packages/runtime/src/bin.ts) gives the framework's `tessere` command its own, whose service definition is [`packages/runtime/services.yaml`](../packages/runtime/services.yaml), and the command passes it on as `Runtime.create(distribution)`. A different distribution gives its own instead.
+
+`services.yaml` has four parts:
+
+- **`components`**: the packages whose types scripts can use, such as `@tessere/listener-http`. Each package names its manifest in its `package.json`, under `tessere.manifest`.
+- **`services`**: shared services, created once and passed to every component that asks for them, such as `Logger`. An argument written `%env(LOG_LEVEL)%` is read from the environment.
+- **`expressions`**: the expression engines. `{{ ... }}` uses the default, JavaScript; `(mus){{ ... }}` uses Mustache, and `(pour){{ ... }}` CoffeeScript.
+- **`events`**: the shared services that receive the events components emit, such as a request that was answered. The logger is one: it writes them to the app log ([Logs](tutorial.md#9-logs) in the tutorial).
+
+`ServiceLocator.create` reads the file, loads each package's manifest and module, checks that every type's class is exported, and creates the shared services. The result is the **service locator**: it creates an instance of any type by name, as the type's manifest says.
+
+### Manifests: what a block means
+
+Each component package has a `manifest.yaml` that describes the types it provides to scripts. Here is part of [`packages/components/listener-http/manifest.yaml`](../packages/components/listener-http/manifest.yaml):
+
+```yaml
+types:
+  HttpListener:
+    kind: listener
+    export: HttpListener # the class the package exports
+    id: required # written as HttpListener(api)
+    schema: # the attributes and child blocks it accepts
+      ...
+    events: # what it reports, such as request.completed, and at which level
+      ...
+    construct: # how to build it
+      args: [$id, description, Config, Session, '@Logger', $events, $context]
+      calls:
+        - method: setResponders
+          args: [Responders]
+        - method: setRoutes
+          args: [Routes]
+    types:
+      Route: # only valid inside an HttpListener
+        ...
+        construct:
+          args: [$id, method, path, Handlers]
+```
+
+The DSL uses the `schema` to validate a script: which attributes a block accepts, which children it can have, and where expressions may appear. The service locator uses the `schema` again to check the values an instance is created from, and `export` and `construct` to create it. `events` lists what the type's instances report, each with a level its developer chose.
+
+### The service model
+
+`Dsl.process` turns the script into a service model: one node per block, with its type, id, attributes and child blocks. The `Route(hello)` block becomes roughly:
+
+```js
+{
+  type: 'HttpListener/Route',
+  kind: 'route',
+  id: 'hello',
+  attributes: { method: 'POST', path: '/hello' },
+  children: {
+    Handlers: [
+      {
+        type: 'HttpListener/Handler',
+        children: {
+          Workflow: { type: 'HttpListener/Handler/Workflow', id: 'greet', target: <reference to greet>, attributes: { params: <expression> } },
+          Responders: [ { type: 'HttpListener/Responder', id: 'greeting', ... } ],
+        },
+      },
+    ],
+  },
+  source: { file: 'examples/hello-workflow/index.tess', line: 25, column: 7 },
+}
+```
+
+Expressions, references and placeholders are kept as marked objects (`{ $__value__: 'expression', ... }`). The DSL checks them, but nothing is evaluated yet.
+
+### The builder and the service locator: from model to instances
+
+Neither knows any component. The builder turns each node into values: the block's id, its attributes, and its child blocks, which it builds first. It passes them to the service locator's `instantiate`, which checks them against the type's schema and calls the class with the arguments `construct` lists. For the route above:
+
+| `construct` argument  | Comes from                            | Value                |
+| --------------------- | ------------------------------------- | -------------------- |
+| `$id`                 | the block's id                        | `'hello'`            |
+| `method`, `path`      | attributes                            | `'POST'`, `'/hello'` |
+| `Handlers`            | a child list, each built first        | `[Handler]`          |
+| `@Logger` (elsewhere) | a shared service from `services.yaml` | the system logger    |
+| `$events` (elsewhere) | the service locator                   | the block's emitter  |
+
+So the route is built as `new Route('hello', 'POST', '/hello', [handler])`, and the handler, before it, with its call, `new WorkflowCall('greet', params)`: the id of the workflow it calls, and its parameters.
+
+Before that, the service locator checks the values against the schema, so a component always gets what its manifest declares. A string where the schema expects a number, an integer or a boolean is converted first, if it is written exactly as that value, such as `"8080"` from an environment variable. Anything else that doesn't fit stops the start, naming the block, the property and the value:
+
+```
+Cannot build HttpListener 'api' at index.tess:19:5: Config.port must be an integer, not 'abc'
+```
+
+The builder evaluates values in two ways:
+
+- **When the service starts.** The project's `Config` block is evaluated first, top to bottom, so that every other value can read `config`. `%env(NAME)%` and `%secret(NAME)%` are read from the environment at this point.
+- **For each request.** A property the manifest marks `expression: runtime`, such as a workflow call's `params` or a responder's `body`, is compiled once and given to the component as a resolver. The component calls `resolve(context)` for each request, with names such as `request` or `workflow` in the context.
+
+A reference such as `connector = @billing` gives the same instance as the `HttpConnector(billing)` block itself, because each block is built once, and so does an alias such as `Handler(@check-token)`.
+
+The root block, `Project`, gives a [`Project`](../packages/components/project/src/index.ts) instance. It holds the listeners, workflows and config.
+
+### Starting
+
+`Processor.start` gets the project's config and starts each listener with three things:
+
+- a **workflow resolver**, a function that runs a workflow by id: `(id, params) => project.getWorkflow(id).run(params, config)`. Listeners never see the project.
+- the **config**, for the listener's own expressions.
+- **`execute`**, which starts the execution of a request ([A request](#a-request)).
+
+What a listener does with a request is its own: the `Processor` knows nothing about routes, handlers or responders.
+
+The HTTP listener registers each route with Fastify and opens its port.
+
+### A request
+
+A `POST /hello` request runs through [`HttpListener`](../packages/components/listener-http/src/HttpListener.ts):
+
+1. **Start the execution.** The listener calls `execute` with the request. The framework creates the request's execution context, which holds `config`, `request`, the `session`, with an id of its own, `workflow` and `vars`, and evaluates the listener's `Session` block, if it has one. Everything that follows runs in it, so every log record of the request names its session.
+2. **Map.** The route's first handler evaluates its workflow call's `params` with those values in scope, which gives `{ name: 'Ada' }`. If the expression fails, the response is a 400.
+3. **Run.** The listener calls the workflow resolver with `greet` and the parameters. [`Workflow.run`](../packages/components/workflow/src/index.ts) checks them against the `Params` schema: a missing `name` throws `WorkflowParamsError`, which the listener turns into a 400. Then it runs each step with `config`, `params` and `state` in scope. Its result is the value of the last step, `{ message: 'Hello, Ada!' }`, checked against the `Result` schema. The listener sets it on the execution as `workflow`.
+4. **Respond.** The first of the handler's responders whose `condition` holds builds the response, reading `workflow`. A responder without a condition always matches. If none matched, the next handler would run.
+
+A workflow that throws gives a 500, and so does a request that no handler answers. However the request ends, the listener emits one event that says how, such as `request.completed` or `request.rejected` ([Logs](tutorial.md#9-logs) in the tutorial).
+
+### Stopping
+
+On Ctrl+C or SIGTERM, the `tessere` command stops the service. `Processor.stop` stops each listener, which lets requests in progress finish (by default within 10 seconds). Then the distribution flushes the logger.
 
 ## Working in the repository
 
@@ -510,7 +672,29 @@ A distribution is the framework wired with a chosen set of components, and what 
 
 ## Using the framework as a library
 
-`@tessere/framework` runs services from your own code, as the runtime does, with or without a script:
+The runtime engine is also a library, in `@tessere/framework`. This is what `tessere run` does:
+
+```ts
+import { once } from 'node:events';
+import { Runtime } from '@tessere/framework';
+// The Standard Distribution: its name, its version and its service
+// definition, which ships with the runtime package.
+import { distribution } from '@tessere/runtime';
+
+const runtime = await Runtime.create(distribution);
+const { diagnostics, project } = await runtime.start('examples/hello/index.tess');
+for (const diagnostic of diagnostics) console.error(String(diagnostic));
+
+if (project !== null) {
+  await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]); // Ctrl+C or SIGTERM
+}
+// Stops the service, if it started, and flushes the log.
+await runtime.close();
+```
+
+`runtime.validate(path)` only checks the script. Your own distribution is a package like `@tessere/runtime`, with the components you choose; [Building a distribution](distro.md) shows how to build one.
+
+To put the pieces together yourself, with or without a script, use `ServiceLocator`, `Builder` and `Processor`:
 
 ```ts
 import { Builder, Processor, ServiceLocator } from '@tessere/framework';

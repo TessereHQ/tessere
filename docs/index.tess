@@ -1,12 +1,14 @@
 // The service the tutorial builds (docs/tutorial.md): a route with a path
-// parameter, a workflow with three steps, and two responders.
+// parameter, a validator, a workflow with three steps, and two responders.
+// Its tests are in index.test.tess.
 //
 // Run it with:   tessere run --script docs/index.tess
 // Then call it:  curl localhost:8080/greet/Ada
 //                curl 'localhost:8080/greet/Ada?shout=true'
 //                curl -i localhost:8080/greet/stranger
+// Test it with:  tessere test --path docs
 Project
-  title = "Tutorial"
+  title = "Greeter"
 
   // Read when the service starts. The default is used when the variable is
   // not set; a variable without one fails the start if it is not set.
@@ -16,7 +18,8 @@ Project
 
   HttpListener(api)
     Config
-      port = {{ parseInt(config.port ?? 0) }}
+      // An environment variable is text, and a port is a number.
+      port = {{ Number(config.port) }}
 
     Routes
       Route(greet)
@@ -27,10 +30,26 @@ Project
         // scope here: its params, query, headers and body.
         Handlers
           Handler
+            // Checked before the workflow is called. A request that doesn't
+            // pass is answered by the validator's responder, with 400. One
+            // that passes has shout as a boolean, false when it isn't given.
+            Validators
+              Validator(valid-request)
+                Path
+                  name: string
+                    minLength = 1
+                Query
+                  shout: boolean = false
+
+                Responder
+                  body
+                    message = "The request is not valid"
+                    errors = {{ errors }}
+
             Workflow(@greet)
               params
                 name = {{ request.params.name }}
-                shout = {{ request.query.shout === "true" }}
+                shout = {{ request.query.shout }}
 
             // The first responder whose condition holds sends the response.
             // `workflow`, the workflow's result, is in scope here too.

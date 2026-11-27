@@ -23,7 +23,7 @@ An organization that needs other components, such as a connector to a system of 
 
 ## Installing
 
-The preffered way of running Tessere is with Docker but its also possible to install it with npm or clone the repo to run from source.
+The preferred way of running Tessere is with Docker, but you can also install it with npm, or clone the repository and run it from source.
 
 ### With Docker
 
@@ -125,7 +125,7 @@ The VS Code extension highlights scripts. It isn't on the Marketplace yet: [its 
 
 ## Documentation
 
-- [Tutorial](docs/tutorial.md): run a first service, follow a request through the code, and build a script step by step.
+- [Tutorial](docs/tutorial.md): build a first service step by step, check its requests, and test it.
 - [User Guide](docs/user-guide.md): how to write scripts and run the services they describe.
 - [Testing](docs/testing.md): how to test scripts, with mocks in place of the systems they call.
 - [Reference](docs/reference.md): every command, block, attribute and event.
