@@ -305,7 +305,7 @@ describe('Builder', () => {
           Child: node('Thing', {
             attributes: {
               mapping: {
-                fixed: 'text',
+                plain: 'text',
                 computed: expression('request.n + result.n + config.c'),
                 list: [expression('result.n')],
               },
@@ -322,7 +322,7 @@ describe('Builder', () => {
         request: { n: 1 },
         result: { n: 2 },
       }),
-    ).toEqual({ fixed: 'text', computed: 103, list: [2] });
+    ).toEqual({ plain: 'text', computed: 103, list: [2] });
     // `request` from the Child property, `result` from the attribute.
     expect(compiled).toContainEqual(['config', 'request', 'result']);
   });
