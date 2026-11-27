@@ -1,4 +1,12 @@
-import type { ExecutionScope, IEventEmitter, IExecutionContext, LogLevel, Problem, SchemaFormats } from '@tessere/core';
+import type {
+  ExecutionScope,
+  IEventEmitter,
+  IExecutionContext,
+  LogLevel,
+  Problem,
+  Schema,
+  SchemaFormats,
+} from '@tessere/core';
 import { APP_LOG_LEVEL, DomainError } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
 import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
@@ -91,6 +99,13 @@ export function storedValue(step: IStep, outcome: StepOutcome): { value: unknown
   return undefined;
 }
 
+// What a step did, with a value the state can hold: `undefined` is no value
+// to a `State`, which builds one from its child states instead, and does not
+// survive JSON, so a step that gives it stores `null`.
+function storable(outcome: StepOutcome): StepOutcome {
+  return outcome.kind === 'value' && outcome.value === undefined ? { kind: 'value', value: null } : outcome;
+}
+
 /**
  * A step that failed, so that the workflow can report which one. The workflow
  * rethrows the step's own error.
@@ -117,11 +132,15 @@ export class StepRunner implements IStepRunner {
   /**
    * @param formats The formats of the distribution, `$formats` (SCH-021), that
    *   steps' `Result` schemas may name.
+   * @param result The schema of the workflow's `Result`. A halt's result is
+   *   the workflow's, so what this schema marks `sensitive` is left out of
+   *   the `step.completed` of a step that halts (WF-024). Undefined for none.
    */
   constructor(
     private readonly context: IExecutionContext,
     private readonly events: IEventEmitter<WorkflowEvent>,
     private readonly formats?: SchemaFormats,
+    private readonly result?: Schema,
   ) {}
 
   runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
@@ -136,7 +155,7 @@ export class StepRunner implements IStepRunner {
           return { kind: 'skipped' };
         }
         this.events.emit('step.started', { type: step.getType() });
-        outcome = this.checked(step, await step.run(context, this));
+        outcome = this.checked(step, storable(await step.run(context, this)));
       } catch (thrown) {
         // A step inside this one failed: this one fails too, but the failure
         // names the inner step, which is where the error is.
@@ -146,13 +165,16 @@ export class StepRunner implements IStepRunner {
         throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
       }
       const duration = since(start);
+      // Without what a schema marks sensitive (WF-024): for a halt, whose
+      // result is the workflow's, the workflow's Result; for a value, the
+      // step's own Result, and the Result of what the step calls, if any.
       this.events.emit('step.completed', () => {
         if (outcome.kind === 'halt') {
-          return { output: outcome.result, duration, halted: true };
+          return { output: redact(this.result, outcome.result), duration, halted: true };
         }
         if (outcome.kind === 'value') {
-          // Without what the step's Result marks sensitive (WF-024).
-          return { output: redact(step.getResult?.(), outcome.value), duration };
+          const shown = redact(step.getCalledResult?.(), outcome.value);
+          return { output: redact(step.getResult?.(), shown), duration };
         }
         return { duration };
       });

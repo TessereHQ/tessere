@@ -1031,6 +1031,185 @@ describe('a filesystem listener and connector', () => {
   });
 });
 
+// Workflows whose steps call a workflow and an agent, halt, and say what they
+// store. The session workflow marks its token sensitive, and so does login,
+// whose halt gives one too. Login's steps describe values that share the
+// names of their properties, and of each other. Its last step reads a
+// property the session doesn't have. And ask gives its agent a question that
+// is no string, which the agent rejects before it asks its model anything.
+const STEPS = `Project
+  title = "Steps"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(login)
+        method = "GET"
+        path = "/login"
+
+        Handlers
+          Handler
+            Workflow(@login)
+              params
+                user = {{ request.query.user }}
+
+            Responders
+              Responder(session)
+                body = {{ workflow }}
+
+      Route(ask)
+        method = "GET"
+        path = "/ask"
+
+        Handlers
+          Handler
+            Workflow(@ask)
+
+            Responders
+              Responder(answer)
+                body = {{ workflow }}
+
+  OpenAIModel(model)
+    Config
+      apiKey = "unused"
+      model = "gpt-test"
+      baseUrl = "http://127.0.0.1:9"
+
+  Agent(assistant)
+    description = "Answers a question"
+    model = @model
+    instructions = "Answer the question."
+    prompt = {{ params.question }}
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+  Workflow(ask)
+    Result: any
+
+    Steps
+      AgentStep(reply)
+        agent = @assistant
+        params
+          question = {{ 42 }}
+
+  Workflow(session)
+    Params
+      user: string
+
+    Result
+      id: string
+      token: string
+        sensitive = true
+
+      resolver = {{ ({ id: \`s-\${params.user}\`, token: "s3cret-call" }) }}
+
+  Workflow(login)
+    Params
+      user: string
+
+    Result
+      blocked?: boolean
+      id?: string
+      token?: string
+        sensitive = true
+      note?: any
+
+      resolver = {{ ({ id: state.id.id, token: state.session.token, note: state.note }) }}
+
+    Steps
+      HaltStep(blocked)
+        condition = {{ params.user === "mallory" }}
+        resolver = {{ ({ blocked: true, token: "s3cret-halt" }) }}
+
+      WorkflowStep(session)
+        workflow = @session
+        params
+          user = {{ params.user }}
+
+        Result
+          id: string
+          token: string
+
+      DataStep(id)
+        resolver = {{ ({ id: state.session.id, session: { id: state.session.id } }) }}
+
+        Result
+          id: string
+          session:
+            id: string
+
+      DataStep(note)
+        resolver = {{ state.session.note }}
+`;
+
+describe('the steps of a workflow', () => {
+  it("say what they store with properties named as a step, and as another step's", async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    const { diagnostics } = await runtime.validate(await writeScript(STEPS));
+    await runtime.close();
+    // A step's id is still its own, at any depth: only steps count (WF-022).
+    expect(diagnostics).toEqual([]);
+  });
+
+  it('keep what a Result marks sensitive out of the log, store null for undefined, and fail for parameters their agent rejects', async () => {
+    const port = await freePort();
+    const runtime = await Runtime.create(distribution, {
+      env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port) },
+    });
+    const file = await writeScript(STEPS);
+    const answers: Record<string, [number, unknown]> = {};
+    const lines = await linesOn(process.stdout, async () => {
+      try {
+        const { diagnostics } = await runtime.start(file);
+        expect(diagnostics).toEqual([]);
+        for (const path of ['/login?user=ada', '/login?user=mallory', '/ask']) {
+          const response = await fetch(`http://127.0.0.1:${port}${path}`);
+          answers[path] = [response.status, await response.json()];
+        }
+      } finally {
+        await runtime.close();
+      }
+    });
+    expect(answers).toEqual({
+      // The callers get the results whole. The step that read a property the
+      // session doesn't have stored null, not an empty object.
+      '/login?user=ada': [200, { id: 's-ada', token: 's3cret-call', note: null }],
+      '/login?user=mallory': [200, { blocked: true, token: 's3cret-halt' }],
+      // The script gave the agent its question, so the request is not at
+      // fault: it fails, where a rejected request is answered with a 400.
+      '/ask': [500, { message: 'Internal Server Error' }],
+    });
+
+    const records = lines.map((line) => JSON.parse(line) as LogLine & { workflow?: { stepId?: string } });
+    const outputs = records
+      .filter(({ event }) => event?.name === 'step.completed')
+      .map(({ workflow, event }) => [workflow?.stepId, event?.data?.output]);
+    // The log has neither token: not from the step that called the session
+    // workflow, whose Result marks it, nor from the halt, whose result is
+    // login's, nor from anything else.
+    expect(Object.fromEntries(outputs)).toEqual({
+      session: { id: 's-ada' },
+      id: { id: 's-ada', session: { id: 's-ada' } },
+      note: null,
+      blocked: { blocked: true },
+    });
+    expect(lines.join('\n')).not.toContain('s3cret');
+    expect(records.find(({ event }) => event?.name === 'workflow.failed')?.event?.data).toMatchObject({
+      step: 'reply',
+      error: { code: 'WORKFLOW_STEP_INVALID_PARAMS' },
+    });
+  });
+});
+
 describe('the system log', () => {
   // The lines the system log writes to stdout while the hello service starts
   // and stops, with stdout a terminal or not, and the environment `env` adds.

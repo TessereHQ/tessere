@@ -120,10 +120,11 @@ export type SchemaOptions = {
    */
   id?: 'required';
   /**
-   * On a collection: the ids of the blocks anywhere inside it, in nested
-   * blocks and collections too, must differ, such as the steps of a workflow,
-   * which share its state (WF-022). Blocks whose id is a reference, as in
-   * `Type(@id)`, are left out.
+   * On a collection: the ids of the blocks it accepts must differ wherever
+   * those blocks are inside it, in nested blocks and collections too, such as
+   * the steps of a workflow, which share its state (WF-022). Blocks of other
+   * types inside them, such as the properties of a step's `Result`, are left
+   * out, and so are blocks whose id is a reference, as in `Type(@id)`.
    */
   uniqueIds?: boolean;
   /**

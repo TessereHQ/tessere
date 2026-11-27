@@ -123,7 +123,7 @@ export class Workflow implements IWorkflow {
       }
     }
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
-    this.runner = new StepRunner(context, events, formats);
+    this.runner = new StepRunner(context, events, formats, result?.schema);
   }
 
   getId(): string {

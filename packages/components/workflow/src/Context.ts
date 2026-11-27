@@ -14,7 +14,8 @@ export type StepContext = ExpressionContext & {
  * the result as they were, as a log step does; or did not run, because its
  * condition did not hold. The runner gives the last one: a skipped step
  * stores `null`, unless it never stores a value, and is not the workflow's
- * result.
+ * result. A value of `undefined` is stored as `null`, so that the state holds
+ * only what JSON can.
  */
 export type StepOutcome =
   { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown } | { kind: 'none' } | { kind: 'skipped' };
@@ -87,6 +88,16 @@ export interface IStep {
    * or not implemented, to leave the value unchecked.
    */
   getResult?(): Schema | undefined;
+  /**
+   * The schema of the `Result` of what the step calls, a workflow or an
+   * agent, whose result is the step's value. What the step calls has checked
+   * the value against it, so the runner does not check it again; it leaves
+   * what the schema marks `sensitive` out of the step's `step.completed`,
+   * besides what the step's own `Result` marks (WF-024). Undefined, or not
+   * implemented, for a step that calls neither, or when what it calls gives
+   * no schema.
+   */
+  getCalledResult?(): Schema | undefined;
   /**
    * The steps this step holds, if any, so that the workflow can check their
    * `Result` schemas when it is built. Not implemented for a step that holds
