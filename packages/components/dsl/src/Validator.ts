@@ -176,6 +176,10 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
 // What a collection says about each block it holds.
 type Member = { idRequired: boolean };
 
+// A collection whose manifest says `uniqueIds` (CORE-018): the types its
+// items accept, and the ids of the blocks of those types found inside it.
+type UniqueIds = { selectors: readonly ComponentSelector[]; seen: Set<string> };
+
 // A block being visited, with the types its own entries resolve against.
 type Ancestor = { node: Node; types: readonly TypeTable[] };
 
@@ -307,6 +311,10 @@ class Validation {
   private readonly containers = new Map<Node, Container>();
   // The blocks reported for an id another block uses, each reported once.
   private readonly duplicates = new Set<Node>();
+  // The collections being visited whose manifest says `uniqueIds`, outermost
+  // first: the types each accepts, and the ids its blocks have used so far,
+  // at any depth (WF-022).
+  private readonly uniqueIds: UniqueIds[] = [];
   private readonly rootPlace: Place;
   private readonly rootTypeFound: ManifestType | undefined;
   private config: Node | undefined;
@@ -521,9 +529,6 @@ class Validation {
     if (parent !== this.root) {
       this.checkSiblingIds(child.children);
     }
-    if (property?.['x-tessere']?.uniqueIds === true) {
-      this.checkNestedIds(child.children);
-    }
     const items = property?.items;
     const memberPlace = enter(inner, items);
     if (!inner.unresolved) {
@@ -538,9 +543,21 @@ class Validation {
       };
       child.children.forEach((member) => this.containers.set(member, container));
     }
-    for (const member of child.children) {
-      if (!this.rejectNotation(member, child, items)) {
-        this.visitChild(member, items, memberPlace, { idRequired });
+    // While its blocks are visited, the ids of those it accepts are counted
+    // at any depth (checkUniqueId).
+    const selectors = property?.['x-tessere']?.uniqueIds === true ? selectorsOf(items) : undefined;
+    if (selectors !== undefined) {
+      this.uniqueIds.push({ selectors, seen: new Set() });
+    }
+    try {
+      for (const member of child.children) {
+        if (!this.rejectNotation(member, child, items)) {
+          this.visitChild(member, items, memberPlace, { idRequired });
+        }
+      }
+    } finally {
+      if (selectors !== undefined) {
+        this.uniqueIds.pop();
       }
     }
   }
@@ -788,6 +805,7 @@ class Validation {
       return;
     }
     this.checkId(node, type, member);
+    this.checkUniqueId(node, type);
     this.visitBlock(
       node,
       type.schema,
@@ -1314,23 +1332,26 @@ class Validation {
     }
   }
 
-  // The ids of the blocks anywhere inside a collection whose manifest says
-  // `uniqueIds`, such as a workflow's steps and the steps they hold (WF-022).
-  // A block whose id is a reference, as in Type(@id), has no id of its own.
-  private checkNestedIds(blocks: readonly Node[]): void {
-    const seen = new Set<string>();
-    const visit = (nodes: readonly Node[]): void => {
-      for (const node of nodes) {
-        if (node.kind === NodeKind.Instance && node.id !== null && !node.reference) {
-          if (seen.has(node.id)) {
-            this.reportDuplicateBlock(node, node.id);
-          }
-          seen.add(node.id);
-        }
-        visit(node.children);
+  // A block's id among those of the enclosing collections whose manifest says
+  // `uniqueIds`: it must differ from the id of every other block that such a
+  // collection accepts, at any depth inside it, such as a workflow's steps
+  // and the steps they hold (WF-022). A block of a type the collection does
+  // not accept, such as a property of a step's Result, is not one of its
+  // blocks, wherever it is, and a block whose id is a reference, as in
+  // Type(@id), has no id of its own.
+  private checkUniqueId(node: Node, type: ManifestType): void {
+    if (node.id === null || node.reference) {
+      return;
+    }
+    for (const { selectors, seen } of this.uniqueIds) {
+      if (!isAccepted(selectors, node.name, type)) {
+        continue;
       }
-    };
-    visit(blocks);
+      if (seen.has(node.id)) {
+        this.reportDuplicateBlock(node, node.id);
+      }
+      seen.add(node.id);
+    }
   }
 
   // Reports a block whose id another uses, once, though both the check of its

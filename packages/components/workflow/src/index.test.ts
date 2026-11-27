@@ -982,6 +982,12 @@ describe('Result of a step', () => {
     expect(result).toEqual({ a: null });
   });
 
+  it('checks null for a step that gives undefined', async () => {
+    const missing = (schema: Schema) => workflow([data('a', () => undefined, schema), all]).run({}, {});
+    await expect(missing({ type: 'string' })).rejects.toBeInstanceOf(StepResultError);
+    await expect(missing({ type: 'string', nullable: true })).resolves.toEqual({ a: null });
+  });
+
   it('leaves what it marks sensitive out of step.completed', async () => {
     const events = new Events(store);
     const schema = object({ user: { type: 'string' }, token: { type: 'string', sensitive: true } });
@@ -990,6 +996,38 @@ describe('Result of a step', () => {
       ({ name, context }) => name === 'step.completed' && context.stepId === 'login',
     );
     expect(completed?.data).toEqual({ output: { user: 'ada' }, duration: expect.any(Number) });
+  });
+
+  it("leaves what the workflow's Result marks sensitive out of the step.completed of a step that halts, and of a bundle around it", async () => {
+    const events = new Events(store);
+    const halt = new HaltStep(
+      'stop',
+      resolver(() => ({ user: 'ada', token: 's3cret' })),
+    );
+    const run = workflow(
+      [
+        new BundleStep(
+          'bundle',
+          undefined,
+          [halt],
+          false,
+          resolver(() => null),
+        ),
+      ],
+      {
+        events,
+        result: { schema: object({ user: { type: 'string' }, token: { type: 'string', sensitive: true } }) },
+      },
+    ).run({}, {});
+    // The result itself is whole: only the events leave the token out.
+    await expect(run).resolves.toEqual({ user: 'ada', token: 's3cret' });
+    expect(
+      events.emitted.filter(({ name }) => name === 'step.completed').map(({ context, data }) => [context.stepId, data]),
+    ).toEqual([
+      ['stop', { output: { user: 'ada' }, duration: expect.any(Number), halted: true }],
+      ['bundle', { output: { user: 'ada' }, duration: expect.any(Number), halted: true }],
+    ]);
+    expect(JSON.stringify(events.emitted.map(({ data: each }) => each))).not.toContain('s3cret');
   });
 
   it('checks a step inside a bundle, and the bundle itself', async () => {
@@ -1440,9 +1478,84 @@ describe('WorkflowStep', () => {
     );
     await expect(workflow([new WorkflowStep('call', undefined, other, undefined)]).run({}, {})).rejects.toBe(failing);
   });
+
+  it("leaves what the other workflow's Result marks sensitive out of its step.completed, besides what its own marks", async () => {
+    const properties = { user: { type: 'string' }, token: { type: 'string' }, plan: { type: 'string' } } as const;
+    const login = new Workflow(
+      'login',
+      undefined,
+      undefined,
+      { schema: object({ ...properties, token: { type: 'string', sensitive: true } }) },
+      [
+        new DataStep(
+          'out',
+          resolver(() => ({ user: 'ada', token: 's3cret', plan: 'gold' })),
+        ),
+      ],
+      store,
+      new Events(store),
+    );
+    const completed = async (step: WorkflowStep): Promise<unknown> => {
+      const events = new Events(store);
+      const result = await workflow(
+        [
+          step,
+          new DataStep(
+            'after',
+            resolver(({ state }) => state),
+          ),
+        ],
+        { events },
+      ).run({}, {});
+      // The state holds the whole value: only the event leaves the token out.
+      expect(result).toEqual({ call: { user: 'ada', token: 's3cret', plan: 'gold' } });
+      return events.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'call')?.data;
+    };
+    const step = new WorkflowStep('call', undefined, login, undefined);
+    expect(step.getCalledResult()).toBe(login.getSignature().result);
+    expect(await completed(step)).toEqual({ output: { user: 'ada', plan: 'gold' }, duration: expect.any(Number) });
+    // A Result of the step's own is checked, and what it marks is left out too.
+    const own = { schema: object({ ...properties, plan: { type: 'string', sensitive: true } }) };
+    expect(await completed(new WorkflowStep('call', undefined, login, undefined, own))).toEqual({
+      output: { user: 'ada' },
+      duration: expect.any(Number),
+    });
+  });
 });
 
 describe('StepRunner', () => {
+  it('stores null for a step that gives undefined, which is then the value the state, the event and the result have', async () => {
+    const missing = () =>
+      new DataStep(
+        'missing',
+        resolver(() => undefined),
+      );
+    const state = (id: string) =>
+      new DataStep(
+        id,
+        resolver(({ state: values }) => ({ ...(values as object) })),
+      );
+    const events = new Events(store);
+    // An empty object, which a state without a value gives, would be truthy.
+    await expect(workflow([missing(), state('after')], { events }).run({}, {})).resolves.toEqual({ missing: null });
+    expect(
+      events.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'missing')?.data,
+    ).toEqual({ output: null, duration: expect.any(Number) });
+    // As the last step, it gives the result.
+    await expect(workflow([missing()]).run({}, {})).resolves.toBeNull();
+    // Inside a bundle, whether its steps run one after another or at once.
+    for (const concurrent of [false, true]) {
+      const bundle = new BundleStep(
+        'bundle',
+        undefined,
+        [missing()],
+        concurrent,
+        resolver(({ state: values }) => ({ ...(values as object) })),
+      );
+      await expect(workflow([bundle]).run({}, {})).resolves.toEqual({ missing: null });
+    }
+  });
+
   // A step that holds steps, as a bundle will: it runs them in order with the
   // state it was given, and produces their values.
   class Group implements IStep {

@@ -183,7 +183,12 @@ const manifest: Manifest = {
       id: 'optional',
       schema: {
         type: 'object',
-        properties: { Branches: collection('tree') },
+        properties: {
+          Branches: collection('tree'),
+          // Blocks of another kind, and a schema, each with ids of its own.
+          Leaves: collection('item'),
+          Shape: { 'x-tessere': { schema: true } },
+        },
       },
     },
   },
@@ -341,6 +346,31 @@ ${indent(trees, 6)}`);
 
   it('accepts ids that differ at every depth', () => {
     expect(flow('Trees', 'Tree(a)\n  Branches\n    Tree(b)\n    Tree\n      Branches\n        Tree(c)')).toEqual([]);
+  });
+
+  it('counts only the blocks the collection accepts, not those of another kind inside them', () => {
+    // An item may have the id of a tree, and of an item of another tree.
+    expect(
+      flow(
+        'Trees',
+        'Tree(a)\n  Leaves\n    Item(a)\n    Item(b)\nTree(b)\n  Branches\n    Tree(c)\n      Leaves\n        Item(a)',
+      ),
+    ).toEqual([]);
+    // Side by side, they are still checked.
+    expect(flow('Trees', 'Tree(a)\n  Leaves\n    Item(b)\n    Item(b)')).toEqual([
+      "DSL_DUPLICATE_ID: The id 'b' is already used by another definition",
+    ]);
+  });
+
+  it('leaves the properties of a schema inside a block alone', () => {
+    // A property may be named as a tree, as a property of another tree's
+    // schema, and as one at another depth of its own.
+    expect(
+      flow(
+        'Trees',
+        'Tree(a)\n  Shape\n    a: string\n    id: string\nTree(b)\n  Shape\n    id: string\n    b:\n      id: string',
+      ),
+    ).toEqual([]);
   });
 });
 

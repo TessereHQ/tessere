@@ -1338,7 +1338,7 @@ A named, ordered list of steps that takes parameters and returns a result. It ta
 How a workflow runs:
 
 1. It checks the parameters against the `Params` schema, and applies its defaults, and then against its `Rules`. Parameters that don't match, or don't meet a rule, are rejected, and the workflow doesn't start: an HTTP listener answers 400. A workflow without `Params` takes no parameters.
-2. It runs the steps in order, skipping those whose [condition](#conditions-on-steps) gives `false`. A step that produces a value stores it in the state, under the step's id, checked against the step's [Result](#what-a-step-produces) if it gives one. A workflow without steps goes straight to its result.
+2. It runs the steps in order, skipping those whose [condition](#conditions-on-steps) gives `false`. A step that produces a value stores it in the state, under the step's id, checked against the step's [Result](#what-a-step-produces) if it gives one. A value of `undefined` is stored as `null`. A workflow without steps goes straight to its result.
 3. Its result is what the `Result`'s `resolver` gives, else the value of the last step that produced one; a [HaltStep](#haltstep) that ends the workflow gives the result itself. The result is checked against the `Result`'s schema, and a result that doesn't match fails the workflow, a halt's result too. Every workflow gives a `Result` with a schema, so that its callers, such as handlers, steps, agents and MCP clients, know what they get; one whose result isn't checked says so with `type = "any"`.
 
 ```text
@@ -1348,7 +1348,7 @@ Workflow(check-id)
     resolver = {{ params.length === 36 }}
 ```
 
-Values its schemas mark `sensitive` are left out of the events `workflow.started` and `workflow.completed`.
+Values its schemas mark `sensitive` are left out of the events `workflow.started` and `workflow.completed`, and of the `step.completed` of a [HaltStep](#haltstep) that ends the workflow, since its result is the workflow's.
 
 A step that fails ends the workflow, which fails with the step's error.
 
@@ -1401,7 +1401,7 @@ ConnectorStep(payment)
 - The step stores the checked value, with the schema's defaults applied: here `state.payment.data.retryAfterMs` is `0` when the response leaves it out.
 - A value that doesn't match fails the step with the error code `WORKFLOW_STEP_INVALID_RESULT`, which says what is wrong, and the workflow fails: an HTTP listener answers 500. A value from another system is checked where it arrives, not in whichever expression reads it first.
 - An object accepts only the properties it declares, so a `Result` that describes only part of a value says `additionalProperties = true`, as above.
-- What the schema marks `sensitive` is left out of the step's `step.completed` event.
+- What the schema marks `sensitive` is left out of the step's `step.completed` event. A [WorkflowStep](#workflowstep) and an [AgentStep](#agentstep) also leave out what the `Result` of what they run marks, with or without a `Result` of their own.
 - A skipped step's `null` isn't checked.
 - Every step that stores a value takes one: `DataStep`, `ConnectorStep`, `WorkflowStep`, `BundleStep`, `DelayStep`, `AgentStep` and `PromptStep`, whose `Result` the model is asked for too. A `HaltStep` and a `LogStep` don't. A step's `Result` is optional, unlike a workflow's.
 
@@ -1579,7 +1579,7 @@ WorkflowStep(address)
     customerId = {{ params.customerId }}
 ```
 
-The other workflow checks its parameters as it does for a handler. If it rejects them, the step fails with `WORKFLOW_STEP_INVALID_PARAMS`, and so does the workflow that runs it: the client's request was valid, and the script gave the wrong values, so an HTTP listener answers 500, not 400. The other workflow emits its own events, with its own id and its steps' ids. Workflows that call each other in a cycle, or one that calls itself, are rejected with `DSL_REFERENCE_CYCLE`.
+The other workflow checks its parameters as it does for a handler. If it rejects them, the step fails with `WORKFLOW_STEP_INVALID_PARAMS`, and so does the workflow that runs it: the client's request was valid, and the script gave the wrong values, so an HTTP listener answers 500, not 400. The other workflow emits its own events, with its own id and its steps' ids. What its `Result` marks `sensitive` is left out of the step's `step.completed`, as it is from its own `workflow.completed`. Workflows that call each other in a cycle, or one that calls itself, are rejected with `DSL_REFERENCE_CYCLE`.
 
 ### AnthropicModel
 
@@ -1658,6 +1658,8 @@ Runs an agent, and stores its result in the state under the step's id. It takes 
 | `Result`      | A [schema](#schemas) of the value the step stores, which the value is checked against ([What a step produces](#what-a-step-produces)) |          | —          |
 | `agent`       | A reference to an agent                                                                                                               | Yes      | —          |
 | `params`      | The agent's parameters, checked against its `Params`                                                                                  |          | Per step   |
+
+The agent checks its parameters as it does for a handler. If it rejects them, the step fails with `WORKFLOW_STEP_INVALID_PARAMS`, as a [WorkflowStep](#workflowstep) does, and so does the workflow that runs it: the script gave the wrong values, so an HTTP listener answers 500, not 400. What the agent's `Result` marks `sensitive` is left out of the step's `step.completed`.
 
 ### PromptStep
 
@@ -2020,15 +2022,15 @@ The [HttpListener events](#httplistener-events), with `operation` beside `route`
 
 The workflow also emits the events of its steps.
 
-| Event                | Level   | When                                                                                            | Data                                                                                                                            |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
-| `workflow.started`   | `debug` | The workflow started                                                                            | `params`, with defaults applied                                                                                                 |
-| `workflow.completed` | `debug` | The workflow ended                                                                              | `result`, **`duration`**                                                                                                        |
-| `workflow.failed`    | `error` | The workflow failed                                                                             | **`step`**, if a step failed; `error`, with its **`code`** and `message`; **`duration`**                                        |
-| `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type                                                                                                     |
-| `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it produced, without what its `Result` marks `sensitive`; **`duration`**; **`halted`**, if it ended the workflow |
-| `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its **`code`** and `message`; **`duration`**                                                                      |
-| `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                     |
+| Event                | Level   | When                                                                                            | Data                                                                                                                                                                                                                                       |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `workflow.started`   | `debug` | The workflow started                                                                            | `params`, with defaults applied                                                                                                                                                                                                            |
+| `workflow.completed` | `debug` | The workflow ended                                                                              | `result`, **`duration`**                                                                                                                                                                                                                   |
+| `workflow.failed`    | `error` | The workflow failed                                                                             | **`step`**, if a step failed; `error`, with its **`code`** and `message`; **`duration`**                                                                                                                                                   |
+| `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type                                                                                                                                                                                                                |
+| `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it produced, without what a `Result` marks `sensitive`: the step's own, the workflow's for a step that ended it, and that of the workflow or the agent the step ran; **`duration`**; **`halted`**, if it ended the workflow |
+| `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its **`code`** and `message`; **`duration`**                                                                                                                                                                                 |
+| `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                                                                                                                                |
 
 ### Agent events
 

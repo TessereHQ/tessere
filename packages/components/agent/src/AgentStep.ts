@@ -1,5 +1,6 @@
-import type { IResolver, IWorkflow, LogLevelName, WorkflowRequest } from '@tessere/core';
-import { AbstractStep } from '@tessere/workflow';
+import type { IResolver, IWorkflow, LogLevelName, Schema, WorkflowRequest } from '@tessere/core';
+import { WorkflowParamsError } from '@tessere/core';
+import { AbstractStep, WorkflowStepParamsError } from '@tessere/workflow';
 import type { StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
 
 export const TYPE = 'AgentStep';
@@ -19,8 +20,24 @@ export class AgentStep extends AbstractStep {
     super(id, TYPE, { description, result, condition, logLevel });
   }
 
+  /** The agent's `Result`, which says what of the step's value is sensitive. */
+  getCalledResult(): Schema | undefined {
+    return this.agent.getSignature().result;
+  }
+
+  /**
+   * @throws WorkflowStepParamsError if the agent rejects its parameters: the
+   *   script gave them, so the workflow fails, as for a workflow step.
+   */
   async run(context: StepContext): Promise<StepOutcome> {
     const params = this.params === undefined ? {} : ((await this.params.resolve(context)) as WorkflowRequest);
-    return { kind: 'value', value: await this.agent.run(params, context.config) };
+    try {
+      return { kind: 'value', value: await this.agent.run(params, context.config) };
+    } catch (error) {
+      if (error instanceof WorkflowParamsError) {
+        throw new WorkflowStepParamsError(this.id, this.agent.getId(), error, 'agent');
+      }
+      throw error;
+    }
   }
 }
