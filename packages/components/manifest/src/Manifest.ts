@@ -92,6 +92,12 @@ export type SchemaOptions = {
    */
   atMostOne?: string[];
   /**
+   * On a type's schema, or an object's: entries of which a block, or keys of
+   * which the object, gives at least one, and may give several, such as the
+   * parts and the `condition` of a validator.
+   */
+  atLeastOne?: string[];
+  /**
    * On a collection whose blocks are tried in order, and the first that
    * matches is used, such as a handler's responders: `attribute` says whether
    * a block matches, and a block without it, or whose value is `true`,
@@ -425,7 +431,7 @@ export function partialSchema(
   copies.set(schema, copy);
   const options = schema['x-tessere'];
   if (options !== undefined) {
-    const { exactlyOne, expression: _expression, scope: _scope, ...others } = options;
+    const { exactlyOne, atLeastOne: _atLeastOne, expression: _expression, scope: _scope, ...others } = options;
     const kept = exactlyOne === undefined ? others : { ...others, atMostOne: exactlyOne };
     if (Object.keys(kept).length === 0) {
       delete copy['x-tessere'];

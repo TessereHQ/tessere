@@ -5,7 +5,8 @@
 # are its events, with operation beside route. Manifests can't refer to each
 # other's types (CORE-029, CORE-031), so these are copies of those in
 # packages/components/listener-http/manifest.yaml, which a test compares with
-# them (src/Manifest.test.ts).
+# them (src/Manifest.test.ts). They leave out one thing: a handler's
+# Validators, since the document checks every request of an operation.
 types:
   OpenApiListener:
     kind: listener

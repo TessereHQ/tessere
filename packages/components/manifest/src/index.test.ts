@@ -230,7 +230,7 @@ describe('fieldSchemaOf and partialSchema', () => {
       },
       required: ['query'],
       additionalProperties: false,
-      'x-tessere': { exactlyOne: ['query', 'sql'], expression: 'runtime' },
+      'x-tessere': { exactlyOne: ['query', 'sql'], atLeastOne: ['params', 'rows'], expression: 'runtime' },
     };
     const partial = partialSchema(schema);
     expect(partial.required).toBeUndefined();
@@ -400,6 +400,21 @@ describe('ValuesChecker', () => {
     expect(() => checker.check(handler, { workflow: 'w', agent: 'a' })).toThrow(
       'Only one of workflow, agent can be given, not workflow and agent',
     );
+  });
+
+  it('requires at least one of the entries a type names in atLeastOne, and takes several', () => {
+    const validator: ManifestType = {
+      kind: 'validator',
+      id: 'none',
+      schema: {
+        type: 'object',
+        properties: { condition: { type: 'string' }, shape: { type: 'string' }, note: { type: 'string' } },
+        'x-tessere': { atLeastOne: ['condition', 'shape'] },
+      },
+    };
+    expect(checker.check(validator, { shape: 's' })).toEqual({ shape: 's' });
+    expect(checker.check(validator, { condition: 'c', shape: 's' })).toEqual({ condition: 'c', shape: 's' });
+    expect(() => checker.check(validator, { note: 'n' })).toThrow('At least one of condition, shape is required');
   });
 });
 

@@ -144,7 +144,6 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/model-anthropic`         | `packages/components/model-anthropic`         | Components        |
 | `@tessere/model-bedrock`           | `packages/components/model-bedrock`           | Components        |
 | `@tessere/model-openai`            | `packages/components/model-openai`            | Components        |
-| `@tessere/validator-jsonschema`    | `packages/components/validator-jsonschema`    | Components        |
 | `@tessere/dsl`                     | `packages/components/dsl`                     | Components        |
 | `@tessere/manifest`                | `packages/components/manifest`                | Components        |
 | `@tessere/expression-coffeescript` | `packages/components/expression-coffeescript` | Components        |
@@ -419,6 +418,8 @@ A route ties a kind of event to a workflow and defines the two mappings around i
 - **LSN-005** (MUST) The HTTP listener (`listener-http`) MUST support routing on method and path with path parameters, and MUST make the path parameters, query, headers and body available to the route's parameter mapping.
 
 For example, a route for `GET /orders/{orderId}` maps the path parameter `orderId` to the `orderId` parameter of a `get-order` workflow. The workflow returns a result containing the order, and the route maps that result to a `200 OK` response with the order as a JSON body. How a workflow reports outcomes such as "order not found", so that the route can map them to a `404`, is open ([OQ-12](#oq-12-workflow-outcomes-and-errors)).
+
+A draft of validators for the HTTP listener, which check a request in a handler before it calls its workflow, each with the response it gives to a request that doesn't pass, is in [the proposal](docs/proposals/http-validators.md) and the [listener-http SPEC](packages/components/listener-http/SPEC.md#validators).
 
 #### Other listeners
 

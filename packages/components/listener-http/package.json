@@ -46,6 +46,7 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
+    "@tessere/schema": "^0",
     "fastify": "^5.12.8"
   }
 }

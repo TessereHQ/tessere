@@ -14,7 +14,6 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Listener   | `listener-<type>`   | `listener-http`, `listener-kafka`                                         |
 | Workflow   | `workflow-<type>`   | `workflow-temporal`                                                       |
 | Model      | `model-<type>`      | `model-anthropic`, `model-bedrock`, `model-openai`                        |
-| Validator  | `validator-<type>`  | `validator-jsonschema`                                                    |
 | Sink       | `sink-<type>`       | `sink-console`, `sink-otel`                                               |
 | Expression | `expression-<type>` | `expression-javascript`, `expression-mustache`, `expression-coffeescript` |
 

@@ -120,6 +120,19 @@ const manifest: Manifest = {
         additionalProperties: false,
       },
     },
+    // A connector whose request needs at least one of its keys, and takes
+    // both.
+    Search: {
+      kind: 'connector',
+      id: 'required',
+      schema: { type: 'object' },
+      request: {
+        type: 'object',
+        properties: { text: { type: 'string' }, tag: { type: 'string' }, limit: { type: 'integer' } },
+        additionalProperties: false,
+        'x-tessere': { atLeastOne: ['text', 'tag'] },
+      },
+    },
     // A connector whose type declares no request, which a distribution
     // refuses when it is loaded.
     Bare: { kind: 'connector', id: 'required', schema: { type: 'object' } },
@@ -154,6 +167,7 @@ const connectors = `Connectors
       Query(orphans)
         sql = "SELECT 2"
   Api(api)
+  Search(search)
   Bare(bare)`;
 
 // A project whose workflow has one step, written `step`.
@@ -236,9 +250,17 @@ describe('options checked against the request of the connector (CONN-008)', () =
     ]);
   });
 
+  it('takes at least one of the keys a request says, and several of them', () => {
+    expect(diagnostics(project(call('search', 'text = "tea"')))).toEqual([]);
+    expect(diagnostics(project(call('search', 'text = "tea"\ntag = "green"')))).toEqual([]);
+    expect(diagnostics(project(call('search', 'limit = 5')))).toEqual([
+      "DSL_MISSING_REQUIRED: 'options' needs at least one of: text, tag",
+    ]);
+  });
+
   it('reports only the reference, when the connector is not known', () => {
     expect(diagnostics(project(call('nope', 'query = @order-by-id\nextra = {{ x }}')))).toEqual([
-      "DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'nope'. Available: db, reports, api, bare",
+      "DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'nope'. Available: db, reports, api, search, bare",
     ]);
   });
 

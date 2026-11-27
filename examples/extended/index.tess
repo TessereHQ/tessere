@@ -368,6 +368,10 @@ Project
     - When a matching route is found:
       - The HttpListener will execute all route based defined handlers in order as defined.
       - For a given handler:
+        - Check the handler's validators, if any, in the order they are written. The
+          first one the request doesn't pass answers it with its responder, and nothing
+          else of the route runs. A request that passes goes on with the values the
+          validators converted.
         - Execute the workflow which will add the workflow object (the result of the
           workflow) to the execution context. This will override any existing workflow object
           from a previous workflow execution. If the workflow rejects its params, the
@@ -458,6 +462,30 @@ Project
             statusCode = 400
             body
               message = "Request requires a valid x-request-id header"
+
+    // A validator checks a request before a handler calls anything: it states
+    // what this API accepts from a client, apart from what a workflow needs
+    // from any caller, which the workflow's Params say. Like the handlers
+    // above, the validators written here are inert unless a handler refers
+    // to them, as Validator(@valid-request-id), so each needs an id.
+    Validators
+      Validator(valid-request-id)
+        // The shape of a part of the request, in a block named after the
+        // part: Body, Query, Headers or Path. It is a schema, written as a
+        // workflow's Params are. Headers are declared by their lower-case
+        // names, and those a schema doesn't declare are accepted, since
+        // every client sends some. This does in the listener what the
+        // handler validate-request-id above does with a workflow.
+        Headers
+          x-request-id: uuid
+
+        // Every validator has a Responder, which answers a request that
+        // doesn't pass it. It has no condition, since the validator decides
+        // whether it answers, and its status is 400 unless it sets one.
+        Responder
+          statusCode = 400
+          body
+            message = "Request requires a valid x-request-id header"
 
     // These are listener scoped responders. They either override default HttpListener
     // responses OR they define responses that can be reused within handlers, as
@@ -570,6 +598,26 @@ Project
 
         Handlers
           Handler
+            // A handler's validators are checked in order, before it calls
+            // anything, so a request that doesn't pass costs no model call,
+            // and gets its answer before any stream starts. This one states
+            // the shape of the body. Its responder reads errors: one entry
+            // for each value that is wrong, with where it is (in, path,
+            // pointer) and its problems, each a code and a message that
+            // never shows the value.
+            Validators
+              Validator
+                Body
+                  question: string
+                    minLength = 1
+                    maxLength = 2000
+
+                Responder
+                  statusCode = 422
+                  body
+                    message = "Ask one question, of at most 2000 characters"
+                    errors = {{ errors }}
+
             // A handler calls an agent as it calls a workflow, but with
             // Agent(@...) instead of Workflow(@...): a handler has one or
             // the other. To the listener an agent is a workflow: it is
@@ -579,7 +627,8 @@ Project
             // last workflow a handler ran.
             Agent(@shipping-assistant)
               params
-                question = {{ request.body?.question }}
+                // The validator above passed, so the body is there.
+                question = {{ request.body.question }}
 
               // A client that asks for server-sent events (Accept:
               // text/event-stream) is answered with a stream: start, the
@@ -621,9 +670,29 @@ Project
 
         Handlers
           Handler
+            Validators
+              // The listener's validator, checked here.
+              Validator(@valid-request-id)
+
+              // A path parameter arrives as text, as query parameters and
+              // headers do. A validator converts each to the type its
+              // schema gives, when the text is written as JSON writes that
+              // value, and the handler reads it so: request.params.id is the
+              // number 42 for /api/v1/orders/42. Text that isn't a number,
+              // such as /api/v1/orders/latest, doesn't pass.
+              Validator
+                Path
+                  id: integer
+                    minimum = 1
+
+                // Without a statusCode, a validator's responder answers 400.
+                Responder
+                  body
+                    message = "An order's id is a whole number, from 1"
+
             Workflow(@order-details)
               params
-                id = {{ Number(request.params.id) }}
+                id = {{ request.params.id }}
 
             Responders
               Responder(found)
@@ -640,9 +709,31 @@ Project
 
         Handlers
           Handler
+            Validators
+              // A validator can give parts, a condition, or both. Its
+              // condition states what a shape can't, and is checked only
+              // when its parts pass, with the request as they leave it: here
+              // request.query.dryRun is a boolean already, false when the
+              // query leaves it out. Query and Path accept only what they
+              // declare, unless they say additionalProperties = true.
+              Validator
+                Path
+                  id: integer
+                    minimum = 1
+                Query
+                  dryRun: boolean = false
+                condition = {{ !request.query.dryRun }}
+
+                Responder
+                  statusCode = 422
+                  body
+                    message = "Give an order's id, from 1. A cancellation can't be tried out with dryRun"
+                    // Undefined when it is the condition that doesn't hold.
+                    errors = {{ errors ?? [] }}
+
             Workflow(@cancel-order)
               params
-                id = {{ Number(request.params.id) }}
+                id = {{ request.params.id }}
 
             Responders
               Responder(cancelled)

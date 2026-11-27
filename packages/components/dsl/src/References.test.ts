@@ -403,6 +403,21 @@ describe('tools: partial keys, exactly one entry, and cycles', () => {
           'x-tessere': { atMostOne: ['first', 'second'] },
         },
       },
+      // A block that gives an attribute, a schema block, or both.
+      Some: {
+        kind: 'caller',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            first: { type: 'string' },
+            Shape: { 'x-tessere': { schema: true } },
+            other: { type: 'string' },
+          },
+          'x-tessere': { atLeastOne: ['first', 'Shape'] },
+        },
+      },
     },
   };
   const toolValidator = new Validator([tools], engines, 'Project');
@@ -462,6 +477,17 @@ ${indent(body, 6)}`;
     expect(run(optional('first = "a"\nsecond = "b"'))).toEqual([
       'DSL_EXCLUSIVE: Optional takes only one of first, second, not first and second',
     ]);
+  });
+
+  it('requires at least one of the entries a type names in atLeastOne, and takes several', () => {
+    const some = (body: string) => `Project
+  Callers
+    Some(x)
+${indent(body, 6)}`;
+    expect(run(some('first = "a"'))).toEqual([]);
+    expect(run(some('Shape\n  name: string'))).toEqual([]);
+    expect(run(some('first = "a"\nShape\n  name: string'))).toEqual([]);
+    expect(run(some('other = "b"'))).toEqual(['DSL_MISSING_REQUIRED: Some needs at least one of: first, Shape']);
   });
 });
 

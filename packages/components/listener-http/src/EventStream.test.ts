@@ -18,6 +18,7 @@ import { Handler } from './Handler';
 import { HttpListener } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
+import { Validator, ValidatorResponder } from './Validator';
 import { AgentCall, WorkflowCall } from './WorkflowCall';
 
 const quiet: ILogger = {
@@ -119,7 +120,12 @@ afterEach(async () => {
 
 async function serve(
   run: Run,
-  options: { stream?: ProgressOptions | undefined; agent?: boolean; keepAlive?: number } = {},
+  options: {
+    stream?: ProgressOptions | undefined;
+    agent?: boolean;
+    keepAlive?: number;
+    validators?: Validator[];
+  } = {},
 ): Promise<{ url: string; events: Events }> {
   const framework = new Framework();
   const events = new Events();
@@ -149,6 +155,7 @@ async function serve(
     call instanceof AgentCall ? call : undefined,
     undefined,
     [answer],
+    options.validators,
   );
   listener.setRoutes([new Route('ask', 'POST', '/ask', [handler])]);
   const resolve: WorkflowResolver = (id, request) =>
@@ -245,6 +252,34 @@ describe('a streaming call', () => {
     const response = await ask(url, {});
     expect(response.status).toBe(400);
     expect(await response.json()).toEqual({ message: 'Bad Request' });
+  });
+
+  it("answers with a validator's response, without a stream or a run, when the request doesn't pass it", async () => {
+    let ran = false;
+    const asked = new Validator(
+      'asked',
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      { resolve: ({ request }) => Promise.resolve('question' in (request as { body: object }).body) },
+      new ValidatorResponder(undefined, 422, undefined, {
+        resolve: () => Promise.resolve({ message: 'Ask something' }),
+      }),
+    );
+    const { url, events } = await serve(
+      () => {
+        ran = true;
+        return Promise.resolve('An answer');
+      },
+      { validators: [asked] },
+    );
+    const response = await ask(url, {});
+    expect(response.status).toBe(422);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual({ message: 'Ask something' });
+    expect(ran).toBe(false);
+    expect(events.emitted.map(({ name }) => name)).toEqual(['request.received', 'request.rejected']);
   });
 
   it("sends a run's failure after it started as the error response, without details", async () => {

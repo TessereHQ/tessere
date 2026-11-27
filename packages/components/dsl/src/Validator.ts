@@ -1032,18 +1032,24 @@ class Validation {
     // a handler's Workflow or Agent.
     const options = schema['x-tessere'];
     const exclusive = options?.exactlyOne ?? options?.atMostOne;
-    if (exclusive === undefined) {
-      return;
+    if (exclusive !== undefined) {
+      const given = exclusive.filter((name) => present.has(name));
+      if (given.length === 0 && options?.exactlyOne !== undefined) {
+        this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exclusive)}`, node.location);
+      } else if (given.length > 1) {
+        this.report(
+          'DSL_EXCLUSIVE',
+          `${node.name} takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
+          node.location,
+        );
+      }
     }
-    const given = exclusive.filter((name) => present.has(name));
-    if (given.length === 0 && options?.exactlyOne !== undefined) {
-      this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exclusive)}`, node.location);
-    } else if (given.length > 1) {
-      this.report(
-        'DSL_EXCLUSIVE',
-        `${node.name} takes only one of ${listOf(exclusive)}, not ${given.join(' and ')}`,
-        node.location,
-      );
+
+    // Entries of which the block gives at least one, such as a validator's
+    // parts and its condition.
+    const some = options?.atLeastOne;
+    if (some !== undefined && !some.some((name) => present.has(name))) {
+      this.report('DSL_MISSING_REQUIRED', `${node.name} needs at least one of: ${listOf(some)}`, node.location);
     }
   }
 
@@ -1491,6 +1497,10 @@ class Validation {
           location,
         );
       }
+    }
+    const some = options?.atLeastOne;
+    if (some !== undefined && !some.some((name) => keys.has(name))) {
+      this.report('DSL_MISSING_REQUIRED', `'${path}' needs at least one of: ${listOf(some)}`, location);
     }
     for (const entry of value.entries) {
       if (entry.name === SERVICE_MODEL_VALUE_KEY) {

@@ -28,6 +28,7 @@ import type {
   ResponseOrigin,
 } from './Http';
 import type { HttpMethod, Route } from './Route';
+import type { Validator, ValidatorResult } from './Validator';
 import type { WorkflowCall } from './WorkflowCall';
 
 export type HttpListenerConfig = Config & {
@@ -698,11 +699,12 @@ export class HttpListener implements IListener, IInjectable {
       : invalid;
   }
 
-  // Runs one handler: calls its workflow or agent, if it has one (see
-  // `runCall`), keeps what its store gives in `vars`, and answers with its
-  // first responder whose condition holds; undefined when none does. A store
-  // that fails ends the request with a 500, without trying the responders,
-  // which only ever see what succeeded.
+  // Runs one handler: checks the request with its validators, the first of
+  // which that the request doesn't pass answers (see `validate`), calls its
+  // workflow or agent, if it has one (see `runCall`), keeps what its store
+  // gives in `vars`, and answers with its first responder whose condition
+  // holds; undefined when none does. A store that fails ends the request with
+  // a 500, without trying the responders, which only ever see what succeeded.
   private async runHandler(
     route: Route,
     handler: Handler,
@@ -710,6 +712,13 @@ export class HttpListener implements IListener, IInjectable {
     workflowResolver: WorkflowResolver,
     stream: EventStream | undefined,
   ): Promise<Outcome | undefined> {
+    for (const validator of handler.getValidators()) {
+      const refused = await this.validate(handler, validator, execution);
+      if (refused !== undefined) {
+        return refused;
+      }
+    }
+
     const call = handler.getCall();
     const ids = { handler: handler.getId(), ...(call === undefined ? {} : { [call.kind]: call.getWorkflowId() }) };
     if (call !== undefined) {
@@ -757,6 +766,46 @@ export class HttpListener implements IListener, IInjectable {
       }
     }
     return undefined;
+  }
+
+  // Checks the request with one validator of a handler: undefined when it
+  // passes, with the request as the validator leaves it as `request`, its
+  // values converted. A request that doesn't pass is answered by the
+  // validator's responder, with 400 unless it sets a status, which reads what
+  // the validator's parts found wrong as `errors`. A condition that can't be
+  // evaluated, and a responder that fails, are the script's errors: the
+  // request fails with a 500.
+  private async validate(handler: Handler, validator: Validator, execution: Execution): Promise<Outcome | undefined> {
+    const ids = idsOf({ handler: handler.getId(), validator: validator.getId() });
+    let result: ValidatorResult;
+    try {
+      result = await validator.check(execution.values());
+    } catch (error) {
+      return this.builtIn(500, execution, 'request.failed', { ...ids, reason: 'validator', error: messageOf(error) });
+    }
+    if (result.passed) {
+      if (result.request !== execution.values().request) {
+        execution.set('request', result.request);
+      }
+      return undefined;
+    }
+
+    const responder = validator.getResponder();
+    const answered = { ...ids, ...idsOf({ responder: responder.getId() }) };
+    try {
+      return {
+        event: 'request.rejected',
+        data: { ...answered, reason: 'validation', problems: problemsOf(result.errors ?? []) },
+        response: await responder.respond({ ...execution.values(), errors: result.errors }, 400),
+        origin: 'responder',
+      };
+    } catch (error) {
+      return this.builtIn(500, execution, 'request.failed', {
+        ...answered,
+        reason: 'responder',
+        error: messageOf(error),
+      });
+    }
   }
 
   // Runs a handler's call: maps its parameters, calls its workflow or agent

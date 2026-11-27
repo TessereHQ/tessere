@@ -17,6 +17,18 @@ async function listenerType(file: string, name: string): Promise<Type> {
   return type;
 }
 
+type HandlerType = { schema: { properties: Record<string, unknown> }; construct: { args: string[] } };
+
+// The HTTP listener's handler without its validators, which are the one
+// thing an OpenAPI listener's handler doesn't take: its document checks
+// every request of an operation.
+function withoutValidators(handler: unknown): unknown {
+  const copy = structuredClone(handler) as HandlerType;
+  delete copy.schema.properties.Validators;
+  copy.construct.args = copy.construct.args.filter((arg) => arg !== 'Validators');
+  return copy;
+}
+
 // The OpenAPI listener's manifest copies the HTTP listener's types, which
 // it runs (its header comment says why), so a change to one must reach the
 // other.
@@ -24,12 +36,22 @@ describe("the OpenAPI listener's manifest", () => {
   it("has the HTTP listener's handlers, calls, streams, events of streams and responders", async () => {
     const http = await listenerType('../../listener-http/manifest.yaml', 'HttpListener');
     const openapi = await listenerType('../manifest.yaml', 'OpenApiListener');
-    for (const name of ['Handler', 'Stream', 'Event', 'Responder']) {
+    expect(openapi.types.Handler).toEqual(withoutValidators(http.types.Handler));
+    for (const name of ['Stream', 'Event', 'Responder']) {
       expect([name, openapi.types[name]]).toEqual([name, http.types[name]]);
     }
     for (const name of ['Session', 'Handlers']) {
       expect([name, openapi.schema.properties[name]]).toEqual([name, http.schema.properties[name]]);
     }
+  });
+
+  it("has none of the HTTP listener's validators, in its handlers or of its own", async () => {
+    const http = await listenerType('../../listener-http/manifest.yaml', 'HttpListener');
+    const openapi = await listenerType('../manifest.yaml', 'OpenApiListener');
+    expect(Object.keys((http.types.Handler as HandlerType).schema.properties)).toContain('Validators');
+    expect(Object.keys((openapi.types.Handler as HandlerType).schema.properties)).not.toContain('Validators');
+    expect(openapi.types.Validator).toBeUndefined();
+    expect(openapi.schema.properties.Validators).toBeUndefined();
   });
 
   it("has the HTTP listener's config, and its own", async () => {
@@ -44,10 +66,9 @@ describe("the OpenAPI listener's manifest", () => {
     for (const [name, event] of Object.entries(http.events)) {
       const own = openapi.events[name];
       expect([name, own?.level, own?.message]).toEqual([name, event.level, event.message]);
-      expect([name, Object.keys(own?.data.properties ?? {})]).toEqual([
-        name,
-        expect.arrayContaining(Object.keys(event.data.properties)),
-      ]);
+      // But for the validator an event names, which its handlers don't have.
+      const fields = Object.keys(event.data.properties).filter((field) => field !== 'validator');
+      expect([name, Object.keys(own?.data.properties ?? {})]).toEqual([name, expect.arrayContaining(fields)]);
     }
   });
 });
