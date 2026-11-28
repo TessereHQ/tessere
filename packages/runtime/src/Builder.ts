@@ -13,7 +13,7 @@ import type {
 } from '@tessere/core';
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import { decodeDataUrl, isDataUrl, parseData } from '@tessere/dsl';
-import { propertyOf } from '@tessere/manifest';
+import { argumentNames, propertyOf } from '@tessere/manifest';
 import type { ManifestSchema } from '@tessere/manifest';
 import type { Environment, IServiceLocator } from './IServiceLocator';
 
@@ -215,9 +215,7 @@ class Build implements IBuildSession {
   // Whether a node's type is built with the instance of the definition its
   // id refers to (`$target`).
   private takesTarget(node: ServiceModelNode): boolean {
-    const { construct } = this.locator.getType(node.type);
-    const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
-    return args.includes('$target');
+    return argumentNames(this.locator.getType(node.type).construct).includes('$target');
   }
 
   private collectScopes(node: ServiceModelNode, scope: readonly string[]): void {

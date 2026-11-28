@@ -41,11 +41,21 @@ export type HttpListenerConfig = Config & {
   keepAlive?: number | undefined;
 };
 
+/** What an HTTP listener may take besides its id, its config and what is injected. */
+export type HttpListenerOptions = {
+  description?: string | undefined;
+  /**
+   * The `Session` block: the session's attributes, from `request` and
+   * `config` (EXC-004). Undefined for none.
+   */
+  session?: IResolver | undefined;
+};
+
 /**
  * How a listener built on the HTTP listener, such as the OpenAPI listener,
  * changes it. A script's `HttpListener` has none.
  */
-export type HttpListenerOptions = {
+export type HttpListenerExtension = {
   /** The listener's name in its log messages and errors, such as `OpenAPI`. `HTTP` if not given. */
   name?: string | undefined;
   /** Responses the listener gives itself besides `BUILT_IN_RESPONSES`, by the id that replaces each, such as `not-implemented` for 501. */
@@ -285,6 +295,8 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
  * error behind a request that fails unexpectedly.
  */
 export class HttpListener implements IListener, IInjectable {
+  private readonly description: string | undefined;
+  private readonly sessionMapping: IResolver | undefined;
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   private server: FastifyInstance | null = null;
@@ -292,24 +304,23 @@ export class HttpListener implements IListener, IInjectable {
   private readonly builtInResponses: Readonly<Record<string, number>>;
 
   /**
-   * @param sessionMapping The `Session` block: the session's attributes, from
-   *   `request` and `config` (EXC-004). Undefined for none.
    * @param context The execution context, in which a streaming call's run
    *   gets its progress channel. Undefined for a listener that cannot stream.
-   * @param options How a listener built on this one changes it.
+   * @param extension How a listener built on this one changes it.
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
     private readonly config: HttpListenerConfig,
-    private readonly sessionMapping: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<HttpListenerEvent>,
-    private readonly context?: IExecutionContext,
-    private readonly options: HttpListenerOptions = {},
+    private readonly context: IExecutionContext | undefined,
+    options: HttpListenerOptions = {},
+    private readonly extension: HttpListenerExtension = {},
   ) {
-    this.name = options.name ?? 'HTTP';
-    this.builtInResponses = { ...BUILT_IN_RESPONSES, ...options.builtInResponses };
+    this.description = options.description;
+    this.sessionMapping = options.session;
+    this.name = extension.name ?? 'HTTP';
+    this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
   }
 
   getId(): string {
@@ -417,7 +428,7 @@ export class HttpListener implements IListener, IInjectable {
       arrivals.set(request, performance.now());
       done();
     });
-    if (this.options.anyMediaType === true) {
+    if (this.extension.anyMediaType === true) {
       // JSON is read for every media type that says it is JSON, as for
       // application/json, and a body of any other type is kept as it came,
       // for the routes' checks to answer.
@@ -523,13 +534,13 @@ export class HttpListener implements IListener, IInjectable {
         if (statusCode === 500) {
           this.failedUnexpectedly(undefined, fields, error);
           outcome = await this.builtIn(500, execution, 'request.failed', { reason: 'internal' });
-        } else if (isMalformedBody(error, statusCode) && this.options.malformedBodyMessage !== undefined) {
+        } else if (isMalformedBody(error, statusCode) && this.extension.malformedBodyMessage !== undefined) {
           // A body that can't be read gets the listener's own answer, which
           // no responder replaces.
           outcome = {
             event: 'request.malformed',
             data: { error: messageOf(error) },
-            response: statusResponse(400, undefined, this.options.malformedBodyMessage),
+            response: statusResponse(400, undefined, this.extension.malformedBodyMessage),
           };
         } else {
           outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
@@ -580,7 +591,7 @@ export class HttpListener implements IListener, IInjectable {
     fields: Readonly<Record<string, string>>,
     fn: (execution: Execution) => Promise<T>,
   ): Promise<T> {
-    const values = this.options.errorsInScope === true ? { request, errors: undefined } : { request };
+    const values = this.extension.errorsInScope === true ? { request, errors: undefined } : { request };
     return execute({ values, session: this.sessionMapping }, (execution) => {
       const { sessionError } = execution;
       if (sessionError !== undefined) {
@@ -885,7 +896,7 @@ export class HttpListener implements IListener, IInjectable {
     data: Record<string, unknown>,
     errors?: readonly CheckError[],
   ): Promise<Outcome> {
-    const plain = statusResponse(statusCode, this.options.errorsInBody === true ? errors : undefined);
+    const plain = statusResponse(statusCode, this.extension.errorsInBody === true ? errors : undefined);
     const override = this.overrides.get(statusCode);
     if (override === undefined) {
       return { event, data, response: plain };

@@ -1,5 +1,16 @@
 import type { ExpressionContext, IResolver, ProgressOptions, WorkflowRequest } from '@tessere/core';
 
+/** What a call may take besides the id of the workflow or agent it calls. */
+export type WorkflowCallOptions = {
+  /** Produces the parameters from the execution's values. Undefined for none. */
+  params?: IResolver | undefined;
+  /**
+   * What a client that asks for server-sent events sees of the run.
+   * Undefined for a call that does not stream.
+   */
+  stream?: ProgressOptions | undefined;
+};
+
 /**
  * A handler's call of a workflow, with the parameters to pass it (LSN-008):
  * the script type `HttpListener/Handler/Workflow`, written
@@ -9,18 +20,17 @@ export class WorkflowCall {
   /** What the call starts, which also names the value its result is kept as. */
   readonly kind: 'workflow' | 'agent' = 'workflow';
 
-  /**
-   * @param workflowId The id of the workflow it calls, from `Workflow(@id)`.
-   * @param params Produces the parameters from the execution's values.
-   *   Undefined for none.
-   * @param stream What a client that asks for server-sent events sees of the
-   *   run. Undefined for a call that does not stream.
-   */
+  private readonly params: IResolver | undefined;
+  private readonly stream: ProgressOptions | undefined;
+
+  /** @param workflowId The id of the workflow it calls, from `Workflow(@id)`. */
   constructor(
     private readonly workflowId: string,
-    private readonly params: IResolver | undefined,
-    private readonly stream?: ProgressOptions,
-  ) {}
+    options: WorkflowCallOptions = {},
+  ) {
+    this.params = options.params;
+    this.stream = options.stream;
+  }
 
   getWorkflowId(): string {
     return this.workflowId;

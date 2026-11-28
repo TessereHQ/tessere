@@ -3,9 +3,9 @@ import { createRequire } from 'node:module';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { ExpressionEngines, IEventSubscriber, IExpressionEngine, SchemaFormats } from '@tessere/core';
-import { linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
+import { argumentNames, linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
-import type { Manifest, ManifestType } from '@tessere/manifest';
+import type { Manifest, ManifestArgument, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
 import { declarationsOf, EventEmitter, eventProblems, isSubscriber } from './Events';
 import type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
@@ -349,9 +349,7 @@ export class ServiceLocator implements IServiceLocator {
           `The connector type '${name}' of '${resolved.package.name}' declares no request, the schema of what a ConnectorStep gives it in options (CONN-008)`,
         );
       }
-      const { construct } = resolved.type;
-      const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
-      for (const arg of args) {
+      for (const arg of argumentNames(resolved.type.construct)) {
         if (arg.startsWith('@') && !Object.hasOwn(services, arg.slice(1))) {
           throw new Error(
             `The type '${name}' of '${resolved.package.name}' needs the shared service '${arg}', which the distribution does not declare`,
@@ -476,8 +474,14 @@ export class ServiceLocator implements IServiceLocator {
     // emitter (FW-012), created once, `$formats` the formats of the
     // distribution (SCH-021), and `$context` the service's executions
     // (EXC-002).
+    // An object of names gives an object of their values, without those that
+    // are undefined.
     let emitter: EventEmitter | undefined;
-    const argument = (arg: string): unknown => {
+    const argument = (arg: ManifestArgument): unknown => {
+      if (typeof arg !== 'string') {
+        const entries = Object.entries(arg).map(([key, name]) => [key, argument(name ?? key)] as const);
+        return Object.fromEntries(entries.filter(([, value]) => value !== undefined));
+      }
       if (arg === '$id') {
         return id;
       }

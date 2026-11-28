@@ -1,10 +1,17 @@
-import type { IResolver, LogLevelName } from '@tessere/core';
-import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec } from '../../Context';
+import type { IResolver } from '@tessere/core';
+import type { IStep, IStepRunner, StepContext, StepOutcome } from '../../Context';
 import { storedValue } from '../../Runner';
 import { State, StateDuplicateError } from '../../State';
 import { AbstractStep } from '../AbstractStep';
+import type { StepOptions } from '../AbstractStep';
 
 export const TYPE = 'BundleStep';
+
+/** What a BundleStep may take besides its id, its steps and its resolver. */
+export type BundleStepOptions = StepOptions & {
+  /** Whether its steps run all at once. Undefined for one after another. */
+  concurrent?: boolean | undefined;
+};
 
 /**
  * Groups steps. It runs them one after another, or all at once if it is
@@ -30,18 +37,15 @@ export class BundleStep extends AbstractStep {
    * @param concurrent Whether the steps run all at once. Undefined for one
    *   after another.
    */
+  /** @param resolver Gives the bundle's value from the values of its steps. */
   constructor(
     id: string,
-    description: string | undefined,
     private readonly steps: readonly IStep[],
-    concurrent: boolean | undefined,
     private readonly resolver: IResolver,
-    result?: StepResultSpec,
-    condition?: IResolver,
-    logLevel?: LogLevelName,
+    options: BundleStepOptions = {},
   ) {
-    super(id, TYPE, { description, result, condition, logLevel });
-    this.concurrent = concurrent ?? false;
+    super(id, TYPE, options);
+    this.concurrent = options.concurrent ?? false;
   }
 
   isConcurrent(): boolean {

@@ -134,7 +134,7 @@ types:
     events: # what it reports, such as request.completed, and at which level
       ...
     construct: # how to build it
-      args: [$id, description, Config, Session, '@Logger', $events, $context]
+      args: [$id, Config, '@Logger', $events, $context, { description, session: Session }]
       calls:
         - method: setResponders
           args: [Responders]
@@ -188,7 +188,7 @@ Neither knows any component. The builder turns each node into values: the block'
 | `@Logger` (elsewhere) | a shared service from `services.yaml` | the system logger    |
 | `$events` (elsewhere) | the service locator                   | the block's emitter  |
 
-So the route is built as `new Route('hello', 'POST', '/hello', [handler])`, and the handler, before it, with its call, `new WorkflowCall('greet', params)`: the id of the workflow it calls, and its parameters.
+So the route is built as `new Route('hello', 'POST', '/hello', [handler])`, and the handler, before it, with its call, `new WorkflowCall('greet', { params })`: the id of the workflow it calls, and an object with what the block may leave out, here its parameters.
 
 Before that, the service locator checks the values against the schema, so a component always gets what its manifest declares. A string where the schema expects a number, an integer or a boolean is converted first, if it is written exactly as that value, such as `"8080"` from an environment variable. Anything else that doesn't fit stops the start, naming the block, the property and the value:
 
@@ -311,7 +311,7 @@ types:
           properties:
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, $events]
+      args: [$id, Config, $events, { description }]
 ```
 
 | Key           | What it says                                                                                       |
@@ -390,14 +390,21 @@ export class SmsRefusedError extends DomainError {
   readonly code = 'SMS_REFUSED';
 }
 
+/** What an SMS connector may take besides its id, its config and its emitter. */
+export type SmsConnectorOptions = { description?: string | undefined };
+
 /** Sends text messages through an SMS API. The script type `SmsConnector`. */
 export class SmsConnector implements IConnector {
+  private readonly description: string | undefined;
+
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
     private readonly config: SmsConfig,
     private readonly events: IEventEmitter<'message.sent'>,
-  ) {}
+    options: SmsConnectorOptions = {},
+  ) {
+    this.description = options.description;
+  }
 
   getId(): string {
     return this.id;
@@ -449,14 +456,17 @@ ConnectorStep(notify)
 
 Each entry of `construct.args`, and of the `args` of each of `construct.calls`, is one of (CORE-020):
 
-| Entry                             | Gives                                                                                          |
-| --------------------------------- | ---------------------------------------------------------------------------------------------- |
-| A property name, such as `Config` | The property's value, or `undefined` if the block doesn't give it and it has no default        |
-| `$id`                             | The block's id                                                                                 |
-| `$target`                         | For a block whose id is a reference, `Type(@id)`, the instance of the definition it refers to  |
-| `$attributes`                     | All of the block's attributes as one object, for a type whose keys are open-ended, as `Config` |
-| `$events`                         | The instance's event emitter ([Events](#events))                                               |
-| `@Name`                           | The shared service of that name, from the service definition                                   |
+| Entry                             | Gives                                                                                            |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| A property name, such as `Config` | The property's value, or `undefined` if the block doesn't give it and it has no default          |
+| `$id`                             | The block's id                                                                                   |
+| `$target`                         | For a block whose id is a reference, `Type(@id)`, the instance of the definition it refers to    |
+| `$attributes`                     | All of the block's attributes as one object, for a type whose keys are open-ended, as `Config`   |
+| `$events`                         | The instance's event emitter ([Events](#events))                                                 |
+| `@Name`                           | The shared service of that name, from the service definition                                     |
+| An object of these, by key        | One object with the value of each, without those that are `undefined`; `{ store }` names `store` |
+
+List first what the component can't do without, its id, the properties it needs and what is injected, and give everything a block may leave out in one object, last, as the `SmsConnector` above does with its description. Code that creates the component with `new` then names what it gives, and passes no `undefined` for what it doesn't ([Constructors](../packages/components/SPEC.md#constructors) in the components' SPEC).
 
 By the time the constructor runs:
 
@@ -708,7 +718,7 @@ const locator = await ServiceLocator.create('./services.yaml');
 const project = await new Builder(locator).build(model);
 
 // Start the listeners, and stop them again.
-const processor = new Processor(project, logger);
+const processor = new Processor(project, logger, locator.context);
 await processor.start();
 // ...
 await processor.stop();
@@ -726,7 +736,20 @@ const listener = await locator.instantiate('HttpListener', {
 
 The [runtime's README](../packages/runtime/README.md) has the details.
 
-> **Not available yet.** A typed API for wiring components in TypeScript (FW-010): for now, a library user builds a service model, or the instances, by hand.
+To create the components with `new` instead, without a script or a service definition, use `Service` of `@tessere/framework`. It holds what a distribution gives the components of a script: the execution context, the logger, and an emitter for each component's events, read from the manifests of the packages you name. It runs the project as `tessere run` does:
+
+```ts
+import { Service } from '@tessere/framework';
+
+const service = await Service.create({ components: ['@tessere/workflow', '@tessere/listener-http'] });
+const greet = new Workflow('greet', service.context, service.events('Workflow', 'greet'), { params, result, steps });
+// ... the listener, and a Project that holds both.
+await service.run(project);
+```
+
+Where a script writes an expression, give a resolver: `resolver` of `@tessere/core` makes one of a function of the names in scope. [examples/hello-typescript](../examples/hello-typescript/index.ts) is hello-workflow wired up this way, and [the framework's README](../packages/framework/README.md) has the details.
+
+> **Not available yet.** A typed API for wiring components in TypeScript (FW-010): constructors take positional arguments, in the order of their manifest's `construct.args`.
 
 ## Conventions
 

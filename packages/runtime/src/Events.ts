@@ -8,7 +8,7 @@ import type {
 } from '@tessere/core';
 import { LOG_LEVEL_NAMES, parseLogLevel, PROGRESS } from '@tessere/core';
 import type { ManifestAttributeValue, ManifestEvent, ManifestSchema, ManifestType } from '@tessere/manifest';
-import { publicPart } from '@tessere/manifest';
+import { argumentNames, publicPart } from '@tessere/manifest';
 
 /** An event's level and message, as they are for one instance, and the schema of its data. */
 export type EventDeclaration = {
@@ -43,9 +43,7 @@ function messageOf(error: unknown): string {
 export function eventProblems(type: ManifestType): string[] {
   const problems: string[] = [];
   const events = Object.entries(type.events ?? {});
-  const { construct } = type;
-  const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
-  const named = args.includes('$events');
+  const named = argumentNames(type.construct).includes('$events');
   if (events.length > 0 && !named) {
     problems.push('it declares events, but its construct does not name $events');
   }

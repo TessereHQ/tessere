@@ -103,6 +103,24 @@ const types: Record<string, ManifestType> = {
     schema: { type: 'object' },
     construct: { args: ['$id'] },
   },
+  // Its constructor and its method take objects of names (CORE-020).
+  Grouped: {
+    kind: 'listener',
+    export: 'Thing',
+    id: 'required',
+    schema: {
+      type: 'object',
+      properties: {
+        description: { type: 'string' },
+        Config: { type: 'object' },
+        Items: { type: 'array', items: { 'x-tessere': { component: { kind: 'item' } } } },
+      },
+    },
+    construct: {
+      args: ['$id', { description: null, config: 'Config', service: '@Service', context: '$context' }],
+      calls: [{ method: 'setItems', args: [{ items: 'Items' }] }],
+    },
+  },
 };
 
 function locator(
@@ -159,6 +177,24 @@ describe('ServiceLocator.instantiate', () => {
     })) as Thing;
     expect(server.args).toEqual(['api', undefined, config, resolver, 'the service']);
     expect(server.calls).toEqual([[items]]);
+  });
+
+  it('gives an object of names an object of their values, without those that are undefined', async () => {
+    const own = locator();
+    const items = [new Thing()];
+    const grouped = (await own.instantiate('Grouped', {
+      id: 'api',
+      properties: { Config: config, Items: items },
+    })) as Thing;
+    expect(grouped.args).toEqual(['api', { config, service: 'the service', context: own.context }]);
+    expect(Object.keys(grouped.args[1] as object)).not.toContain('description');
+    expect(grouped.calls).toEqual([[{ items }]]);
+
+    const described = (await own.instantiate('Grouped', {
+      id: 'api',
+      properties: { description: 'About', Config: config },
+    })) as Thing;
+    expect(described.args[1]).toEqual({ description: 'About', config, service: 'the service', context: own.context });
   });
 
   it('gives $attributes the attributes, without child blocks', async () => {
@@ -340,6 +376,16 @@ describe('new ServiceLocator', () => {
           engines,
         }),
     ).toThrow("needs the shared service '@Service'");
+    // Also when an object of names names it.
+    const Grouped = { ...types.Grouped } as ManifestType;
+    expect(
+      () =>
+        new ServiceLocator({
+          root: 'Grouped',
+          components: [{ name: 'a', manifest: { types: { Grouped } }, module: { Thing } }],
+          engines,
+        }),
+    ).toThrow("The type 'Grouped' of 'a' needs the shared service '@Service'");
   });
 
   it('rejects a connector type that declares no request (CONN-008)', () => {
@@ -399,6 +445,15 @@ describe('new ServiceLocator', () => {
     ],
   ])('rejects a type with %s', (_, change, message) => {
     expect(() => subscribed({ ...emitting, ...change })).toThrow(message);
+  });
+
+  it('finds $events in an object of names, and gives the emitter there', async () => {
+    const { locator, received } = subscribed({ ...emitting, construct: { args: [{ id: '$id', events: '$events' }] } });
+    const properties = { level: 'info', message: 'Logged' };
+    const thing = (await locator.instantiate('Emitting', { id: 'x', properties })) as Thing;
+    const [{ events }] = thing.args as [{ events: IEventEmitter }];
+    events.emit('thing.happened');
+    expect(received.map(({ name, component }) => [name, component])).toEqual([['thing.happened', 'x']]);
   });
 
   it('exposes the service wiring', () => {

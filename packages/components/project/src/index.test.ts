@@ -13,9 +13,10 @@ function workflow(id: string): IWorkflow {
 
 describe('Project', () => {
   it('holds what the script configures, with defaults for what it leaves out', () => {
-    const project = new Project('Title', 'About', '1.0.0', [{ name: 'Ada' }], 'MIT', {
-      getValues: () => ({ key: 'value' }),
-    });
+    const project = new Project(
+      { title: 'Title', description: 'About', version: '1.0.0', authors: [{ name: 'Ada' }], license: 'MIT' },
+      { getValues: () => ({ key: 'value' }) },
+    );
     expect(project.getTitle()).toBe('Title');
     expect(project.getDescription()).toBe('About');
     expect(project.getVersion()).toBe('1.0.0');
@@ -23,13 +24,14 @@ describe('Project', () => {
     expect(project.getLicense()).toBe('MIT');
     expect(project.getConfig()).toEqual({ key: 'value' });
 
-    const bare = new Project('Bare', undefined, undefined, undefined, undefined, undefined);
+    const bare = new Project({ title: 'Bare' });
     bare.setLogger(undefined);
     bare.setModels(undefined);
     bare.setConnectors(undefined);
     bare.setWorkflows(undefined);
     bare.setAgents(undefined);
     bare.setListeners(undefined);
+    expect([bare.getDescription(), bare.getVersion(), bare.getLicense()]).toEqual([undefined, undefined, undefined]);
     expect(bare.getAuthors()).toEqual([]);
     expect(bare.getConfig()).toEqual({});
     expect(bare.getLogger()).toBeUndefined();
@@ -43,7 +45,7 @@ describe('Project', () => {
   });
 
   it('finds a workflow or an agent by its id', () => {
-    const project = new Project('Title', undefined, undefined, undefined, undefined, undefined);
+    const project = new Project({ title: 'Title' });
     const greet = workflow('greet');
     const assistant = workflow('assistant');
     const model = { id: 'claude' };

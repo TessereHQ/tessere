@@ -2,7 +2,7 @@ export { Builder, BuildError } from './Builder';
 export type { BuildOptions, IBuildSession } from './Builder';
 export { readDistribution } from './Distribution';
 export type { Distribution } from './Distribution';
-export { EventEmitter } from './Events';
+export { declarationsOf, EventEmitter } from './Events';
 export type { EventDeclaration } from './Events';
 export type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
 export { listenerContext, Processor } from './Processor';

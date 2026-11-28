@@ -18,7 +18,7 @@ import { WorkflowParamsError } from '@tessere/core';
 import { Handler } from './Handler';
 import type { CheckError, HttpRequest, IRouteCheck } from './Http';
 import { HttpListener } from './HttpListener';
-import type { HttpListenerConfig, HttpListenerOptions } from './HttpListener';
+import type { HttpListenerConfig, HttpListenerExtension } from './HttpListener';
 import { HttpResponder } from './HttpResponder';
 import { Route } from './Route';
 import type { HttpMethod } from './Route';
@@ -129,18 +129,17 @@ function listenerOf(
   id: string,
   description: string | undefined,
   config: HttpListenerConfig,
-  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerOptions } = {},
+  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerExtension } = {},
 ) {
   const sessions = new Sessions();
   const events = new Events(sessions);
   const listener = new HttpListener(
     id,
-    description,
     config,
-    options.session,
     options.logs ?? new Logs(),
     events,
     undefined,
+    { description, session: options.session },
     options.listener,
   );
   return { listener, events, sessions };
@@ -168,13 +167,13 @@ function responder(
   } = {},
 ): HttpResponder {
   const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
-  return new HttpResponder(
+  return new HttpResponder({
     id,
-    optional(options.condition),
-    options.statusCode,
-    optional(options.headers),
-    optional(options.body),
-  );
+    condition: optional(options.condition),
+    statusCode: options.statusCode,
+    headers: optional(options.headers),
+    body: optional(options.body),
+  });
 }
 
 function handler(
@@ -189,15 +188,15 @@ function handler(
   } = {},
 ): Handler {
   const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
-  const call = new WorkflowCall(workflowId, optional(options.params));
-  return new Handler(
-    options.id,
-    options.agent === true ? undefined : call,
-    options.agent === true ? new AgentCall(workflowId, optional(options.params)) : undefined,
-    optional(options.store),
-    options.responders ?? [responder('ok', { body: () => ({ done: true }) })],
-    options.validators,
-  );
+  const call = new WorkflowCall(workflowId, { params: optional(options.params) });
+  return new Handler({
+    id: options.id,
+    workflow: options.agent === true ? undefined : call,
+    agent: options.agent === true ? new AgentCall(workflowId, { params: optional(options.params) }) : undefined,
+    store: optional(options.store),
+    responders: options.responders ?? [responder('ok', { body: () => ({ done: true }) })],
+    validators: options.validators,
+  });
 }
 
 // A validator whose responder says what was wrong, as `errors` gives it.
@@ -214,18 +213,17 @@ function validator(
 ): Validator {
   const part = (schema: Schema | undefined) => (schema === undefined ? undefined : { schema });
   return new Validator(
-    id,
-    part(options.body),
-    part(options.query),
-    undefined,
-    undefined,
-    options.condition === undefined ? undefined : resolver(options.condition),
-    new ValidatorResponder(
-      options.responder,
-      options.statusCode,
-      undefined,
-      resolver(options.answer ?? (({ errors }) => ({ errors: errors ?? 'none' }))),
-    ),
+    new ValidatorResponder({
+      id: options.responder,
+      statusCode: options.statusCode,
+      body: resolver(options.answer ?? (({ errors }) => ({ errors: errors ?? 'none' }))),
+    }),
+    {
+      id,
+      body: part(options.body),
+      query: part(options.query),
+      condition: options.condition === undefined ? undefined : resolver(options.condition),
+    },
   );
 }
 
@@ -267,7 +265,7 @@ async function serve(
     port?: number;
     session?: IResolver;
     responders?: HttpResponder[];
-    listener?: HttpListenerOptions;
+    listener?: HttpListenerExtension;
   } = {},
 ): Promise<{
   url: string;
@@ -602,26 +600,23 @@ describe('handlers', () => {
   });
 
   it('call at most one workflow or agent', () => {
-    const call = new WorkflowCall('w', undefined);
-    expect(new Handler(undefined, undefined, undefined, undefined, undefined).getCall()).toBeUndefined();
-    expect(() => new Handler(undefined, call, new AgentCall('a', undefined), undefined, [])).toThrow(
+    const call = new WorkflowCall('w');
+    expect(new Handler().getCall()).toBeUndefined();
+    expect(() => new Handler({ workflow: call, agent: new AgentCall('a'), responders: [] })).toThrow(
       'A handler calls at most one workflow or agent',
     );
   });
 
   it('answer with their responders alone when they call nothing', async () => {
-    const page = new Handler(
-      undefined,
-      undefined,
-      undefined,
-      resolver(() => ({ page: 'home' })),
-      [
+    const page = new Handler({
+      store: resolver(() => ({ page: 'home' })),
+      responders: [
         responder('page', {
           headers: () => ({ 'content-type': 'text/html; charset=utf-8' }),
           body: ({ vars }) => `<h1>${(vars as { page: string }).page}</h1>`,
         }),
       ],
-    );
+    });
     const { url, calls, events } = await serve([route({ method: 'GET', path: '/', handlers: [page] })]);
     const response = await fetch(`${url}/`);
     expect(response.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -833,9 +828,7 @@ describe('validators', () => {
   });
 
   it('alone make a handler that passes a request on to the next, so that routes can share checks', async () => {
-    const checks = new Handler('checks', undefined, undefined, undefined, undefined, [
-      validator('has-name', { body: named }),
-    ]);
+    const checks = new Handler({ id: 'checks', validators: [validator('has-name', { body: named })] });
     const { url, calls, events } = await serve([route({ handlers: [checks, handler('my-workflow')] })]);
 
     expect((await post(`${url}/things`, { name: 'Ada' })).status).toBe(200);
@@ -1100,18 +1093,15 @@ describe('built-in responses', () => {
   });
 
   it('replies 500 when something fails unexpectedly, with the error in the system log', async () => {
-    const throwing = new Handler(
-      undefined,
-      {
+    const throwing = new Handler({
+      workflow: {
         kind: 'workflow',
         getWorkflowId: () => {
           throw new Error('handler bug');
         },
       } as unknown as WorkflowCall,
-      undefined,
-      undefined,
-      [],
-    );
+      responders: [],
+    });
     const { url, events, logs } = await serve([route({ handlers: [throwing] })]);
     const response = await post(`${url}/things`, {});
     expect(response.status).toBe(500);

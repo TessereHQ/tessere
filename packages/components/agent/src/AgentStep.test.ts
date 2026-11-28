@@ -33,7 +33,7 @@ async function runIn(step: AgentStep): Promise<{ emitted: [string, unknown][]; e
       emitted.push([name, typeof data === 'function' ? (data as () => unknown)() : data]);
     },
   };
-  const workflow = new Workflow('caller', undefined, undefined, undefined, [step], context, events);
+  const workflow = new Workflow('caller', context, events, { steps: [step] });
   const error = await workflow.run({}, {}).then(
     () => undefined,
     (thrown: unknown) => thrown,

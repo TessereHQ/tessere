@@ -82,21 +82,23 @@ function responder(
   options: { id?: string; statusCode?: number; condition?: Read; headers?: Read; body?: Read } = {},
 ): HttpResponder {
   const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
-  return new HttpResponder(
-    options.id,
-    optional(options.condition),
-    options.statusCode,
-    optional(options.headers),
-    optional(options.body),
-  );
+  return new HttpResponder({
+    id: options.id,
+    condition: optional(options.condition),
+    statusCode: options.statusCode,
+    headers: optional(options.headers),
+    body: optional(options.body),
+  });
 }
 
 function handler(options: { id?: string; workflow?: string; params?: Read; responders?: HttpResponder[] } = {}) {
   const call =
     options.workflow === undefined
       ? undefined
-      : new WorkflowCall(options.workflow, options.params === undefined ? undefined : resolver(options.params));
-  return new Handler(options.id, call, undefined, undefined, options.responders ?? []);
+      : new WorkflowCall(options.workflow, {
+          params: options.params === undefined ? undefined : resolver(options.params),
+        });
+  return new Handler({ id: options.id, workflow: call, responders: options.responders ?? [] });
 }
 
 // The document of section 2 of the proposal.

@@ -1,0 +1,27 @@
+{
+  "name": "hello-typescript",
+  "version": "0.0.0",
+  "private": true,
+  "description": "The hello-workflow example, wired up in TypeScript instead of the DSL.",
+  "license": "GPL-3.0-only",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "scripts": {
+    "start": "node index.ts",
+    "check": "tsc"
+  },
+  "dependencies": {
+    "@tessere/config": "^0",
+    "@tessere/core": "^0",
+    "@tessere/framework": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/project": "^0",
+    "@tessere/workflow": "^0"
+  },
+  "devDependencies": {
+    "@types/node": "^24",
+    "typescript": "^5"
+  }
+}

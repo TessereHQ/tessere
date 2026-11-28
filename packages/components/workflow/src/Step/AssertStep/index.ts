@@ -1,9 +1,22 @@
-import type { IEventEmitter, IResolver, LogLevelName, ResolverOrigin, SourceLocation } from '@tessere/core';
+import type { IEventEmitter, IResolver, ResolverOrigin, SourceLocation } from '@tessere/core';
 import { DomainError } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
+import type { StepOptions } from '../AbstractStep';
 
 export const TYPE = 'AssertStep';
+
+/**
+ * What an AssertStep may take besides its id, its condition and its emitter.
+ * It has no `Result`, since it produces no value, and its condition is the
+ * assertion, not whether it runs.
+ */
+export type AssertStepOptions = Pick<StepOptions, 'description' | 'logLevel'> & {
+  /** What should have held, in the author's words. Undefined for none. */
+  message?: string | undefined;
+  /** Produces the values that explain a failure, evaluated only when the assertion fails. Undefined for none. */
+  data?: IResolver | undefined;
+};
 
 /** The one event an assert step emits. */
 export type AssertStepEvent = 'assertion.failed';
@@ -69,26 +82,25 @@ function describe(value: unknown): string {
  * a failed assertion is an internal error.
  */
 export class AssertStep extends AbstractStep {
+  private readonly message: string | undefined;
+  private readonly data: IResolver | undefined;
+
   /**
-   * @param assertion Gives a truthy value when all is as it should be.
-   * @param message What should have held, in the author's words. Undefined
-   *   for none.
-   * @param data Produces the values that explain a failure, evaluated only
-   *   when the assertion fails. Undefined for none.
+   * @param assertion The step's `condition`: gives a truthy value when all is
+   *   as it should be.
    * @param events The step's emitter.
    */
   constructor(
     id: string,
-    description: string | undefined,
     private readonly assertion: IResolver,
-    private readonly message: string | undefined,
-    private readonly data: IResolver | undefined,
     private readonly events: IEventEmitter<AssertStepEvent>,
-    logLevel?: LogLevelName,
+    options: AssertStepOptions = {},
   ) {
     // The condition is the step's own: the runner does not see it, so the
     // step is never skipped.
-    super(id, TYPE, { description, logLevel });
+    super(id, TYPE, { description: options.description, logLevel: options.logLevel });
+    this.message = options.message;
+    this.data = options.data;
   }
 
   /** An assert step never stores a value. */

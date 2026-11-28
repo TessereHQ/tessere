@@ -2,6 +2,7 @@ import type { ExpressionContext, IResolver, Schema, SchemaFormats } from '@tesse
 import { validateSchema } from '@tessere/schema';
 import type { CheckError, HttpRequest, IHttpResponder } from './Http';
 import { HttpResponder } from './HttpResponder';
+import type { HttpResponderOptions } from './HttpResponder';
 import { checkPart } from './Parts';
 import type { Place } from './Parts';
 
@@ -27,26 +28,43 @@ export type ValidatorResult =
 type Part = { readonly place: Place; readonly key: 'params' | 'query' | 'headers' | 'body'; readonly schema: Schema };
 
 /**
+ * What a validator's responder may take: a responder's options without a
+ * condition. Its `statusCode` is undefined for 400, and its `body` produces
+ * the body from the execution's values and `errors`.
+ */
+export type ValidatorResponderOptions = Omit<HttpResponderOptions, 'condition'>;
+
+/**
  * The response of a validator to a request that doesn't pass it: the script
  * type `HttpListener/Validator/Responder`. It has no condition, since the
  * validator decides whether it answers.
  */
 export class ValidatorResponder extends HttpResponder {
-  /**
-   * @param id Undefined for a responder without one.
-   * @param statusCode Undefined for 400.
-   * @param headers Produces an object of header names and values.
-   * @param body Produces the body, from the execution's values and `errors`.
-   */
-  constructor(
-    id: string | undefined,
-    statusCode: number | undefined,
-    headers: IResolver | undefined,
-    body: IResolver | undefined,
-  ) {
-    super(id, undefined, statusCode, headers, body);
+  constructor(options: ValidatorResponderOptions = {}) {
+    super({ id: options.id, statusCode: options.statusCode, headers: options.headers, body: options.body });
   }
 }
+
+/** What a validator may take besides its responder. It needs a part or a condition. */
+export type ValidatorOptions = {
+  /** Undefined for a validator written in a handler, which nothing refers to. */
+  id?: string | undefined;
+  /** The schema of `request.body`. Undefined not to check it, as for the other parts. */
+  body?: ValidatorPart | undefined;
+  /** The schema of `request.query`. */
+  query?: ValidatorPart | undefined;
+  /** The schema of `request.headers`, by their lower-case names. Headers it doesn't declare are accepted. */
+  headers?: ValidatorPart | undefined;
+  /** The schema of `request.params`, the path parameters. */
+  path?: ValidatorPart | undefined;
+  /**
+   * Produces whether the request passes, from the execution's values, with
+   * the request as its parts leave it.
+   */
+  condition?: IResolver | undefined;
+  /** The formats of the distribution, besides the built-in ones. */
+  formats?: SchemaFormats | undefined;
+};
 
 /**
  * Checks a request before a handler calls anything: the script type
@@ -57,32 +75,23 @@ export class ValidatorResponder extends HttpResponder {
 export class Validator {
   private readonly parts: readonly Part[];
 
+  private readonly id: string | undefined;
+  private readonly condition: IResolver | undefined;
+  private readonly formats: SchemaFormats | undefined;
+
   /**
-   * @param id Undefined for a validator written in a handler, which nothing
-   *   refers to.
-   * @param body The schema of `request.body`. Undefined not to check it, as
-   *   for the other parts.
-   * @param query The schema of `request.query`.
-   * @param headers The schema of `request.headers`, by their lower-case names.
-   *   Headers it doesn't declare are accepted.
-   * @param path The schema of `request.params`, the path parameters.
-   * @param condition Produces whether the request passes, from the
-   *   execution's values, with the request as its parts leave it.
    * @param responder Answers a request that doesn't pass.
-   * @param formats The formats of the distribution, besides the built-in ones.
    * @throws Error if it has neither a part nor a condition, has no
    *   responder, or a part's schema is not valid.
    */
   constructor(
-    private readonly id: string | undefined,
-    body: ValidatorPart | undefined,
-    query: ValidatorPart | undefined,
-    headers: ValidatorPart | undefined,
-    path: ValidatorPart | undefined,
-    private readonly condition: IResolver | undefined,
     private readonly responder: IHttpResponder,
-    private readonly formats?: SchemaFormats,
+    options: ValidatorOptions = {},
   ) {
+    const { id, body, query, headers, path, condition, formats } = options;
+    this.id = id;
+    this.condition = condition;
+    this.formats = formats;
     const owner = id === undefined ? 'a validator' : `validator '${id}'`;
     const named = `${owner.charAt(0).toUpperCase()}${owner.slice(1)}`;
     // In the order a request is read, which is the order of its errors.

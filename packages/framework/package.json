@@ -1,0 +1,49 @@
+{
+  "name": "@tessere/framework",
+  "version": "0.1.0",
+  "description": "Tessere from TypeScript: a service that gives components created with new what a distribution gives a script's, and runs them.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "framework"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/framework#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/framework"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/manifest": "^0",
+    "@tessere/runtime": "^0",
+    "@tessere/sink-console": "^0"
+  }
+}

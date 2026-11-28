@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../components/logger"
+    },
+    {
+      "path": "../components/manifest"
+    },
+    {
+      "path": "../runtime"
+    },
+    {
+      "path": "../components/sink-console"
+    }
+  ]
+}

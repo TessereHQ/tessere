@@ -1,0 +1,19 @@
+{
+  // Type-checks the example only: Node runs index.ts as it is, stripping its
+  // types, so nothing is emitted, and erasableSyntaxOnly keeps out the syntax
+  // Node cannot strip, such as enums.
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023"],
+    "module": "nodenext",
+    "types": ["node"],
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true,
+    "verbatimModuleSyntax": true,
+    "erasableSyntaxOnly": true,
+    "noEmit": true,
+    "skipLibCheck": true
+  },
+  "include": ["*.ts"]
+}

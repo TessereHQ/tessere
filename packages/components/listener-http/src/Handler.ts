@@ -3,6 +3,22 @@ import type { IHttpResponder } from './Http';
 import type { Validator } from './Validator';
 import type { WorkflowCall } from './WorkflowCall';
 
+/** What a handler may take. */
+export type HandlerOptions = {
+  /** Undefined for a handler written in a route, which nothing refers to. */
+  id?: string | undefined;
+  /** The call of a workflow, if the handler calls one. */
+  workflow?: WorkflowCall | undefined;
+  /** The call of an agent, if the handler calls one. */
+  agent?: WorkflowCall | undefined;
+  /** Produces the values to keep in `vars`. Undefined for none. */
+  store?: IResolver | undefined;
+  /** Undefined for none. */
+  responders?: readonly IHttpResponder[] | undefined;
+  /** Checked in order before anything else. Undefined for none. */
+  validators?: readonly Validator[] | undefined;
+};
+
 /**
  * One step of handling a request (LHTTP-012): the script type
  * `HttpListener/Handler`. It checks the request with its validators, if it
@@ -12,27 +28,17 @@ import type { WorkflowCall } from './WorkflowCall';
  * next handler runs.
  */
 export class Handler {
+  private readonly id: string | undefined;
+  private readonly store: IResolver | undefined;
   private readonly call: WorkflowCall | undefined;
   private readonly responders: readonly IHttpResponder[];
   private readonly validators: readonly Validator[];
 
-  /**
-   * @param id Undefined for a handler written in a route, which nothing refers to.
-   * @param workflow The call of a workflow, if the handler calls one.
-   * @param agent The call of an agent, if the handler calls one.
-   * @param store Produces the values to keep in `vars`. Undefined for none.
-   * @param responders Undefined for none.
-   * @param validators Checked in order before anything else. Undefined for none.
-   * @throws Error if both `workflow` and `agent` are given.
-   */
-  constructor(
-    private readonly id: string | undefined,
-    workflow: WorkflowCall | undefined,
-    agent: WorkflowCall | undefined,
-    private readonly store: IResolver | undefined,
-    responders: readonly IHttpResponder[] | undefined,
-    validators?: readonly Validator[],
-  ) {
+  /** @throws Error if both `workflow` and `agent` are given. */
+  constructor(options: HandlerOptions = {}) {
+    const { workflow, agent, responders, validators } = options;
+    this.id = options.id;
+    this.store = options.store;
     if (workflow !== undefined && agent !== undefined) {
       throw new Error('A handler calls at most one workflow or agent');
     }

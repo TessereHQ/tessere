@@ -160,11 +160,10 @@ function shippingCost(seen: unknown[] = []): Workflow {
     DE: { base: 5.5, perKg: 2 },
     FR: { base: 6, perKg: 2.5 },
   };
-  return new Workflow(
-    'shipping-cost',
-    'Calculates the cost of shipping a parcel, in euros',
-    { schema: shippingParams },
-    {
+  return new Workflow('shipping-cost', store, new Events(), {
+    description: 'Calculates the cost of shipping a parcel, in euros',
+    params: { schema: shippingParams },
+    result: {
       resolver: resolver(({ params }) => {
         const { weight, country } = params as { weight: number; country: string };
         seen.push({ params, scope: store.scope() });
@@ -172,10 +171,7 @@ function shippingCost(seen: unknown[] = []): Workflow {
         return { cost: rate.base + rate.perKg * weight, currency: 'EUR' };
       }),
     },
-    undefined,
-    store,
-    new Events(),
-  );
+  });
 }
 
 const question: AgentParams = { schema: object({ question: { type: 'string' } }) };
@@ -315,15 +311,10 @@ describe('Agent', () => {
   });
 
   it("tells the model a tool failed, without its details, and about a tool it doesn't have", async () => {
-    const broken = new Workflow(
-      'broken',
-      'Fails',
-      undefined,
-      { resolver: resolver(() => Promise.reject(new Error('database password is wrong'))) },
-      undefined,
-      store,
-      new Events(),
-    );
+    const broken = new Workflow('broken', store, new Events(), {
+      description: 'Fails',
+      result: { resolver: resolver(() => Promise.reject(new Error('database password is wrong'))) },
+    });
     const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: '{"answer":"Sorry"}' });
     await agent(model, { tools: [new ToolCall('broken', broken, undefined, undefined)] }).run(ask('?'), {});
     const results = (model.requests[1]?.messages.at(-1) as Extract<ModelMessage, { role: 'tool' }>).results;
@@ -601,12 +592,9 @@ describe('Agent', () => {
     const triage = (stepModel: IModel) =>
       new ToolCall(
         'triage',
-        new Workflow(
-          'triage',
-          'Says which team handles a ticket',
-          undefined,
-          undefined,
-          [
+        new Workflow('triage', store, new Events(), {
+          description: 'Says which team handles a ticket',
+          steps: [
             new PromptStep(
               'team',
               undefined,
@@ -620,9 +608,7 @@ describe('Agent', () => {
               store,
             ),
           ],
-          store,
-          new Events(),
-        ),
+        }),
         undefined,
         undefined,
       );

@@ -1,8 +1,18 @@
-import type { IResolver, LogLevelName } from '@tessere/core';
+import type { IResolver } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
+import type { StepOptions } from '../AbstractStep';
 
 export const TYPE = 'HaltStep';
+
+/**
+ * What a HaltStep may take besides its id. It has no description and no
+ * `Result`, since its result is the workflow's.
+ */
+export type HaltStepOptions = Pick<StepOptions, 'condition' | 'logLevel'> & {
+  /** Produces the workflow's result. Undefined for `null`. */
+  resolver?: IResolver | undefined;
+};
 
 /**
  * Ends the workflow early. The workflow's result is then what its `resolver`
@@ -15,13 +25,11 @@ export class HaltStep extends AbstractStep {
    * @param resolver Undefined for a result of `null`.
    * @param condition Undefined to halt every time.
    */
-  constructor(
-    id: string,
-    private readonly resolver: IResolver | undefined,
-    condition?: IResolver,
-    logLevel?: LogLevelName,
-  ) {
-    super(id, TYPE, { condition, logLevel });
+  private readonly resolver: IResolver | undefined;
+
+  constructor(id: string, options: HaltStepOptions = {}) {
+    super(id, TYPE, { condition: options.condition, logLevel: options.logLevel });
+    this.resolver = options.resolver;
   }
 
   async run(context: StepContext): Promise<StepOutcome> {

@@ -1,7 +1,8 @@
-import type { IResolver, IWorkflow, LogLevelName, ParamsProblem, Schema, WorkflowRequest } from '@tessere/core';
+import type { IResolver, IWorkflow, ParamsProblem, Schema, WorkflowRequest } from '@tessere/core';
 import { DomainError, WorkflowParamsError } from '@tessere/core';
-import type { StepContext, StepOutcome, StepResultSpec } from '../../Context';
+import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
+import type { StepOptions } from '../AbstractStep';
 
 export const TYPE = 'WorkflowStep';
 
@@ -33,19 +34,23 @@ export class WorkflowStepParamsError extends DomainError {
   }
 }
 
+/** What a WorkflowStep may take besides its id and the workflow it runs. */
+export type WorkflowStepOptions = StepOptions & {
+  /** Produces the other workflow's parameters. Undefined for none. */
+  params?: IResolver | undefined;
+};
+
 /** Runs another workflow, a sub-workflow (WF-005), and stores its result under the step's id. */
 export class WorkflowStep extends AbstractStep {
-  /** @param params Produces the other workflow's parameters. */
+  private readonly params: IResolver | undefined;
+
   constructor(
     id: string,
-    description: string | undefined,
     private readonly workflow: IWorkflow,
-    private readonly params: IResolver | undefined,
-    result?: StepResultSpec,
-    condition?: IResolver,
-    logLevel?: LogLevelName,
+    options: WorkflowStepOptions = {},
   ) {
-    super(id, TYPE, { description, result, condition, logLevel });
+    super(id, TYPE, options);
+    this.params = options.params;
   }
 
   /** The other workflow's `Result`, which says what of the step's value is sensitive. */

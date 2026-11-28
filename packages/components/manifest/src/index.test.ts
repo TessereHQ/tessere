@@ -2,6 +2,7 @@ import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
 import type { Manifest, ManifestSchema, ManifestType } from './index';
 import {
+  argumentNames,
   coerce,
   fieldSchemaOf,
   instanceSchema,
@@ -178,6 +179,22 @@ const types = {
     },
   },
 } satisfies Record<string, ManifestType>;
+
+describe('argumentNames', () => {
+  it('gives the names of the constructor and its calls, those in objects included', () => {
+    expect(
+      argumentNames({
+        args: ['$id', { condition: null, body: 'Body', events: '$events' }],
+        calls: [{ method: 'setRoutes', args: ['Routes'] }, { method: 'reset' }],
+      }),
+    ).toEqual(['$id', 'condition', 'Body', '$events', 'Routes']);
+  });
+
+  it('gives none for a type built without arguments', () => {
+    expect(argumentNames(undefined)).toEqual([]);
+    expect(argumentNames({})).toEqual([]);
+  });
+});
 
 describe('propertyOf and selectorsOf', () => {
   const schema: ManifestSchema = {
