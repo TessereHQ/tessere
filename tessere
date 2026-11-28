@@ -1,9 +1,17 @@
 #!/usr/bin/env bash
+#
+# The tessere command of the Standard Distribution, run from the build in this
+# checkout (`npm run build`), with the arguments it is given:
+#
+#   ./tessere run --script examples/hello-workflow/index.tess
 
 set -euo pipefail
 
-# Get the directory where this script is located
-SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/packages/tessere"
+# The Standard Distribution's package, beside this script.
+distribution="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/packages/tessere"
 
-# Run the CLI with all arguments passed through
-node "${SCRIPT_DIR}/dist/bin.js" "$@"
+# exec, so that Node takes this script's process, and a signal sent to it,
+# such as a supervisor's SIGTERM, reaches the service, which then stops as it
+# should. Without it, bash would ignore SIGINT while Node runs, and SIGTERM
+# would end bash but leave Node running.
+exec node "${distribution}/dist/bin.js" "$@"
