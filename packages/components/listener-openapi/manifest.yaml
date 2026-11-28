@@ -89,7 +89,7 @@ types:
         level: warn
         message: The session mapping failed for a request
         description: >-
-          The session mapping threw, did not give an object, or gave id, which only the framework sets. The request is
+          The session mapping threw, did not give an object, or gave id, which only the runtime sets. The request is
           handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
         data:
           type: object

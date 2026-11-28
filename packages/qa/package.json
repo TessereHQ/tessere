@@ -39,7 +39,6 @@
     "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/expression-mustache": "^0",
-    "@tessere/framework": "^0",
     "@tessere/listener-filesystem": "^0",
     "@tessere/listener-http": "^0",
     "@tessere/listener-mcp": "^0",
@@ -50,6 +49,7 @@
     "@tessere/model-bedrock": "^0",
     "@tessere/model-openai": "^0",
     "@tessere/project": "^0",
+    "@tessere/runtime": "^0",
     "@tessere/sink-console": "^0",
     "@tessere/test": "^0",
     "@tessere/workflow": "^0"

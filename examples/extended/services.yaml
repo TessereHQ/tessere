@@ -8,7 +8,7 @@
 # package, such as packages/components/listener-http/manifest.yaml.
 #
 # This distribution adds the gRPC and OpenAPI listeners and the Splunk sink to
-# the components of the Standard Distribution (packages/runtime/services.yaml).
+# the components of the Standard Distribution (packages/tessere/services.yaml).
 
 # The type of a script's root block.
 root: Project
@@ -54,14 +54,14 @@ services:
 
   # The logger, configured for each stream as a script's Logger block is: its
   # level, its sinks and its layout (LOG-013, LOG-030). Without layouts, the
-  # shorter form packages/runtime/services.yaml uses does the same:
+  # shorter form packages/tessere/services.yaml uses does the same:
   # args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']].
   Logger:
     class: '@tessere/logger#Logger'
     # The names the expressions in its arguments read, besides config.
     scope: [log, session, workflow, agent, vars]
     args:
-      # The service's executions, from the framework (EXC-002): the session,
+      # The service's executions, from the runtime (EXC-002): the session,
       # workflow and step a record belongs to, and what a layout can read of
       # them (LOG-006, LOG-029).
       - context: $context

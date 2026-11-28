@@ -2,13 +2,13 @@ import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 
 /**
- * A distribution (DIST-001): the framework wired with a chosen set of
+ * A distribution (DIST-001): the runtime wired with a chosen set of
  * components, which the `tessere` command runs scripts on. The Standard
- * Distribution, `@tessere/runtime`, is one, and a custom distribution is
+ * Distribution, `@tessere/tessere`, is one, and a custom distribution is
  * built the same way.
  */
 export type Distribution = {
-  /** The name of the distribution's npm package, such as `@tessere/runtime`, which it reports at start-up (DIST-004). */
+  /** The name of the distribution's npm package, such as `@tessere/tessere`, which it reports at start-up (DIST-004). */
   name: string;
   /** The version of the distribution's npm package, such as `0.1.0` (DIST-004). */
   version: string;

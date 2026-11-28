@@ -1,12 +1,11 @@
 {
   "name": "@tessere/runtime",
   "version": "0.1.0",
-  "description": "The Standard Distribution of Tessere: the tessere command, with the standard components.",
+  "description": "The Tessere runtime: the service locator, the builder and the runtime engine that run Tessere services, for every distribution and for use as a library.",
   "keywords": [
     "tessere",
     "microservices",
-    "runtime",
-    "distribution"
+    "runtime"
   ],
   "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/runtime#readme",
   "bugs": {
@@ -29,13 +28,11 @@
     ".": {
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
-    },
-    "./services.yaml": "./services.yaml"
+    }
   },
   "files": [
     "dist",
     "src",
-    "services.yaml",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],
@@ -43,37 +40,22 @@
     "access": "public"
   },
   "dependencies": {
-    "@tessere/agent": "^0",
-    "@tessere/config": "^0",
-    "@tessere/connector-filesystem": "^0",
-    "@tessere/connector-http": "^0",
-    "@tessere/connector-mcp": "^0",
-    "@tessere/connector-mongodb": "^0",
-    "@tessere/connector-mysql": "^0",
-    "@tessere/connector-openapi": "^0",
-    "@tessere/connector-postgres": "^0",
-    "@tessere/expression-coffeescript": "^0",
-    "@tessere/expression-javascript": "^0",
-    "@tessere/expression-mustache": "^0",
-    "@tessere/framework": "^0",
-    "@tessere/listener-filesystem": "^0",
-    "@tessere/listener-http": "^0",
-    "@tessere/listener-mcp": "^0",
-    "@tessere/listener-openapi": "^0",
-    "@tessere/listener-schedule": "^0",
-    "@tessere/logger": "^0",
-    "@tessere/model-anthropic": "^0",
-    "@tessere/model-bedrock": "^0",
-    "@tessere/model-openai": "^0",
-    "@tessere/project": "^0",
-    "@tessere/sink-console": "^0",
+    "@tessere/core": "^0",
+    "@tessere/dsl": "^0",
+    "@tessere/manifest": "^0",
+    "@tessere/schema": "^0",
     "@tessere/test": "^0",
-    "@tessere/workflow": "^0"
+    "yaml": "^2.9.1"
   },
   "devDependencies": {
-    "@tessere/distro": "^0"
-  },
-  "bin": {
-    "tessere": "./dist/bin.js"
+    "@tessere/config": "^0",
+    "@tessere/connector-http": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/listener-schedule": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/workflow": "^0"
   }
 }

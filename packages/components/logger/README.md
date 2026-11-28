@@ -2,7 +2,7 @@
 
 The Tessere logger. It collects the log records written by Tessere itself and the events your script's components report, adds the context of the execution they belong to, and delivers them to log sinks such as [`@tessere/sink-console`](../sink-console).
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it: the distribution sets it up, and your script chooses where its own logs go.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it: the distribution sets it up, and your script chooses where its own logs go.
 
 ## Two logs
 
@@ -86,7 +86,7 @@ LogStep(order_rejected)
 
 ## In a distribution
 
-A distribution declares the logger and the system log's sinks as shared services, and names the logger as the subscriber to events, in its `services.yaml`. The logger's second argument is `$context`, the service's execution context, which the framework provides: it ties each record to its session, workflow and step. It also lists `@tessere/logger` among its components, which gives scripts the `Logger` block:
+A distribution declares the logger and the system log's sinks as shared services, and names the logger as the subscriber to events, in its `services.yaml`. The logger's second argument is `$context`, the service's execution context, which the runtime provides: it ties each record to its session, workflow and step. It also lists `@tessere/logger` among its components, which gives scripts the `Logger` block:
 
 ```yaml
 components:

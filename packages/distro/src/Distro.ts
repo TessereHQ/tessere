@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { ServiceLocator } from '@tessere/framework';
+import { ServiceLocator } from '@tessere/runtime';
 import { readManifest, readPackage } from '@tessere/manifest';
 import type { Manifest } from '@tessere/manifest';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
@@ -38,6 +38,10 @@ type PackageJson = {
   devDependencies?: Record<string, string>;
   [key: string]: unknown;
 };
+
+// The package of this tool, and of the tessere command every distribution's
+// bin runs.
+const DISTRO = '@tessere/distro';
 
 // A dependency that is a Tessere package: one whose package.json names a
 // manifest (CORE-016).
@@ -92,7 +96,9 @@ function sorted(record: Record<string, string>): Record<string, string> {
  * version of this tool, a bin named `tessere`, and writes `bin/tessere.js`,
  * a `services.yaml` that wires the bare minimum, and a `Dockerfile` that
  * builds the distribution's image from its package. It never changes what is
- * there: a dependency, a field or a file that exists is kept.
+ * there: a dependency, a field or a file that exists is kept. The one
+ * exception is `@tessere/distro` as a devDependency, which it moves to the
+ * dependencies, with its range, since the bin runs the tessere command from it.
  *
  * @throws Error if the folder has no package.json, or its package is of
  *   type commonjs.
@@ -118,13 +124,21 @@ export async function init(directory = '.'): Promise<InitResult> {
   metadata.files = [...new Set([...(metadata.files ?? []), 'bin', SERVICES_FILE])];
   metadata.engines = { node: '>=24', ...metadata.engines };
   const dependencies = { ...metadata.dependencies };
+  // The bin runs the tessere command of @tessere/distro, so the distribution
+  // needs it in its image, which installs no devDependencies.
+  const { [DISTRO]: installed, ...devDependencies } = metadata.devDependencies ?? {};
+  if (installed !== undefined) {
+    dependencies[DISTRO] ??= installed;
+    if (Object.keys(devDependencies).length > 0) {
+      metadata.devDependencies = devDependencies;
+    } else {
+      delete metadata.devDependencies;
+    }
+  }
   for (const name of BARE_MINIMUM) {
     dependencies[name] ??= range;
   }
   metadata.dependencies = sorted(dependencies);
-  if (metadata.dependencies['@tessere/distro'] === undefined) {
-    metadata.devDependencies = sorted({ '@tessere/distro': range, ...metadata.devDependencies });
-  }
 
   const written: string[] = [];
   const kept: string[] = [];
@@ -179,15 +193,21 @@ async function tesserePackages(
 // image installs no devDependencies.
 async function devDependencyWarnings(from: string, metadata: PackageJson): Promise<string[]> {
   const names = Object.keys(metadata.devDependencies ?? {}).filter(
-    (name) => name !== '@tessere/distro' && metadata.dependencies?.[name] === undefined,
+    (name) => name !== DISTRO && metadata.dependencies?.[name] === undefined,
   );
   const { found } = await tesserePackages(from, names);
-  return found
+  const warnings = found
     .filter(({ manifest }) => Object.keys(manifest.types).length > 0)
     .map(
       ({ name }) =>
         `${name} is a devDependency, so it isn't wired: a distribution's image installs no devDependencies. Make it a dependency to offer its types.`,
     );
+  if (metadata.devDependencies?.[DISTRO] !== undefined && metadata.dependencies?.[DISTRO] === undefined) {
+    warnings.unshift(
+      `${DISTRO} is a devDependency, but the distribution's tessere command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.`,
+    );
+  }
+  return warnings;
 }
 
 // A value of a service definition, as a message names it.

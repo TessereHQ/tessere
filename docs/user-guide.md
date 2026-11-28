@@ -106,36 +106,36 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 
 ## Installing Tessere
 
-Tessere needs Node.js 24 or later. Install the `@tessere/runtime` npm package globally to get the `tessere` command:
+Tessere needs Node.js 24 or later. Install the `@tessere/tessere` npm package globally to get the `tessere` command:
 
 ```bash
-npm install -g @tessere/runtime
+npm install -g @tessere/tessere
 ```
 
 Running `tessere` without arguments lists its commands, and `tessere --version` names the distribution and its version. To work from a checkout of the Tessere repository instead, follow [Set up](tutorial.md#1-set-up) in the tutorial.
 
-`@tessere/runtime` is the Standard Distribution: Tessere with the standard components. Your organization may give you a distribution of its own instead, with the components it uses, and perhaps some of its own. It provides the same `tessere` command, and its documentation says which blocks it offers.
+`@tessere/tessere` is the Standard Distribution: Tessere with the standard components. Your organization may give you a distribution of its own instead, with the components it uses, and perhaps some of its own. It provides the same `tessere` command, and its documentation says which blocks it offers.
 
 ### With Docker
 
-The runtime is also an image, with Node.js and the `tessere` command in it, so you can run Tessere without installing Node.js: all you need is Docker. A script, [`tessere`](../packages/runtime/docker/tessere), runs the image as the `tessere` command. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and make it executable, and it is the `tessere` command in every folder:
+The Standard Distribution is also an image, with Node.js and the `tessere` command in it, so you can run Tessere without installing Node.js: all you need is Docker. A script, [`tessere`](../packages/tessere/docker/tessere), runs the image as the `tessere` command. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and make it executable, and it is the `tessere` command in every folder:
 
 ```bash
-sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/tessere/docker/tessere
 sudo chmod +x /usr/local/bin/tessere
 tessere validate --script service/index.tess
 tessere run --script service/index.tess
 ```
 
-Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. If `@tessere/runtime` is installed with npm too, the `tessere` that comes first on your `PATH` is the one that runs.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. If `@tessere/tessere` is installed with npm too, the `tessere` that comes first on your `PATH` is the one that runs.
 
-It runs `ghcr.io/tesserehq/runtime:latest`, the image that each change to Tessere's `main` branch publishes to GitHub's container registry. It pulls the image the first time it runs, and from then on runs the one it has; `docker pull ghcr.io/tesserehq/runtime:latest` gets a newer one. Each command runs in a container that has your home folder, and the folder you run it in, at the same paths as on your machine, so name your files as you would for an installed `tessere`, relative or absolute. A file elsewhere isn't there: mount its folder with `TESSERE_DOCKER_OPTS="-v /srv/data:/srv/data"`. The command can read and write what you can in those folders, as an installed `tessere` can. The container uses the host's network, so a service's ports are your machine's, and the service reaches databases on your machine at `localhost`. On Linux, it runs as you, so the files a command writes, such as a bundle, are yours. It runs on Linux, on macOS and in WSL on Windows.
+It runs `ghcr.io/tesserehq/tessere:latest`, the image that each change to Tessere's `main` branch publishes to GitHub's container registry. It pulls the image the first time it runs, and from then on runs the one it has; `docker pull ghcr.io/tesserehq/tessere:latest` gets a newer one. Each command runs in a container that has your home folder, and the folder you run it in, at the same paths as on your machine, so name your files as you would for an installed `tessere`, relative or absolute. A file elsewhere isn't there: mount its folder with `TESSERE_DOCKER_OPTS="-v /srv/data:/srv/data"`. The command can read and write what you can in those folders, as an installed `tessere` can. The container uses the host's network, so a service's ports are your machine's, and the service reaches databases on your machine at `localhost`. On Linux, it runs as you, so the files a command writes, such as a bundle, are yours. It runs on Linux, on macOS and in WSL on Windows.
 
 Three environment variables change what it does:
 
 | Variable              | What it does                                                                                                                                                                                                              |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TESSERE_IMAGE`       | The image to run, `ghcr.io/tesserehq/runtime:latest` by default. Set it to pin a build, such as `ghcr.io/tesserehq/runtime:sha-1a2b3c4`, named after the commit it was built from, or to your organization's distribution |
+| `TESSERE_IMAGE`       | The image to run, `ghcr.io/tesserehq/tessere:latest` by default. Set it to pin a build, such as `ghcr.io/tesserehq/tessere:sha-1a2b3c4`, named after the commit it was built from, or to your organization's distribution |
 | `TESSERE_NETWORK`     | The container's network, `host` by default. Set it to `bridge`, and publish the ports, where host networking isn't available                                                                                              |
 | `TESSERE_DOCKER_OPTS` | More options for `docker run`, separated by spaces, such as `-e PG_PASS -p 8080:8080`                                                                                                                                     |
 
@@ -146,12 +146,12 @@ On Docker Desktop, for macOS and Windows, host networking is a setting that is o
 Without the script, every command works through `docker run` too: mount your project at `/work`, the image's working folder, and name the files in it as you would on your machine:
 
 ```bash
-docker run --rm -v "$PWD:/work" ghcr.io/tesserehq/runtime:latest validate --script service/index.tess
+docker run --rm -v "$PWD:/work" ghcr.io/tesserehq/tessere:latest validate --script service/index.tess
 ```
 
 In a checkout of the repository, `npm run image` builds the image from your own changes, under the same name, so the script runs that one instead.
 
-> **Not available yet.** Images of released versions, such as `ghcr.io/tesserehq/runtime:0.1.0`: for now, there are the latest build of `main`, and the build of each of its commits.
+> **Not available yet.** Images of released versions, such as `ghcr.io/tesserehq/tessere:0.1.0`: for now, there are the latest build of `main`, and the build of each of its commits.
 
 ### Editor support
 
@@ -2238,10 +2238,10 @@ What works today:
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
 
-- **A service image** is the runtime's image, or your distribution's, with your script in `/app/script`. By default, the image validates `/app/script/index.tess` and runs it, and stops with the problems if it has any. The Dockerfile needs two lines:
+- **A service image** is the Standard Distribution's image, or your distribution's, with your script in `/app/script`. By default, the image validates `/app/script/index.tess` and runs it, and stops with the problems if it has any. The Dockerfile needs two lines:
 
   ```dockerfile
-  FROM ghcr.io/tesserehq/runtime:latest
+  FROM ghcr.io/tesserehq/tessere:latest
   COPY ./service /app/script
   ```
 

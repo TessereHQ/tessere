@@ -248,7 +248,7 @@ The error gives MongoDB's `serverCode` and `codeName`, and for a unique index, i
 | Package                      | Change                                                                                             | Files                                                                                                |
 | ---------------------------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `@tessere/connector-mongodb` | Implemented, in place of its scaffold                                                              | `packages/components/connector-mongodb`                                                              |
-| `@tessere/runtime`           | The Standard Distribution includes it                                                              | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
+| `@tessere/tessere`           | The Standard Distribution includes it                                                              | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
 | Examples                     | `hello-mongodb`, with its Compose file; the extended example keeps each order's history in MongoDB | `examples/hello-mongodb`, `examples/extended`                                                        |
 | Documentation                | The Reference, the User Guide, the Internals and the logger SPEC's events                          | `docs/reference.md`, `docs/user-guide.md`, `docs/internals.md`, `packages/components/logger/SPEC.md` |
 

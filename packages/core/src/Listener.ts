@@ -2,7 +2,7 @@ import type { Config } from '.';
 import type { ExecutionStarter } from './ExecutionContext';
 import type { WorkflowResolver } from './Workflow';
 
-/** What the framework starts a listener with (LSN-001). */
+/** What the runtime starts a listener with (LSN-001). */
 export type ListenerContext = {
   /**
    * Runs a workflow of the project, by its id, and returns its result. The

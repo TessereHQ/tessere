@@ -1,8 +1,8 @@
-# The service definition of the distribution the framework's tests run
-# scripts on: the tests' own (NFR-018), with only the components they use, so
-# that what the Standard Distribution wires can't change what they test. It
-# lives in the package, and not in a temporary directory, because the
-# packages it lists are resolved from where it is.
+# The service definition of the distribution the tests of the `tessere`
+# command run scripts on: the tests' own (NFR-018), with only the components
+# they use, so that what the Standard Distribution wires can't change what
+# they test. It lives in the package, and not in a temporary directory,
+# because the packages it lists are resolved from where it is.
 
 root: Project
 testRoot: TestSuite
@@ -12,8 +12,6 @@ components:
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'
-  - '@tessere/listener-schedule'
-  - '@tessere/connector-http'
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/test'

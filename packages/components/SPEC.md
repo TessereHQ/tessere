@@ -17,7 +17,7 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Sink       | `sink-<type>`       | `sink-console`, `sink-otel`                                               |
 | Expression | `expression-<type>` | `expression-javascript`, `expression-mustache`, `expression-coffeescript` |
 
-Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the DSL and the CLI are `dsl` and `cli`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the package that reads component manifests is `manifest`. The interfaces and types shared by components and the framework live in [`@tessere/core`](../core), outside this folder.
+Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the DSL and the CLI are `dsl` and `cli`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the package that reads component manifests is `manifest`. The interfaces and types shared by components and the runtime live in [`@tessere/core`](../core), outside this folder.
 
 ## Units of time
 

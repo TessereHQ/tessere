@@ -2,7 +2,7 @@
 
 Filesystem listener component for Tessere: starts workflows and agents when files are created, changed or deleted in a directory.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its types in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/filesystem.md).
 

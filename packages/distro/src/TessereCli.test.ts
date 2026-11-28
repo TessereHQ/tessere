@@ -5,8 +5,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { main } from './Cli';
-import type { Distribution } from './Distribution';
+import type { Distribution } from '@tessere/runtime';
+import { main } from './TessereCli';
 
 // The `tessere` command, run as a distribution's bin runs it, with scripts of
 // the tests' own, written to a directory of their own (NFR-018).

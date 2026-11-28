@@ -37,7 +37,7 @@ Highlighting (EXT-001) comes from a TextMate grammar, `syntaxes/tessere.tmLangua
 
   Every scope ends in `.tessere`, except the scopes of an expression's code, which name its language.
 
-- **EXT-012** (SHOULD) The code of an expression SHOULD be highlighted with the grammar of its engine's language, embedded in the Tessere grammar, so that a script reads as its expressions' languages do elsewhere. The grammar knows the selectors of the Standard Distribution (`packages/runtime/services.yaml`):
+- **EXT-012** (SHOULD) The code of an expression SHOULD be highlighted with the grammar of its engine's language, embedded in the Tessere grammar, so that a script reads as its expressions' languages do elsewhere. The grammar knows the selectors of the Standard Distribution (`packages/tessere/services.yaml`):
   - `(js)` and the default engine embed `source.js`, as do the expressions of templates, which always use the default engine;
   - `(pour)` embeds `source.coffee`;
   - `(mus)` is Mustache text, whose tags the grammar highlights itself.

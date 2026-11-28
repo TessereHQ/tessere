@@ -71,7 +71,7 @@ const orders: Schema = {
   ],
 };
 
-// Executions as the framework starts them: with the request, and the session
+// Executions as the runtime starts them: with the request, and the session
 // the mapping gives.
 function contextOf(resolve: WorkflowResolver): ListenerContext & { values: ExecutionValues[] } {
   const values: ExecutionValues[] = [];
@@ -211,7 +211,7 @@ describe('McpListener', () => {
     expect(listener.getConfig().port).toBe(0);
   });
 
-  it('calls a tool through the framework, with the parameters the script binds', async () => {
+  it('calls a tool through the runtime, with the parameters the script binds', async () => {
     const calls: unknown[] = [];
     const { rpc, events, context } = await serve(
       [boundCustomer, new McpTool('lookup', workflow('lookup', { type: 'string' }), undefined, undefined)],
@@ -379,7 +379,7 @@ describe('McpListener', () => {
   });
 });
 
-// The values the framework keeps for the code a listener runs, such as a
+// The values the runtime keeps for the code a listener runs, such as a
 // progress channel, and the scope that code runs in.
 class Values implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<{
@@ -416,7 +416,7 @@ class Values implements IExecutionContext {
 
 describe('McpListener, with a client that asks for progress', () => {
   const values = new Values();
-  // An agent that starts and uses a tool, reporting both as the framework's
+  // An agent that starts and uses a tool, reporting both as the runtime's
   // emitter would.
   const resolve: WorkflowResolver = (id) =>
     values.within({ workflowId: id }, () => {

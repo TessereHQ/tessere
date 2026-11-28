@@ -2,7 +2,7 @@
 
 Workflow component for Tessere.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Applications usually get it through `@tessere/framework`.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Applications usually get it through `@tessere/runtime`.
 
 It provides `Workflow`, which runs its steps in order and returns a result, and the steps `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, which runs another workflow, and `BundleStep`, which runs steps one after another or all at once and builds one value from theirs. In a script:
 

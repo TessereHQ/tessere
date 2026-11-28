@@ -1,58 +1,34 @@
 # @tessere/runtime specification
 
-This document specifies `@tessere/runtime`, the Standard Distribution, in detail. It is part of the Tessere specification: read [section 5 of the top-level SPEC.md](../../SPEC.md#5-runtime) first, which explains the runtime's role and holds its requirements. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
+This document specifies `@tessere/runtime` in detail. It is part of the Tessere specification: read [section 4 of the top-level SPEC.md](../../SPEC.md#4-runtime) first, which explains the runtime's role and holds its requirements, and [section 5](../../SPEC.md#5-distributions), whose distributions run their scripts on its runtime engine. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
 
-The runtime engine and the `tessere` command are the framework's, and are specified in [packages/framework/SPEC.md](../framework/SPEC.md). This package holds only what makes the Standard Distribution: its service definition, its dependencies, its bin and its image. It is built as any distribution is, so it is also the example of how to build one (RT-012).
+The `tessere` command, which every distribution runs, is `@tessere/distro`'s, and is specified in [packages/distro/SPEC.md](../distro/SPEC.md#4-the-tessere-command). It is built on the runtime engine this package holds.
 
-## 1. Service definition
+> This document is a skeleton. The service locator, the builder and the processor are described in [section 4.9 of the top-level SPEC.md](../../SPEC.md#49-status) for now; they will be specified here as they are designed.
 
-The Standard Distribution's service definition is [services.yaml](services.yaml) (CORE-022, DIST-007). It lists the component packages the runtime includes, which DIST-003 requires at minimum, and the shared services injected into them. Which further components it includes is open ([OQ-6](../../SPEC.md#oq-6-licensing-model)).
+## 1. Distributions
 
-Someone who runs `tessere run` in a terminal, with a script that does not configure its log, should be able to read what the service writes. A production service writes to a file, a pipe or a container's log, whose collector needs JSON lines. The system log's sink tells the two apart.
+A distribution is described to the runtime by a `Distribution` ([src/Distribution.ts](src/Distribution.ts)): the name and version of its npm package, which it reports (DIST-004), and the path of its service definition, `services.yaml` (DIST-007). The service locator resolves the component packages and shared services the definition names from the definition's own path, so they are the distribution's own dependencies, and a package the distribution doesn't depend on can't be loaded (RT-008).
 
-- **RT-016** (MUST) The Standard Distribution's system log MUST go to stdout through a `ConsoleSink` in the format that the environment variable `LOG_FORMAT` names, `json`, `pretty` or `auto`, and in `auto` when it is not set (SCON-005, SCON-006). Until a script configures its app log, the app log MUST go there too (LOG-027). An operator who runs the service in a container with a terminal attached sets `LOG_FORMAT=json`.
+`readDistribution(directory)` reads a distribution from the directory of its package: the name and version from its `package.json`, and the `services.yaml` beside it. A distribution's own code calls it with its package's directory, as the Standard Distribution's [src/index.ts](../tessere/src/index.ts) does, through `@tessere/distro`, which exports it too. It refuses a `package.json` that can't be read, or that gives no name or version.
 
-## 2. The package
+A distribution's service definition must declare a `Logger` shared service, as `@tessere/logger` provides, since the runtime engine writes the system log through it, and `tessere test` records each test's app log through it.
 
-The package depends on `@tessere/framework` and on exactly the component packages its service definition names, as components or as the classes of shared services (DIST-001), and has `@tessere/distro` as a devDependency, as `tessere-distro init` gives every distribution (DIST-008). Its `services.yaml` is kept in step with its dependencies with `tessere-distro update`, and the `distributions` step of `npm run lint` checks it with `tessere-distro check` (DIST-010). It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
+## 2. The runtime engine
 
-- [src/index.ts](src/index.ts) exports `distribution`, the `Distribution` that `readDistribution` reads from this package: its name and version, and its `services.yaml`.
-- [src/bin.ts](src/bin.ts), the package's `tessere` bin, runs the framework's `main` with that distribution, and sets the exit code of the process to what it gives.
+`Runtime` ([src/Runtime.ts](src/Runtime.ts)) carries out the steps of the runtime engine for a distribution:
 
-## 3. Starting a service
+1. `Runtime.create` has `ServiceLocator.create` read the distribution's `services.yaml`, the manifests of the packages it lists and their exports, and create the shared services and expression engines.
+2. `Runtime.start` writes `The service is starting` to the system log, with the distribution's name and version and the script (DIST-004). `Dsl.process` then turns the script into a service model, with the project root, which `Builder` is given too. If any diagnostic is an error, nothing starts (RT-015).
+3. `Builder.build` evaluates the project's `Config`, then builds every component from its manifest's `construct`, and returns the `Project`.
+4. `Processor.start` starts each listener with a `WorkflowResolver` over the project's workflows and the config.
 
-`tessere run` and the other commands are the framework's ([packages/framework/SPEC.md, section 3](../framework/SPEC.md#3-the-tessere-command)), run with this distribution, which they name in the system log when a service starts and with `--version` (DIST-004).
+On stop, the listeners drain, and the shared services are flushed, so the log delivers what it holds (LOG-012). `%env(NAME)%` and `%secret(NAME)%` are both read from environment variables for now.
 
-## 4. Docker image
+`Runtime.validate` and `Runtime.bundle` carry out the first two steps without starting anything. `Runtime.test` checks each test file of a path as part of its script, and runs each of its tests in a build session of its own, as [section 3](#3-status) describes.
 
-The image is built from the package as npm installs it, by [Dockerfile](Dockerfile), which has nothing particular to the Standard Distribution, so a custom distribution can use it as it is (DIST-001, RT-001). `npm run image` packs the package, and the workspace packages it depends on, into the `packages/` directory of a build context, and builds the image with the Node.js version of `.nvmrc`, as `ghcr.io/tesserehq/runtime:<version>` and `:latest`: the name GitHub's container registry gives an image of the package's repository, `ghcr.io/<owner>/<name without scope>`, which the image is labelled with too, so that the registry links it to the repository. The Dockerfile takes the build argument `DISTRIBUTION`, what `npm install` installs: by default every tarball in the context's `packages/`, or a name and version from the registry, such as `@acme/tessere@1.0.0`.
+## 3. Status
 
-- The image is based on `node:<version>-slim`. The distribution is installed in `/opt/tessere`, without development dependencies and without running install scripts, and then without the files Node doesn't load when it runs: type declarations, source maps, TypeScript sources, which Node doesn't run from `node_modules`, and Markdown, which are half of what npm installs. Licence and notice files stay, which an image that is handed on must hold. It is installed in a stage of its own, so that neither the build context nor npm's cache reaches the image.
-- The entrypoint is `tessere`, run by `tini`, which passes signals on, so that `docker stop` stops a service gracefully, and Ctrl+C stops any command, as on a host (RT-007).
-- The image runs as the user `node`, uid 1000, not as root (RT-004).
-- The working folder is `/work`, where `docker run -v "$PWD:/work"` puts the host's files, so that every command works on them as an installed `tessere` does (RT-013). A `.env` file there sets environment variables.
-- The default command is `run --script /app/script/index.tess`. A service image copies its script to `/app/script` (RT-002); `run` validates it first, and exits with 1 and its errors if it has any (RT-003).
-- `LOG_FORMAT` isn't set, so the system log is written as JSON lines, unless the container has a terminal (RT-016).
-- For more than one platform, such as `linux/amd64` and `linux/arm64` (RT-005), pass `--platform` to `npm run image`, with a builder that supports it.
+`Runtime` and `readDistribution` are implemented, and `@tessere/distro`'s `tessere` command, and with it the Standard Distribution, `@tessere/tessere`, are built on them. `validate`, `run` and `bundle` work end to end. `Runtime.test.ts` shows it with scripts of its own (NFR-018), on a free port, on a distribution of its tests' own, [test/services.yaml](test/services.yaml): an HTTP route, a workflow with a data step, and a responder. The app log works: by default with the system log, or as a script's `Logger` block configures it. A project of several files bundles into one file that runs on its own. A script runs workflows on a timetable, through the schedule listener.
 
-### The `tessere` script
-
-[docker/tessere](docker/tessere) is a Bash script that runs the image as the `tessere` command (RT-017), for users who download it, into a folder on their `PATH` or a project's folder, rather than install Node.js. It doesn't depend on where it is: it works on the folder it is run from, and the user's home folder. It is not part of the npm package.
-
-- It runs `docker run --rm` with the user's home folder, and the folder it is run in if it is outside the home folder, mounted at the same paths as on the host, and the folder it is run in as the container's working folder. It passes its arguments to `tessere` as they are, so that a path, relative or absolute, means the same in the container as on the host, and diagnostics name files as the user does. Files outside those folders aren't there, unless `TESSERE_DOCKER_OPTS` mounts them. It refuses to run in a folder whose mount would hide the image's own files, such as `/`, `/usr` or `/opt`, and leaves out a home folder that would. It doesn't use the image's `/work`, which is for `docker run` without it (RT-013). Without arguments, it passes `--help`, as `tessere` shows its help without them, since the image would otherwise run its default command (RT-003).
-- It pulls the image first when `docker image inspect` doesn't find it, with the progress on stderr, and otherwise runs the image it has.
-- It runs the image `TESSERE_IMAGE` names, `ghcr.io/tesserehq/runtime:latest` by default, which CI publishes and `npm run image` also tags, on the network `TESSERE_NETWORK` names, `host` by default, so that a service's ports are the host's and it reaches the host's services on `localhost`, with the options `TESSERE_DOCKER_OPTS` adds, split on spaces.
-- On Linux it runs as the user's uid and gid, so that the files a command writes are the user's. On macOS it runs as the image's user, since Docker Desktop gives shared files the user's ownership. On other systems it stops with exit code 2, naming WSL as the way to run it on Windows.
-- It passes `LOG_LEVEL`, `LOG_FORMAT` and `TZ` on when they are set. Other variables reach a script through a `.env` file in the folder, which the command reads, or `-e NAME` in `TESSERE_DOCKER_OPTS`.
-- It gives the container a terminal only when stdin, stdout and stderr are all terminals, since a container's terminal joins stdout and stderr (CLI-008). It `exec`s `docker run`, so that the command's exit code is the script's, and the signals it receives reach the container.
-- It stops with exit code 127 when Docker isn't installed.
-
-`DockerWrapper.test.ts` runs it with a `docker` and a `uname` of the test's own; `npm run test:image` runs it on the image.
-
-`npm run test:image` builds the image and checks it with files of its own: `--version`, `validate` on mounted files, its user, a service image that answers and stops with 0 on `SIGTERM`, and one whose script has errors. CI runs it in a job of its own, since it needs a Docker daemon.
-
-## Status
-
-The Standard Distribution holds only its wiring: `services.yaml`, its dependencies, and a bin that runs the framework's `tessere` command, which names it and its version (DIST-004). Its tests cover only what it adds (NFR-019): `StandardDistribution.test.ts` its name, version and service definition, and that `LOG_FORMAT` reaches its console sink, `bin.test.ts` its bin, and `DockerWrapper.test.ts` the `docker/tessere` script. What its components do is tested in their packages, and end to end in [packages/qa](../qa). The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016).
-
-The Docker image is built from the package, and `npm run test:image` checks RT-001 to RT-004, RT-013 and the `tessere` script (RT-017) in CI. The `publish-image` job of CI publishes it from each push to `main` whose checks pass, for `linux/amd64` and `linux/arm64` (RT-005), to GitHub's container registry, as `ghcr.io/tesserehq/runtime:latest` and `:sha-<commit>`. Images of released versions aren't published yet. Not yet done: liveness and readiness endpoints (RT-006) and a configurable grace period on `SIGTERM` (RT-007).
+`Runtime.test` runs the test files of a path, as `tessere test` (CLI-004) does with `--path`: a directory's `*.test.tess` files, at any depth, or one test file; and only the tests `only` names. `TestFileFinder` ([src/TestFiles.ts](src/TestFiles.ts)) finds the scripts of each test file, `quote.test.tess`: the main files of the nearest directory, from its own up and not above the project root, that has any, that hold `quote.tess`, by importing it or being it, or all of them if there is no `quote.tess`; or the script it is given. `Runtime.test` checks each script once, then each test file attached to it (the DSL's `attach`, with the test root the service definition names as `testRoot`), and runs each test of `@tessere/test` in a build session of its own, with its mocks in place, every other connector and model replaced by one that refuses every call, and its `env` as the only environment of the build. It records the app log of each test, and gives the results, which the `tessere` command reports. `ScriptTests.test.ts` runs it end to end, as [the draft proposal](../../docs/proposals/testing.md) describes.

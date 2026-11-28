@@ -18,4 +18,4 @@ To be specified: how the component implements the debug points of the Core inter
 
 ## Status
 
-`Config` holds the project's global config, as the framework evaluated it, top to bottom (DSL-099).
+`Config` holds the project's global config, as the runtime evaluated it, top to bottom (DSL-099).

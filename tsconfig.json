@@ -131,13 +131,13 @@
       "path": "packages/components/workflow"
     },
     {
-      "path": "packages/framework"
-    },
-    {
       "path": "packages/runtime"
     },
     {
       "path": "packages/distro"
+    },
+    {
+      "path": "packages/tessere"
     },
     {
       "path": "packages/qa"

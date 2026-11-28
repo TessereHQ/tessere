@@ -354,7 +354,7 @@ Project
     is received by the HttpListener, the following execution flow will commense:
 
     - HttpListener receives incoming http request.
-    - A new execution context is created by the framework and initialised with config and
+    - A new execution context is created by the runtime and initialised with config and
       the request. The util helpers are available to every expression as well.
     - The HttpListener Session object is created by evaluating the Session directive.
     - The session object is added the execution context.

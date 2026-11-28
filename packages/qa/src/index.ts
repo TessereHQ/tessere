@@ -1,6 +1,6 @@
 import { fileURLToPath } from 'node:url';
-import { readDistribution } from '@tessere/framework';
-import type { Distribution } from '@tessere/framework';
+import { readDistribution } from '@tessere/runtime';
+import type { Distribution } from '@tessere/runtime';
 
 /**
  * The distribution the end-to-end tests run scripts on (NFR-019): the name

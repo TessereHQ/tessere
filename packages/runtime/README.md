@@ -1,67 +1,96 @@
 # @tessere/runtime
 
-The Tessere runtime, the Standard Distribution. Install it, write a Tessere script, and run it with the `tessere` command. It comes with the standard components: the workflow engine, the HTTP, OpenAPI, MCP, schedule and filesystem listeners, the HTTP, MCP, filesystem, PostgreSQL, MySQL and MongoDB connectors, agents with the Anthropic, OpenAI and Bedrock models, and the logger. [services.yaml](services.yaml) lists them.
+Loads a Tessere distribution, builds the components a service describes, and runs them. It holds the service locator, the builder and the runtime engine that the `tessere` command of every distribution runs scripts on.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Most people use it through a distribution, such as [`@tessere/tessere`](../tessere), and its `tessere` command, which comes from [`@tessere/distro`](../distro), the package a distribution is built on. Use it directly to run Tessere services from your own code.
 
 ## Installation
 
 ```bash
-npm install -g @tessere/runtime
+npm install @tessere/runtime
 ```
 
-Requires Node.js 24 or later. `tessere --version` names the distribution and its version.
+Requires Node.js 24 or later.
+
+## Running scripts
+
+`Runtime`, the runtime engine, runs scripts on a distribution, as the `tessere` command does:
+
+```ts
+import { Runtime } from '@tessere/runtime';
+import { distribution } from '@tessere/tessere';
+
+const runtime = await Runtime.create(distribution);
+const { diagnostics, project } = await runtime.start('index.tess');
+for (const diagnostic of diagnostics) console.error(String(diagnostic));
+// ...
+await runtime.close();
+```
+
+`runtime.validate(script)` only checks a script, `runtime.bundle(script, { target })` writes it as one file, and `runtime.test(path)` runs the tests of a path. A distribution must declare a `Logger` shared service, such as `@tessere/logger`'s.
 
 ## Usage
 
-Check a script, and see any problems with their file and line:
+Without a script, a service starts in three steps:
 
-```bash
-tessere validate --script ./index.tess
+```ts
+import { once } from 'node:events';
+import { Builder, Processor, ServiceLocator } from '@tessere/runtime';
+
+// 1. Set up the service locator from a distribution's service definition:
+//    the component packages and shared services its services.yaml lists.
+const locator = await ServiceLocator.create('./services.yaml');
+
+// 2. Build the components a service model describes, such as one that
+//    @tessere/dsl produced from a script.
+const project = await new Builder(locator).build(model);
+
+// 3. Start the listeners, which handle each request in a session of the
+//    store the components were given. Stop them again on Ctrl+C or SIGTERM.
+const processor = new Processor(project, logger, locator.context);
+await processor.start();
+await Promise.race([once(process, 'SIGINT'), once(process, 'SIGTERM')]);
+await processor.stop();
+await locator.close();
 ```
 
-Start the service it describes. It runs until you press Ctrl+C, and then lets requests in progress finish:
+Neither `ServiceLocator` nor `Builder` knows about particular components. The service locator creates each one as its package's `manifest.yaml` says, so a distribution can add components without changing the runtime.
 
-```bash
-tessere run --script ./index.tess
+### Execution context
+
+Everything that handles one incoming request runs in an execution, which the runtime keeps in an `ExecutionContextStore`, on `AsyncLocalStorage`. An execution holds the values expressions read: `config`; `session`, with the `id` the runtime makes and what a listener's `Session` block takes from the request; `workflow` and `vars`, which the listener sets as it goes; and the request itself. The service locator creates the store, and gives it to every component and shared service that names `$context` in its arguments, as `IExecutionContext` from `@tessere/core`: the logger reads each record's session, workflow and step from it, and the workflow sets its scope in it. Only the `Processor` starts executions: it gives each listener `execute` in the `ListenerContext` it starts it with, and `workflowResolver`, which runs a workflow by its id. What a listener does with an event, such as running handlers, is its own.
+
+Give the `Processor` the store the components were given, `locator.context`, so that they read the executions the listeners start. When you construct a `ServiceLocator` in code, create the store first, give it to the shared services that need it, such as the logger, and pass it as `context`:
+
+```ts
+const context = new ExecutionContextStore();
+const logger = new Logger('info', context, [new ConsoleSink(undefined, true, 'stdout', 'json')]);
+const locator = new ServiceLocator({ root: 'Project', components, services: { Logger: logger }, engines, context });
 ```
 
-For a first service, try [examples/hello-workflow](../../examples/hello-workflow/index.tess): it answers `POST /hello` with a greeting that a workflow builds.
+### Events
 
-```bash
-tessere run --script examples/hello-workflow/index.tess
-curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
-# {"message":"Hello, Ada!"}
+A component reports what happens to the application through events, which its manifest declares under `events`, each with a level and a message. A type that names `$events` in its `construct.args` gets an emitter of its own, which accepts only those events. The runtime delivers every event to the subscribers that `services.yaml` names, such as the logger, which writes them to the app log:
+
+```yaml
+events:
+  subscribers: ['@Logger']
 ```
 
-### Environment variables
+A subscriber is a shared service with a `receive(event)` method (`IEventSubscriber` in `@tessere/core`). It is called synchronously, so it can read the session context of the code that emitted the event. A subscriber that throws doesn't affect the component or the other subscribers. When you construct a `ServiceLocator` in code, pass the subscribers as `subscribers`.
 
-`%env(NAME)%` and `%secret(NAME)%` in a script's `Config` are read from environment variables. The service doesn't start if one isn't set, unless it has a default: `%env(NAME, "default")%`. For local development, put them in a `.env` file in the folder you run `tessere` from; variables that are already set win.
+### Creating components in code
 
-The service logs to stdout: the system log, about the service itself, and the app log, about what your script does, such as each request it answers. In a terminal, it writes lines for reading, in color; in a file, a pipe or a container's log, JSON lines. Set `LOG_FORMAT` to `json` or `pretty` to have one of them wherever the log goes, or `auto` (the default) to choose by where it goes. Set `LOG_LEVEL` to `trace`, `debug`, `info` (the default), `warn`, `error` or `fatal` to choose how much. A script can give its app log its own sinks and level with a `Logger` block; see [`@tessere/logger`](../components/logger).
+The service locator also creates components without a script. It checks the values against the type's schema first. A string where the schema expects a number, an integer or a boolean is converted if it is written exactly as that value, such as `"8080"`:
 
-### With Docker
-
-The runtime is also a Docker image, `ghcr.io/tesserehq/runtime`, built from this package. Each change to the repository's `main` branch publishes it to GitHub's container registry, as `latest` and as `sha-<commit>`. [docker/tessere](docker/tessere) is a script that runs it as the `tessere` command, for those who would rather use Docker than install Node.js. Download it into a folder on your `PATH`, or a project's folder, and it pulls the image before its first run:
-
-```bash
-sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
-sudo chmod +x /usr/local/bin/tessere
-tessere validate --script service/index.tess
+```ts
+const listener = await locator.instantiate('HttpListener', {
+  id: 'api',
+  properties: { Config: { port: '8080' }, Routes: [route] },
+});
 ```
 
-The [User Guide](../../docs/user-guide.md#with-docker) says what it passes on to the container, and how to change it.
-
-A service image only copies its script to `/app/script`, which the image validates and runs by default:
-
-```dockerfile
-FROM ghcr.io/tesserehq/runtime:latest
-COPY ./service /app/script
-```
-
-## Your own distribution
-
-This package holds no code of its own beyond its wiring: its [services.yaml](services.yaml), its dependencies, a bin that runs the `tessere` command of [`@tessere/framework`](../framework) with this distribution, and a [Dockerfile](Dockerfile). A distribution of your own, with the components your organization chooses, is a package just like it: [`tessere-distro init`](../distro) sets one up, and `tessere-distro update` keeps its `services.yaml` in step with the components you install. See [Building a distribution](../../docs/distro.md).
+A value that doesn't match fails with an error naming the property and the value, such as `Config.port must be an integer, not 'abc'`.
 
 ## License
 

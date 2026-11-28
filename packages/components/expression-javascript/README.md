@@ -2,7 +2,7 @@
 
 The JavaScript expression engine of Tessere, registered as `js`. It checks and compiles what is written between `{{ }}` in a script.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime`, which registers it as an expression engine.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere`, which registers it as an expression engine.
 
 ## Installation
 

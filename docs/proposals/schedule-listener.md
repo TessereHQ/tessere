@@ -32,7 +32,7 @@ The proposal adds:
 - **Outcomes as events**: nobody waits for a scheduled run, so how each one ended is an event in the app log: `run.completed`, `run.rejected`, `run.failed` or `run.skipped`.
 - **A service that stays up**: `tessere run` keeps running until it is stopped, even when no listener holds anything open, as a disabled schedule listener doesn't.
 
-Core and the framework don't change: `ListenerContext` gives a listener all it needs, and nothing in it assumes a listener replies to anyone.
+Core and the runtime don't change: `ListenerContext` gives a listener all it needs, and nothing in it assumes a listener replies to anyone.
 
 ## 2. A schedule
 
@@ -181,7 +181,7 @@ Timetable (croner) ──next time──> ScheduleListener ──execute({ sched
 | Package                      | Change                                                                                         | Files                                                                                                |
 | ---------------------------- | ---------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `@tessere/listener-schedule` | New                                                                                            | `packages/components/listener-schedule`                                                              |
-| `@tessere/runtime`           | The Standard Distribution includes the schedule listener; `tessere run` stays up until stopped | `services.yaml`, `package.json`, `tsconfig.json`, `src/bin.ts`                                       |
+| `@tessere/tessere`           | The Standard Distribution includes the schedule listener; `tessere run` stays up until stopped | `services.yaml`, `package.json`, `tsconfig.json`, `src/bin.ts`                                       |
 | Examples                     | `hello-schedule`, the smallest scheduled service; the extended example uses every feature      | `examples/hello-schedule`, `examples/extended`                                                       |
 | Documentation                | The Reference, the User Guide, the Internals and the logger SPEC's events                      | `docs/reference.md`, `docs/user-guide.md`, `docs/internals.md`, `packages/components/logger/SPEC.md` |
 

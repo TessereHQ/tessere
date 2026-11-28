@@ -96,13 +96,13 @@ describe('ExecutionContextStore', () => {
     expect(execution.sessionError).toBe(error);
   });
 
-  it("leaves out an attribute 'id', which is the framework's, and says so", async () => {
+  it("leaves out an attribute 'id', which is the runtime's, and says so", async () => {
     const store = new ExecutionContextStore();
     const execution = await run(store, (each) => each, { session: mapping(() => ({ id: 'mine', tenant: 'acme' })) });
     expect(execution.session).toEqual({ id: expect.any(String), tenant: 'acme' });
     expect(execution.session.id).not.toBe('mine');
     expect(execution.sessionError).toBe(
-      "The session mapping gave 'id', which only the framework sets, so it was left out",
+      "The session mapping gave 'id', which only the runtime sets, so it was left out",
     );
   });
 
@@ -128,10 +128,10 @@ describe('ExecutionContextStore', () => {
     await run(store, (execution) => {
       expect(() => {
         execution.set('config', {});
-      }).toThrow("Only the framework sets 'config'");
+      }).toThrow("Only the runtime sets 'config'");
       expect(() => {
         execution.set('session', {});
-      }).toThrow("Only the framework sets 'session'");
+      }).toThrow("Only the runtime sets 'session'");
     });
   });
 

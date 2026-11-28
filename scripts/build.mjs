@@ -11,7 +11,7 @@
  *
  * Examples:
  *   npm run build
- *   npm run build framework
+ *   npm run build runtime
  *   npm run build -- --verbose
  *
  * This is the repository's type check and writes build output to each package's `dist/`. Build

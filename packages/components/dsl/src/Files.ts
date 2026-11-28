@@ -6,7 +6,7 @@ import { parseDocument } from 'yaml';
  * (DSL-052): JSON, or one YAML 1.2 document in its core schema, without
  * duplicate keys or the tags of YAML 1.1, such as `!!binary`, so that the
  * value is JSON data either way. The DSL checks each file with it when it
- * validates a script, and the framework reads each with it when the service
+ * validates a script, and the runtime reads each with it when the service
  * starts.
  *
  * @throws Error saying, on one line, what is wrong with the text.

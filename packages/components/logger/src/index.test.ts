@@ -18,7 +18,7 @@ import { AppLog, Logger } from '.';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
 
-// An execution context as the framework's, on AsyncLocalStorage, whose
+// An execution context as the runtime's, on AsyncLocalStorage, whose
 // executions the tests start with session ids of their own.
 class Sessions implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();

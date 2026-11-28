@@ -137,7 +137,7 @@
       ]
     },
     "expression": {
-      "comment": "{{ ... }}, optionally preceded by the selector of its engine: (js) and the default are JavaScript, (pour) is CoffeeScript and (mus) is Mustache, as in the Standard Distribution (packages/runtime/services.yaml). An expression may span lines.",
+      "comment": "{{ ... }}, optionally preceded by the selector of its engine: (js) and the default are JavaScript, (pour) is CoffeeScript and (mus) is Mustache, as in the Standard Distribution (packages/tessere/services.yaml). An expression may span lines.",
       "patterns": [
         {
           "name": "meta.expression.tessere",

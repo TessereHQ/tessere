@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
 
-// The Standard Distribution's bin: the framework's `tessere` command, given
-// this distribution, which sets the exit code of the process.
+// The Standard Distribution's bin: the `tessere` command of @tessere/distro,
+// given this distribution, which sets the exit code of the process.
 
 const { name, version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
   name: string;

@@ -2,7 +2,7 @@
 
 The [CoffeeScript](https://coffeescript.org) expression engine of Tessere, registered as `pour`, as in "pour some coffee". It compiles CoffeeScript to JavaScript, which the [JavaScript engine](../expression-javascript) then checks and evaluates.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime`, which registers it as an expression engine.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere`, which registers it as an expression engine.
 
 ## Installation
 

@@ -94,7 +94,7 @@ Its settings are the Postgres connector's, with port `3306`, and `applicationNam
 | Package                    | Change                                                                                     | Files                                                                                                |
 | -------------------------- | ------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------- |
 | `@tessere/connector-mysql` | New                                                                                        | `packages/components/connector-mysql`                                                                |
-| `@tessere/runtime`         | The Standard Distribution includes it                                                      | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
+| `@tessere/tessere`         | The Standard Distribution includes it                                                      | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
 | Examples                   | `hello-mysql`, with its Compose file; the extended example reads loyalty points from MySQL | `examples/hello-mysql`, `examples/extended`                                                          |
 | Documentation              | The Reference, the User Guide, the Internals and the logger SPEC's events                  | `docs/reference.md`, `docs/user-guide.md`, `docs/internals.md`, `packages/components/logger/SPEC.md` |
 

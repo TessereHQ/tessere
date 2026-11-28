@@ -121,7 +121,7 @@ function isProject(value: unknown): value is IProject {
 }
 
 /**
- * The runtime engine (section 5.1), which the `tessere` command of every
+ * The runtime engine (section 4.8), which the `tessere` command of every
  * distribution runs. It ties the other packages together:
  *
  * 1. `create` sets up the service locator from a distribution's
@@ -129,7 +129,7 @@ function isProject(value: unknown): value is IProject {
  * 2. `validate` has the DSL component parse a script and check it against the
  *    distribution's manifests, which gives a service model. `bundle` also
  *    bundles it into one file.
- * 3. `start` has the framework's `Builder` turn the service model into
+ * 3. `start` has the `Builder` turn the service model into
  *    instances, and its `Processor` start the project's listeners.
  * 4. `close` stops them again, and flushes the shared services.
  *

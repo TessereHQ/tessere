@@ -60,7 +60,7 @@ jobs:
 
   # Publishes the Standard Distribution's image from each push to main whose
   # checks pass, to GitHub's container registry, for amd64 and arm64 (RT-005):
-  # as ghcr.io/<owner>/runtime:latest, the image docker/tessere runs, and as
+  # as ghcr.io/<owner>/tessere:latest, the image docker/tessere runs, and as
   # :sha-<commit>, to pin. The name is the one npm run image gives it.
   publish-image:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
@@ -91,7 +91,7 @@ jobs:
           password: ${{ secrets.GITHUB_TOKEN }}
 
       - run: |
-          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/runtime"
+          image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tessere"
           npm run image -- --platform linux/amd64,linux/arm64 --push \
             --tag "$image:latest" --tag "$image:sha-${GITHUB_SHA::7}" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA"

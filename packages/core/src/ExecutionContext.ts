@@ -1,7 +1,7 @@
 import type { IResolver } from './Resolver';
 
 /**
- * The session of an execution (EXC-001): `id`, which the framework makes and
+ * The session of an execution (EXC-001): `id`, which the runtime makes and
  * which is the execution id of OBS-002, and beside it the attributes its
  * listener's session mapping gave (EXC-004), such as a correlation id. Tessere
  * defines no attribute of its own.
@@ -43,7 +43,7 @@ export const EXECUTION_VALUES: readonly string[] = ['config', 'session', 'workfl
 /**
  * The execution of the code running now, and where in it that code is
  * (EXC-002). Components receive it as `$context`. Reading it never starts an
- * execution: only the framework does that (EXC-003).
+ * execution: only the runtime does that (EXC-003).
  */
 export interface IExecutionContext {
   /** The session of the execution running now. Undefined outside an execution. */
@@ -88,14 +88,14 @@ export type Execution = {
    * Sets a value of the execution, such as `workflow`, for everything that
    * runs in it from now on. A snapshot already taken keeps the old value.
    *
-   * @throws Error for `config` or `session`, which only the framework sets.
+   * @throws Error for `config` or `session`, which only the runtime sets.
    */
   set(name: string, value: unknown): void;
 };
 
 /**
  * Starts the execution of one incoming event and runs `fn`, its handling, in
- * it (EXC-003). The framework gives one to each listener it starts.
+ * it (EXC-003). The runtime gives one to each listener it starts.
  *
  * @throws Error if the input gives a value that every execution has.
  */

@@ -275,7 +275,7 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
  * matches. The script type `HttpListener`.
  *
  * Each request, whether it matches a route or not, is handled in an execution
- * of its own (LSN-007), which the framework starts with the request, and
+ * of its own (LSN-007), which the runtime starts with the request, and
  * whose session the listener's session mapping gives (EXC-004). The listener
  * runs the route's handlers in order (LHTTP-012): each calls a workflow, whose
  * result it keeps as `workflow`, keeps what its `store` gives in `vars`, and
@@ -570,9 +570,9 @@ export class HttpListener implements IListener, IInjectable {
   }
 
   // Handles a request in an execution of its own (LSN-007), which the
-  // framework starts with the request, and whose session it gives from the
+  // runtime starts with the request, and whose session it gives from the
   // session mapping (EXC-004). A mapping that fails does not fail the request:
-  // the framework says what went wrong, and the listener reports it first, in
+  // the runtime says what went wrong, and the listener reports it first, in
   // that execution. `fields` names the route, for a request that matches one.
   private inExecution<T>(
     execute: ExecutionStarter,
@@ -812,7 +812,7 @@ export class HttpListener implements IListener, IInjectable {
   // and keeps the result as `workflow` or `agent`; undefined when it
   // succeeds. Parameters that cannot be mapped, or are not valid, end the
   // request with a 400, and a workflow or agent that fails with a 500
-  // (LSN-009). An agent is a workflow to the framework, so the workflow
+  // (LSN-009). An agent is a workflow to the runtime, so the workflow
   // resolver starts both. A call that streams runs with a progress channel,
   // which sends the client what its Stream block lets through.
   private async runCall(

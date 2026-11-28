@@ -105,12 +105,12 @@ describe('init', () => {
       bin: { tessere: './bin/tessere.js' },
       files: ['bin', 'services.yaml'],
       engines: { node: '>=24' },
-      devDependencies: { '@tessere/distro': range },
     });
+    expect(metadata.devDependencies).toBeUndefined();
     expect(metadata.dependencies).toEqual({
       '@tessere/config': range,
+      '@tessere/distro': range,
       '@tessere/expression-javascript': range,
-      '@tessere/framework': range,
       '@tessere/logger': range,
       '@tessere/project': range,
       '@tessere/sink-console': range,
@@ -145,11 +145,27 @@ describe('init', () => {
     expect(metadata.files).toEqual(['lib', 'bin', 'services.yaml']);
     expect(metadata.engines).toEqual({ node: '>=26' });
     expect(metadata.dependencies['@tessere/project']).toBe('^0.1.5');
-    expect(metadata.devDependencies).toEqual({ '@tessere/distro': range, typescript: '^5.0.0' });
+    expect(metadata.devDependencies).toEqual({ typescript: '^5.0.0' });
     expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe('FROM scratch\n');
 
     // A second time, it has nothing left to do.
     expect(await init(dir)).toEqual({ written: [], kept: ['bin/tessere.js', 'services.yaml', 'Dockerfile'] });
+  });
+
+  it('moves @tessere/distro from the devDependencies to the dependencies, with its range', async () => {
+    const alone = await folder({ name: 'a', version: '1.0.0', devDependencies: { '@tessere/distro': '^0.1.5' } });
+    await init(alone);
+    const metadata = await packageJson(alone);
+    expect(metadata.dependencies['@tessere/distro']).toBe('^0.1.5');
+    expect(metadata.devDependencies).toBeUndefined();
+
+    const among = await folder({
+      name: 'a',
+      version: '1.0.0',
+      devDependencies: { '@tessere/distro': '^0.1.5', typescript: '^5.0.0' },
+    });
+    await init(among);
+    expect((await packageJson(among)).devDependencies).toEqual({ typescript: '^5.0.0' });
   });
 
   it('refuses a folder without a package.json, a commonjs package, and a bin given as a path', async () => {
@@ -167,8 +183,8 @@ describe('init', () => {
   });
 
   it('writes the Dockerfile of the Standard Distribution, which has nothing particular to it', async () => {
-    const runtime = join(here, '../runtime/Dockerfile');
-    expect(DOCKERFILE).toBe(await readFile(runtime, 'utf8'));
+    const standard = join(here, '../tessere/Dockerfile');
+    expect(DOCKERFILE).toBe(await readFile(standard, 'utf8'));
   });
 });
 
@@ -299,6 +315,21 @@ describe('update and check', () => {
     ]);
     expect(parse(await services(dir))).toMatchObject({
       services: { AcmeExpressions: { class: '@acme/expression-js#Engine', scope: ['vars'] } },
+    });
+  });
+
+  it('warn when @tessere/distro, whose tessere command the bin runs, is a devDependency', async () => {
+    const dir = await distribution();
+    const metadata = await packageJson(dir);
+    const { '@tessere/distro': distro, ...rest } = metadata.dependencies;
+    metadata.dependencies = rest;
+    metadata.devDependencies = { '@tessere/distro': distro ?? range };
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata, null, 2));
+    expect(await check(dir)).toEqual({
+      changes: [],
+      warnings: [
+        "@tessere/distro is a devDependency, but the distribution's tessere command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.",
+      ],
     });
   });
 

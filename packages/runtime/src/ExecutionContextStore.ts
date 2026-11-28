@@ -28,7 +28,7 @@ type Frame = {
 
 const OUTSIDE: Frame = { holder: undefined, scope: {}, keyed: new Map() };
 
-// The values only the framework sets (EXC-002).
+// The values only the runtime sets (EXC-002).
 const FRAMEWORK_VALUES: ReadonlySet<string> = new Set(['config', 'session']);
 
 function messageOf(error: unknown): string {
@@ -42,10 +42,10 @@ function kindOf(value: unknown): string {
   return Array.isArray(value) ? 'a list' : `a ${typeof value}`;
 }
 
-// The session a mapping gives (EXC-004): the framework's id, and beside it
+// The session a mapping gives (EXC-004): the runtime's id, and beside it
 // each attribute that is not undefined. A mapping that fails, or does not
 // give an object, leaves the session with only its id. An attribute `id` is
-// the framework's, so it is left out, and reported.
+// the runtime's, so it is left out, and reported.
 async function mapSession(
   id: string,
   mapping: IResolver | undefined,
@@ -67,7 +67,7 @@ async function mapSession(
   const attributes = Object.entries(mapped).filter(([name, value]) => name !== 'id' && value !== undefined);
   const session: Session = Object.freeze({ id, ...Object.fromEntries(attributes) });
   return Object.hasOwn(mapped, 'id')
-    ? { session, error: "The session mapping gave 'id', which only the framework sets, so it was left out" }
+    ? { session, error: "The session mapping gave 'id', which only the runtime sets, so it was left out" }
     : { session };
 }
 
@@ -153,7 +153,7 @@ export class ExecutionContextStore implements IExecutionContext {
         values: () => holder.values,
         set: (name, value) => {
           if (FRAMEWORK_VALUES.has(name)) {
-            throw new Error(`Only the framework sets '${name}'`);
+            throw new Error(`Only the runtime sets '${name}'`);
           }
           set(name, value);
         },

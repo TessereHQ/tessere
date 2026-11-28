@@ -2,7 +2,7 @@
 
 Calls the operations an OpenAPI document describes, checking each request against the document before it is sent.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its type in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its type in a Tessere script.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/openapi-connector.md). Its settings, request, errors and events are in the [Reference](../../../docs/reference.md#openapiconnector).
 

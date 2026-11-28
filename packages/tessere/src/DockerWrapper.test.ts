@@ -102,7 +102,7 @@ describe('docker/tessere', () => {
       result.folder,
       '--user',
       `${uid}:${gid}`,
-      'ghcr.io/tesserehq/runtime:latest',
+      'ghcr.io/tesserehq/tessere:latest',
       'validate',
       '--script',
       'service/my script.tess',
@@ -143,12 +143,12 @@ describe('docker/tessere', () => {
     const result = await run(['--version'], { IMAGE_PRESENT: '0' });
     expect(result.calls.map(([command, sub]) => [command, sub])).toEqual([
       ['image', 'inspect'],
-      ['pull', 'ghcr.io/tesserehq/runtime:latest'],
+      ['pull', 'ghcr.io/tesserehq/tessere:latest'],
       ['run', '--rm'],
     ]);
     expect(result.stdout).toBe("the command's result\n");
     expect(result.stderr).toBe(
-      'tessere: pulling ghcr.io/tesserehq/runtime:latest\npulled ghcr.io/tesserehq/runtime:latest\n',
+      'tessere: pulling ghcr.io/tesserehq/tessere:latest\npulled ghcr.io/tesserehq/tessere:latest\n',
     );
 
     const present = await run(['--version']);
@@ -195,7 +195,7 @@ describe('docker/tessere', () => {
   });
 
   it("shows the command's help without arguments, rather than the image's default command", async () => {
-    expect(runCall(await run([])).slice(-2)).toEqual(['ghcr.io/tesserehq/runtime:latest', '--help']);
+    expect(runCall(await run([])).slice(-2)).toEqual(['ghcr.io/tesserehq/tessere:latest', '--help']);
   });
 
   it('exits with the exit code of the command', async () => {

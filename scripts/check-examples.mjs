@@ -9,7 +9,7 @@
  * packages built. It accepts no arguments. Each directory in `examples/` must hold its script at
  * `index.tess` or `src/index.tess`; the docs' script is `docs/index.tess`. A script runs on the
  * distribution whose `services.yaml` is in its example's directory, if there is one, and on the
- * Standard Distribution, `packages/runtime/services.yaml`, otherwise. Any diagnostic, a warning
+ * Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
  * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
  * `tessere test --path <example>` runs them, each against the script that holds the file it tests,
  * and any test that fails, or file that can't run, fails the check.
@@ -20,8 +20,8 @@
  */
 import { existsSync, globSync, readdirSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { Runtime, TEST_FILES } from '@tessere/framework';
-import { distribution as standard } from '@tessere/runtime';
+import { Runtime, TEST_FILES } from '@tessere/runtime';
+import { distribution as standard } from '@tessere/tessere';
 import { passed, reportLines } from '@tessere/test';
 import { root } from './workspace.mjs';
 

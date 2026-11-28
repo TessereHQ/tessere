@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
 // What the Standard Distribution adds to its components: its name, version
@@ -20,7 +20,7 @@ describe('the Standard Distribution', () => {
       version,
       services: fileURLToPath(new URL('../services.yaml', import.meta.url)),
     });
-    expect(name).toBe('@tessere/runtime');
+    expect(name).toBe('@tessere/tessere');
   });
 
   it('writes the system log in the format LOG_FORMAT names (RT-016), which its console sink checks', async () => {

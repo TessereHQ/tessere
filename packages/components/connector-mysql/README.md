@@ -2,7 +2,7 @@
 
 MySQL connector component for Tessere: runs SQL against a MySQL database whose tables exist, with the SQL fixed in the script and the values sent apart from it.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its types in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/mysql.md), which builds on [the Postgres connector's](../../../docs/proposals/postgres.md). It works with MySQL 8.0 or later.
 

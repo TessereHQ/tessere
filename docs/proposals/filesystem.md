@@ -47,7 +47,7 @@ The proposal adds:
 - **A sandbox**: each component has a `root`, any directory the author chooses, such as `/var/spool/orders` or `/tmp/exports`. Paths are relative to it, and none can leave it, whether by `..`, by an absolute path or through a symbolic link. A path that comes from a request, from a file's contents or from a model is safe to pass to the connector.
 - **Paths that fit together**: the listener gives paths relative to its root, and the connector takes paths relative to its own. A workflow that a change starts passes `file.path` to a connector with the same root, and never sees where the root is on the host.
 
-Core and the framework don't change: `ListenerContext` and `IConnector` give the components all they need.
+Core and the runtime don't change: `ListenerContext` and `IConnector` give the components all they need.
 
 ## 2. Watching files
 
@@ -269,7 +269,7 @@ The root is where the connector's files are, and the only place they can be. The
 What the sandbox doesn't do, and what does it instead:
 
 - **Script authors are trusted** (NFR-003). The author chooses the root, and could choose `/`. The sandbox protects against paths that come from data, such as a request's parameters, a file's contents or a model's answer, and against mistakes. It doesn't protect against the script.
-- **Other programs that change the root while the connector works in it.** Between resolving a path and opening it, another program that can write inside the root could swap a directory on the way for a link. `O_NOFOLLOW` covers the file itself but not the directories before it, and Node offers no way to resolve a path that can't be raced (Linux's `openat2` with `RESOLVE_BENEATH`). The documentation says to give such programs no write access to the root, or to run the service with only the access it needs, as the runtime's image does (RT-004).
+- **Other programs that change the root while the connector works in it.** Between resolving a path and opening it, another program that can write inside the root could swap a directory on the way for a link. `O_NOFOLLOW` covers the file itself but not the directories before it, and Node offers no way to resolve a path that can't be raced (Linux's `openat2` with `RESOLVE_BENEATH`). The documentation says to give such programs no write access to the root, or to run the service with only the access it needs, as the Standard Distribution's image does (RT-004).
 - **Hard links.** A hard link inside the root to a file outside it is the file itself, and can't be told from any other. Only someone who can write in both places can make one.
 - **Windows** has no `O_NOFOLLOW`, so there the connector relies on resolving paths alone.
 
@@ -316,14 +316,14 @@ chokidar ──add, change, unlink──> FileWatcher ──regular files only�
 | ------------------------------- | ----------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
 | `@tessere/connector-filesystem` | New                                                                                             | `packages/components/connector-filesystem`                                                           |
 | `@tessere/listener-filesystem`  | New                                                                                             | `packages/components/listener-filesystem`                                                            |
-| `@tessere/runtime`              | The Standard Distribution includes both                                                         | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
+| `@tessere/tessere`              | The Standard Distribution includes both                                                         | `services.yaml`, `package.json`, `tsconfig.json`                                                     |
 | Examples                        | `hello-files`, the smallest service that handles files; the extended example uses every feature | `examples/hello-files`, `examples/extended`                                                          |
 | Documentation                   | The Reference, the User Guide, the Internals and the logger SPEC's events                       | `docs/reference.md`, `docs/user-guide.md`, `docs/internals.md`, `packages/components/logger/SPEC.md` |
 
 ## 12. Alternatives considered
 
 - **Node's `fs.watch` alone.** No dependency, and Node 24 watches directories recursively on Linux. But its events don't say whether a file was created, changed or deleted, it reports a file several times while it is written, it has no way to wait for a file to be complete, and it can't poll a share that sends no notifications. These are what chokidar adds, and what are hard to get right.
-- **`@parcel/watcher`.** Fast, and used by editors, but a native module: the runtime's image would need a binary for each platform, and `npm run test:packages` would need to install one.
+- **`@parcel/watcher`.** Fast, and used by editors, but a native module: the Standard Distribution's image would need a binary for each platform, and `npm run test:packages` would need to install one.
 - **Chokidar's own patterns.** Chokidar dropped globs in version 4. Node's `path.matchesGlob` is built in and stable in Node 24, which the packages require, so the listener and the connector's `list` match patterns the same way, without a dependency.
 - **Version 5 of chokidar.** It has been in use for a year, while version 6, from October 2026, is a rewrite. Both watch the same way on Linux, where services run. The listener uses chokidar only through `FileWatcher`, whose tests run on real directories, so going back to version 5 would be a change to one file.
 - **A listener that reads the file**, and gives its contents in `file`. Shorter for the common case, but it would load every file, however large, for workflows that only move or check it, and it would put reading in two places with two sets of rules. Reading with the connector keeps one sandbox, and lets the workflow choose the format.

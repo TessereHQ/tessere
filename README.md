@@ -27,7 +27,7 @@ The preferred way of running Tessere is with Docker, but you can also install it
 
 ### With Docker
 
-The [`tessere`](packages/runtime/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and it is the `tessere` command in every folder. It pulls the image before its first run:
+The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and it is the `tessere` command in every folder. It pulls the image before its first run:
 
 ```bash
 sudo curl -fsSL -o /usr/local/bin/tessere https://tessere.dev/tessere
@@ -35,14 +35,14 @@ sudo chmod +x /usr/local/bin/tessere
 tessere --version
 ```
 
-Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/runtime:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
 
 ### With npm
 
 Check the required Node.js version in [.nvmrc](.nvmrc)
 
 ```bash
-npm install -g @tessere/runtime
+npm install -g @tessere/tessere
 tessere --version
 ```
 
@@ -136,7 +136,7 @@ The VS Code extension highlights scripts. It isn't on the Marketplace yet: [its 
 
 ## How it is built
 
-Tessere is a set of npm packages under the `@tessere` scope. `@tessere/core` defines the contracts, such as what a listener or a connector is. Each component, such as `@tessere/listener-http`, implements one of them, in a package of its own. `@tessere/framework` loads a distribution's components, builds the service a script describes, and runs it, and provides the `tessere` command. A distribution, such as the Standard Distribution, `@tessere/runtime`, is the framework with a chosen set of components. [Internals](docs/internals.md) explains how the parts fit together.
+Tessere is a set of npm packages under the `@tessere` scope. `@tessere/core` defines the contracts, such as what a listener or a connector is. Each component, such as `@tessere/listener-http`, implements one of them, in a package of its own. `@tessere/runtime` loads a distribution's components, builds the service a script describes, and runs it. `@tessere/distro` provides the `tessere` command, and is what every distribution is built on. A distribution, such as the Standard Distribution, `@tessere/tessere`, is the runtime and the `tessere` command with a chosen set of components. [Internals](docs/internals.md) explains how the parts fit together.
 
 ## Contributing
 

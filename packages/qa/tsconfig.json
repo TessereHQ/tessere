@@ -82,7 +82,7 @@
       "path": "../components/workflow"
     },
     {
-      "path": "../framework"
+      "path": "../runtime"
     },
     {
       "path": "../core"

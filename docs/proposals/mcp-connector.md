@@ -29,7 +29,7 @@ The proposal adds:
 - **Tools for workflows**: a `ConnectorStep` calls one of the server's tools, with `{ tool, arguments }`, and stores what it gives.
 - **Tools for agents**: `Connector(@id)` in an agent's `Tools` offers the model the server's tools, all of them or those its `include` names, with an optional `prefix` before their names.
 - **A tool-provider contract in Core**, so that agents use the tools of any connector that provides them, without depending on MCP.
-- **Closing connectors**: the framework closes the connectors that hold something, such as a session, when the service stops (CONN-005, which nothing implemented).
+- **Closing connectors**: the runtime closes the connectors that hold something, such as a session, when the service stops (CONN-005, which nothing implemented).
 
 ## 2. Calling a tool from a workflow
 
@@ -114,7 +114,7 @@ Workflow ──ConnectorStep─────────────────�
 ```
 
 - **Core** gets a tool-provider contract beside `IConnector`: `IToolProvider`, with `listTools(signal)`, which gives `ProvidedTool`s (name, description, input and output schemas in JSON Schema, and the server's read-only and idempotent claims), and `callTool(name, args, signal)`, which gives a `ProvidedToolResult` (the output as text for a model, whether the tool reports a failure, and its structured content). `isToolProvider` tells whether a connector is one. The contract holds no MCP types, so another connector could provide tools too.
-- **`IConnector`** gets an optional `close()`. The framework's `Processor` calls it on each connector that has one, once the listeners have stopped, and logs a connector that fails to close, as it does for listeners.
+- **`IConnector`** gets an optional `close()`. The runtime's `Processor` calls it on each connector that has one, once the listeners have stopped, and logs a connector that fails to close, as it does for listeners.
 - **`@tessere/connector-mcp`** implements both with the official TypeScript SDK, `@modelcontextprotocol/client`, version 2, the line of the server SDK the MCP listener uses. The SDK negotiates the protocol revision; tests run against the listener's server.
 - **`@tessere/agent`** gets the call type `Agent/Connector`, exported as `ConnectorTools`, whose `$target` is the connector. It refuses a connector that isn't a tool provider when the service starts. An agent's tools are `ToolCall`s and `ConnectorTools`; for each run, the agent expands the second into one tool per remote tool.
 
@@ -123,10 +123,10 @@ Workflow ──ConnectorStep─────────────────�
 | Package                  | Change                                                                                                                          | Files                                                                     |
 | ------------------------ | ------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------- |
 | `@tessere/core`          | `IToolProvider`, `ProvidedTool`, `ProvidedToolResult`, `isToolProvider`; `IConnector.close?()`                                  | `packages/core/src/Connector.ts`                                          |
-| `@tessere/framework`     | `Processor.stop()` closes the connectors after the listeners                                                                    | `packages/framework/src/Processor.ts`                                     |
+| `@tessere/runtime`       | `Processor.stop()` closes the connectors after the listeners                                                                    | `packages/runtime/src/Processor.ts`                                       |
 | `@tessere/agent`         | `Connector(@id)` in `Tools`, with `include` and `prefix`; `ConnectorTools`; `AGENT_TOOLS_UNAVAILABLE` and `AGENT_TOOL_CONFLICT` | `manifest.yaml`, `src/ConnectorTools.ts`, `src/Agent.ts`, `src/Errors.ts` |
 | `@tessere/connector-mcp` | New                                                                                                                             | `packages/components/connector-mcp`                                       |
-| `@tessere/runtime`       | The Standard Distribution includes the MCP connector                                                                            | `services.yaml`, `package.json`                                           |
+| `@tessere/tessere`       | The Standard Distribution includes the MCP connector                                                                            | `services.yaml`, `package.json`                                           |
 | Examples                 | `hello-mcp-client`: a workflow and an agent that use the tools of `hello-mcp`                                                   | `examples/hello-mcp-client`                                               |
 
 ## 7. Alternatives considered
@@ -141,7 +141,7 @@ Workflow ──ConnectorStep─────────────────�
 
 | Phase                       | Contents                                                                                                        |
 | --------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| 1. Core and framework       | The tool-provider contract; `close()`, which the `Processor` calls                                              |
+| 1. Core and runtime         | The tool-provider contract; `close()`, which the `Processor` calls                                              |
 | 2. The connector            | `McpConnector` over Streamable HTTP, for `ConnectorStep`s and as a tool provider                                |
 | 3. Remote tools for agents  | `Connector(@id)` in an agent's `Tools`                                                                          |
 | 4. Distribution and example | The Standard Distribution includes the connector; `examples/hello-mcp-client`; the Reference and the User Guide |
@@ -163,7 +163,7 @@ If the proposal is accepted:
 
 - A new section of requirements, `CMCP-`, is added to the [connector-mcp SPEC](../../packages/components/connector-mcp/SPEC.md): the transport, the request and response of a `ConnectorStep`, `isError` as an answer, the tool provider, the cache, retries and their limits, sessions, closing and the events. They get their ids then, since ids are never reused.
 - AGT-010 says that an agent's tools are also the tools of a connector that provides them, as `Connector(@id)`, with `include` and `prefix`. New requirements say how they are listed for each run, that a run without them ends with `AGENT_TOOLS_UNAVAILABLE` or `AGENT_TOOL_CONFLICT`, that remote calls stop with the run, and what the model is given of a remote failure. AGT-006 and AGT-013 follow, and the agent SPEC lists the new codes.
-- CONN-005 says that the framework closes the connectors when the service stops, and Core's SPEC describes `IConnector.close()` and the tool-provider contract.
+- CONN-005 says that the runtime closes the connectors when the service stops, and Core's SPEC describes `IConnector.close()` and the tool-provider contract.
 - CONN-007 or AGT-043 says that the Standard Distribution includes the MCP connector.
 - The [logger SPEC](../../packages/components/logger/SPEC.md)'s table of events adds the MCP connector's.
 - The open questions of section 9 become open questions of the specification.

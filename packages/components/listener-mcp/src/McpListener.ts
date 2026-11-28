@@ -378,7 +378,7 @@ export class McpListener implements IListener, IInjectable {
     return server;
   }
 
-  // Calls one tool: its workflow or agent, through the framework, with the
+  // Calls one tool: its workflow or agent, through the runtime, with the
   // client's arguments and the parameters the script binds.
   private async call(
     tool: McpTool,

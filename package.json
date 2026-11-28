@@ -20,9 +20,9 @@
   "workspaces": [
     "packages/core",
     "packages/components/*",
-    "packages/framework",
     "packages/runtime",
     "packages/distro",
+    "packages/tessere",
     "packages/qa"
   ],
   "scripts": {

@@ -16,31 +16,33 @@ The specifications are the authority on what each part must do. This guide expla
 - [Core contracts](#core-contracts)
 - [Kinds of component](#kinds-of-component)
 - [Distributions](#distributions)
-- [Using the framework as a library](#using-the-framework-as-a-library)
+- [Using the runtime as a library](#using-the-runtime-as-a-library)
 - [Conventions](#conventions)
 
 ## Architecture
 
-Tessere is built in four layers. Each depends only on the layers below it:
+Tessere is built in layers. Each depends only on the layers below it:
 
 ```
-core  <──  components/*  <──  framework  <──  distributions: runtime (the Standard Distribution) and your own
+core  <──  components/*  <──  runtime  <──  distro  <──  distributions: tessere (the Standard Distribution) and your own
 ```
 
-| Layer          | Package                | What it is                                                                                                                                                                                                                    |
-| -------------- | ---------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **Core**       | `@tessere/core`        | The interfaces and types every other package shares: listeners, connectors, workflows, the project, expressions, logging, events and the service model. No implementations                                                    |
-| **Components** | `@tessere/<component>` | Implementations, each its own package: the workflow engine, listeners, connectors, sinks, the logger, the DSL, the expression engines and the CLI                                                                             |
-| **Framework**  | `@tessere/framework`   | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, and the `tessere` command, `main`, that every distribution runs |
-| **Runtime**    | `@tessere/runtime`     | The Standard Distribution: the framework wired with the standard components. A custom distribution is a package like it                                                                                                       |
+| Layer             | Package                          | What it is                                                                                                                                                                                            |
+| ----------------- | -------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Core**          | `@tessere/core`                  | The interfaces and types every other package shares: listeners, connectors, workflows, the project, expressions, logging, events and the service model. No implementations                            |
+| **Components**    | `@tessere/<component>`           | Implementations, each its own package: the workflow engine, listeners, connectors, sinks, the logger, the DSL, the expression engines and the CLI                                                     |
+| **Runtime**       | `@tessere/runtime`               | Loads a distribution, creates components from a service model, and runs them: `ServiceLocator`, `Builder` and `Processor`; and the runtime engine, `Runtime`, that every distribution runs scripts on |
+| **Distro**        | `@tessere/distro`                | What every distribution is built on: the `tessere` command, `main`, on the runtime engine, and `tessere-distro`, which sets a distribution up                                                         |
+| **Distributions** | `@tessere/tessere`, and your own | The Standard Distribution: `@tessere/distro` wired with the standard components. A custom distribution is a package like it                                                                           |
 
 The rules that keep the layers apart:
 
 - `core` depends on no other package.
-- Components may depend on `core` and on other components, never on the framework or the runtime.
-- The framework depends on `core` and components: those it reads manifests and values with, and those its runtime engine and `tessere` command are built from (the DSL, the CLI and its console, and the test component). It doesn't decide which components a service uses: the distribution's service definition does.
-- A distribution depends on the framework and on the components it wires, and on nothing else, so that a component it leaves out isn't installed with it.
-- Code shared between components belongs in `core` or in another component, not in the framework.
+- Components may depend on `core` and on other components, never on the runtime, `distro` or a distribution.
+- The runtime depends on `core` and components: those it reads manifests and values with, and those its runtime engine is built from (the DSL and the test component). It doesn't decide which components a service uses: the distribution's service definition does.
+- `@tessere/distro` depends on the runtime, and on the CLI and its console, which its `tessere` command is built from.
+- A distribution depends on `@tessere/distro` and on the components it wires, and on nothing else, so that a component it leaves out isn't installed with it.
+- Code shared between components belongs in `core` or in another component, not in the runtime.
 
 `tsc -b` project references reject a dependency cycle between packages, and the madge check in `npm run lint` rejects one within a package.
 
@@ -54,15 +56,15 @@ The rules that keep the layers apart:
 4. **Start.** `Processor.start` starts each of the project's listeners with a workflow resolver, which runs a workflow by id, and the project's config.
 5. **Stop.** On `SIGINT` or `SIGTERM`, `Processor.stop` stops the listeners, each of which lets the requests in progress finish. `ServiceLocator.close` then flushes the shared services that hold anything back, such as the logger.
 
-| Step    | Package              | Code                                                                                           |
-| ------- | -------------------- | ---------------------------------------------------------------------------------------------- |
-| Command | `@tessere/framework` | [Cli.ts](../packages/framework/src/Cli.ts), [Runtime.ts](../packages/framework/src/Runtime.ts) |
-| Load    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                               |
-| Read    | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                                |
-| Build   | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                             |
-| Run     | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                         |
+| Step    | Package                               | Code                                                                                                    |
+| ------- | ------------------------------------- | ------------------------------------------------------------------------------------------------------- |
+| Command | `@tessere/distro`, `@tessere/runtime` | [TessereCli.ts](../packages/distro/src/TessereCli.ts), [Runtime.ts](../packages/runtime/src/Runtime.ts) |
+| Load    | `@tessere/runtime`                    | [ServiceLocator.ts](../packages/runtime/src/ServiceLocator.ts)                                          |
+| Read    | `@tessere/dsl`                        | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                                         |
+| Build   | `@tessere/runtime`                    | [Builder.ts](../packages/runtime/src/Builder.ts)                                                        |
+| Run     | `@tessere/runtime`                    | [Processor.ts](../packages/runtime/src/Processor.ts)                                                    |
 
-`tessere test` uses the same steps, with a test file attached. `TestFileFinder` picks the test files of the path it is given, and finds the script of each: the main files nearest to the test file, which `Dsl.isMainFile` tells by their first block, that hold the file it tests, `quote.tess` for `quote.test.tess`, by importing it or being it, which `Dsl.files` says ([TestFiles.ts](../packages/framework/src/TestFiles.ts)). `Dsl.process` checks the script with each test file's `TestSuite` as a block of its root, given by the `attach` option, so that the test file's references and expressions are checked against the script's definitions and `Config`. `planTests` of `@tessere/test` works out, for each test, the nodes to build in place of the script's: its mocks, and a mock that refuses every call for each other connector and model. `Builder.session` builds only what the test reaches, with those substitutes and the test's `fixtures` given by name, which the expressions of the test file read wherever its manifest's `instantiationScope` or `scope` names them, and `listenerContext` gives the test what a listener would be started with, without starting any. The test runs its call, and checks what it gave, then how the mocks were used ([Runtime.ts](../packages/framework/src/Runtime.ts), [the draft proposal](proposals/testing.md)).
+`tessere test` uses the same steps, with a test file attached. `TestFileFinder` picks the test files of the path it is given, and finds the script of each: the main files nearest to the test file, which `Dsl.isMainFile` tells by their first block, that hold the file it tests, `quote.tess` for `quote.test.tess`, by importing it or being it, which `Dsl.files` says ([TestFiles.ts](../packages/runtime/src/TestFiles.ts)). `Dsl.process` checks the script with each test file's `TestSuite` as a block of its root, given by the `attach` option, so that the test file's references and expressions are checked against the script's definitions and `Config`. `planTests` of `@tessere/test` works out, for each test, the nodes to build in place of the script's: its mocks, and a mock that refuses every call for each other connector and model. `Builder.session` builds only what the test reaches, with those substitutes and the test's `fixtures` given by name, which the expressions of the test file read wherever its manifest's `instantiationScope` or `scope` names them, and `listenerContext` gives the test what a listener would be started with, without starting any. The test runs its call, and checks what it gave, then how the mocks were used ([Runtime.ts](../packages/runtime/src/Runtime.ts), [the draft proposal](proposals/testing.md)).
 
 Two halves make up the **service wiring** the script is checked against and built from:
 
@@ -79,10 +81,10 @@ These packages did the work, in this order:
 tessere run --script index.tess
 │
 ├─ bin.ts             The Standard Distribution's command: hands the distribution,
-│                     its name, version and services.yaml, to the framework's.
+│                     its name, version and services.yaml, to @tessere/distro's.
 ├─ main               Parses the command line and loads .env.
 │
-├─ Runtime.create     Sets up the service locator from packages/runtime/services.yaml:
+├─ Runtime.create     Sets up the service locator from packages/tessere/services.yaml:
 │                     the component packages, their manifests and the shared services.
 │
 └─ Runtime.start      Logs which distribution, and which version, runs the service.
@@ -94,19 +96,19 @@ tessere run --script index.tess
                         The HTTP listener opens port 8080.
 ```
 
-| Step               | Package              | File                                                                                         |
-| ------------------ | -------------------- | -------------------------------------------------------------------------------------------- |
-| Distribution       | `@tessere/runtime`   | [bin.ts](../packages/runtime/src/bin.ts), [services.yaml](../packages/runtime/services.yaml) |
-| Command line       | `@tessere/framework` | [Cli.ts](../packages/framework/src/Cli.ts)                                                   |
-| Runtime            | `@tessere/framework` | [Runtime.ts](../packages/framework/src/Runtime.ts)                                           |
-| Service locator    | `@tessere/framework` | [ServiceLocator.ts](../packages/framework/src/ServiceLocator.ts)                             |
-| Parse and validate | `@tessere/dsl`       | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                              |
-| Build              | `@tessere/framework` | [Builder.ts](../packages/framework/src/Builder.ts)                                           |
-| Run                | `@tessere/framework` | [Processor.ts](../packages/framework/src/Processor.ts)                                       |
+| Step               | Package            | File                                                                                         |
+| ------------------ | ------------------ | -------------------------------------------------------------------------------------------- |
+| Distribution       | `@tessere/tessere` | [bin.ts](../packages/tessere/src/bin.ts), [services.yaml](../packages/tessere/services.yaml) |
+| Command line       | `@tessere/distro`  | [TessereCli.ts](../packages/distro/src/TessereCli.ts)                                        |
+| Runtime            | `@tessere/runtime` | [Runtime.ts](../packages/runtime/src/Runtime.ts)                                             |
+| Service locator    | `@tessere/runtime` | [ServiceLocator.ts](../packages/runtime/src/ServiceLocator.ts)                               |
+| Parse and validate | `@tessere/dsl`     | [Dsl.ts](../packages/components/dsl/src/Dsl.ts)                                              |
+| Build              | `@tessere/runtime` | [Builder.ts](../packages/runtime/src/Builder.ts)                                             |
+| Run                | `@tessere/runtime` | [Processor.ts](../packages/runtime/src/Processor.ts)                                         |
 
 ### The distribution: `services.yaml`
 
-Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and the distribution is the first thing `Runtime.create` takes: its name, its version and its service definition. The Standard Distribution's [bin.ts](../packages/runtime/src/bin.ts) gives the framework's `tessere` command its own, whose service definition is [`packages/runtime/services.yaml`](../packages/runtime/services.yaml), and the command passes it on as `Runtime.create(distribution)`. A different distribution gives its own instead.
+Before it reads your script, the runtime needs to know which block types exist and which classes implement them. That is the distribution's job, and the distribution is the first thing `Runtime.create` takes: its name, its version and its service definition. The Standard Distribution's [bin.ts](../packages/tessere/src/bin.ts) gives the `tessere` command of `@tessere/distro` its own, whose service definition is [`packages/tessere/services.yaml`](../packages/tessere/services.yaml), and the command passes it on as `Runtime.create(distribution)`. A different distribution gives its own instead.
 
 `services.yaml` has four parts:
 
@@ -219,7 +221,7 @@ The HTTP listener registers each route with Fastify and opens its port.
 
 A `POST /hello` request runs through [`HttpListener`](../packages/components/listener-http/src/HttpListener.ts):
 
-1. **Start the execution.** The listener calls `execute` with the request. The framework creates the request's execution context, which holds `config`, `request`, the `session`, with an id of its own, `workflow` and `vars`, and evaluates the listener's `Session` block, if it has one. Everything that follows runs in it, so every log record of the request names its session.
+1. **Start the execution.** The listener calls `execute` with the request. The runtime creates the request's execution context, which holds `config`, `request`, the `session`, with an id of its own, `workflow` and `vars`, and evaluates the listener's `Session` block, if it has one. Everything that follows runs in it, so every log record of the request names its session.
 2. **Map.** The route's first handler evaluates its workflow call's `params` with those values in scope, which gives `{ name: 'Ada' }`. If the expression fails, the response is a 400.
 3. **Run.** The listener calls the workflow resolver with `greet` and the parameters. [`Workflow.run`](../packages/components/workflow/src/index.ts) checks them against the `Params` schema: a missing `name` throws `WorkflowParamsError`, which the listener turns into a 400. Then it runs each step with `config`, `params` and `state` in scope. Its result is the value of the last step, `{ message: 'Hello, Ada!' }`, checked against the `Result` schema. The listener sets it on the execution as `workflow`.
 4. **Respond.** The first of the handler's responders whose `condition` holds builds the response, reading `workflow`. A responder without a condition always matches. If none matched, the next handler would run.
@@ -244,7 +246,7 @@ npm test               # builds, then runs Jest on src/**/*.test.ts
 npm run test:packages  # packs every package and checks the tarballs
 ```
 
-Each command takes package names to act on fewer packages, such as `npm test workflow framework`. Packages import each other through their `dist/`, so rebuild after changing one before you check another. After deleting or renaming source files, run `npm run clean` first, since `tsc -b` doesn't remove stale output. The pre-commit hook runs `lint`, `test` and `test:packages`, as CI does.
+Each command takes package names to act on fewer packages, such as `npm test workflow runtime`. Packages import each other through their `dist/`, so rebuild after changing one before you check another. After deleting or renaming source files, run `npm run clean` first, since `tsc -b` doesn't remove stale output. The pre-commit hook runs `lint`, `test` and `test:packages`, as CI does.
 
 ## Writing a component
 
@@ -364,7 +366,7 @@ A manifest can also add formats to the schema language of scripts, under `format
 
 Choose the timing of each expression carefully:
 
-- **`instantiation`** for settings: an address, a port, a header sent with every call. The framework evaluates the value before it creates the component, and the component receives the value.
+- **`instantiation`** for settings: an address, a port, a header sent with every call. The runtime evaluates the value before it creates the component, and the component receives the value.
 - **`runtime`** for what depends on each event or step: a request's body, a response's status. The component receives an `IResolver` and evaluates it each time, with the names it puts in scope.
 
 ### The class
@@ -507,11 +509,11 @@ Never write to the console (CORE-005). The logger delivers records after the cal
 
 ### Execution context
 
-Everything that handles one incoming event runs in an **execution**, which the framework keeps with `AsyncLocalStorage` and is the only one to start ([SPEC, Execution context](../SPEC.md#execution-context)). An execution holds the values expressions read: `config`; `session`, whose `id` the framework makes and beside which sit the attributes the listener's `Session` block gives (EXC-004); `workflow` and `vars`, which the listener sets as it goes; and the event's own values, such as `request`. Tessere defines no session attribute of its own, not even a correlation id: the script decides what a session holds. The logger ties every record to its session, workflow and step this way (LOG-006), so a component never passes them around.
+Everything that handles one incoming event runs in an **execution**, which the runtime keeps with `AsyncLocalStorage` and is the only one to start ([SPEC, Execution context](../SPEC.md#execution-context)). An execution holds the values expressions read: `config`; `session`, whose `id` the runtime makes and beside which sit the attributes the listener's `Session` block gives (EXC-004); `workflow` and `vars`, which the listener sets as it goes; and the event's own values, such as `request`. Tessere defines no session attribute of its own, not even a correlation id: the script decides what a session holds. The logger ties every record to its session, workflow and step this way (LOG-006), so a component never passes them around.
 
 A component reads the execution through `IExecutionContext`, which it receives by naming `$context` in `construct.args`: `session()` is the session, `values()` the execution's values, `scope()` the workflow and step running, and `get(key)` a value set for the code running now. Two kinds of component do more than read it:
 
-- **A listener** starts each event's execution with the `execute` the `Processor` gives it in its `ListenerContext`, and handles the event inside it. It doesn't hold the store, so it can't start an execution any other way. The framework evaluates the session mapping in the new execution, and tells the listener if it failed; the listener sets its own values, such as `workflow`, through the execution it is given:
+- **A listener** starts each event's execution with the `execute` the `Processor` gives it in its `ListenerContext`, and handles the event inside it. It doesn't hold the store, so it can't start an execution any other way. The runtime evaluates the session mapping in the new execution, and tells the listener if it failed; the listener sets its own values, such as `workflow`, through the execution it is given:
 
   ```ts
   return execute({ values: { request }, session: this.sessionMapping }, async (execution) => {
@@ -535,10 +537,10 @@ Throw an error that extends `DomainError`, with a stable `code`, for a failure t
 
 Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES module tests import `jest` from `@jest/globals`. The packages' tests show the common patterns:
 
-- **An execution context** on `AsyncLocalStorage`, as the framework's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
+- **An execution context** on `AsyncLocalStorage`, as the runtime's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
 - **A memory sink**, which keeps each batch it is given: see [logger's tests](../packages/components/logger/src/index.test.ts).
-- **Creating a type through the service locator**, to test the manifest and the class together: see [framework's tests](../packages/framework/src/ServiceLocator.test.ts).
-- **Running a script end to end** with the runtime engine: see [the framework's tests](../packages/framework/src/Runtime.test.ts), on a distribution of their own, and [the components' end-to-end tests](../packages/qa/src/Components.test.ts), in `packages/qa` (NFR-019).
+- **Creating a type through the service locator**, to test the manifest and the class together: see [the runtime's tests](../packages/runtime/src/ServiceLocator.test.ts).
+- **Running a script end to end** with the runtime engine: see [the runtime's tests](../packages/runtime/src/Runtime.test.ts), on a distribution of their own, and [the components' end-to-end tests](../packages/qa/src/Components.test.ts), in `packages/qa` (NFR-019).
 
 ### Documentation
 
@@ -562,14 +564,14 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 | `IResolver`         | `resolve(context)`                                                                                    | Expression engines, and the builder for plain values             | Components with run-time values      |
 | `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                                     | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder              |
 | `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                                    | `Logger` in `@tessere/logger`                                    | Every component, for the system log  |
-| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)`      | `ExecutionContextStore` in `@tessere/framework`                  | The workflow, the logger             |
+| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)`      | `ExecutionContextStore` in `@tessere/runtime`                    | The workflow, the logger             |
 | `ExecutionStarter`  | `(input, fn) => result`, where `fn` receives the `Execution`                                          | `Processor`                                                      | Listeners                            |
 | `ILogSink`          | `write(records)`, `flush()`                                                                           | Sinks, such as `ConsoleSink`                                     | The logger                           |
-| `IEventEmitter`     | `emit(name, data)`                                                                                    | The framework, one per instance                                  | Components that declare events       |
-| `IEventSubscriber`  | `receive(event)`                                                                                      | `Logger`, and any subscriber a distribution adds                 | The framework                        |
+| `IEventEmitter`     | `emit(name, data)`                                                                                    | The runtime, one per instance                                    | Components that declare events       |
+| `IEventSubscriber`  | `receive(event)`                                                                                      | `Logger`, and any subscriber a distribution adds                 | The runtime                          |
 | `DomainError`       | An `Error` subclass with a stable `code`                                                              | Components' expected errors                                      | Workflows, listeners                 |
 
-Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the framework doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
+Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the runtime doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
 
 ## Kinds of component
 
@@ -582,7 +584,7 @@ A listener receives events from outside, such as HTTP requests or Kafka messages
 
 For each event, a listener:
 
-1. handles the event in an execution it starts with `execute`, with the event's values and its `Session` mapping, which the framework evaluates ([Execution context](#execution-context)). A mapping that fails doesn't fail the event: its session has only its id, and the listener emits an event that says so;
+1. handles the event in an execution it starts with `execute`, with the event's values and its `Session` mapping, which the runtime evaluates ([Execution context](#execution-context)). A mapping that fails doesn't fail the event: its session has only its id, and the listener emits an event that says so;
 2. finds the route that matches the event, and rejects an event that matches none;
 3. maps the event to a workflow's parameters, with the execution's values in scope, such as `request`;
 4. runs the workflow through `workflowResolver`, sets its result on the execution as `workflow`, and rejects the event if the workflow throws a `WorkflowParamsError`;
@@ -595,13 +597,13 @@ What a route, a handler or a responder is depends on the protocol, so the listen
 
 A listener that tests can send events implements Core's `IInjectable`: `inject(context, event)` handles one event as `start` would have it handle one it receives, with the same `ListenerContext`, in an execution of its own, but without being started: no port, timer or watcher, and nothing kept on the instance that `start` would refuse, since a test builds the listener and never starts it. It resolves with what the listener would have sent, or, for a listener nobody waits for, how the run ended, and rejects an event it can't take. Declare both shapes in the type's manifest, as `inject`, beside its `schema`: `event`, which `tessere test` checks a test's event against, and `reply`. Keep what the constructor does free of the outside world, such as opening a directory, and do it in `start`. Don't return a type of a third-party library from `inject`, whose declarations may need Node's types; declare the reply as a type of your own. The HTTP listener builds the same Fastify server as `start` and sends the event with Fastify's `inject`; the schedule listener handles the time as when it is due; the filesystem listener matches the change to a watcher as for a change it sees; the MCP listener runs the tool's call in an execution, as a `tools/call` request does ([the draft proposal](proposals/testing.md)).
 
-A listener that lets a client follow a run (RSP-004) runs the workflow with a progress channel, set under Core's `PROGRESS` key with the `withValue` of its `$context`, around its call of `workflowResolver`. Workflows and agents report their start and an agent's text to it, and the framework's emitter offers it every event emitted during the run. Extend Core's `ProgressChannel`, which decides from the script's `ProgressOptions` what reaches the client, in which form and in which order; implement `opened`, which a run's start calls, `send`, which delivers one item in the protocol, and `formFailed`. Wait for `drained()` before sending the response, and call `cancel()` when the client goes away. Declare the `Stream`-like block and its `Event` blocks as nested types of kind `stream` and `stream-event`, exported as Core's `ProgressOptions` and `ProgressEventForm`. The HTTP listener's `EventStream` and the MCP listener's progress channel are the examples.
+A listener that lets a client follow a run (RSP-004) runs the workflow with a progress channel, set under Core's `PROGRESS` key with the `withValue` of its `$context`, around its call of `workflowResolver`. Workflows and agents report their start and an agent's text to it, and the runtime's emitter offers it every event emitted during the run. Extend Core's `ProgressChannel`, which decides from the script's `ProgressOptions` what reaches the client, in which form and in which order; implement `opened`, which a run's start calls, `send`, which delivers one item in the protocol, and `formFailed`. Wait for `drained()` before sending the response, and call `cancel()` when the client goes away. Declare the `Stream`-like block and its `Event` blocks as nested types of kind `stream` and `stream-event`, exported as Core's `ProgressOptions` and `ProgressEventForm`. The HTTP listener's `EventStream` and the MCP listener's progress channel are the examples.
 
 ### Connectors
 
 A connector implements `IConnector`, and makes one call to another system for each `do(request)`. Declare the request and response types it uses, even though `IConnector` types them as `unknown` (CORE-007), and document them for script authors, since a `ConnectorStep`'s `options` are the request and its stored value is the response.
 
-Declare the request in the type's manifest too, as `request`, beside its `schema`: an object schema of what a step's `options` hold. The framework refuses a connector type without one when it loads a distribution, and `tessere validate` checks every step's `options` against it, with the request's own `x-tessere` options for where an expression may be written: give `expression: runtime` to each field a run may compute, and leave it out of a field that must be fixed in the script, such as the Postgres connector's `sql`. A field may refer to a block nested in the connector, with `reference` and `within: connector`, as the Postgres connector's `query` refers to one of its `Queries`; the step then receives that block's instance. `exactlyOne` and `atMostOne` work on the request's keys. The connector still checks what `do` receives, since it gets the request only when the step runs. This is a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests). Emit an event for each call, and one for a call that fails for good, without secrets in the data. A connector is created once and shared by every step that refers to it, so it must not keep state between calls that one call could see from another. A connector that holds something between calls, such as a connection or a session, implements `close()`, which the framework calls when the service stops (CONN-005).
+Declare the request in the type's manifest too, as `request`, beside its `schema`: an object schema of what a step's `options` hold. The runtime refuses a connector type without one when it loads a distribution, and `tessere validate` checks every step's `options` against it, with the request's own `x-tessere` options for where an expression may be written: give `expression: runtime` to each field a run may compute, and leave it out of a field that must be fixed in the script, such as the Postgres connector's `sql`. A field may refer to a block nested in the connector, with `reference` and `within: connector`, as the Postgres connector's `query` refers to one of its `Queries`; the step then receives that block's instance. `exactlyOne` and `atMostOne` work on the request's keys. The connector still checks what `do` receives, since it gets the request only when the step runs. This is a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests). Emit an event for each call, and one for a call that fails for good, without secrets in the data. A connector is created once and shared by every step that refers to it, so it must not keep state between calls that one call could see from another. A connector that holds something between calls, such as a connection or a session, implements `close()`, which the runtime calls when the service stops (CONN-005).
 
 Declare the response too, as `response`: an object schema of what `do` gives, which a step stores. A test's mock of the connector is checked against it, so that a mock can't give what the connector never would; give a default to what a mock may leave out, such as the HTTP connector's `headers`, and none to what follows from another field, such as Postgres's `row`, which is the first of `rows` ([the draft proposal](proposals/testing.md)).
 
@@ -668,18 +670,18 @@ An event subscriber implements `IEventSubscriber`: `receive(event)` is called fo
 
 ## Distributions
 
-A distribution is the framework wired with a chosen set of components, and what `ServiceLocator.create` loads: a service definition, `services.yaml`, whose component packages and shared services are resolved from the definition's own folder, so that they are the distribution's own dependencies ([From script to running service](#from-script-to-running-service)). The Standard Distribution, [`@tessere/runtime`](../packages/runtime), is one. How to build one, choose its components with `tessere-distro`, and publish it as an npm package or an image is in [Building a distribution](distro.md), for distribution maintainers.
+A distribution is the runtime wired with a chosen set of components, with the `tessere` command of `@tessere/distro`, and what `ServiceLocator.create` loads: a service definition, `services.yaml`, whose component packages and shared services are resolved from the definition's own folder, so that they are the distribution's own dependencies ([From script to running service](#from-script-to-running-service)). The Standard Distribution, [`@tessere/tessere`](../packages/tessere), is one. How to build one, choose its components with `tessere-distro`, and publish it as an npm package or an image is in [Building a distribution](distro.md), for distribution maintainers.
 
-## Using the framework as a library
+## Using the runtime as a library
 
-The runtime engine is also a library, in `@tessere/framework`. This is what `tessere run` does:
+The runtime engine is also a library, in `@tessere/runtime`. This is what `tessere run` does:
 
 ```ts
 import { once } from 'node:events';
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 // The Standard Distribution: its name, its version and its service
-// definition, which ships with the runtime package.
-import { distribution } from '@tessere/runtime';
+// definition, which ships with its package.
+import { distribution } from '@tessere/tessere';
 
 const runtime = await Runtime.create(distribution);
 const { diagnostics, project } = await runtime.start('examples/hello/index.tess');
@@ -692,12 +694,12 @@ if (project !== null) {
 await runtime.close();
 ```
 
-`runtime.validate(path)` only checks the script. Your own distribution is a package like `@tessere/runtime`, with the components you choose; [Building a distribution](distro.md) shows how to build one.
+`runtime.validate(path)` only checks the script. Your own distribution is a package like `@tessere/tessere`, with the components you choose; [Building a distribution](distro.md) shows how to build one.
 
 To put the pieces together yourself, with or without a script, use `ServiceLocator`, `Builder` and `Processor`:
 
 ```ts
-import { Builder, Processor, ServiceLocator } from '@tessere/framework';
+import { Builder, Processor, ServiceLocator } from '@tessere/runtime';
 
 // The distribution: its components and shared services.
 const locator = await ServiceLocator.create('./services.yaml');
@@ -722,7 +724,7 @@ const listener = await locator.instantiate('HttpListener', {
 });
 ```
 
-The [framework's README](../packages/framework/README.md) has the details.
+The [runtime's README](../packages/runtime/README.md) has the details.
 
 > **Not available yet.** A typed API for wiring components in TypeScript (FW-010): for now, a library user builds a service model, or the instances, by hand.
 

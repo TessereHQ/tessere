@@ -9,7 +9,7 @@
  *
  * Examples:
  *   npm run clean
- *   npm run clean core framework
+ *   npm run clean core runtime
  *
  * The script deletes each selected package's `dist/` directory and `tsconfig.tsbuildinfo` file.
  * Removing the directory, rather than using `tsc -b --clean`, also removes output left behind by

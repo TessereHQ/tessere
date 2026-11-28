@@ -102,7 +102,7 @@ export type AgentTool = ToolCall | ConnectorTools;
  * gives the model its instructions, the prompt and its tools, which are
  * workflows, other agents and the tools of connectors, runs the tools the
  * model asks for, and returns
- * the model's answer, checked against its `Result`. To the framework it is a
+ * the model's answer, checked against its `Result`. To the runtime it is a
  * workflow, which listeners start by id (CORE-009).
  *
  * It runs in the scope of its execution with its id (EXC-005), as a workflow

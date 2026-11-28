@@ -3,7 +3,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
 // What the manifests of the components accept and refuse, and the service

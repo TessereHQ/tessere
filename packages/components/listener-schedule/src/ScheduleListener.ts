@@ -268,7 +268,7 @@ export class ScheduleListener implements IListener, IInjectable {
   }
 
   // Handles one time a schedule is due in an execution of its own (LSN-007),
-  // with the schedule as `schedule`, and whose session the framework gives
+  // with the schedule as `schedule`, and whose session the runtime gives
   // from the session mapping (EXC-004). A mapping that fails doesn't fail the
   // run: the listener reports it first. Each time ends in exactly one of
   // run.completed, run.rejected, run.failed and run.skipped.
@@ -344,7 +344,7 @@ export class ScheduleListener implements IListener, IInjectable {
 
   // Runs the schedule's call: maps its parameters, starts its workflow or
   // agent, and keeps the result as `workflow` or `agent`. An agent is a
-  // workflow to the framework, so the workflow resolver starts both.
+  // workflow to the runtime, so the workflow resolver starts both.
   // Parameters come from the script and its config, never from a client, so
   // parameters that can't be mapped, or that the workflow rejects, are the
   // script's mistake.

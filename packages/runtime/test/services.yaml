@@ -1,0 +1,37 @@
+# The service definition of the distribution the runtime's tests run
+# scripts on: the tests' own (NFR-018), with only the components they use, so
+# that what the Standard Distribution wires can't change what they test. It
+# lives in the package, and not in a temporary directory, because the
+# packages it lists are resolved from where it is.
+
+root: Project
+testRoot: TestSuite
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/listener-schedule'
+  - '@tessere/connector-http'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']

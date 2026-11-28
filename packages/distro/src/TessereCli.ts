@@ -5,8 +5,8 @@ import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/c
 import Console from '@tessere/console';
 import type { Diagnostic } from '@tessere/dsl';
 import { passed, reportLines } from '@tessere/test';
-import type { Distribution } from './Distribution';
-import { Runtime, TEST_FILES } from './Runtime';
+import type { Distribution } from '@tessere/runtime';
+import { Runtime, TEST_FILES } from '@tessere/runtime';
 
 // The `tessere` command (RT-014): its CLI definition, the same for every
 // distribution, which gives it its name, its version and the components its

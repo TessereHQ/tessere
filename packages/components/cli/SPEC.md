@@ -4,7 +4,7 @@ This document specifies the CLI component in detail. It is part of the Tessere s
 
 > This document is a skeleton. The CLI will be specified here as it is designed.
 
-The CLI is a general-purpose component (CLI-010). It knows how to parse a command line and run commands, but not which commands exist or what they do: those come from a **CLI definition** that its user provides. In Tessere, the framework holds the CLI definition for the `tessere` command, which every distribution runs (RT-014).
+The CLI is a general-purpose component (CLI-010). It knows how to parse a command line and run commands, but not which commands exist or what they do: those come from a **CLI definition** that its user provides. In Tessere, `@tessere/distro` holds the CLI definition for the `tessere` command, which every distribution runs (RT-014).
 
 ## 1. CLI definition
 

@@ -32,9 +32,9 @@ const quiet: ILogger = {
 
 type Frame = { values: Map<ScopeKey<unknown>, unknown>; scope: ExecutionScope };
 
-// The framework's part, as far as a listener that streams needs it: it
+// The runtime's part, as far as a listener that streams needs it: it
 // starts executions, and keeps values for the code a listener runs.
-class Framework implements IExecutionContext {
+class Runtime implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();
 
   readonly execute: ExecutionStarter = (input, fn) => {
@@ -85,16 +85,16 @@ class Events implements IEventEmitter {
   }
 }
 
-// Reports an event as the framework's emitter does: to the channel of the
+// Reports an event as the runtime's emitter does: to the channel of the
 // code running now, if it wants it, with the public part of its data.
 function emit(
-  framework: Framework,
+  runtime: Runtime,
   name: string,
   data: Record<string, unknown>,
   publicPart: Record<string, unknown> = data,
 ): void {
-  const progress = framework.get(PROGRESS);
-  const scope = framework.scope();
+  const progress = runtime.get(PROGRESS);
+  const scope = runtime.scope();
   if (progress?.accepts(name, scope) === true) {
     progress.event({
       name,
@@ -110,7 +110,7 @@ function emit(
 }
 
 // How a test's workflow or agent runs: with the channel it finds, if any.
-type Run = (progress: IProgress | undefined, framework: Framework, params: WorkflowRequest) => Promise<unknown>;
+type Run = (progress: IProgress | undefined, runtime: Runtime, params: WorkflowRequest) => Promise<unknown>;
 
 const running: HttpListener[] = [];
 
@@ -127,7 +127,7 @@ async function serve(
     validators?: Validator[];
   } = {},
 ): Promise<{ url: string; events: Events }> {
-  const framework = new Framework();
+  const runtime = new Runtime();
   const events = new Events();
   const listener = new HttpListener(
     'api',
@@ -136,7 +136,7 @@ async function serve(
     undefined,
     quiet,
     events,
-    framework,
+    runtime,
   );
   const params = {
     resolve: ({ request }: Record<string, unknown>) => Promise.resolve((request as { body: unknown }).body),
@@ -159,8 +159,8 @@ async function serve(
   );
   listener.setRoutes([new Route('ask', 'POST', '/ask', [handler])]);
   const resolve: WorkflowResolver = (id, request) =>
-    framework.within({ workflowId: id, stepId: undefined }, () => run(framework.get(PROGRESS), framework, request));
-  await listener.start({ workflowResolver: resolve, config: {}, execute: framework.execute });
+    runtime.within({ workflowId: id, stepId: undefined }, () => run(runtime.get(PROGRESS), runtime, request));
+  await listener.start({ workflowResolver: resolve, config: {}, execute: runtime.execute });
   running.push(listener);
   const address = (listener as unknown as { server: { server: { address: () => { port: number } } } }).server.server;
   return { url: `http://127.0.0.1:${address.address().port}/ask`, events };
@@ -187,11 +187,11 @@ function eventsOf(text: string): { event: string; data: unknown }[] {
 }
 
 // An agent that starts, uses a tool, and writes its answer in two pieces.
-const shippingAssistant: Run = (progress, framework) => {
+const shippingAssistant: Run = (progress, runtime) => {
   const run = progress?.started('assistant');
-  emit(framework, 'tool.started', { tool: 'shipping-cost', secret: 'x' }, { tool: 'shipping-cost' });
-  framework.within({ workflowId: 'shipping-cost' }, () => {
-    emit(framework, 'step.completed', { output: 'x' }, {});
+  emit(runtime, 'tool.started', { tool: 'shipping-cost', secret: 'x' }, { tool: 'shipping-cost' });
+  runtime.within({ workflowId: 'shipping-cost' }, () => {
+    emit(runtime, 'step.completed', { output: 'x' }, {});
   });
   if (run !== undefined) {
     progress?.partial(run, { answer: 'It costs' });
@@ -296,11 +296,11 @@ describe('a streaming call', () => {
   });
 
   it("sends the events of the runs the call's own runs only with nested, and their text only with nestedText", async () => {
-    const run: Run = (progress, framework) => {
+    const run: Run = (progress, runtime) => {
       const own = progress?.started('assistant');
-      framework.within({ workflowId: 'advisor' }, () => {
+      runtime.within({ workflowId: 'advisor' }, () => {
         const nested = progress?.started('advisor');
-        emit(framework, 'tool.completed', { tool: 'boxes' });
+        emit(runtime, 'tool.completed', { tool: 'boxes' });
         if (nested !== undefined) {
           progress?.text(nested, 'Use a box.');
           progress?.retry(nested);

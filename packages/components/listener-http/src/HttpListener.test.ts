@@ -49,7 +49,7 @@ class Logs implements ILogger {
 
 type Frame = { holder: { values: ExecutionValues } };
 
-// Executions as the framework starts them, on AsyncLocalStorage, with session
+// Executions as the runtime starts them, on AsyncLocalStorage, with session
 // ids counted from 1, and the values a listener sets on them. The session is
 // what the mapping gives against the config and the event's values, or only
 // the id, with the error, when it fails.
@@ -146,7 +146,7 @@ function listenerOf(
   return { listener, events, sessions };
 }
 
-// What the framework starts a listener with: here, a workflow resolver that
+// What the runtime starts a listener with: here, a workflow resolver that
 // answers with an empty result.
 function contextOf(sessions = new Sessions(), workflowResolver: WorkflowResolver = () => Promise.resolve({})) {
   return { workflowResolver, config: {}, execute: sessions.execute } satisfies ListenerContext;
