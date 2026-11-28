@@ -1,12 +1,21 @@
 export { BUILT_IN_RESPONSES, HttpListener } from './HttpListener';
-export type { HttpListenerConfig, HttpListenerEvent, HttpListenerOptions, HttpReply } from './HttpListener';
+export type {
+  HttpListenerConfig,
+  HttpListenerEvent,
+  HttpListenerExtension,
+  HttpListenerOptions,
+  HttpReply,
+} from './HttpListener';
 export { Handler } from './Handler';
+export type { HandlerOptions } from './Handler';
 export { Route } from './Route';
 export type { HttpMethod, RouteExtension } from './Route';
 export { HttpResponder } from './HttpResponder';
+export type { HttpResponderOptions } from './HttpResponder';
 export { Validator, ValidatorResponder } from './Validator';
-export type { ValidatorPart, ValidatorResult } from './Validator';
+export type { ValidatorOptions, ValidatorPart, ValidatorResponderOptions, ValidatorResult } from './Validator';
 export { AgentCall, WorkflowCall } from './WorkflowCall';
+export type { WorkflowCallOptions } from './WorkflowCall';
 export type {
   CheckError,
   CheckProblem,

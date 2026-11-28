@@ -131,9 +131,7 @@ async function serve(
   const events = new Events();
   const listener = new HttpListener(
     'api',
-    undefined,
     { port: 0, host: '127.0.0.1', keepAlive: options.keepAlive },
-    undefined,
     quiet,
     events,
     runtime,
@@ -144,19 +142,20 @@ async function serve(
   const stream = 'stream' in options ? options.stream : new ProgressOptions(undefined);
   const call =
     options.agent === false
-      ? new WorkflowCall('assistant', params, stream)
-      : new AgentCall('assistant', params, stream);
-  const answer = new HttpResponder('answer', undefined, undefined, undefined, {
-    resolve: ({ agent, workflow }) => Promise.resolve({ answer: agent ?? workflow }),
+      ? new WorkflowCall('assistant', { params, stream })
+      : new AgentCall('assistant', { params, stream });
+  const answer = new HttpResponder({
+    id: 'answer',
+    body: {
+      resolve: ({ agent, workflow }) => Promise.resolve({ answer: agent ?? workflow }),
+    },
   });
-  const handler = new Handler(
-    undefined,
-    call instanceof AgentCall ? undefined : call,
-    call instanceof AgentCall ? call : undefined,
-    undefined,
-    [answer],
-    options.validators,
-  );
+  const handler = new Handler({
+    workflow: call instanceof AgentCall ? undefined : call,
+    agent: call instanceof AgentCall ? call : undefined,
+    responders: [answer],
+    validators: options.validators,
+  });
   listener.setRoutes([new Route('ask', 'POST', '/ask', [handler])]);
   const resolve: WorkflowResolver = (id, request) =>
     runtime.within({ workflowId: id, stepId: undefined }, () => run(runtime.get(PROGRESS), runtime, request));
@@ -257,15 +256,16 @@ describe('a streaming call', () => {
   it("answers with a validator's response, without a stream or a run, when the request doesn't pass it", async () => {
     let ran = false;
     const asked = new Validator(
-      'asked',
-      undefined,
-      undefined,
-      undefined,
-      undefined,
-      { resolve: ({ request }) => Promise.resolve('question' in (request as { body: object }).body) },
-      new ValidatorResponder(undefined, 422, undefined, {
-        resolve: () => Promise.resolve({ message: 'Ask something' }),
+      new ValidatorResponder({
+        statusCode: 422,
+        body: {
+          resolve: () => Promise.resolve({ message: 'Ask something' }),
+        },
       }),
+      {
+        id: 'asked',
+        condition: { resolve: ({ request }) => Promise.resolve('question' in (request as { body: object }).body) },
+      },
     );
     const { url, events } = await serve(
       () => {

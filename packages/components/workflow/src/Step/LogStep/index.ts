@@ -1,8 +1,19 @@
-import type { IEventEmitter, IResolver, LogLevelName } from '@tessere/core';
+import type { IEventEmitter, IResolver } from '@tessere/core';
 import type { StepContext, StepOutcome } from '../../Context';
 import { AbstractStep } from '../AbstractStep';
+import type { StepOptions } from '../AbstractStep';
 
 export const TYPE = 'LogStep';
+
+/**
+ * What a LogStep may take besides its id and its emitter, whose level and
+ * message are the block's (CORE-039). It has no `Result`, since it produces
+ * no value.
+ */
+export type LogStepOptions = Pick<StepOptions, 'description' | 'condition' | 'logLevel'> & {
+  /** Produces the data of the record. Undefined for none. */
+  data?: IResolver | undefined;
+};
 
 /** The one event a log step emits. */
 export type LogStepEvent = 'outcome.logged';
@@ -21,15 +32,15 @@ export class LogStep extends AbstractStep {
    * @param events The step's emitter, which gives the event the block's level
    *   and message.
    */
+  private readonly data: IResolver | undefined;
+
   constructor(
     id: string,
-    description: string | undefined,
-    private readonly data: IResolver | undefined,
     private readonly events: IEventEmitter<LogStepEvent>,
-    condition?: IResolver,
-    logLevel?: LogLevelName,
+    options: LogStepOptions = {},
   ) {
-    super(id, TYPE, { description, condition, logLevel });
+    super(id, TYPE, { description: options.description, condition: options.condition, logLevel: options.logLevel });
+    this.data = options.data;
   }
 
   /** A log step never stores a value, so it stores none when it is skipped either. */

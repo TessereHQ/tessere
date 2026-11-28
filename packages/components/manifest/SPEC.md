@@ -200,6 +200,7 @@ Requirements:
   - A property of the type's schema, by its name, such as `description` or `Config`.
   - A special value, whose name starts with `$`: `$id`, the instance's id, which for an id that is a reference is the id it refers to, without `@` (DSL-107); `$target`, for an id that is a reference, the instance of the definition it refers to, such as the workflow an agent's `Workflow(@id)` tool calls; `$attributes`, an object holding all of the block's attribute values, for types whose attributes are open-ended, such as `Config`; `$events`, the instance's event emitter (CORE-039); or `$context`, the service's executions, as `IExecutionContext` (EXC-002); or `$formats`, the formats of the distribution (SCH-021).
   - A shared service from the service definition, as `@Name` (CORE-024).
+  - An object whose values are entries of the forms above, by key, such as `{ id: $id, store, responders: Responders }`. The constructor receives one object, with each key's value, and without the keys whose value is `undefined`. A key without a value, written `{ store }`, names the property of the same name.
 
   The `$` prefix keeps special values apart from properties, so that a type can also have an attribute named `id`. A property that is not given, and has no default, MUST be passed as `undefined`. `construct.calls` MAY list methods to call, in order, after construction, with arguments named in the same way.
 
@@ -244,7 +245,7 @@ Manifests are written by component authors, and they are checked when a componen
 - **CORE-031** (MUST) The Tessere project MUST provide a way to verify a component package's manifest, for component authors to run before they publish. Verification MUST validate the manifest against the meta-schema (CORE-030), and MUST also check the rules a schema cannot express:
   - Each type's `export` exists in the package and, where Core defines an interface for its `kind`, implements it ([CORE-019](../../core/SPEC.md#1-component-contract)).
   - Property names follow CORE-028, and upper-case properties have one of the forms it allows.
-  - Every `construct` argument names a property of the type's schema, a special value (`$id`, `$target`, `$attributes`, `$events`, `$context`, `$formats`), or a shared service (CORE-020), and `$target` only for a type whose id is a reference.
+  - Every `construct` argument, and every value of an argument written as an object, names a property of the type's schema, a special value (`$id`, `$target`, `$attributes`, `$events`, `$context`, `$formats`), or a shared service (CORE-020), and `$target` only for a type whose id is a reference.
   - Every name in an `exactlyOne` or `atMostOne` is a property of the type's schema, and none of them is `required`.
   - `firstMatch` is on collections only, and its `attribute`, and its `per` if it gives one, are properties of every type the collection accepts.
   - `inline` is on collections only. No type is accepted by two inline collections of the same schema, and a schema has at most one inline collection of schema blocks, so that each block written in a body belongs to one collection (DSL-126).

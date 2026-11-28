@@ -28,6 +28,17 @@ export interface IResolver {
   readonly origin?: ResolverOrigin | undefined;
 }
 
+/**
+ * A resolver built in code: it calls a function with the context it is
+ * evaluated in, as an expression reads it. Code that creates components
+ * without a script (FW-009) gives one where a script writes an expression,
+ * such as a DataStep's `resolver = {{ ... }}`. The function may be async; an
+ * error it throws rejects the promise `resolve` returns.
+ */
+export function resolver(read: (context: ExpressionContext) => unknown): IResolver {
+  return { resolve: async (context) => await read(context) };
+}
+
 export class DataResolver implements IResolver {
   constructor(protected data: unknown) {
     // No initialization needed for this simple resolver

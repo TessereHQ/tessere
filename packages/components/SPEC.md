@@ -31,6 +31,19 @@ Every duration a component exposes is in milliseconds (NFR-014). For components 
 
 A component that has a specific need for another unit records the reason in its own `SPEC.md`, and names the setting with its unit, such as `ttlSeconds` (NFR-014).
 
+## Constructors
+
+A script never calls a constructor: the service locator does, with the arguments `construct.args` lists (CORE-020). Code that creates components with `new` calls it directly, such as with `@tessere/framework` (FW-009), so a constructor is written to be read at its call site, where its types are checked (FW-010):
+
+- First, positionally, what the component can't do without: its id, when its type requires one, the properties it needs, and what is injected, such as `$context`, `$events` and `@Logger`.
+- Then one object, last and optional, with everything it may leave out, by name: the attributes and the child blocks a script may omit, and an id its type makes optional. Its type is exported as `<Class>Options`, such as `HandlerOptions`, and a key is undefined to leave the value out. The manifest builds the object with an argument written as an object of names, such as `{ id: $id, store, responders: Responders }` (CORE-020).
+
+```ts
+const handler = new Handler({ workflow: call, responders: [new HttpResponder({ id: 'greeting', body })] });
+```
+
+So that a call site never passes `undefined` for a value it doesn't give, and arguments of the same type, such as the resolvers of a responder's `condition`, `headers` and `body`, can't be swapped without the compiler noticing. `project`, `workflow` and `listener-http` follow this, with the types the OpenAPI listener takes from the HTTP listener; other components move to it when they are next changed.
+
 ## Unit tests
 
 Each module of a component has its own unit tests, beside it in `src/` (NFR-015). For components this means:

@@ -4,17 +4,16 @@ import type { Operation } from '@tessere/openapi';
 import { givenStatuses, keyCovers, unanswered } from './Statuses';
 
 function responder(id: string | undefined, status: number | undefined): HttpResponder {
-  return new HttpResponder(id, undefined, status, undefined, undefined);
+  return new HttpResponder({ id, statusCode: status });
 }
 
 describe('the statuses of a route', () => {
   it("are its responders', 200 for one without, named by id or by place", () => {
     const handlers = [
-      new Handler('check', undefined, undefined, undefined, [responder(undefined, 401)]),
-      new Handler(undefined, undefined, undefined, undefined, [
-        responder('found', undefined),
-        ...Array.from({ length: 12 }, () => responder(undefined, 404)),
-      ]),
+      new Handler({ id: 'check', responders: [responder(undefined, 401)] }),
+      new Handler({
+        responders: [responder('found', undefined), ...Array.from({ length: 12 }, () => responder(undefined, 404))],
+      }),
     ];
     const given = givenStatuses(handlers);
     expect(given.slice(0, 4)).toEqual([

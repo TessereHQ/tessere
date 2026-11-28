@@ -1,5 +1,6 @@
 /**
- * Validates the scripts of the examples and the docs against the distributions they run on.
+ * Validates the scripts of the examples and the docs against the distributions they run on, and
+ * type-checks the examples in TypeScript.
  *
  * Usage:
  *   npm run lint [examples]
@@ -7,7 +8,10 @@
  *
  * `npm run lint` runs this as its `examples` step, after the build; run directly, it needs the
  * packages built. It accepts no arguments. Each directory in `examples/` must hold its script at
- * `index.tess` or `src/index.tess`; the docs' script is `docs/index.tess`. A script runs on the
+ * `index.tess` or `src/index.tess`, or else be an example in TypeScript, which wires the
+ * components up in code and has a `tsconfig.json`: it is type-checked with `tsc -p` against the
+ * built packages' declarations, and any error fails the check. The docs' script is
+ * `docs/index.tess`. A script runs on the
  * distribution whose `services.yaml` is in its example's directory, if there is one, and on the
  * Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
  * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
@@ -23,35 +27,43 @@ import { join, relative } from 'node:path';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { distribution as standard } from '@tessere/tessere';
 import { passed, reportLines } from '@tessere/test';
-import { root } from './workspace.mjs';
+import { root, spawn } from './workspace.mjs';
 
 // Keeps the system log out of the output.
 const env = { LOG_LEVEL: 'fatal' };
 
 // Each script, with the distribution it runs on: the Standard Distribution,
 // or one with the service definition of the example's own and the
-// Standard Distribution's packages.
-function scripts() {
-  const found = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), distribution: standard }];
-  const examples = join(root, 'examples');
-  for (const entry of readdirSync(examples, { withFileTypes: true })) {
+// Standard Distribution's packages. And the directory of each example in
+// TypeScript.
+function examples() {
+  const scripts = [{ dir: join(root, 'docs'), script: join(root, 'docs/index.tess'), distribution: standard }];
+  const typescript = [];
+  const folder = join(root, 'examples');
+  for (const entry of readdirSync(folder, { withFileTypes: true })) {
     if (!entry.isDirectory()) {
       continue;
     }
-    const dir = join(examples, entry.name);
+    const dir = join(folder, entry.name);
     const script = ['index.tess', 'src/index.tess'].map((path) => join(dir, path)).find((path) => existsSync(path));
     if (script === undefined) {
-      console.error(`examples/${entry.name} has no script: put it at index.tess or src/index.tess.`);
+      if (existsSync(join(dir, 'tsconfig.json'))) {
+        typescript.push(dir);
+        continue;
+      }
+      console.error(
+        `examples/${entry.name} has no script: put it at index.tess or src/index.tess, or give an example in TypeScript a tsconfig.json.`,
+      );
       process.exit(1);
     }
     const own = join(dir, 'services.yaml');
-    found.push({
+    scripts.push({
       dir,
       script,
       distribution: existsSync(own) ? { ...standard, name: relative(root, dir), services: own } : standard,
     });
   }
-  return found;
+  return { scripts, typescript };
 }
 
 // Whether a directory, outside node_modules, holds test files.
@@ -62,8 +74,8 @@ function hasTests(dir) {
 
 let failed = 0;
 let tested = 0;
-const checked = scripts();
-for (const { dir, script, distribution } of checked) {
+const { scripts, typescript } = examples();
+for (const { dir, script, distribution } of scripts) {
   const runtime = await Runtime.create(distribution, { env });
   const on = distribution === standard ? 'the Standard Distribution' : relative(root, distribution.services);
   try {
@@ -102,8 +114,24 @@ for (const { dir, script, distribution } of checked) {
   }
 }
 
+// An example in TypeScript calls the components' constructors, so a change
+// to one of them shows here. tsc reports what is wrong itself.
+for (const dir of typescript) {
+  if (spawn('typescript/bin/tsc', ['-p', relative(root, dir)]) !== 0) {
+    failed += 1;
+    console.error(`${relative(root, dir)} does not type-check.`);
+  }
+}
+
+const total = scripts.length + typescript.length;
 if (failed > 0) {
-  console.error(`${failed} of ${checked.length} example scripts are not valid, or their tests fail.`);
+  console.error(`${failed} of ${total} examples are not valid, their tests fail, or they don't type-check.`);
   process.exit(1);
 }
-process.stderr.write(`All ${checked.length} example scripts are valid, and the tests of ${tested} of them pass.\n`);
+const checks =
+  typescript.length === 1
+    ? 'the example in TypeScript type-checks'
+    : `the ${typescript.length} examples in TypeScript type-check`;
+process.stderr.write(
+  `All ${scripts.length} example scripts are valid, the tests of ${tested} of them pass, and ${checks}.\n`,
+);

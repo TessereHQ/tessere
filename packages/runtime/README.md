@@ -31,6 +31,8 @@ await runtime.close();
 
 ## Usage
 
+To create a service's components with `new` and run them, without a script or a service definition, use [`@tessere/framework`](../framework), which gives them what a distribution would.
+
 Without a script, a service starts in three steps:
 
 ```ts
@@ -78,6 +80,12 @@ events:
 ```
 
 A subscriber is a shared service with a `receive(event)` method (`IEventSubscriber` in `@tessere/core`). It is called synchronously, so it can read the session context of the code that emitted the event. A subscriber that throws doesn't affect the component or the other subscribers. When you construct a `ServiceLocator` in code, pass the subscribers as `subscribers`.
+
+A component you create with `new`, without the service locator, gets the same emitter from `EventEmitter` and `declarationsOf`, which reads the level and message of each event from the type's manifest, as `@tessere/framework` does:
+
+```ts
+const emitter = new EventEmitter('HttpListener', 'api', declarationsOf(type, {}), [logger], context);
+```
 
 ### Creating components in code
 

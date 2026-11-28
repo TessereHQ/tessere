@@ -1,10 +1,19 @@
-export { fieldSchemaOf, linkManifest, linkManifests, partialSchema, propertyOf, selectorsOf } from './Manifest';
+export {
+  argumentNames,
+  fieldSchemaOf,
+  linkManifest,
+  linkManifests,
+  partialSchema,
+  propertyOf,
+  selectorsOf,
+} from './Manifest';
 export type {
   ComponentSelector,
   ExpressionTiming,
   IdReferenceRule,
   IdRule,
   Manifest,
+  ManifestArgument,
   ManifestAttributeValue,
   ManifestCall,
   ManifestConstruct,

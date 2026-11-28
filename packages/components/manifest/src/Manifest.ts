@@ -182,24 +182,41 @@ export type IdRule = 'required' | 'optional' | 'none' | IdReferenceRule;
  */
 export type IdReferenceRule = { reference: string };
 
+/**
+ * One argument of a constructor or a method (CORE-020): a property by name,
+ * `$id`, `$target` (the instance a block written `Type(@id)` refers to),
+ * `$source` (where the block is written), `$attributes`, `$events`,
+ * `$context`, `$formats` (the formats of the distribution, SCH-021), or a
+ * shared service as `@Name`. Or an object of such names by key, which the
+ * class receives as one object of their values, without those that are
+ * undefined. A key without a value, written `{ store }`, names the property
+ * of the same name.
+ */
+export type ManifestArgument = string | Readonly<Record<string, string | null>>;
+
 /** A method to call after construction, with its arguments (CORE-020). */
 export type ManifestCall = {
   method: string;
-  args?: string[];
+  args?: ManifestArgument[];
 };
 
 /** How an instance of a type is built (CORE-020). */
 export type ManifestConstruct = {
-  /**
-   * Properties by name, `$id`, `$target` (the instance a block written
-   * `Type(@id)` refers to), `$source` (where the block is written),
-   * `$attributes`, `$events`, `$context`, `$formats`
-   * (the formats of the distribution, SCH-021), or shared
-   * services as `@Name`.
-   */
-  args?: string[];
+  args?: ManifestArgument[];
   calls?: ManifestCall[];
 };
+
+/**
+ * Every name the arguments of a type's constructor and its method calls
+ * give, those in objects included, such as to tell whether the type takes
+ * `$events`.
+ */
+export function argumentNames(construct: ManifestConstruct | undefined): string[] {
+  const args = [...(construct?.args ?? []), ...(construct?.calls ?? []).flatMap((call) => call.args ?? [])];
+  return args.flatMap((arg) =>
+    typeof arg === 'string' ? [arg] : Object.entries(arg).map(([key, name]) => name ?? key),
+  );
+}
 
 /**
  * The value the block gives for one of its attributes, for an event that is

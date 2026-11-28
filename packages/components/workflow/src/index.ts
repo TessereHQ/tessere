@@ -28,16 +28,21 @@ export { State, StateError, StateDuplicateError, StateNotFoundError } from './St
 export type { IWorkflowState, WorkflowSnapshot } from './State';
 export { AbstractStep } from './Step/AbstractStep';
 export { AssertStep, AssertStepError } from './Step/AssertStep';
-export type { AssertStepEvent } from './Step/AssertStep';
+export type { AssertStepEvent, AssertStepOptions } from './Step/AssertStep';
 export type { StepOptions } from './Step/AbstractStep';
 export { BundleStep } from './Step/BundleStep';
+export type { BundleStepOptions } from './Step/BundleStep';
 export { ConnectorStep } from './Step/ConnectorStep';
+export type { ConnectorStepOptions } from './Step/ConnectorStep';
 export { DataStep } from './Step/DataStep';
+export type { DataStepOptions } from './Step/DataStep';
 export { DelayStep, DelayStepError, MAX_DELAY } from './Step/DelayStep';
 export { HaltStep } from './Step/HaltStep';
+export type { HaltStepOptions } from './Step/HaltStep';
 export { LogStep } from './Step/LogStep';
-export type { LogStepEvent } from './Step/LogStep';
+export type { LogStepEvent, LogStepOptions } from './Step/LogStep';
 export { WorkflowStep, WorkflowStepParamsError } from './Step/WorkflowStep';
+export type { WorkflowStepOptions } from './Step/WorkflowStep';
 export { assertSchema, ParamsChecker } from './Params';
 export type { ParamsRule, WorkflowParams } from './Params';
 
@@ -60,6 +65,27 @@ export class WorkflowResultError extends DomainError {
  */
 export type WorkflowResultSpec = { schema?: Schema | undefined; resolver?: IResolver | undefined };
 
+/** What a workflow may take besides its id, its execution context and its emitter. */
+export type WorkflowOptions = {
+  description?: string | undefined;
+  /** Undefined for a workflow without parameters, which accepts none, or an empty object. */
+  params?: WorkflowParams | undefined;
+  /**
+   * Undefined, or without a schema, to leave the result unchecked; undefined,
+   * or without a resolver, for the value of the last step as the result.
+   */
+  result?: WorkflowResultSpec | undefined;
+  /** Undefined for none. */
+  steps?: readonly IStep[] | undefined;
+  /** The workflow's `logLevel` attribute (LOG-014). Undefined to keep the level of the app log. */
+  logLevel?: LogLevelName | undefined;
+  /**
+   * The formats of the distribution, `$formats`, which the schemas may name
+   * (SCH-021). Undefined for the built-in ones only.
+   */
+  formats?: SchemaFormats | undefined;
+};
+
 /**
  * The standard workflow (WF-001): runs its steps in order, each with
  * `config`, `params` and `state` in its context, and returns its result: what
@@ -72,6 +98,8 @@ export type WorkflowResultSpec = { schema?: Schema | undefined; resolver?: IReso
  * (WF-041), so that step types need not.
  */
 export class Workflow implements IWorkflow {
+  private readonly description: string | undefined;
+  private readonly formats: SchemaFormats | undefined;
   private readonly params: ParamsChecker;
   private readonly result: Schema | undefined;
   private readonly signature: WorkflowSignature;
@@ -81,31 +109,21 @@ export class Workflow implements IWorkflow {
   private readonly runner: StepRunner;
 
   /**
-   * @param params Undefined for a workflow without parameters, which accepts
-   *   none, or an empty object.
-   * @param result Undefined, or without a schema, to leave the result
-   *   unchecked; undefined, or without a resolver, for the value of the last
-   *   step as the result.
-   * @param steps Undefined for none.
    * @param context The execution context, `$context`, in which the workflow
    *   and its steps set their scope (EXC-005).
-   * @param logLevel The workflow's `logLevel` attribute (LOG-014). Undefined to
-   *   keep the level of the app log.
-   * @param formats The formats of the distribution, `$formats`, which the
-   *   schemas may name (SCH-021). Undefined for the built-in ones only.
+   * @param events The emitter, `$events`, of the workflow's events and its
+   *   steps' (WF-041).
    * @throws Error if `logLevel` is not a level, or a schema is not valid.
    */
   constructor(
     private readonly id: string,
-    private readonly description: string | undefined,
-    params: WorkflowParams | undefined,
-    result: WorkflowResultSpec | undefined,
-    steps: readonly IStep[] | undefined,
     private readonly context: IExecutionContext,
     private readonly events: IEventEmitter<WorkflowEvent>,
-    logLevel?: LogLevelName,
-    private readonly formats?: SchemaFormats,
+    options: WorkflowOptions = {},
   ) {
+    const { description, params, result, steps, logLevel, formats } = options;
+    this.description = description;
+    this.formats = formats;
     this.params = new ParamsChecker(id, `workflow '${id}'`, params, formats);
     if (result?.schema !== undefined) {
       assertSchema(result.schema, `The Result schema of workflow '${id}'`, formats);

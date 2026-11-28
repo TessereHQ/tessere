@@ -13,6 +13,7 @@ The [examples](../examples):
 
 - [hello](../examples/hello/index.tess), the smallest service;
 - [hello-workflow](../examples/hello-workflow/index.tess), the smallest service that does something: a route whose handler runs a workflow;
+- [hello-typescript](../examples/hello-typescript/index.ts), the same service as hello-workflow, wired up in TypeScript with `@tessere/framework`, without a script;
 - [hello-agent](../examples/hello-agent/index.tess), the smallest agent, which answers questions with a workflow as its tool, with a chat page that shows the answer as it is written;
 - [hello-mcp](../examples/hello-mcp/index.tess), the smallest MCP server, which offers workflows as tools to agents elsewhere;
 - [hello-mcp-client](../examples/hello-mcp-client/index.tess), the smallest MCP client, whose workflow and agent use the tools of hello-mcp;

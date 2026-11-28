@@ -68,7 +68,9 @@ types:
       required: [title, Listeners]
       additionalProperties: false
     construct:
-      args: [title, description, version, authors, license, Config]
+      # The attributes as one object, as the class takes them, then the
+      # config.
+      args: [{ title, description, version, authors, license }, Config]
       calls:
         - method: setLogger
           args: [Logger]

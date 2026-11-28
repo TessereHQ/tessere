@@ -10,7 +10,7 @@ function resolver(read: Read): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
 
-const responder = new ValidatorResponder(undefined, undefined, undefined, undefined);
+const responder = new ValidatorResponder();
 
 function validator(
   options: {
@@ -24,15 +24,14 @@ function validator(
 ): Validator {
   const part = (schema: Schema | undefined): ValidatorPart | undefined =>
     schema === undefined ? undefined : { schema };
-  return new Validator(
-    options.id,
-    part(options.body),
-    part(options.query),
-    part(options.headers),
-    part(options.path),
-    options.condition === undefined ? undefined : resolver(options.condition),
-    responder,
-  );
+  return new Validator(responder, {
+    id: options.id,
+    body: part(options.body),
+    query: part(options.query),
+    headers: part(options.headers),
+    path: part(options.path),
+    condition: options.condition === undefined ? undefined : resolver(options.condition),
+  });
 }
 
 function request(given: Partial<HttpRequest> = {}): HttpRequest {
@@ -59,16 +58,7 @@ describe('a validator', () => {
       "Validator 'empty' needs at least one of: Body, Query, Headers, Path, condition",
     );
     expect(
-      () =>
-        new Validator(
-          'mute',
-          undefined,
-          undefined,
-          undefined,
-          undefined,
-          resolver(() => true),
-          undefined as unknown as ValidatorResponder,
-        ),
+      () => new Validator(undefined as unknown as ValidatorResponder, { id: 'mute', condition: resolver(() => true) }),
     ).toThrow("Validator 'mute' needs a responder");
   });
 
@@ -172,17 +162,16 @@ describe('a validator', () => {
 
 describe("a validator's responder", () => {
   it('always matches, and answers with the status it is given unless it sets one', async () => {
-    const plain = new ValidatorResponder('refused', undefined, undefined, undefined);
+    const plain = new ValidatorResponder({ id: 'refused' });
     expect(plain.getId()).toBe('refused');
     expect(await plain.matches({})).toBe(true);
     expect(await plain.respond({}, 400)).toEqual({ statusCode: 400, headers: {}, body: undefined });
 
-    const own = new ValidatorResponder(
-      undefined,
-      422,
-      resolver(() => ({ 'x-reason': 'shape' })),
-      resolver(({ errors }) => ({ errors })),
-    );
+    const own = new ValidatorResponder({
+      statusCode: 422,
+      headers: resolver(() => ({ 'x-reason': 'shape' })),
+      body: resolver(({ errors }) => ({ errors })),
+    });
     expect(await own.respond({ errors: [] }, 400)).toEqual({
       statusCode: 422,
       headers: { 'x-reason': 'shape' },

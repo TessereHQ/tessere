@@ -19,11 +19,25 @@ export type ProjectAuthor = {
   email?: string;
 };
 
+/** What a project's `Project` block says of it, besides its child blocks. */
+export type ProjectAttributes = {
+  title: string;
+  description?: string | undefined;
+  version?: string | undefined;
+  authors?: readonly ProjectAuthor[] | undefined;
+  license?: string | undefined;
+};
+
 /**
  * The root of a script (CORE-038): the components it configures, and its
  * global config. The runtime starts and stops them.
  */
 export class Project implements IProject {
+  private readonly title: string;
+  private readonly description: string | undefined;
+  private readonly version: string | undefined;
+  private readonly authors: readonly ProjectAuthor[] | undefined;
+  private readonly license: string | undefined;
   private logger: unknown;
   private models: readonly unknown[] = [];
   private connectors: readonly IConnector[] = [];
@@ -31,14 +45,20 @@ export class Project implements IProject {
   private agents: readonly IWorkflow[] = [];
   private listeners: readonly IListener[] = [];
 
+  /**
+   * @param config Undefined for a project without a `Config`, whose config
+   *   is empty.
+   */
   constructor(
-    private readonly title: string,
-    private readonly description: string | undefined,
-    private readonly version: string | undefined,
-    private readonly authors: readonly ProjectAuthor[] | undefined,
-    private readonly license: string | undefined,
-    private readonly config: IProjectConfig | undefined,
-  ) {}
+    attributes: ProjectAttributes,
+    private readonly config?: IProjectConfig,
+  ) {
+    this.title = attributes.title;
+    this.description = attributes.description;
+    this.version = attributes.version;
+    this.authors = attributes.authors;
+    this.license = attributes.license;
+  }
 
   getTitle(): string {
     return this.title;

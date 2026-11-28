@@ -134,6 +134,9 @@
       "path": "packages/runtime"
     },
     {
+      "path": "packages/framework"
+    },
+    {
       "path": "packages/distro"
     },
     {

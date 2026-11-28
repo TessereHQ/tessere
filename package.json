@@ -21,6 +21,7 @@
     "packages/core",
     "packages/components/*",
     "packages/runtime",
+    "packages/framework",
     "packages/distro",
     "packages/tessere",
     "packages/qa"

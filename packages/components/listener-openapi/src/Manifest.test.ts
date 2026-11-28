@@ -17,7 +17,8 @@ async function listenerType(file: string, name: string): Promise<Type> {
   return type;
 }
 
-type HandlerType = { schema: { properties: Record<string, unknown> }; construct: { args: string[] } };
+type Argument = string | Record<string, string | null>;
+type HandlerType = { schema: { properties: Record<string, unknown> }; construct: { args: Argument[] } };
 
 // The HTTP listener's handler without its validators, which are the one
 // thing an OpenAPI listener's handler doesn't take: its document checks
@@ -25,7 +26,12 @@ type HandlerType = { schema: { properties: Record<string, unknown> }; construct:
 function withoutValidators(handler: unknown): unknown {
   const copy = structuredClone(handler) as HandlerType;
   delete copy.schema.properties.Validators;
-  copy.construct.args = copy.construct.args.filter((arg) => arg !== 'Validators');
+  copy.construct.args = copy.construct.args.flatMap((arg): Argument[] => {
+    if (typeof arg === 'string') {
+      return arg === 'Validators' ? [] : [arg];
+    }
+    return [Object.fromEntries(Object.entries(arg).filter(([, name]) => name !== 'Validators'))];
+  });
   return copy;
 }
 

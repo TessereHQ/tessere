@@ -240,7 +240,7 @@ types:
           body: {}
         additionalProperties: false
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events, $context]
+      args: [$id, Config, '@Logger', $events, $context, { description, session: Session }]
       # Collections can be injected after construction with method calls. The
       # listener-level handlers are not: routes refer to them.
       calls:
@@ -312,7 +312,7 @@ types:
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
-          args: [$id, Workflow, Agent, store, Responders, Validators]
+          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders, validators: Validators }]
         types:
           # The call of a workflow, by a reference id: Workflow(@my-workflow).
           # It is not the workflow itself.
@@ -334,7 +334,7 @@ types:
                 Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params, Stream]
+              args: [$id, { params, stream: Stream }]
           # The call of an agent, by a reference id: Agent(@my-agent). It is
           # not the agent itself. Its result is kept as agent.
           Agent:
@@ -354,7 +354,7 @@ types:
                 Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params, Stream]
+              args: [$id, { params, stream: Stream }]
 
       # Checks a request before a handler calls anything. It states the shape
       # of parts of the request, a condition the request must meet, or both,
@@ -388,7 +388,11 @@ types:
           additionalProperties: false
           x-tessere: { atLeastOne: [Body, Query, Headers, Path, condition] }
         construct:
-          args: [$id, Body, Query, Headers, Path, condition, Responder, $formats]
+          args:
+            [
+              Responder,
+              { id: $id, body: Body, query: Query, headers: Headers, path: Path, condition, formats: $formats },
+            ]
         types:
           # Inside a Validator, "Responder" means this type: a responder
           # without a condition, since the validator decides whether it
@@ -409,7 +413,7 @@ types:
                 body: { x-tessere: { expression: runtime } }
               additionalProperties: false
             construct:
-              args: [$id, statusCode, headers, body]
+              args: [{ id: $id, statusCode, headers, body }]
 
       # How a handler's call streams to a client that asks for server-sent
       # events: what the client sees besides the answer. Nothing, unless the
@@ -484,7 +488,7 @@ types:
             body: { x-tessere: { expression: runtime } }
           additionalProperties: false
         construct:
-          args: [$id, condition, statusCode, headers, body]
+          args: [{ id: $id, condition, statusCode, headers, body }]
 
   # A top-level type, so other HTTP-based listeners can use it too.
   HttpResponder:
@@ -507,4 +511,4 @@ types:
         body: { x-tessere: { expression: runtime } }
       additionalProperties: false
     construct:
-      args: [$id, condition, statusCode, headers, body]
+      args: [{ id: $id, condition, statusCode, headers, body }]

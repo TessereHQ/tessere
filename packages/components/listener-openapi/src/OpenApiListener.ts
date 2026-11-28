@@ -298,12 +298,11 @@ export class OpenApiListener implements IListener, IInjectable {
 
     const http = new HttpListener(
       this.id,
-      this.description,
       this.config,
-      this.sessionMapping,
       this.logger,
       this.events,
       this.context,
+      { description: this.description, session: this.sessionMapping },
       {
         name: 'OpenAPI',
         builtInResponses: NOT_IMPLEMENTED,

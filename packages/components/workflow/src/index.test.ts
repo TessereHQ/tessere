@@ -139,7 +139,7 @@ function workflow(
 ): Workflow {
   const events = options.events ?? new Events(store);
   const params = options.params === undefined ? undefined : { schema: options.params, rules: options.rules };
-  return new Workflow('greet', undefined, params, options.result, steps, store, events, options.logLevel);
+  return new Workflow('greet', store, events, { params, result: options.result, steps, logLevel: options.logLevel });
 }
 
 describe('Workflow', () => {
@@ -493,17 +493,10 @@ describe('Workflow', () => {
         test: (value: unknown) => /^[A-Z]{3}-\d{4}$/.test(String(value)),
       },
     };
-    const order = new Workflow(
-      'order',
-      undefined,
-      { schema: object({ sku: { type: 'string', format: 'sku' } }) },
-      undefined,
-      undefined,
-      store,
-      new Events(store),
-      undefined,
+    const order = new Workflow('order', store, new Events(store), {
+      params: { schema: object({ sku: { type: 'string', format: 'sku' } }) },
       formats,
-    );
+    });
     expect(order.getSignature().formats).toBe(formats);
     expect(await order.run({ sku: 'ABC-1234' }, {})).toBeNull();
     await expect(order.run({ sku: 'abc' }, {})).rejects.toMatchObject({
@@ -511,15 +504,9 @@ describe('Workflow', () => {
     });
     expect(
       () =>
-        new Workflow(
-          'order',
-          undefined,
-          { schema: object({ sku: { type: 'string', format: 'sku' } }) },
-          undefined,
-          undefined,
-          store,
-          new Events(store),
-        ),
+        new Workflow('order', store, new Events(store), {
+          params: { schema: object({ sku: { type: 'string', format: 'sku' } }) },
+        }),
     ).toThrow("'sku' is not a format");
   });
 
@@ -536,11 +523,7 @@ describe('Workflow', () => {
   it('ends early with the result of a halt step whose condition holds', async () => {
     const later: string[] = [];
     const halted = workflow([
-      new HaltStep(
-        'check',
-        resolver(() => ({ status: 'error' })),
-        resolver(() => true),
-      ),
+      new HaltStep('check', { resolver: resolver(() => ({ status: 'error' })), condition: resolver(() => true) }),
       new DataStep(
         'never',
         resolver(() => {
@@ -555,11 +538,7 @@ describe('Workflow', () => {
 
   it('goes on after a halt step whose condition does not hold', async () => {
     const steps = workflow([
-      new HaltStep(
-        'check',
-        undefined,
-        resolver(() => false),
-      ),
+      new HaltStep('check', { condition: resolver(() => false) }),
       new DataStep(
         'next',
         resolver(({ state }) => state),
@@ -623,11 +602,7 @@ describe('Workflow', () => {
 
   it('ends with the result of a halt step without the resolver, but checks it', async () => {
     const steps = (status: unknown): IStep[] => [
-      new HaltStep(
-        'check',
-        resolver(() => ({ status })),
-        resolver(() => true),
-      ),
+      new HaltStep('check', { resolver: resolver(() => ({ status })), condition: resolver(() => true) }),
     ];
     const result: WorkflowResultSpec = {
       schema: object({ status: { type: 'string' } }),
@@ -647,11 +622,7 @@ describe('Workflow', () => {
               'a',
               resolver(() => 1),
             ),
-            new HaltStep(
-              'stop',
-              resolver(() => 'done'),
-              resolver(() => true),
-            ),
+            new HaltStep('stop', { resolver: resolver(() => 'done'), condition: resolver(() => true) }),
           ],
           { events },
         ).run({}, {}),
@@ -679,21 +650,15 @@ describe('Workflow', () => {
 
     it("gives a workflow that a step runs its own steps' ids, not the caller's", async () => {
       const events = new Events(store);
-      const inner = new Workflow(
-        'inner',
-        undefined,
-        undefined,
-        undefined,
-        [
+      const inner = new Workflow('inner', store, events, {
+        steps: [
           new DataStep(
             'b',
             resolver(() => 2),
           ),
         ],
-        store,
-        events,
-      );
-      await workflow([new WorkflowStep('call', undefined, inner, undefined)], { events }).run({}, {});
+      });
+      await workflow([new WorkflowStep('call', inner)], { events }).run({}, {});
       expect(events.emitted.map(({ name, context }) => [name, context.workflowId, context.stepId])).toEqual([
         ['workflow.started', 'greet', undefined],
         ['step.started', 'greet', 'call'],
@@ -763,7 +728,7 @@ describe('Workflow', () => {
     it("sets the app log's level for the code it runs, the innermost one winning", async () => {
       const levels: (LogLevel | undefined)[] = [];
       const seen = () => resolver(() => levels.push(store.get(APP_LOG_LEVEL)));
-      await workflow([new DataStep('inherits', seen()), new DataStep('own', seen(), undefined, undefined, 'trace')], {
+      await workflow([new DataStep('inherits', seen()), new DataStep('own', seen(), { logLevel: 'trace' })], {
         logLevel: 'debug',
       }).run({}, {});
       await workflow([new DataStep('none', seen())]).run({}, {});
@@ -793,9 +758,7 @@ describe('Workflow', () => {
           new DataStep(
             'a',
             resolver(() => 1),
-            undefined,
-            undefined,
-            'loud' as LogLevelName,
+            { logLevel: 'loud' as LogLevelName },
           ),
       ).toThrow("'loud' is not a log level");
     });
@@ -808,8 +771,7 @@ describe('condition', () => {
     new DataStep(
       id,
       resolver(({ state }) => read(state as Record<string, unknown>)),
-      undefined,
-      condition,
+      { condition },
     );
 
   it('runs a step whose condition gives true, and skips one whose condition gives false', async () => {
@@ -887,7 +849,10 @@ describe('condition', () => {
   });
 
   it('halts a halt step without a condition every time', async () => {
-    const result = await workflow([new HaltStep('stop', when('halted')), value('never', () => 1)]).run({}, {});
+    const result = await workflow([new HaltStep('stop', { resolver: when('halted') }), value('never', () => 1)]).run(
+      {},
+      {},
+    );
     expect(result).toBe('halted');
   });
 
@@ -896,12 +861,9 @@ describe('condition', () => {
     const result = await workflow([
       new BundleStep(
         'bundle',
-        undefined,
         [value('a', ran)],
-        false,
         { resolve: () => Promise.resolve(ran()) },
-        undefined,
-        when(false),
+        { concurrent: false, condition: when(false) },
       ),
       value('after', (state) => ({ ...state })),
     ]).run({}, {});
@@ -915,10 +877,9 @@ describe('condition', () => {
       const result = await workflow([
         new BundleStep(
           'bundle',
-          undefined,
           [value('a', () => 1), value('b', () => 2, when(false))],
-          concurrent,
           resolver(({ state }) => state),
+          { concurrent },
         ),
       ]).run({}, {});
       expect(result).toEqual({ a: 1, b: null });
@@ -930,13 +891,13 @@ describe('condition', () => {
     expect(value('a', () => 1).getCondition()).toBeUndefined();
     expect(value('a', () => 1, condition).getCondition()).toBe(condition);
     expect(value('a', () => 1).storesValue()).toBe(true);
-    expect(new LogStep('note', undefined, undefined, new Events(store)).storesValue()).toBe(false);
+    expect(new LogStep('note', new Events(store)).storesValue()).toBe(false);
   });
 });
 
 describe('Result of a step', () => {
   const data = (id: string, read: () => unknown, schema?: Schema, condition?: IResolver) =>
-    new DataStep(id, resolver(read), schema === undefined ? undefined : { schema }, condition);
+    new DataStep(id, resolver(read), { result: schema === undefined ? undefined : { schema }, condition });
   const all = new DataStep(
     'after',
     resolver(({ state }) => ({ ...(state as object) })),
@@ -1000,18 +961,14 @@ describe('Result of a step', () => {
 
   it("leaves what the workflow's Result marks sensitive out of the step.completed of a step that halts, and of a bundle around it", async () => {
     const events = new Events(store);
-    const halt = new HaltStep(
-      'stop',
-      resolver(() => ({ user: 'ada', token: 's3cret' })),
-    );
+    const halt = new HaltStep('stop', { resolver: resolver(() => ({ user: 'ada', token: 's3cret' })) });
     const run = workflow(
       [
         new BundleStep(
           'bundle',
-          undefined,
           [halt],
-          false,
           resolver(() => null),
+          { concurrent: false },
         ),
       ],
       {
@@ -1035,12 +992,13 @@ describe('Result of a step', () => {
       workflow([
         new BundleStep(
           'bundle',
-          undefined,
           [data('inner', () => 1, inner)],
-          false,
           resolver(() => 'built'),
           {
-            schema: outer,
+            concurrent: false,
+            result: {
+              schema: outer,
+            },
           },
         ),
       ]).run({}, {});
@@ -1054,17 +1012,10 @@ describe('Result of a step', () => {
       sku: { type: 'string' as const, pattern: '[A-Z]{3}', test: (value: unknown) => /^[A-Z]{3}$/.test(String(value)) },
     };
     const run = (sku: string) =>
-      new Workflow(
-        'order',
-        undefined,
-        undefined,
-        undefined,
-        [data('sku', () => sku, { type: 'string', format: 'sku' })],
-        store,
-        new Events(store),
-        undefined,
+      new Workflow('order', store, new Events(store), {
+        steps: [data('sku', () => sku, { type: 'string', format: 'sku' })],
         formats,
-      ).run(undefined, {});
+      }).run(undefined, {});
     await expect(run('ABC')).resolves.toBe('ABC');
     await expect(run('abc')).rejects.toMatchObject({ problems: [{ code: 'format' }] });
   });
@@ -1078,10 +1029,9 @@ describe('Result of a step', () => {
       workflow([
         new BundleStep(
           'bundle',
-          undefined,
           [data('inner', () => 1, nonsense)],
-          false,
           resolver(() => 1),
+          { concurrent: false },
         ),
       ]),
     ).toThrow("The Result schema of step 'inner' is not valid");
@@ -1097,13 +1047,10 @@ describe('Result of a step', () => {
 describe('LogStep', () => {
   it('emits its data when its condition holds, and leaves the state and the result alone', async () => {
     const events = new Events(store);
-    const step = new LogStep(
-      'note',
-      undefined,
-      resolver(({ state }) => ({ a: (state as { a: number }).a })),
-      events,
-      resolver(({ state }) => (state as { a: number }).a > 0),
-    );
+    const step = new LogStep('note', events, {
+      data: resolver(({ state }) => ({ a: (state as { a: number }).a })),
+      condition: resolver(({ state }) => (state as { a: number }).a > 0),
+    });
     const result = await workflow([
       new DataStep(
         'a',
@@ -1121,13 +1068,7 @@ describe('LogStep', () => {
 
   it('emits nothing, and stores nothing, when its condition does not hold', async () => {
     const events = new Events(store);
-    const step = new LogStep(
-      'note',
-      undefined,
-      undefined,
-      events,
-      resolver(() => false),
-    );
+    const step = new LogStep('note', events, { condition: resolver(() => false) });
     const result = await workflow([
       step,
       new DataStep(
@@ -1141,7 +1082,7 @@ describe('LogStep', () => {
 
   it('emits without data or a condition', async () => {
     const events = new Events(store);
-    await new LogStep('note', undefined, undefined, events).run({ config: {}, params: {}, state: {} });
+    await new LogStep('note', events).run({ config: {}, params: {}, state: {} });
     expect(events.emitted).toMatchObject([{ name: 'outcome.logged', data: undefined }]);
   });
 
@@ -1151,7 +1092,7 @@ describe('LogStep', () => {
         'a',
         resolver(() => 'value'),
       ),
-      new LogStep('note', undefined, undefined, new Events(store)),
+      new LogStep('note', new Events(store)),
     ]).run({}, {});
     expect(result).toBe('value');
   });
@@ -1177,11 +1118,9 @@ describe('AssertStep', () => {
         ),
         new AssertStep(
           'check',
-          undefined,
           resolver(({ state }) => (state as { a: unknown }).a),
-          'a must be given',
-          resolver(data),
           events,
+          { message: 'a must be given', data: resolver(data) },
         ),
         new DataStep(
           'b',
@@ -1206,14 +1145,15 @@ describe('AssertStep', () => {
           ),
           new AssertStep(
             'in-stock',
-            undefined,
             expression(
               'state.stock.available',
               ({ state }) => (state as { stock: { available: number } }).stock.available,
             ),
-            'the warehouse must have the item',
-            resolver(({ state, params }) => ({ stock: (state as { stock: unknown }).stock, params })),
             events,
+            {
+              message: 'the warehouse must have the item',
+              data: resolver(({ state, params }) => ({ stock: (state as { stock: unknown }).stock, params })),
+            },
           ),
           new DataStep(
             'never',
@@ -1263,10 +1203,7 @@ describe('AssertStep', () => {
     const events = new Events(store);
     const step = new AssertStep(
       'check',
-      undefined,
       resolver(() => ''),
-      undefined,
-      undefined,
       events,
     );
     await expect(step.run({ config: {}, params: {}, state: {} })).rejects.toThrow(
@@ -1286,10 +1223,7 @@ describe('AssertStep', () => {
   ])('fails on %p', async (value, described) => {
     const step = new AssertStep(
       'check',
-      undefined,
       resolver(() => value),
-      undefined,
-      undefined,
       new Events(store),
     );
     await expect(step.run({ config: {}, params: {}, state: {} })).rejects.toThrow(`gave ${described}`);
@@ -1298,12 +1232,9 @@ describe('AssertStep', () => {
   it('is never skipped, and stores no value', () => {
     const step = new AssertStep(
       'check',
-      'checks',
       resolver(() => true),
-      undefined,
-      undefined,
       new Events(store),
-      'warn',
+      { description: 'checks', logLevel: 'warn' },
     );
     expect(step.getCondition()).toBeUndefined();
     expect(step.storesValue()).toBe(false);
@@ -1322,7 +1253,6 @@ describe('DelayStep', () => {
       const run = workflow([
         new DelayStep(
           'pause',
-          undefined,
           resolver(() => 500),
         ),
         new DataStep(
@@ -1347,7 +1277,6 @@ describe('DelayStep', () => {
     const result = await workflow([
       new DelayStep(
         'pause',
-        undefined,
         resolver(({ config }) => (config as { pause: number }).pause),
       ),
     ]).run({}, { pause: 0 });
@@ -1359,7 +1288,6 @@ describe('DelayStep', () => {
     async (duration) => {
       const step = new DelayStep(
         'pause',
-        undefined,
         resolver(() => duration),
       );
       const failure = step.run(context);
@@ -1371,7 +1299,6 @@ describe('DelayStep', () => {
   it('names the step and the duration in its error', async () => {
     const step = new DelayStep(
       'pause',
-      undefined,
       resolver(() => 'soon'),
     );
     await expect(step.run(context)).rejects.toThrow(
@@ -1382,11 +1309,8 @@ describe('DelayStep', () => {
   it('has the type and description it is given', () => {
     const step = new DelayStep(
       'pause',
-      'Give the ledger time',
       resolver(() => 1),
-      undefined,
-      undefined,
-      'debug',
+      { description: 'Give the ledger time', logLevel: 'debug' },
     );
     expect([step.getType(), step.getDescription(), step.getLogLevel()]).toEqual([
       'DelayStep',
@@ -1399,30 +1323,22 @@ describe('DelayStep', () => {
 describe('WorkflowStep', () => {
   // A workflow that takes a required string, `name`, and greets it.
   function inner(events = new Events(store)): Workflow {
-    return new Workflow(
-      'inner',
-      undefined,
-      { schema: object({ name: { type: 'string' } }) },
-      undefined,
-      [
+    return new Workflow('inner', store, events, {
+      params: { schema: object({ name: { type: 'string' } }) },
+      steps: [
         new DataStep(
           'greeting',
           resolver(({ params }) => `Hello, ${(params as { name: string }).name}!`),
         ),
       ],
-      store,
-      events,
-    );
+    });
   }
 
   it('runs the other workflow with the parameters it maps, and stores its result', async () => {
     const result = await workflow([
-      new WorkflowStep(
-        'call',
-        undefined,
-        inner(),
-        resolver(({ config }) => ({ name: (config as { who: string }).who })),
-      ),
+      new WorkflowStep('call', inner(), {
+        params: resolver(({ config }) => ({ name: (config as { who: string }).who })),
+      }),
       new DataStep(
         'after',
         resolver(({ state }) => state),
@@ -1433,17 +1349,9 @@ describe('WorkflowStep', () => {
 
   it('fails with an error of its own, not a WorkflowParamsError, when the other workflow rejects its parameters', async () => {
     const events = new Events(store);
-    const failure = workflow(
-      [
-        new WorkflowStep(
-          'call',
-          undefined,
-          inner(events),
-          resolver(() => ({ name: 42 })),
-        ),
-      ],
-      { events },
-    ).run({}, {});
+    const failure = workflow([new WorkflowStep('call', inner(events), { params: resolver(() => ({ name: 42 })) })], {
+      events,
+    }).run({}, {});
     await expect(failure).rejects.toBeInstanceOf(WorkflowStepParamsError);
     await expect(failure).rejects.not.toBeInstanceOf(WorkflowParamsError);
     const error = (await failure.catch((thrown: unknown) => thrown)) as WorkflowStepParamsError;
@@ -1467,34 +1375,23 @@ describe('WorkflowStep', () => {
 
   it('passes on any other error of the other workflow as it is', async () => {
     const failing = new Error('down');
-    const other = new Workflow(
-      'other',
-      undefined,
-      undefined,
-      undefined,
-      [new DataStep('boom', { resolve: () => Promise.reject(failing) })],
-      store,
-      new Events(store),
-    );
-    await expect(workflow([new WorkflowStep('call', undefined, other, undefined)]).run({}, {})).rejects.toBe(failing);
+    const other = new Workflow('other', store, new Events(store), {
+      steps: [new DataStep('boom', { resolve: () => Promise.reject(failing) })],
+    });
+    await expect(workflow([new WorkflowStep('call', other)]).run({}, {})).rejects.toBe(failing);
   });
 
   it("leaves what the other workflow's Result marks sensitive out of its step.completed, besides what its own marks", async () => {
     const properties = { user: { type: 'string' }, token: { type: 'string' }, plan: { type: 'string' } } as const;
-    const login = new Workflow(
-      'login',
-      undefined,
-      undefined,
-      { schema: object({ ...properties, token: { type: 'string', sensitive: true } }) },
-      [
+    const login = new Workflow('login', store, new Events(store), {
+      result: { schema: object({ ...properties, token: { type: 'string', sensitive: true } }) },
+      steps: [
         new DataStep(
           'out',
           resolver(() => ({ user: 'ada', token: 's3cret', plan: 'gold' })),
         ),
       ],
-      store,
-      new Events(store),
-    );
+    });
     const completed = async (step: WorkflowStep): Promise<unknown> => {
       const events = new Events(store);
       const result = await workflow(
@@ -1511,12 +1408,12 @@ describe('WorkflowStep', () => {
       expect(result).toEqual({ call: { user: 'ada', token: 's3cret', plan: 'gold' } });
       return events.emitted.find(({ name, context }) => name === 'step.completed' && context.stepId === 'call')?.data;
     };
-    const step = new WorkflowStep('call', undefined, login, undefined);
+    const step = new WorkflowStep('call', login);
     expect(step.getCalledResult()).toBe(login.getSignature().result);
     expect(await completed(step)).toEqual({ output: { user: 'ada', plan: 'gold' }, duration: expect.any(Number) });
     // A Result of the step's own is checked, and what it marks is left out too.
     const own = { schema: object({ ...properties, plan: { type: 'string', sensitive: true } }) };
-    expect(await completed(new WorkflowStep('call', undefined, login, undefined, own))).toEqual({
+    expect(await completed(new WorkflowStep('call', login, { result: own }))).toEqual({
       output: { user: 'ada' },
       duration: expect.any(Number),
     });
@@ -1547,10 +1444,9 @@ describe('StepRunner', () => {
     for (const concurrent of [false, true]) {
       const bundle = new BundleStep(
         'bundle',
-        undefined,
         [missing()],
-        concurrent,
         resolver(({ state: values }) => ({ ...(values as object) })),
+        { concurrent },
       );
       await expect(workflow([bundle]).run({}, {})).resolves.toEqual({ missing: null });
     }
@@ -1633,11 +1529,7 @@ describe('StepRunner', () => {
     const after = jest.fn(() => 'after');
     const result = await workflow([
       new Group('group', [
-        new HaltStep(
-          'stop',
-          resolver(() => 'halted'),
-          resolver(() => true),
-        ),
+        new HaltStep('stop', { resolver: resolver(() => 'halted'), condition: resolver(() => true) }),
         value('skipped', after),
       ]),
       value('later', after),
@@ -1683,13 +1575,12 @@ describe('BundleStep', () => {
         value('before', () => 1),
         new BundleStep(
           'bundle',
-          undefined,
           [value('a', (state) => ({ ...state })), value('b', (state) => ({ ...state }))],
-          false,
           resolver(({ state }) => {
             const { a, b, before } = state as { a: object; b: object; before: number };
             return { a, b, before };
           }),
+          { concurrent: false },
         ),
         // After the bundle, only its value is in the state.
         value('after', (state) => Object.keys(state)),
@@ -1704,7 +1595,7 @@ describe('BundleStep', () => {
   });
 
   it('runs its steps one after another unless it is concurrent', () => {
-    const step = new BundleStep('bundle', undefined, [], undefined, both);
+    const step = new BundleStep('bundle', [], both);
     expect(step.isConcurrent()).toBe(false);
     expect([step.getType(), step.getSteps()]).toEqual(['BundleStep', []]);
   });
@@ -1722,7 +1613,7 @@ describe('BundleStep', () => {
       });
     const run = workflow([
       value('before', () => 0),
-      new BundleStep('bundle', undefined, [waiting('a', a), waiting('b', b)], true, both),
+      new BundleStep('bundle', [waiting('a', a), waiting('b', b)], both, { concurrent: true }),
     ]).run({}, {});
     await settle();
     // Both started, though neither has finished.
@@ -1738,13 +1629,9 @@ describe('BundleStep', () => {
 
   it('gives its resolver nothing of a step that produces nothing', async () => {
     const result = await workflow([
-      new BundleStep(
-        'bundle',
-        undefined,
-        [value('a', () => 1), new LogStep('note', undefined, undefined, new Events(store))],
-        true,
-        both,
-      ),
+      new BundleStep('bundle', [value('a', () => 1), new LogStep('note', new Events(store))], both, {
+        concurrent: true,
+      }),
     ]).run({}, {});
     expect(result).toEqual({ a: 1 });
   });
@@ -1757,10 +1644,9 @@ describe('BundleStep', () => {
       [
         new BundleStep(
           'bundle',
-          undefined,
           [new DataStep('boom', { resolve: () => Promise.reject(failing) }), value('skipped', after)],
-          false,
           both,
+          { concurrent: false },
         ),
       ],
       { events },
@@ -1777,13 +1663,12 @@ describe('BundleStep', () => {
     const run = workflow([
       new BundleStep(
         'bundle',
-        undefined,
         [
           new DataStep('slow', { resolve: () => slow.promise }),
           new DataStep('boom', { resolve: () => Promise.reject(failing) }),
         ],
-        true,
         { resolve: () => Promise.resolve(result()) },
+        { concurrent: true },
       ),
     ]).run({}, {});
     await expect(run).rejects.toBe(failing);
@@ -1798,17 +1683,12 @@ describe('BundleStep', () => {
     const result = await workflow([
       new BundleStep(
         'bundle',
-        undefined,
         [
-          new HaltStep(
-            'stop',
-            resolver(() => 'halted'),
-            resolver(() => true),
-          ),
+          new HaltStep('stop', { resolver: resolver(() => 'halted'), condition: resolver(() => true) }),
           value('skipped', after),
         ],
-        false,
         { resolve: () => Promise.resolve(built()) },
+        { concurrent: false },
       ),
       value('later', after),
     ]).run({}, {});
@@ -1820,18 +1700,13 @@ describe('BundleStep', () => {
   it('ends the workflow with the first of its concurrent steps that halts, in their order', async () => {
     const first = deferred();
     const halting = (id: string, handler: () => Promise<unknown>) =>
-      new HaltStep(
-        id,
-        { resolve: handler },
-        resolver(() => true),
-      );
+      new HaltStep(id, { resolver: { resolve: handler }, condition: resolver(() => true) });
     const run = workflow([
       new BundleStep(
         'bundle',
-        undefined,
         [halting('first', () => first.promise), halting('second', () => Promise.resolve('second'))],
-        true,
         both,
+        { concurrent: true },
       ),
     ]).run({}, {});
     await settle();
@@ -1844,19 +1719,17 @@ describe('BundleStep', () => {
       value('a', () => 1),
       new BundleStep(
         'outer',
-        undefined,
         [
           value('b', () => 2),
           new BundleStep(
             'inner',
-            undefined,
             [value('c', (state) => Object.keys(state))],
-            true,
             resolver(({ state }) => (state as { c: string[] }).c),
+            { concurrent: true },
           ),
         ],
-        false,
         resolver(({ state }) => state),
+        { concurrent: false },
       ),
     ]).run({}, {});
     expect(result).toEqual({ a: 1, b: 2, inner: ['a', 'b'] });
@@ -1864,7 +1737,7 @@ describe('BundleStep', () => {
 
   it('refuses a step of a concurrent bundle whose id is already in the state', async () => {
     await expect(
-      workflow([value('a', () => 1), new BundleStep('bundle', undefined, [value('a', () => 2)], true, both)]).run(
+      workflow([value('a', () => 1), new BundleStep('bundle', [value('a', () => 2)], both, { concurrent: true })]).run(
         {},
         {},
       ),
@@ -1886,10 +1759,7 @@ describe('Workflow.runWithState', () => {
   it('keeps the state of the steps before a halt', async () => {
     const run = await workflow([
       value('a', () => 1),
-      new HaltStep(
-        'stop',
-        resolver(() => 'halted'),
-      ),
+      new HaltStep('stop', { resolver: resolver(() => 'halted') }),
       value('never', () => 3),
     ]).runWithState({}, {});
     expect(run).toEqual({ kind: 'completed', result: 'halted', state: { a: 1 } });
@@ -1907,9 +1777,7 @@ describe('Workflow.runWithState', () => {
       value('a', () => 1),
       new BundleStep(
         'bundle',
-        undefined,
         [value('inner', () => 2), failing],
-        undefined,
         resolver(() => null),
       ),
     ]).runWithState({}, {});
@@ -1949,7 +1817,7 @@ describe('Workflow.runWithState', () => {
 
 describe('Workflow.runStep', () => {
   const value = (id: string, read: (context: ExpressionContext) => unknown, condition?: IResolver) =>
-    new DataStep(id, resolver(read), undefined, condition);
+    new DataStep(id, resolver(read), { condition });
 
   it('runs one step with the state it is given, in the scope of the workflow, with its events', async () => {
     const events = new Events(store);
@@ -1966,9 +1834,7 @@ describe('Workflow.runStep', () => {
       [
         new BundleStep(
           'bundle',
-          undefined,
           [value('inner', ({ params }) => params)],
-          undefined,
           resolver(() => null),
         ),
       ],
@@ -1984,14 +1850,8 @@ describe('Workflow.runStep', () => {
         () => 1,
         resolver(() => false),
       ),
-      new LogStep(
-        'note',
-        undefined,
-        undefined,
-        new Events(store),
-        resolver(() => false),
-      ),
-      new LogStep('told', undefined, undefined, new Events(store)),
+      new LogStep('note', new Events(store), { condition: resolver(() => false) }),
+      new LogStep('told', new Events(store)),
     ]);
     expect(await flow.runStep('maybe', {}, {}, {})).toEqual({ kind: 'skipped', value: null });
     expect(await flow.runStep('note', {}, {}, {})).toEqual({ kind: 'skipped', value: undefined });
@@ -1999,17 +1859,9 @@ describe('Workflow.runStep', () => {
   });
 
   it("gives a halt's result, checked against the Result", async () => {
-    const flow = workflow(
-      [
-        new HaltStep(
-          'stop',
-          resolver(({ state }) => (state as { n: number }).n),
-        ),
-      ],
-      {
-        result: { schema: { type: 'integer' } },
-      },
-    );
+    const flow = workflow([new HaltStep('stop', { resolver: resolver(({ state }) => (state as { n: number }).n) })], {
+      result: { schema: { type: 'integer' } },
+    });
     expect(await flow.runStep('stop', {}, { n: 3 }, {})).toEqual({ kind: 'halted', result: 3 });
     const wrong = await flow.runStep('stop', {}, { n: 'x' }, {});
     expect(wrong.kind).toBe('failed');

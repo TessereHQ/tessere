@@ -403,7 +403,7 @@ types:
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
-          args: [$id, Workflow, Agent, store, Responders]
+          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders }]
         types:
           # The call of a workflow, by a reference id: Workflow(@my-workflow).
           # It is not the workflow itself.
@@ -425,7 +425,7 @@ types:
                 Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params, Stream]
+              args: [$id, { params, stream: Stream }]
           # The call of an agent, by a reference id: Agent(@my-agent). It is
           # not the agent itself. Its result is kept as agent.
           Agent:
@@ -445,7 +445,7 @@ types:
                 Stream: { x-tessere: { component: { type: Stream } } }
               additionalProperties: false
             construct:
-              args: [$id, params, Stream]
+              args: [$id, { params, stream: Stream }]
 
       # How a handler's call streams to a client that asks for server-sent
       # events: what the client sees besides the answer. Nothing, unless the
@@ -520,4 +520,4 @@ types:
             body: { x-tessere: { expression: runtime } }
           additionalProperties: false
         construct:
-          args: [$id, condition, statusCode, headers, body]
+          args: [{ id: $id, condition, statusCode, headers, body }]
