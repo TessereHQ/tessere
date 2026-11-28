@@ -47,7 +47,7 @@ services:
     args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
 
   # The logger (LOG-013): the system log's level, the service's executions,
-  # from the framework (EXC-002), which tie each record to its session,
+  # from the runtime (EXC-002), which tie each record to its session,
   # workflow and step (LOG-006), and the system log's sinks.
   Logger:
     class: '@tessere/logger#Logger'

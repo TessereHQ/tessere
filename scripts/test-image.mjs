@@ -17,7 +17,7 @@
  * - a service image that only copies a script to `/app/script` validates and starts it, answers
  *   on its port, and exits with 0 when `docker stop` sends SIGTERM;
  * - a service image whose script has errors exits with 1, naming them;
- * - `packages/runtime/docker/tessere`, the script that runs the image as the tessere command, runs
+ * - `packages/tessere/docker/tessere`, the script that runs the image as the tessere command, runs
  *   it on the files of the folder it is run in (RT-017).
  *
  * It removes its containers, images and files afterwards. It needs Docker with BuildKit and
@@ -30,7 +30,7 @@ import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync 
 import { join } from 'node:path';
 import { root } from './workspace.mjs';
 
-const { name, version } = JSON.parse(readFileSync(join(root, 'packages/runtime/package.json'), 'utf8'));
+const { name, version } = JSON.parse(readFileSync(join(root, 'packages/tessere/package.json'), 'utf8'));
 const image = `tessere-image-check:${process.pid}`;
 const service = `${image}-service`;
 const broken = `${image}-broken`;
@@ -179,7 +179,7 @@ try {
   step('docker/tessere runs the image on the files of the working folder (RT-017)');
   const wrapper = spawnSync(
     'bash',
-    [join(root, 'packages/runtime/docker/tessere'), 'validate', '--script', 'service/index.tess'],
+    [join(root, 'packages/tessere/docker/tessere'), 'validate', '--script', 'service/index.tess'],
     {
       cwd: dir,
       encoding: 'utf8',

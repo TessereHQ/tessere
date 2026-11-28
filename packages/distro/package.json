@@ -1,7 +1,7 @@
 {
   "name": "@tessere/distro",
   "version": "0.1.0",
-  "description": "Builds Tessere distributions: creates one, and keeps its services.yaml in step with its package.json.",
+  "description": "The base of every Tessere distribution: the tessere command, and the tessere-distro tool that sets a distribution up and keeps its services.yaml in step with its package.json.",
   "keywords": [
     "tessere",
     "microservices",
@@ -42,8 +42,10 @@
   "dependencies": {
     "@tessere/cli": "^0",
     "@tessere/console": "^0",
-    "@tessere/framework": "^0",
+    "@tessere/dsl": "^0",
     "@tessere/manifest": "^0",
+    "@tessere/runtime": "^0",
+    "@tessere/test": "^0",
     "yaml": "^2.9.1"
   },
   "devDependencies": {
@@ -54,7 +56,6 @@
     "@tessere/logger": "^0",
     "@tessere/project": "^0",
     "@tessere/sink-console": "^0",
-    "@tessere/test": "^0",
     "@tessere/workflow": "^0"
   },
   "bin": {

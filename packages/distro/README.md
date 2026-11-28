@@ -1,15 +1,15 @@
 # @tessere/distro
 
-The tool for building a Tessere distribution: `tessere-distro` sets one up, and keeps its `services.yaml` in step with its `package.json`, so that you choose the components it offers by installing them.
+The base of every Tessere distribution. It gives a distribution the `tessere` command, which is the same for all of them, and its maintainer `tessere-distro`, which sets a distribution up and keeps its `services.yaml` in step with its `package.json`, so that you choose the components it offers by installing them.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. A distribution is an npm package that depends on [`@tessere/framework`](../framework) and on the components it offers, and provides the `tessere` command; [Building a distribution](../../docs/distro.md) explains it in full.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. A distribution is an npm package that depends on this package and on the components it offers, and provides the `tessere` command; [Building a distribution](../../docs/distro.md) explains it in full. The Standard Distribution, [`@tessere/tessere`](../tessere), is one.
 
 ## Installation
 
-Install it as a devDependency of the distribution, so that it isn't part of the distribution's image:
+Install it as a dependency of the distribution, not as a devDependency: the distribution's bin runs its `tessere` command, and the distribution's image installs no devDependencies.
 
 ```bash
-npm install --save-dev @tessere/distro
+npm install @tessere/distro
 ```
 
 Requires Node.js 24 or later.
@@ -21,12 +21,12 @@ Set up a distribution in a package of its own:
 ```bash
 mkdir acme-tessere && cd acme-tessere
 npm init -y
-npm install --save-dev @tessere/distro
+npm install @tessere/distro
 npx tessere-distro init
 npm install
 ```
 
-`init` adds the bare minimum to the package's dependencies, `@tessere/framework` and the components every script needs (`project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already.
+`init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, except that it moves `@tessere/distro` to the dependencies if you installed it as a devDependency.
 
 Then choose the components: install the ones the distribution offers, uninstall the ones it doesn't, and bring `services.yaml` in step:
 
@@ -53,7 +53,23 @@ It exits with 1, and lists what `update` would change, if they aren't, or if the
 
 Each works on the folder `--dir` names, the working folder by default. Global options are `--quiet`, `--nocolor`, `--version` and `--help`.
 
-Only `dependencies` count: a component that is a devDependency isn't wired, since a distribution's image installs no devDependencies, and `update` warns about it.
+Only `dependencies` count: a component that is a devDependency isn't wired, since a distribution's image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency.
+
+## The tessere command
+
+The bin that `init` writes runs the `tessere` command of this package with the distribution:
+
+```js
+#!/usr/bin/env node
+// The tessere command of this distribution: @tessere/distro's, given this
+// package, its name and version, and the services.yaml beside it.
+import { fileURLToPath } from 'node:url';
+import { main, readDistribution } from '@tessere/distro';
+
+process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
+```
+
+`main` parses the command line and runs the command, `validate`, `run`, `bundle` or `test`, and resolves with the exit code. `tessere --version` prints the distribution's name and version, and the system log names them when a service starts. The command runs scripts on the runtime engine of [`@tessere/runtime`](../runtime), which you can use directly to run scripts from your own code. [Building a distribution](../../docs/distro.md) has the whole package, and its image.
 
 ## License
 

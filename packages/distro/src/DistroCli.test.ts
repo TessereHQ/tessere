@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
-import { main } from './Cli';
+import { main } from './DistroCli';
 import { ownVersion } from './Distro';
 
 // The tessere-distro command, on distributions in folders of this package,

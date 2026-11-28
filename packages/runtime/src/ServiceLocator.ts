@@ -13,7 +13,7 @@ import { ExecutionContextStore } from './ExecutionContextStore';
 
 /**
  * A distribution's service definition, `services.yaml` (CORE-022 to CORE-024,
- * CORE-035). The Standard Distribution's ships with `@tessere/runtime`.
+ * CORE-035). The Standard Distribution's ships with `@tessere/tessere`.
  */
 export type ServiceDefinition = {
   /** The type of a script's root block, such as `Project`. */
@@ -273,7 +273,7 @@ async function createServices(
  * injects the shared services.
  *
  * `ServiceLocator.create` configures one from a service definition. A
- * developer using the framework as a library can also construct one in code
+ * developer using the runtime as a library can also construct one in code
  * (FW-009), with the component packages and shared services already loaded.
  */
 export class ServiceLocator implements IServiceLocator {

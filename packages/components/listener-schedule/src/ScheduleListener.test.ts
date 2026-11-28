@@ -65,7 +65,7 @@ class Events implements IEventEmitter {
 // One execution the listener started: its values, and those it set.
 type Run = { values: ExecutionValues; set: Record<string, unknown> };
 
-// Executions as the framework starts them: with the schedule, and the session
+// Executions as the runtime starts them: with the schedule, and the session
 // the mapping gives. `fail` makes setting a value throw, as a fault would.
 function contextOf(resolve: WorkflowResolver, fail = false): ListenerContext & { runs: Run[] } {
   const runs: Run[] = [];

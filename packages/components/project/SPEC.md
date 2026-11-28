@@ -1,6 +1,6 @@
 # @tessere/project specification
 
-This document specifies the project component in detail. It is part of the Tessere specification: read [section 5.1 of the top-level SPEC.md](../../../SPEC.md#51-the-runtime-package) first, which describes how a service is started from a script. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies the project component in detail. It is part of the Tessere specification: read [section 4.8 of the top-level SPEC.md](../../../SPEC.md#48-the-runtime-engine) first, which describes how a service is started from a script. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
 > This document is a skeleton. The project component will be specified here as it is designed.
 
@@ -18,4 +18,4 @@ To be specified: how the component implements the debug points of the Core inter
 
 ## Status
 
-`Project` holds the components of a script and its global config, and implements `IProject` (CORE-038); the framework runs it. Its collections, `Models`, `Connectors`, `Listeners`, `Workflows`, `Agents` and `Schemas`, are inline (DSL-126): a script writes their blocks directly in `Project`, in any order, and the service model gathers them under those names, by their kind. It holds its `Logger`, a component child of kind `logger` provided by `@tessere/logger`, which configures the app log, with its own sinks, when it is built (LOG-028). It holds its models, of kind `model`, in `Models`, and its agents, of kind `agent`, in `Agents`; `getWorkflow(id)` finds a workflow or an agent (CORE-038, AGT-001). `Handler` starts a workflow, `workflow = @id`, or an agent, `agent = @id`, exactly one of the two, and maps an event to its parameters through one resolver for its `params`.
+`Project` holds the components of a script and its global config, and implements `IProject` (CORE-038); the runtime runs it. Its collections, `Models`, `Connectors`, `Listeners`, `Workflows`, `Agents` and `Schemas`, are inline (DSL-126): a script writes their blocks directly in `Project`, in any order, and the service model gathers them under those names, by their kind. It holds its `Logger`, a component child of kind `logger` provided by `@tessere/logger`, which configures the app log, with its own sinks, when it is built (LOG-028). It holds its models, of kind `model`, in `Models`, and its agents, of kind `agent`, in `Agents`; `getWorkflow(id)` finds a workflow or an agent (CORE-038, AGT-001). `Handler` starts a workflow, `workflow = @id`, or an agent, `agent = @id`, exactly one of the two, and maps an event to its parameters through one resolver for its `params`.

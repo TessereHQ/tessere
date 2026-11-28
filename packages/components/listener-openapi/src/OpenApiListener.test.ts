@@ -48,7 +48,7 @@ class Events implements IEventEmitter {
   }
 }
 
-// Executions as the framework starts them, each with the values the
+// Executions as the runtime starts them, each with the values the
 // listener sets on it.
 class Executions {
   private readonly storage = new AsyncLocalStorage<{ values: ExecutionValues }>();

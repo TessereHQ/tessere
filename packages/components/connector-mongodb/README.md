@@ -2,7 +2,7 @@
 
 MongoDB connector component for Tessere: reads and writes the documents of a MongoDB database, with the documents of each operation fixed in the script and the values a run gives sent so that MongoDB can only read them as values.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its types in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/mongodb.md), which builds on [the Postgres connector's](../../../docs/proposals/postgres.md). It works with MongoDB 4.4 or later, the versions its driver supports.
 

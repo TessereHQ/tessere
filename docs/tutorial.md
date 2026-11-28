@@ -6,7 +6,7 @@ The finished script is [`index.tess`](index.tess), with its tests in [`index.tes
 
 ## 1. Set up
 
-You need the `tessere` command. The repository's [README](../README.md#installing) gives the three ways to get it: a script that runs it with Docker, the npm package `@tessere/runtime`, or a checkout of the repository. Check that it works:
+You need the `tessere` command. The repository's [README](../README.md#installing) gives the three ways to get it: a script that runs it with Docker, the npm package `@tessere/tessere`, or a checkout of the repository. Check that it works:
 
 ```bash
 tessere --version

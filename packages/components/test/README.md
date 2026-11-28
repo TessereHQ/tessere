@@ -2,7 +2,7 @@
 
 Tests of Tessere scripts: the types you write test files in, the mocks that stand in for the systems a script calls, and the report that `tessere test` prints.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing test files and running `tessere test`.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing test files and running `tessere test`.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/testing.md).
 

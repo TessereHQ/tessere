@@ -3,10 +3,10 @@
 // build. The Dockerfile is the Standard Distribution's, which has nothing
 // particular to it.
 
-// The packages a new distribution starts with: the framework, and what a
-// script needs at least, which services.yaml wires.
+// The packages a new distribution starts with: this one, whose tessere command
+// it runs, and what a script needs at least, which services.yaml wires.
 export const BARE_MINIMUM = [
-  '@tessere/framework',
+  '@tessere/distro',
   '@tessere/project',
   '@tessere/config',
   '@tessere/workflow',
@@ -16,14 +16,15 @@ export const BARE_MINIMUM = [
   '@tessere/test',
 ];
 
-// The bin, which runs the framework's tessere command with the distribution.
+// The bin, which runs the tessere command of @tessere/distro with the
+// distribution.
 export const BIN =
   [
     '#!/usr/bin/env node',
-    "// The tessere command of this distribution: the framework's, given this",
+    "// The tessere command of this distribution: @tessere/distro's, given this",
     '// package, its name and version, and the services.yaml beside it.',
     "import { fileURLToPath } from 'node:url';",
-    "import { main, readDistribution } from '@tessere/framework';",
+    "import { main, readDistribution } from '@tessere/distro';",
     '',
     "process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));",
   ].join('\n') + '\n';

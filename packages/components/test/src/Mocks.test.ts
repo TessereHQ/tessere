@@ -21,7 +21,7 @@ function resolver(fn: (context: ExpressionContext) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(fn(context)) };
 }
 
-// An execution context with a config, as the framework's outside an execution.
+// An execution context with a config, as the runtime's outside an execution.
 function contextOf(config: Record<string, unknown> = {}): IExecutionContext {
   return { values: () => ({ config }) } as unknown as IExecutionContext;
 }

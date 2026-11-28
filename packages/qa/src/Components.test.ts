@@ -5,13 +5,13 @@ import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
 // The components end to end, on the distribution of the end-to-end tests
 // (NFR-019): an agent, MCP, the filesystem, and the system log the
 // distribution configures, as the Standard Distribution does (RT-016). How
-// the runtime engine runs a script is tested in the framework, on a
+// the runtime engine runs a script is tested in @tessere/runtime, on a
 // distribution of its tests' own.
 //
 // Every script these tests run, and every file it reads, is the test's own,

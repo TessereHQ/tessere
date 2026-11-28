@@ -1,0 +1,78 @@
+{
+  "name": "@tessere/tessere",
+  "version": "0.1.0",
+  "description": "Tessere, the Standard Distribution: the tessere command, with the standard components.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "distribution"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/tessere#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/tessere"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    },
+    "./services.yaml": "./services.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "services.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/agent": "^0",
+    "@tessere/config": "^0",
+    "@tessere/connector-filesystem": "^0",
+    "@tessere/connector-http": "^0",
+    "@tessere/connector-mcp": "^0",
+    "@tessere/connector-mongodb": "^0",
+    "@tessere/connector-mysql": "^0",
+    "@tessere/connector-openapi": "^0",
+    "@tessere/connector-postgres": "^0",
+    "@tessere/distro": "^0",
+    "@tessere/expression-coffeescript": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/expression-mustache": "^0",
+    "@tessere/listener-filesystem": "^0",
+    "@tessere/listener-http": "^0",
+    "@tessere/listener-mcp": "^0",
+    "@tessere/listener-openapi": "^0",
+    "@tessere/listener-schedule": "^0",
+    "@tessere/logger": "^0",
+    "@tessere/model-anthropic": "^0",
+    "@tessere/model-bedrock": "^0",
+    "@tessere/model-openai": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/test": "^0",
+    "@tessere/workflow": "^0"
+  },
+  "devDependencies": {
+    "@tessere/runtime": "^0"
+  },
+  "bin": {
+    "tessere": "./dist/bin.js"
+  }
+}

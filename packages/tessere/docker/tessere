@@ -5,7 +5,7 @@
 # Download it into a folder on the PATH, such as /usr/local/bin, or into a
 # project's folder, make it executable, and run it as you would run tessere:
 #
-#   sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/runtime/docker/tessere
+#   sudo curl -fsSL -o /usr/local/bin/tessere https://raw.githubusercontent.com/TessereHQ/tessere/main/packages/tessere/docker/tessere
 #   sudo chmod +x /usr/local/bin/tessere
 #   tessere validate --script service/index.tess
 #
@@ -18,7 +18,7 @@
 # `docker pull` it again for a newer one.
 #
 # Environment:
-#   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/runtime:latest by
+#   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/tessere:latest by
 #                        default, which every change to Tessere's main branch
 #                        publishes. A custom distribution's image works the
 #                        same way.
@@ -37,7 +37,7 @@
 
 set -euo pipefail
 
-image=${TESSERE_IMAGE:-ghcr.io/tesserehq/runtime:latest}
+image=${TESSERE_IMAGE:-ghcr.io/tesserehq/tessere:latest}
 network=${TESSERE_NETWORK:-host}
 
 if ! command -v docker >/dev/null 2>&1; then
@@ -83,7 +83,7 @@ case "$(uname -s)" in
     # Docker Desktop gives the files it shares the user's ownership itself.
     ;;
   *)
-    echo "tessere: $(uname -s) isn't supported. Run this script in WSL, or install @tessere/runtime with npm" >&2
+    echo "tessere: $(uname -s) isn't supported. Run this script in WSL, or install @tessere/tessere with npm" >&2
     exit 2
     ;;
 esac

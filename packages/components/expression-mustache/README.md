@@ -2,7 +2,7 @@
 
 The [Mustache](https://mustache.github.io) expression engine of Tessere, registered as `mus`. Use it to produce documents such as HTML and XML.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime`, which registers it as an expression engine.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere`, which registers it as an expression engine.
 
 ## Installation
 

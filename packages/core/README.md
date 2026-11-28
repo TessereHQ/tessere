@@ -2,7 +2,7 @@
 
 Shared interfaces and types used across Tessere components.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Components build on these types; applications usually get them through `@tessere/framework`.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. Components build on these types; applications usually get them through `@tessere/runtime`.
 
 > This package is scaffolding for now: it contains placeholder exports only.
 

@@ -2,7 +2,7 @@
 
 Reads Tessere component manifests, the `manifest.yaml` in which a component package declares the types it provides to scripts, and checks values against the types they declare.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You don't normally use it directly: the DSL and the framework use it to validate scripts and to build components. Use it to write tools that read manifests, such as an editor extension.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You don't normally use it directly: the DSL and the runtime use it to validate scripts and to build components. Use it to write tools that read manifests, such as an editor extension.
 
 ## Installation
 

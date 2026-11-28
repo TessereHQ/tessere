@@ -381,7 +381,7 @@ export class FilesystemListener implements IListener, IInjectable {
   }
 
   // Handles one change in an execution of its own (LSN-007), with the change
-  // as `file`, and whose session the framework gives from the session
+  // as `file`, and whose session the runtime gives from the session
   // mapping (EXC-004). A mapping that fails doesn't fail the run: the
   // listener reports it first. Each change ends in exactly one of
   // run.completed, run.rejected and run.failed.

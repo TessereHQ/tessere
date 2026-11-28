@@ -2,7 +2,7 @@
 
 The Tessere DSL. It reads a Tessere script, checks it against the components your distribution offers, and turns it into a service model that the runtime starts.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime`, which runs your scripts with the `tessere` command.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere`, which runs your scripts with the `tessere` command.
 
 ## Installation
 

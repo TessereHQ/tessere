@@ -2,7 +2,7 @@
 
 Calls the tools of a remote MCP server, over the [Model Context Protocol](https://modelcontextprotocol.io), for workflows and for agents.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its types in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
 ## Installation
 

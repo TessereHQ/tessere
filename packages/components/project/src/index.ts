@@ -21,7 +21,7 @@ export type ProjectAuthor = {
 
 /**
  * The root of a script (CORE-038): the components it configures, and its
- * global config. The framework starts and stops them.
+ * global config. The runtime starts and stops them.
  */
 export class Project implements IProject {
   private logger: unknown;
@@ -107,7 +107,7 @@ export class Project implements IProject {
 
   /**
    * The script's agents, of kind `agent`. Each is a workflow to the
-   * framework, so `getWorkflow` finds them too.
+   * runtime, so `getWorkflow` finds them too.
    */
   setAgents(agents: readonly IWorkflow[] | undefined): void {
     this.agents = agents ?? [];

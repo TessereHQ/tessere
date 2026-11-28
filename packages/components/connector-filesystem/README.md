@@ -2,7 +2,7 @@
 
 Filesystem connector component for Tessere: reads and writes files inside a root directory that no path can leave.
 
-Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/runtime` or a distribution that includes it, by writing its types in a Tessere script.
+Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
 > A draft: the design is in [the proposal](../../../docs/proposals/filesystem.md).
 

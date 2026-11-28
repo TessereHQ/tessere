@@ -27,7 +27,7 @@ component ──┤                                                    ├──
                                    │
                                    └──► other subscribers, later: the debugger, a test run
      ▲
-session context (from the framework): session, workflow and step
+session context (from the runtime): session, workflow and step
 ```
 
 - **LOG-001** (MUST) The logger MUST keep two streams, `system` and `app`, and MUST mark each record with the stream it belongs to.
@@ -56,10 +56,10 @@ A field that does not apply is left out, such as `workflow` outside a workflow. 
 
 ## 3. Execution context
 
-What ties a record to a session, a workflow and a step is not passed around by components, nor kept by the logger. It is the **execution** of the code that writes the record, which the framework keeps and starts ([SPEC, Execution context](../../../SPEC.md#execution-context)): a listener handles each incoming event, such as an HTTP request or a message, in an execution of its own, whose session has the execution id of OBS-002 as its `id` and, beside it, what the listener's session mapping took from the event (EXC-004). The workflow component adds the workflow's id to the execution's scope, and each step's id while the step runs (EXC-005). Everything a step calls, directly or asynchronously, then logs with those. The logger reads them through the execution context the framework gives it as `$context` (EXC-002), and a record holds them as `session` and `workflow` (section 2).
+What ties a record to a session, a workflow and a step is not passed around by components, nor kept by the logger. It is the **execution** of the code that writes the record, which the runtime keeps and starts ([SPEC, Execution context](../../../SPEC.md#execution-context)): a listener handles each incoming event, such as an HTTP request or a message, in an execution of its own, whose session has the execution id of OBS-002 as its `id` and, beside it, what the listener's session mapping took from the event (EXC-004). The workflow component adds the workflow's id to the execution's scope, and each step's id while the step runs (EXC-005). Everything a step calls, directly or asynchronously, then logs with those. The logger reads them through the execution context the runtime gives it as `$context` (EXC-002), and a record holds them as `session` and `workflow` (section 2).
 
 - **LOG-006** (MUST) The logger MUST take each record's session, workflow and step from the execution context of the code that writes it (EXC-002), when the record is written. Components MUST NOT pass them to the logger themselves.
-- **LOG-007** _Withdrawn._ Previously required the logger's `LogContextStore` to extend the log context for nested runs. The framework keeps executions and their scopes (EXC-002, EXC-005).
+- **LOG-007** _Withdrawn._ Previously required the logger's `LogContextStore` to extend the log context for nested runs. The runtime keeps executions and their scopes (EXC-002, EXC-005).
 
 ## 4. Delivery
 
@@ -552,5 +552,5 @@ Whether, in debug mode, log records go to the VS Code extension instead of, or a
 It writes both streams (LOG-001). It is the Standard Distribution's event subscriber (CORE-041) and writes the events at or above the level that applies as app records (LOG-026): to the system log's sinks and from its level by default (LOG-027), or as a script's `Logger` block configures them. That block is the package's `Logger` type, `AppLog`, of kind `logger` (LOG-028). The workflow component sets the app log's level for the code a workflow or step runs (LOG-014, EXC-006), which the logger reads and leaves out of records. The standard components emit the events of section 6.4. Gaps against the specification:
 
 - System records carry no event names (LOG-005), nor the component that wrote them.
-- Layouts (LOG-029 to LOG-033) work: the logger takes the system log's layout and the app log's default from its settings in the service definition, compiled by the framework (CORE-024), and the `Logger` block's `layout` replaces the app log's. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
+- Layouts (LOG-029 to LOG-033) work: the logger takes the system log's layout and the app log's default from its settings in the service definition, compiled by the runtime (CORE-024), and the `Logger` block's `layout` replaces the app log's. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
 - Nothing checks a manifest's event declarations before it is published (CORE-031); the service locator checks them when a distribution is loaded.

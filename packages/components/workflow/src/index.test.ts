@@ -36,7 +36,7 @@ import {
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
 
-// An execution context as the framework's, on AsyncLocalStorage, whose
+// An execution context as the runtime's, on AsyncLocalStorage, whose
 // executions the tests start with session ids of their own.
 class Sessions implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();
@@ -1158,7 +1158,7 @@ describe('LogStep', () => {
 });
 
 describe('AssertStep', () => {
-  // A resolver as the framework builds one from an expression of a script.
+  // A resolver as the runtime builds one from an expression of a script.
   function expression(source: string, read: (context: ExpressionContext) => unknown): IResolver {
     return {
       resolve: (context) => Promise.resolve(read(context)),

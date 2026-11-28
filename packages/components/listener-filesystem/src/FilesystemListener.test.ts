@@ -102,7 +102,7 @@ class FakeFileWatcher {
 // One execution the listener started: its values, and those it set.
 type Run = { values: ExecutionValues; set: Record<string, unknown> };
 
-// Executions as the framework starts them: with the change, and the session
+// Executions as the runtime starts them: with the change, and the session
 // the mapping gives. `fail` makes setting a value throw, as a fault would.
 function contextOf(resolve: WorkflowResolver, options: { fail?: boolean; refuse?: boolean } = {}) {
   const runs: Run[] = [];

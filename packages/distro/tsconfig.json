@@ -13,7 +13,10 @@
       "path": "../components/console"
     },
     {
-      "path": "../framework"
+      "path": "../runtime"
+    },
+    {
+      "path": "../components/dsl"
     },
     {
       "path": "../components/manifest"

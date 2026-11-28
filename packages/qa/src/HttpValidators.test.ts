@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { ServiceModelNode } from '@tessere/core';
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
 // The validators of the HTTP listener end to end, on the distribution of the

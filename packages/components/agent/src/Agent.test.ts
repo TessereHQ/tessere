@@ -29,7 +29,7 @@ import { ToolCall } from './ToolCall';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
 
-// An execution context as the framework's, on AsyncLocalStorage.
+// An execution context as the runtime's, on AsyncLocalStorage.
 class Sessions implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();
 
@@ -714,7 +714,7 @@ class Channel implements IProgress {
   }
 
   event(): void {
-    // Events reach a channel through the framework's emitter, not tested here.
+    // Events reach a channel through the runtime's emitter, not tested here.
   }
 }
 

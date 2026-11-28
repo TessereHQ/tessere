@@ -34,7 +34,7 @@ The proposal adds:
 - **Requests checked before they are sent**: the parameters and the body, against the document's schemas. A request that doesn't match isn't sent, and its step fails with every problem, each in a sentence that shows no value.
 - **A shared package, `@tessere/openapi`**, which holds what the listener and the connector both need of a document. The listener's code moved there, so the two read a document, and report what is wrong with a request, in one way.
 
-Core, the framework and the DSL don't change. The HTTP connector gains a small extension for connectors built on it (section 7), which changes nothing for its own scripts.
+Core, the runtime and the DSL don't change. The HTTP connector gains a small extension for connectors built on it (section 7), which changes nothing for its own scripts.
 
 ## 2. Calling an operation
 
@@ -203,7 +203,7 @@ Its unit tests run against an HTTP server of their own, which records what arriv
 | `@tessere/listener-openapi`  | Uses `@tessere/openapi`; refuses an operationId that two operations have                                 | `src/Check.ts`, `src/OpenApiListener.ts`, `package.json`        |
 | `@tessere/connector-http`    | What a connector built on it adds to a call; no query string in an event's `url`; its dependency on Core | `src/index.ts`, `package.json`                                  |
 | `@tessere/connector-openapi` | New                                                                                                      | `packages/components/connector-openapi`                         |
-| `@tessere/runtime`           | The Standard Distribution includes the connector                                                         | `services.yaml`, `package.json`                                 |
+| `@tessere/tessere`           | The Standard Distribution includes the connector                                                         | `services.yaml`, `package.json`                                 |
 | `@tessere/qa`                | The connector, end to end                                                                                | `src/OpenApiConnector.test.ts`, `services.yaml`, `package.json` |
 | Examples                     | `hello-openapi-client`, which calls `hello-openapi`; a connector, a workflow and a test in `extended`    | `examples/hello-openapi-client`, `examples/extended`            |
 

@@ -4,7 +4,7 @@ The end-to-end tests of the Tessere components: scripts that use them, validated
 
 ## Why a package of its own
 
-A component's own tests can't run a script: components never depend on the framework, so the DSL, the service locator and the runtime engine aren't available to them. Those tests check the component's classes directly, with stand-ins for what they're given. Whether a script that uses the component validates, and whether the service it describes behaves as it should, can only be checked above the framework.
+A component's own tests can't run a script: components never depend on the runtime, so the DSL, the service locator and the runtime engine aren't available to them. Those tests check the component's classes directly, with stand-ins for what they're given. Whether a script that uses the component validates, and whether the service it describes behaves as it should, can only be checked above the runtime.
 
 That isn't a distribution's job either. A distribution's tests cover only what it adds: its name and version, its bin, and its wiring (NFR-019 in [SPEC.md](../../SPEC.md)). So the end-to-end tests live here, on a distribution of their own, [services.yaml](services.yaml), which wires the components they use. What the Standard Distribution wires, or where it lives, can't change what they test.
 
@@ -19,10 +19,10 @@ They follow the repository's rules for tests. Every script, document and data fi
 
 ## Adding a test
 
-Import the distribution and run a script on it with `Runtime`, from `@tessere/framework`:
+Import the distribution and run a script on it with `Runtime`, from `@tessere/runtime`:
 
 ```ts
-import { Runtime } from '@tessere/framework';
+import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
 const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });

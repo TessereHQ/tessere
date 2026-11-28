@@ -7,16 +7,16 @@
  * Examples:
  *   npm run image
  *   npm run image -- --tag tessere-runtime:dev
- *   npm run image runtime -- --platform linux/amd64,linux/arm64 --push
+ *   npm run image tessere -- --platform linux/amd64,linux/arm64 --push
  *
- * The package is the Standard Distribution, `@tessere/runtime`, unless another is named by its
+ * The package is the Standard Distribution, `@tessere/tessere`, unless another is named by its
  * folder, npm name or path, and must have a `Dockerfile` in its folder. The script packs the
  * package and the workspace packages it depends on, at any depth, as `npm run pack` does, into the
  * `packages/` directory of a build context under `.tmp/`, then runs `docker build` with that
  * context, the package's Dockerfile, the Node version of `.nvmrc`, and the tags `<image>:<version>`
  * and `<image>:latest`, unless the options give a tag. The image is named as GitHub's container
  * registry names one for the package's repository: `ghcr.io/<owner>/<name without scope>`, such as
- * `ghcr.io/tesserehq/runtime` for `@tessere/runtime`, the image `docker/tessere` runs by default. A
+ * `ghcr.io/tesserehq/tessere` for `@tessere/tessere`, the image `docker/tessere` runs by default. A
  * package whose repository isn't on GitHub gets its name without `@`, such as `acme/tessere`. The
  * image is labelled with the package's name, version and repository, which links it to the
  * repository on GitHub.
@@ -39,7 +39,7 @@ if (rest.length > 0) {
 if (selected.length > 1) {
   fail('Name one distribution.');
 }
-const distribution = selected[0] ?? packages.find(({ name }) => name === '@tessere/runtime');
+const distribution = selected[0] ?? packages.find(({ name }) => name === '@tessere/tessere');
 
 const dockerfile = join(root, distribution.path, 'Dockerfile');
 if (!existsSync(dockerfile)) {

@@ -16,7 +16,7 @@
  * Examples:
  *   npm run lint
  *   npm run lint core
- *   npm run lint workflow framework eslint prettier
+ *   npm run lint workflow runtime eslint prettier
  *   npm run lint examples distributions
  *
  * The script builds before ESLint and the repository's checks, because type-aware rules need
