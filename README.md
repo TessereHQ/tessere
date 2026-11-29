@@ -25,11 +25,11 @@ Out of the box Tessere comes as the **Standard Distribution**, which includes:
 
 - **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a Kafka message posted on a topic, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
 - **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
-- **Connectors**, Connect to HTTP APIs or PostgreSQL, MySQL and MongoDB databases, connectors allow for powerful integrations.
-- **Agents**, Define models from Anthropic, OpenAI or Amazon Bedrock, and combined MCP servers, agent allows you build sophisticated agentic workflows.
-- **Expressions** Write bespoke business logic with out of the box support for JavaScript, Mustache or CoffeeScript.
+- **Connectors**, Connect to HTTP APIs or PostgreSQL, MySQL and MongoDB databases or post a message on a Kafka topic. Connectors allow for powerful integrations with external systems.
+- **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agent allows you build sophisticated agentic workflows.
+- **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
 - **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
-- **Open Telemetery** Full integration with Open Telemetery, all you have to do is turn it on.
+- **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
 
 Tessere doesn't have a plugins but works on distributions. An organization that needs other components (or fewer), such as a connector to a system of its own, or fewer, builds a distribution of its own: see [Building a distribution](docs/distro.md).
 
