@@ -29,13 +29,16 @@
 #                        turned on, set it to bridge, and publish the ports in
 #                        TESSERE_DOCKER_OPTS.
 #   TESSERE_DOCKER_OPTS  More options for docker run, separated by spaces,
-#                        such as "-e PG_PASS -p 8080:8080".
+#                        such as "-v /srv/data:/srv/data -p 8080:8080".
 #
-# LOG_LEVEL, LOG_FORMAT, TZ, TESSERE_WORKERS and TESSERE_TELEMETRY are
-# passed on when they are set, and so is every OTEL_* variable, which
-# configures OpenTelemetry. Give the other variables a script reads in a .env
-# file in the working folder, which tessere reads, or as -e NAME in
-# TESSERE_DOCKER_OPTS.
+# The command gets the environment it is run in, as an installed tessere
+# does, so that `PORT=8081 tessere run ...` works the same, and a variable
+# that is set takes precedence over a .env file. Left out are the variables
+# that set up the host's own system, which the container has its own of:
+# PATH, HOSTNAME, TMPDIR, TMP and TEMP, NODE_OPTIONS and NODE_PATH, which are
+# for the host's Node.js, the LD_* variables of its libraries, and the three
+# above, which are for this script. To pass one on all the same, such as
+# NODE_OPTIONS, add -e NAME to TESSERE_DOCKER_OPTS.
 
 set -euo pipefail
 
@@ -98,12 +101,15 @@ if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
   options+=(--interactive --tty)
 fi
 
-# compgen lists the variables of the environment whose names start with
-# OTEL_, and fails if there are none.
-for name in LOG_LEVEL LOG_FORMAT TZ TESSERE_WORKERS TESSERE_TELEMETRY $(compgen -e OTEL_ || true); do
-  if [ -n "${!name:-}" ]; then
-    options+=(--env "$name")
-  fi
+# The variables of the environment, which compgen lists, but those the
+# header leaves out. --env names a variable without its value, which docker
+# takes from its own environment, so that values, such as secrets, stay off
+# its command line, which other users of the machine can see.
+for name in $(compgen -e); do
+  case "$name" in
+    PATH | HOSTNAME | TMPDIR | TMP | TEMP | NODE_OPTIONS | NODE_PATH | LD_* | TESSERE_IMAGE | TESSERE_NETWORK | TESSERE_DOCKER_OPTS) ;;
+    *) options+=(--env "$name") ;;
+  esac
 done
 
 if [ -n "${TESSERE_DOCKER_OPTS:-}" ]; then
