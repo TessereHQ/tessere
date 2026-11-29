@@ -18,7 +18,8 @@
  *   on its port, and exits with 0 when `docker stop` sends SIGTERM;
  * - a service image whose script has errors exits with 1, naming them;
  * - `packages/tessere/docker/tessere`, the script that runs the image as the tessere command, runs
- *   it on the files of the folder it is run in (RT-017).
+ *   it on the files of the folder it is run in, and gives the container the environment it is run
+ *   in, but for the host's `PATH` (RT-017).
  *
  * It removes its containers, images and files afterwards. It needs Docker with BuildKit and
  * network access, and fails, rather than skips, if they aren't there. CI runs it in a job of its
@@ -188,6 +189,16 @@ try {
   );
   assert.equal(wrapper.status, 0, `docker/tessere validate failed:\n${wrapper.stdout}${wrapper.stderr}`);
   assert.match(wrapper.stdout, /service\/index\.tess is valid/);
+
+  step("docker/tessere gives the container the environment, but not the host's PATH (RT-017)");
+  // printenv in place of tessere prints the values the container has.
+  const printed = spawnSync('bash', [join(root, 'packages/tessere/docker/tessere'), 'PORT', 'PATH'], {
+    cwd: dir,
+    encoding: 'utf8',
+    env: { ...process.env, TESSERE_IMAGE: image, TESSERE_DOCKER_OPTS: '--entrypoint printenv', PORT: '8081' },
+  });
+  assert.equal(printed.status, 0, `docker/tessere with printenv failed:\n${printed.stdout}${printed.stderr}`);
+  assert.match(printed.stdout, /^8081\n\/opt\/tessere\/node_modules\/\.bin:/, `The container has:\n${printed.stdout}`);
 
   step('The image works as the specification says.');
 } finally {

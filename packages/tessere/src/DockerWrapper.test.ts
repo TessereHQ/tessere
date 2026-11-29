@@ -17,14 +17,15 @@ afterEach(async () => {
 });
 
 // A docker that writes each call to calls.txt, one per line with its
-// arguments separated by tabs, has the image if IMAGE_PRESENT is 1, and
-// exits from run with RUN_EXIT.
+// arguments separated by tabs, and the environment it runs a container from
+// to calls.txt.env, has the image if IMAGE_PRESENT is 1, and exits from run
+// with RUN_EXIT.
 const DOCKER = `#!/usr/bin/env bash
 (IFS=$'\\t'; echo "$*") >> "$CALLS"
 case "$1 $2" in
   "image inspect") [ "$IMAGE_PRESENT" = 1 ] ;;
   "pull "*) echo "pulled $2" ;;
-  "run "*) echo "the command's result"; exit "\${RUN_EXIT:-0}" ;;
+  "run "*) printenv > "$CALLS.env"; echo "the command's result"; exit "\${RUN_EXIT:-0}" ;;
 esac
 `;
 
@@ -33,6 +34,9 @@ type Run = {
   stdout: string;
   stderr: string;
   calls: string[][];
+  // The environment of docker run, which gives a variable that it names
+  // without a value the value it has there.
+  dockerEnv: Map<string, string>;
   // The user's home folder, and the folder the script runs in, in it unless
   // the test names another.
   home: string;
@@ -62,6 +66,9 @@ async function run(args: string[], env: Record<string, string> = {}, where: Wher
     env: { PATH: `${bin}:${process.env.PATH ?? ''}`, CALLS: calls, IMAGE_PRESENT: '1', HOME: home, ...env },
   });
   const recorded = await readFile(calls, 'utf8').catch(() => '');
+  // printenv's lines, which hold one variable each, since no value the tests
+  // give holds a line break.
+  const printed = await readFile(`${calls}.env`, 'utf8').catch(() => '');
   return {
     status: result.status,
     stdout: result.stdout,
@@ -70,6 +77,12 @@ async function run(args: string[], env: Record<string, string> = {}, where: Wher
       .split('\n')
       .filter((line) => line !== '')
       .map((line) => line.split('\t')),
+    dockerEnv: new Map(
+      printed
+        .split('\n')
+        .filter((line) => line.includes('='))
+        .map((line): [string, string] => [line.slice(0, line.indexOf('=')), line.slice(line.indexOf('=') + 1)]),
+    ),
     home,
     folder,
   };
@@ -84,14 +97,40 @@ function runCall({ calls }: Run): string[] {
   return call;
 }
 
+// The arguments of a docker run call, without the variables it passes on.
+function withoutEnv(call: string[]): string[] {
+  return call.filter((arg, i) => arg !== '--env' && call[i - 1] !== '--env');
+}
+
+// The variables the container gets, as docker gives them: those that --env
+// or -e set to a value, and those that they name without one, with the value
+// docker has for them.
+function containerEnv(result: Run): Map<string, string> {
+  const call = runCall(result);
+  const env = new Map<string, string>();
+  for (const [i, arg] of call.entries()) {
+    const variable = call[i + 1];
+    if ((arg !== '--env' && arg !== '-e') || variable === undefined) {
+      continue;
+    }
+    const equals = variable.indexOf('=');
+    const name = equals >= 0 ? variable.slice(0, equals) : variable;
+    const value = equals >= 0 ? variable.slice(equals + 1) : result.dockerEnv.get(variable);
+    if (value !== undefined) {
+      env.set(name, value);
+    }
+  }
+  return env;
+}
+
 describe('docker/tessere', () => {
-  it('runs tessere in the image, with the home folder at its own path, in the working folder, with the arguments as they are given', async () => {
+  it('runs tessere in the image, with the home folder at its own path, in the working folder, with the arguments as they are given, and no terminal when there is none', async () => {
     const result = await run(['validate', '--script', 'service/my script.tess']);
     expect(result.status).toBe(0);
     expect(result.stdout).toBe("the command's result\n");
     const uid = String(process.getuid?.() ?? '');
     const gid = String(process.getgid?.() ?? '');
-    expect(runCall(result)).toEqual([
+    expect(withoutEnv(runCall(result))).toEqual([
       'run',
       '--rm',
       '--network',
@@ -160,13 +199,13 @@ describe('docker/tessere', () => {
       await run(['run', '--script', 'index.tess'], {
         TESSERE_IMAGE: 'acme/tessere:1.0.0',
         TESSERE_NETWORK: 'bridge',
-        TESSERE_DOCKER_OPTS: ' -e PG_PASS  -p 8080:8080 ',
+        TESSERE_DOCKER_OPTS: ' -v /srv/data:/srv/data  -p 8080:8080 ',
       }),
     );
     expect(call.slice(0, 4)).toEqual(['run', '--rm', '--network', 'bridge']);
     expect(call.slice(-8)).toEqual([
-      '-e',
-      'PG_PASS',
+      '-v',
+      '/srv/data:/srv/data',
       '-p',
       '8080:8080',
       'acme/tessere:1.0.0',
@@ -176,32 +215,59 @@ describe('docker/tessere', () => {
     ]);
   });
 
-  it('passes on LOG_LEVEL, LOG_FORMAT, TZ and TESSERE_WORKERS when they are set, and no terminal when there is none', async () => {
-    const call = runCall(
-      await run(['--version'], { LOG_LEVEL: 'debug', TZ: 'Europe/Amsterdam', LOG_FORMAT: '', TESSERE_WORKERS: '50%' }),
-    );
-    expect(call).toContain('LOG_LEVEL');
-    expect(call).toContain('TZ');
-    expect(call).toContain('TESSERE_WORKERS');
-    expect(call).not.toContain('LOG_FORMAT');
-    expect(call).not.toContain('--tty');
+  it('passes the environment on, as an installed tessere would get it, with the values off the command line', async () => {
+    const result = await run(['run', '--script', 'index.tess'], {
+      PORT: '8081',
+      GREETING: 'Hi there',
+      EMPTY: '',
+      PG_PASS: 'secret value',
+      LOG_LEVEL: 'debug',
+      TZ: 'Europe/Amsterdam',
+      TESSERE_WORKERS: '50%',
+      TESSERE_TELEMETRY: 'true',
+      OTEL_SERVICE_NAME: 'orders',
+      NODE_ENV: 'production',
+      http_proxy: 'http://proxy.example:3128',
+    });
+    expect(Object.fromEntries(containerEnv(result))).toMatchObject({
+      PORT: '8081',
+      GREETING: 'Hi there',
+      EMPTY: '',
+      PG_PASS: 'secret value',
+      LOG_LEVEL: 'debug',
+      TZ: 'Europe/Amsterdam',
+      TESSERE_WORKERS: '50%',
+      TESSERE_TELEMETRY: 'true',
+      OTEL_SERVICE_NAME: 'orders',
+      NODE_ENV: 'production',
+      http_proxy: 'http://proxy.example:3128',
+      // The home folder is at its own path in the container.
+      HOME: result.home,
+    });
+    const call = runCall(result);
+    const named = call.filter((_arg, i) => call[i - 1] === '--env');
+    expect(named.filter((variable) => variable.includes('='))).toEqual([]);
+    expect(call.filter((arg) => arg.includes('secret value'))).toEqual([]);
   });
 
-  it("passes on TESSERE_TELEMETRY and OpenTelemetry's variables when they are set", async () => {
-    const call = runCall(
-      await run(['--version'], {
-        TESSERE_TELEMETRY: 'true',
-        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
-        OTEL_SERVICE_NAME: 'orders',
-        OTEL_TRACES_SAMPLER: '',
-        OTELX: 'other',
-      }),
-    );
-    expect(call).toContain('TESSERE_TELEMETRY');
-    expect(call).toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
-    expect(call).toContain('OTEL_SERVICE_NAME');
-    expect(call).not.toContain('OTEL_TRACES_SAMPLER');
-    expect(call).not.toContain('OTELX');
+  it("leaves out the variables that set up the host's own system, and its own, unless TESSERE_DOCKER_OPTS passes them", async () => {
+    const result = await run(['--version'], {
+      HOSTNAME: 'laptop',
+      TMPDIR: '/var/folders/xy/T/',
+      TMP: '/var/tmp',
+      TEMP: '/var/tmp',
+      NODE_OPTIONS: '--max-old-space-size=4096',
+      NODE_PATH: '/usr/lib/node_modules',
+      LD_LIBRARY_PATH: '/opt/lib',
+      TESSERE_IMAGE: 'acme/tessere:1.0.0',
+      TESSERE_NETWORK: 'bridge',
+      TESSERE_DOCKER_OPTS: '-e NODE_OPTIONS',
+    });
+    const env = containerEnv(result);
+    const host = ['PATH', 'HOSTNAME', 'TMPDIR', 'TMP', 'TEMP', 'NODE_PATH', 'LD_LIBRARY_PATH'];
+    const own = ['TESSERE_IMAGE', 'TESSERE_NETWORK', 'TESSERE_DOCKER_OPTS'];
+    expect([...host, ...own].filter((name) => env.has(name))).toEqual([]);
+    expect(env.get('NODE_OPTIONS')).toBe('--max-old-space-size=4096');
   });
 
   it('runs as the image user on macOS, where Docker Desktop owns the shared files, and refuses another system', async () => {
