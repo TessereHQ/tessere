@@ -1,16 +1,20 @@
 import type {
   Config,
   Execution,
+  ICounter,
   IEventEmitter,
+  IHistogram,
   IInjectable,
   ILogger,
   IListener,
   IResolver,
+  ISpan,
+  ITelemetry,
   ListenerContext,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type { Schedule } from './Schedule';
 import { checkTimezone } from './Timetable';
 import type { Timetable } from './Timetable';
@@ -96,6 +100,8 @@ export type ScheduleReply = {
 export class ScheduleListener implements IListener, IInjectable {
   private readonly enabled: boolean;
   private readonly timezone: string;
+  private readonly durations: IHistogram;
+  private readonly skipped: ICounter;
   private entries: Entry[] = [];
   // What the listener was started with. Undefined while it is stopped.
   private started: ListenerContext | undefined;
@@ -118,10 +124,19 @@ export class ScheduleListener implements IListener, IInjectable {
     private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<ScheduleListenerEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
     this.enabled = enabled ?? true;
     this.timezone = config?.timezone ?? DEFAULT_TIMEZONE;
     checkTimezone(this.timezone);
+    this.durations = telemetry.histogram('tessere.listener.run.duration', {
+      description: 'How long the runs a listener starts take',
+      duration: true,
+    });
+    this.skipped = telemetry.counter('tessere.schedule.runs.skipped', {
+      description: 'Times a schedule was due and did not run',
+      unit: '{run}',
+    });
   }
 
   getId(): string {
@@ -239,9 +254,28 @@ export class ScheduleListener implements IListener, IInjectable {
     const now = Date.now();
     if (now >= due.getTime()) {
       entry.due = entry.timetable.next(new Date(now));
+      this.missed(entry, due, now);
       this.occur(context, entry, due, now - due.getTime());
     }
     this.arm(entry);
+  }
+
+  // Counts the times a schedule was due between one that runs late and now,
+  // which don't run, such as while the host was suspended. Telemetry is the
+  // only one told, so they are counted only while it records.
+  private missed(entry: Entry, due: Date, now: number): void {
+    if (!this.telemetry.enabled) {
+      return;
+    }
+    let missed = 0;
+    // A limit, for a schedule that is due every second after a long pause.
+    for (let time = entry.timetable.next(due); time !== undefined && time.getTime() <= now && missed < 100_000;) {
+      missed += 1;
+      time = entry.timetable.next(time);
+    }
+    if (missed > 0) {
+      this.skipped.add(missed, { 'tessere.schedule.id': entry.schedule.getId(), 'tessere.reason': 'missed' });
+    }
   }
 
   // Handles one time the schedule is due. Whether it is skipped, because its
@@ -288,22 +322,43 @@ export class ScheduleListener implements IListener, IInjectable {
       date: timetable.dateOf(due),
     };
     return context.execute({ values: { schedule: value }, session: this.session }, async (execution) => {
-      if (execution.sessionError !== undefined) {
-        this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
-      }
       if (skip) {
+        if (execution.sessionError !== undefined) {
+          this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
+        }
         this.events.emit('run.skipped', { schedule: value.id, time: value.time });
+        this.skipped.add(1, { 'tessere.schedule.id': value.id, 'tessere.reason': 'overlap' });
         return { outcome: 'skipped' };
       }
-      const call = schedule.getCall();
-      const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
-      try {
-        return await this.run(context, call, execution, fields, delay);
-      } catch (error) {
-        this.failedUnexpectedly(value.id, error);
-        this.events.emit('run.failed', { ...fields, reason: 'internal' });
-        return { outcome: 'failed' };
-      }
+      // Each run starts a trace of its own: nothing calls it (OBS-003).
+      const span = this.telemetry.startSpan(`schedule ${value.id}`, {
+        root: true,
+        attributes: { 'tessere.schedule.id': value.id, 'tessere.session.id': execution.session.id },
+      });
+      const start = performance.now();
+      const reply = await span.run(async (): Promise<ScheduleReply> => {
+        if (execution.sessionError !== undefined) {
+          this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
+        }
+        const call = schedule.getCall();
+        const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
+        try {
+          return await this.run(context, call, execution, fields, delay, span);
+        } catch (error) {
+          span.fail(error);
+          this.failedUnexpectedly(value.id, error);
+          this.events.emit('run.failed', { ...fields, reason: 'internal' });
+          return { outcome: 'failed' };
+        }
+      });
+      span.setAttributes({ 'tessere.outcome': reply.outcome });
+      span.end();
+      this.durations.record(since(start), {
+        'tessere.component.id': this.id,
+        'tessere.schedule.id': value.id,
+        'tessere.outcome': reply.outcome,
+      });
+      return reply;
     });
   }
 
@@ -354,6 +409,7 @@ export class ScheduleListener implements IListener, IInjectable {
     execution: Execution,
     fields: Readonly<Record<string, string>>,
     delay: number,
+    span: ISpan,
   ): Promise<ScheduleReply> {
     this.events.emit('run.started', { ...fields, delay });
     const start = performance.now();
@@ -361,6 +417,7 @@ export class ScheduleListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      span.fail(error);
       this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
       return { outcome: 'rejected' };
     }
@@ -369,6 +426,9 @@ export class ScheduleListener implements IListener, IInjectable {
     try {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
     } catch (error) {
+      // A run's parameters come from the script, so parameters that are
+      // refused are the script's mistake, and fail the run's span too.
+      span.fail(error);
       if (error instanceof WorkflowParamsError) {
         this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
         return { outcome: 'rejected' };

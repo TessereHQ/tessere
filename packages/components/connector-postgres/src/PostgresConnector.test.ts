@@ -4,6 +4,7 @@ import { createServer } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import pg from 'pg';
 import { PostgresConnectorConfigError, PostgresConnectorError } from './Errors';
 import { PostgresConnector } from './PostgresConnector';
@@ -564,5 +565,95 @@ describe('the connector', () => {
     await connector.close();
     await connector.close();
     await expect(failure(connector, { sql: 'SELECT 1' })).resolves.toMatchObject({ code: 'PG_CONNECTION' });
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  function traced(telemetry: RecordingTelemetry, queries: PostgresQuery[] = []): PostgresConnector {
+    const connector = new PostgresConnector(
+      'shop',
+      'The shop',
+      where,
+      queries,
+      new Events(),
+      telemetry.handle('PostgresConnector', 'shop'),
+    );
+    connectors.push(connector);
+    return connector;
+  }
+
+  it('runs a query in a client span named for its operation and its id, with its SQL and none of its values', async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    const connector = traced(telemetry, [query]);
+    await telemetry
+      .handle('ConnectorStep', 'find')
+      .span('step find', {}, () => connector.do({ query, params: { id: 1 } }));
+
+    const [step, operation] = telemetry.spans;
+    expect(operation).toEqual(
+      expect.objectContaining({
+        name: 'SELECT order-by-id',
+        kind: 'client',
+        parentSpanId: step?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(operation?.attributes).toMatchObject({
+      'tessere.component.type': 'PostgresConnector',
+      'db.system.name': 'postgresql',
+      'db.operation.name': 'SELECT',
+      'db.query.text': 'SELECT id, status, total FROM orders WHERE id = $1',
+      'tessere.query.id': 'order-by-id',
+    });
+    expect(JSON.stringify(operation?.attributes)).not.toContain('"1"');
+  });
+
+  it('names SQL that a step gives for its operation and its database, and several statements a batch', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = traced(telemetry);
+    await connector.do({
+      sql: 'SELECT count(*) AS n FROM orders WHERE customer_id = :customer',
+      params: { customer: 1 },
+    });
+    await connector.do({ sql: 'SELECT 1;\n SELECT 2' });
+    const [single, batch] = telemetry.spans;
+    const database = where.database;
+    expect(single?.name).toBe(database === undefined ? 'SELECT' : `SELECT ${database}`);
+    expect(batch?.attributes).toMatchObject({ 'db.operation.name': 'BATCH', 'db.operation.batch.size': 2 });
+  });
+
+  it("fails the span of an operation that fails, with the connector's code and Postgres's SQLSTATE", async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = traced(telemetry);
+    await expect(connector.do({ sql: 'SELECT id FROM orderz' })).rejects.toBeInstanceOf(PostgresConnectorError);
+    const [span] = telemetry.spans;
+    expect(span?.failure?.type).toMatch(/^PG_/);
+    expect(span?.attributes['db.response.status_code']).toBe('42P01');
+    expect(telemetry.values('db.client.operation.duration')[0]?.attributes).toMatchObject({
+      'error.type': span?.failure?.type,
+      'db.response.status_code': '42P01',
+      'tessere.component.id': 'shop',
+    });
+  });
+
+  it('records the durations of operations and of the waits for a connection, and observes the pool', async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    const connector = traced(telemetry, [query]);
+    await connector.do({ query, params: { id: 1 } });
+
+    expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'db.operation.name': 'SELECT', 'tessere.query.id': 'order-by-id' }),
+    ]);
+    expect(telemetry.values('db.client.connection.wait_time').map(({ attributes }) => attributes)).toEqual([
+      { 'db.client.connection.pool.name': 'shop' },
+    ]);
+    telemetry.collect();
+    expect(telemetry.values('db.client.connection.count').map(({ value, attributes }) => [value, attributes])).toEqual([
+      [1, { 'db.client.connection.pool.name': 'shop', 'db.client.connection.state': 'idle' }],
+      [0, { 'db.client.connection.pool.name': 'shop', 'db.client.connection.state': 'used' }],
+    ]);
+    expect(telemetry.values('db.client.connection.pending_requests').map(({ value }) => value)).toEqual([0]);
   });
 });

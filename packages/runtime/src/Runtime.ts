@@ -1,6 +1,15 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { IListener, ILogger, ILogSink, IProject, IWorkflow, LogInput, ServiceModelNode } from '@tessere/core';
+import type {
+  IListener,
+  ILogger,
+  ILogSink,
+  IProject,
+  ITelemetryProvider,
+  IWorkflow,
+  LogInput,
+  ServiceModelNode,
+} from '@tessere/core';
 import { Dsl } from '@tessere/dsl';
 import type { DslResult, SourceReader } from '@tessere/dsl';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
@@ -301,6 +310,16 @@ export class Runtime {
       return { diagnostics, project: null };
     }
 
+    // Start the telemetry before the build, so that what components do while
+    // they are built is traced too (FW-017). A provider that can't start, such
+    // as for a switch that isn't true or false, stops the service starting.
+    try {
+      await this.startTelemetry(model, { worker });
+    } catch (error) {
+      await this.serviceLocator.close();
+      throw error;
+    }
+
     // Build the instances. The root block, `Project`, must give an IProject,
     // since that is what the Processor runs (CORE-038). They are built in a
     // session, so that the listeners' instances can be told by their blocks.
@@ -310,7 +329,10 @@ export class Runtime {
     try {
       project = await session.instance(model);
     } catch (error) {
+      // What was logged and traced while it was built is delivered, as when
+      // a listener can't start.
       await session.close();
+      await this.serviceLocator.close();
       throw error;
     }
     if (!isProject(project)) {
@@ -554,6 +576,43 @@ export class Runtime {
   /** The system log, which the distribution's `Logger` shared service writes. */
   get log(): ILogger {
     return this.serviceLocator.getService('Logger') as ILogger;
+  }
+
+  /**
+   * The shared service the distribution names under `telemetry`, which its
+   * components record their telemetry through (CORE-047). Undefined for a
+   * distribution without one.
+   */
+  get telemetry(): ITelemetryProvider | undefined {
+    return this.serviceLocator.telemetry;
+  }
+
+  /**
+   * Starts the distribution's telemetry provider, if it has one, for the
+   * service of a validated script (FW-017): with its name and version, from
+   * the `title` and `version` of its root block if they are given as text,
+   * the distribution, and the process it runs in. `start` calls it for the
+   * worker it runs in. The primary of a service on several workers calls it
+   * for its own records, since it builds nothing. `close` flushes it.
+   *
+   * @throws Error from the provider, if it cannot start.
+   */
+  async startTelemetry(model: ServiceModelNode, process: { worker: Worker } | { primary: true }): Promise<void> {
+    const telemetry = this.serviceLocator.telemetry;
+    if (telemetry === undefined) {
+      return;
+    }
+    const text = (name: string): string | undefined => {
+      const value = model.attributes[name];
+      return typeof value === 'string' ? value : undefined;
+    };
+    const { name, version } = this.distribution;
+    const service = { name: text('title'), version: text('version'), distribution: { name, version } };
+    if ('worker' in process) {
+      await telemetry.start({ ...service, worker: process.worker }, withWorker(this.log, process.worker));
+    } else {
+      await telemetry.start({ ...service, primary: true }, this.log);
+    }
   }
 
   // Whether a listener runs in every worker, as its type declares, or in one.

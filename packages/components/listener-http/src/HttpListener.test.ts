@@ -8,13 +8,14 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  ITelemetry,
   ListenerContext,
   Schema,
   Session,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { Handler } from './Handler';
 import type { CheckError, HttpRequest, IRouteCheck } from './Http';
 import { HttpListener } from './HttpListener';
@@ -129,7 +130,7 @@ function listenerOf(
   id: string,
   description: string | undefined,
   config: HttpListenerConfig,
-  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerExtension } = {},
+  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerExtension; telemetry?: ITelemetry } = {},
 ) {
   const sessions = new Sessions();
   const events = new Events(sessions);
@@ -139,7 +140,7 @@ function listenerOf(
     options.logs ?? new Logs(),
     events,
     undefined,
-    { description, session: options.session },
+    { description, session: options.session, telemetry: options.telemetry },
     options.listener,
   );
   return { listener, events, sessions };
@@ -266,6 +267,7 @@ async function serve(
     session?: IResolver;
     responders?: HttpResponder[];
     listener?: HttpListenerExtension;
+    telemetry?: ITelemetry;
   } = {},
 ): Promise<{
   url: string;
@@ -290,6 +292,7 @@ async function serve(
       logs,
       ...(options.session === undefined ? {} : { session: options.session }),
       ...(options.listener === undefined ? {} : { listener: options.listener }),
+      ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
     },
   );
   listener.setRoutes(routes);
@@ -1661,5 +1664,125 @@ describe('a request it is given to handle (inject)', () => {
     ]);
     const reply = await listener.inject(contextOf(), { method: 'POST', path: '/things' });
     expect(typeof reply.body).toBe('string');
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
+  const PARENT_ID = '00f067aa0ba902b7';
+
+  it('handles a request in a server span, named for its route, in which its workflow runs', async () => {
+    const telemetry = new RecordingTelemetry();
+    const inside: (string | undefined)[] = [];
+    const { url, port } = await serve(
+      [route({ path: '/things/{id}', handlers: [handler('my-workflow', { id: 'main' })] })],
+      () => {
+        inside.push(telemetry.current()?.spanId);
+        return {};
+      },
+      { telemetry: telemetry.handle('HttpListener', 'my-listener') },
+    );
+    const response = await fetch(`${url}/things/7?secret=1`, { method: 'POST' });
+    expect(response.status).toBe(200);
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'POST /things/{id}',
+        kind: 'server',
+        parentSpanId: undefined,
+        attributes: {
+          'tessere.component.type': 'HttpListener',
+          'tessere.component.id': 'my-listener',
+          'http.request.method': 'POST',
+          'http.route': '/things/{id}',
+          'url.path': '/things/7',
+          'url.scheme': 'http',
+          'server.port': port,
+          'tessere.session.id': 's1',
+          'tessere.route.id': 'my-route',
+          'http.response.status_code': 200,
+          'tessere.handler.id': 'main',
+        },
+        failure: undefined,
+      }),
+    ]);
+    expect(inside).toEqual([telemetry.spans[0]?.spanId]);
+    const [span] = telemetry.spans;
+    expect(span?.endTime).toBeGreaterThanOrEqual(span?.startTime ?? Infinity);
+  });
+
+  it("continues the trace of the request's traceparent", async () => {
+    const telemetry = new RecordingTelemetry();
+    const { url } = await serve([route()], () => ({}), { telemetry: telemetry.handle('HttpListener', 'my-listener') });
+    await fetch(`${url}/things`, {
+      method: 'POST',
+      headers: { traceparent: `00-${TRACE_ID}-${PARENT_ID}-01` },
+    });
+    expect(telemetry.spans[0]).toEqual(
+      expect.objectContaining({ traceId: TRACE_ID, parentSpanId: PARENT_ID, remoteParent: true }),
+    );
+  });
+
+  it('fails the span of a request answered with a 5xx, and not of one answered with a 4xx', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { url } = await serve(
+      [route({ path: '/broken', handlers: [handler('broken')] }), route({ path: '/bad', handlers: [handler('bad')] })],
+      (_params, id) => {
+        if (id === 'broken') {
+          throw new Error('the workflow failed');
+        }
+        throw new WorkflowParamsError('bad', []);
+      },
+      { telemetry: telemetry.handle('HttpListener', 'my-listener') },
+    );
+    expect((await fetch(`${url}/broken`, { method: 'POST' })).status).toBe(500);
+    expect((await fetch(`${url}/bad`, { method: 'POST' })).status).toBe(400);
+
+    const [broken, bad] = telemetry.spans;
+    expect(broken?.failure).toEqual({ type: '500' });
+    expect(broken?.attributes['http.response.status_code']).toBe(500);
+    expect(bad?.failure).toBeUndefined();
+    expect(bad?.attributes['http.response.status_code']).toBe(400);
+  });
+
+  it('names the span of a request that matches no route for its method alone', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { url } = await serve([route()], () => ({}), { telemetry: telemetry.handle('HttpListener', 'my-listener') });
+    expect((await fetch(`${url}/nowhere`)).status).toBe(404);
+    const [span] = telemetry.spans;
+    expect(span?.name).toBe('GET');
+    expect(span?.attributes['http.route']).toBeUndefined();
+    expect(span?.attributes['http.response.status_code']).toBe(404);
+  });
+
+  it('records the duration of each request, and how many are in progress', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { url } = await serve([route()], () => ({}), { telemetry: telemetry.handle('HttpListener', 'my-listener') });
+    await fetch(`${url}/things`, { method: 'POST' });
+    await fetch(`${url}/nowhere`);
+
+    const durations = telemetry.values('http.server.request.duration');
+    expect(durations.map(({ attributes }) => attributes)).toEqual([
+      {
+        'http.request.method': 'POST',
+        'http.route': '/things',
+        'http.response.status_code': 200,
+        'url.scheme': 'http',
+        'tessere.component.id': 'my-listener',
+      },
+      {
+        'http.request.method': 'GET',
+        'http.response.status_code': 404,
+        'url.scheme': 'http',
+        'tessere.component.id': 'my-listener',
+      },
+    ]);
+    expect(durations[0]?.options).toEqual({ description: 'Duration of HTTP server requests', duration: true });
+    expect(telemetry.values('http.server.active_requests').map(({ value }) => value)).toEqual([1, -1, 1, -1]);
+  });
+
+  it('records nothing without telemetry', async () => {
+    const { url } = await serve([route()]);
+    expect((await fetch(`${url}/things`, { method: 'POST' })).status).toBe(200);
   });
 });

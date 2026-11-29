@@ -35,6 +35,14 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 To be specified (CORE-011, DBG-011): each time a schedule is due is the listener's debug point, before the workflow starts, exposing `schedule` and the mapped parameters.
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **A run** is in a span that starts a trace of its own, since nothing calls it, `schedule <id>`, with `tessere.schedule.id`, `tessere.session.id` and `tessere.outcome`: `completed`, `failed` or `rejected`. A run that fails, or whose parameters can't be mapped or are refused, fails the span: its parameters come from the script, so the mistake is the script's. A time it skips, since the last run is still going, has no span.
+- **`tessere.listener.run.duration`**, a histogram of the duration of each run, with `tessere.component.id`, `tessere.schedule.id` and `tessere.outcome`.
+- **`tessere.schedule.runs.skipped`**, a counter of the times a schedule was due and didn't run, with `tessere.schedule.id` and `tessere.reason`: `overlap`, for a time skipped while the last run was still going, or `missed`, for the times that passed while the process couldn't run, such as while its host was suspended. Missed times are counted only while telemetry records, since nothing else reports them.
+
 ## Status
 
 Implemented as above, and tested with stand-in executions and workflows on Jest's fake clock: on the days the clocks change in Amsterdam in 2026, after the host was suspended, after the clock was set back, and for waits longer than Node's timers allow. The runtime runs it end to end for [examples/hello-schedule](../../../examples/hello-schedule/index.tess). Not yet done: coordination between the instances of a service, catching up missed times, checking expressions and time zones when the script is validated, and debug points; see the [proposal's open questions](../../../docs/proposals/schedule-listener.md#11-open-questions).

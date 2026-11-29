@@ -1,4 +1,4 @@
-import type { IConnector, IEventEmitter } from '@tessere/core';
+import type { IConnector, IEventEmitter, ITelemetry } from '@tessere/core';
 import { HttpConnector, HttpConnectorRequestError } from '@tessere/connector-http';
 import type { HttpConnectorConfig, HttpConnectorEvent, HttpConnectorResponse } from '@tessere/connector-http';
 import { OpenApiDocumentError, readDocument } from '@tessere/openapi';
@@ -58,14 +58,20 @@ export class OpenApiConnector implements IConnector {
   private readonly http: HttpConnector;
   private reading: Promise<Operations> | undefined;
 
+  /**
+   * @param telemetry The connector's `$telemetry`, which the HTTP connector
+   *   it calls through records each attempt's span in, named for the
+   *   operation's path. Undefined to record nothing.
+   */
   constructor(
     private readonly id: string,
     private readonly description: string,
     private readonly config: OpenApiConnectorConfig,
     private readonly events: IEventEmitter<OpenApiConnectorEvent>,
+    telemetry?: ITelemetry,
   ) {
     const { spec: _spec, ...http } = config;
-    this.http = new HttpConnector(id, description, http, events);
+    this.http = new HttpConnector(id, description, http, events, telemetry);
   }
 
   getId(): string {

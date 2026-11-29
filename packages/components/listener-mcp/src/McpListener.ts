@@ -8,21 +8,36 @@ import type {
   ExpressionContext,
   IEventEmitter,
   IExecutionContext,
+  IHistogram,
   IInjectable,
   ILogger,
   IListener,
   IResolver,
+  ISpan,
+  ITelemetry,
   ListenerContext,
   ProgressOptions,
   ProgressRun,
+  TraceCarrier,
   WorkflowRequest,
 } from '@tessere/core';
-import { PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
+import { errorType, NOOP_TELEMETRY, PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import type { CallToolResult, McpHttpHandler, Notification } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
 import type { McpTool } from './Tool';
+
+// The trace context a client sends in a request's `_meta`, as SEP-414 has it:
+// its keys whose values are text.
+function carrierOf(meta: Readonly<Record<string, unknown>> | undefined): TraceCarrier {
+  return Object.fromEntries(
+    ['traceparent', 'tracestate', 'baggage'].flatMap((key) => {
+      const value = meta?.[key];
+      return typeof value === 'string' ? [[key, value]] : [];
+    }),
+  );
+}
 
 /** An `McpListener`'s `Config` (LMCP-001). */
 export type McpListenerConfig = Config & {
@@ -170,12 +185,16 @@ export class McpListener implements IListener, IInjectable {
   // The execution of the request being handled, which the MCP server's
   // handlers run in.
   private readonly current = new AsyncLocalStorage<Execution>();
+  private readonly durations: IHistogram;
 
   /**
    * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for faults the script did not cause.
    * @param context The execution context, in which a tool's run gets its
    *   progress channel. Undefined for a listener that sends no progress.
+   * @param telemetry The listener's `$telemetry`: a server span for each MCP
+   *   request, which continues the trace its client sent, and the durations
+   *   of requests (OBS-003, OBS-004). Undefined to record nothing.
    */
   constructor(
     private readonly id: string,
@@ -185,7 +204,13 @@ export class McpListener implements IListener, IInjectable {
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<McpListenerEvent>,
     private readonly context?: IExecutionContext,
-  ) {}
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+  ) {
+    this.durations = telemetry.histogram('mcp.server.operation.duration', {
+      description: 'Duration of the MCP requests a server handles',
+      duration: true,
+    });
+  }
 
   getId(): string {
     return this.id;
@@ -336,7 +361,12 @@ export class McpListener implements IListener, IInjectable {
         this.events.emit('session.unmapped', { error: execution.sessionError });
       }
       return this.current.run(execution, async (): Promise<McpReply> => {
-        const { content, structuredContent, isError } = await this.call(tool, args, context, undefined);
+        const { content, structuredContent, isError } = await this.inSpan(
+          'tools/call',
+          name as string,
+          undefined,
+          (span) => this.call(tool, args, context, undefined, span),
+        );
         return {
           content,
           ...(isRecord(structuredContent) ? { structuredContent } : {}),
@@ -356,26 +386,94 @@ export class McpListener implements IListener, IInjectable {
     const server = new Server({ name: this.id, version: '1.0.0' }, { capabilities: { tools: {} } });
     const byName = new Map(this.tools.map((tool) => [tool.getId(), tool]));
 
-    server.setRequestHandler('tools/list', async () => {
-      const values = this.current.getStore()?.values() ?? { config: context.config };
-      const tools = [];
-      for (const tool of this.tools) {
-        tools.push(tool.definition(await tool.getBound(values)));
-      }
-      return { tools } as never;
-    });
+    server.setRequestHandler('tools/list', (request) =>
+      this.inSpan('tools/list', undefined, request.params?._meta, async () => {
+        const values = this.current.getStore()?.values() ?? { config: context.config };
+        const tools = [];
+        for (const tool of this.tools) {
+          tools.push(tool.definition(await tool.getBound(values)));
+        }
+        return { tools } as never;
+      }),
+    );
 
-    server.setRequestHandler('tools/call', async (request, ctx) => {
+    server.setRequestHandler('tools/call', (request, ctx) => {
       const { name, arguments: args = {}, _meta: meta } = request.params;
-      const tool = byName.get(name);
-      if (tool === undefined) {
-        this.events.emit('tool.rejected', { tool: name, reason: 'unknown' });
-        throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
-      }
-      const token = meta?.progressToken;
-      return this.call(tool, args, context, token === undefined ? undefined : { token, notify: ctx.mcpReq.notify });
+      return this.inSpan('tools/call', name, meta, (span) => {
+        const tool = byName.get(name);
+        if (tool === undefined) {
+          this.events.emit('tool.rejected', { tool: name, reason: 'unknown' });
+          throw new ProtocolError(ProtocolErrorCode.InvalidParams, `There is no tool '${name}'`);
+        }
+        const token = meta?.progressToken;
+        return this.call(
+          tool,
+          args,
+          context,
+          token === undefined ? undefined : { token, notify: ctx.mcpReq.notify },
+          span,
+        );
+      });
     });
     return server;
+  }
+
+  // Handles one MCP request in a server span, named as MCP's conventions name
+  // it, `tools/call find-orders` or `tools/list` (OBS-003). It continues the
+  // trace its client sent in the request's `_meta` (SEP-414), or else in the
+  // headers of the HTTP request. A request that fails, or a tool whose
+  // workflow fails, fails the span; a client's arguments that are refused
+  // don't, since the fault is the client's.
+  private async inSpan<T>(
+    method: 'tools/call' | 'tools/list',
+    tool: string | undefined,
+    meta: Readonly<Record<string, unknown>> | undefined,
+    fn: (span: ISpan) => Promise<T>,
+  ): Promise<T> {
+    const execution = this.current.getStore();
+    const headers = (execution?.values().request as McpRequest | undefined)?.headers ?? {};
+    const parent = this.telemetry.extract(carrierOf(meta)) ?? this.telemetry.extract(headers);
+    const attributes = { 'mcp.method.name': method, 'gen_ai.tool.name': tool };
+    const start = performance.now();
+    // What failed the span, if anything did, for the duration's error.type:
+    // what the request threw, or what failed the tool, which it answers with.
+    let failure: unknown;
+    try {
+      return await this.telemetry.span(
+        tool === undefined ? method : `${method} ${tool}`,
+        { kind: 'server', parent, attributes: { ...attributes, 'tessere.session.id': execution?.session.id } },
+        async (span) => {
+          const tracked: ISpan = {
+            setAttributes: (given) => {
+              span.setAttributes(given);
+            },
+            setName: (name) => {
+              span.setName(name);
+            },
+            fail: (error) => {
+              failure = error;
+              span.fail(error);
+            },
+            end: (time) => {
+              span.end(time);
+            },
+            run: (run) => span.run(run),
+            isRecording: () => span.isRecording(),
+          };
+          try {
+            return await fn(tracked);
+          } catch (error) {
+            failure = error;
+            throw error;
+          }
+        },
+      );
+    } finally {
+      this.durations.record(since(start), {
+        ...attributes,
+        'error.type': failure === undefined ? undefined : errorType(failure),
+      });
+    }
   }
 
   // Calls one tool: its workflow or agent, through the runtime, with the
@@ -385,6 +483,7 @@ export class McpListener implements IListener, IInjectable {
     args: Record<string, unknown>,
     context: ListenerContext,
     progress: { token: ProgressToken; notify: (notification: Notification) => Promise<void> } | undefined,
+    span: ISpan,
   ): Promise<CallToolResult> {
     const start = performance.now();
     const name = tool.getId();
@@ -394,6 +493,7 @@ export class McpListener implements IListener, IInjectable {
       params = tool.paramsFor(args, await tool.getBound(values));
     } catch (error) {
       this.events.emit('tool.rejected', { tool: name, reason: 'mapping', problems: [messageOf(error)] });
+      span.setAttributes({ 'tessere.outcome': 'rejected' });
       return errorOf('The arguments could not be mapped');
     }
     // A client that asks for progress, on a tool that sends it, is told of
@@ -425,9 +525,12 @@ export class McpListener implements IListener, IInjectable {
       await channel?.drained();
       if (error instanceof WorkflowParamsError) {
         this.events.emit('tool.rejected', { tool: name, reason: 'parameters', problems: error.problems });
+        span.setAttributes({ 'tessere.outcome': 'rejected' });
         return errorOf('The arguments are not valid', error.problems);
       }
       this.events.emit('tool.failed', { tool: name, error: messageOf(error), duration: since(start) });
+      span.fail(error);
+      span.setAttributes({ 'tessere.outcome': 'failed' });
       return errorOf('The tool failed');
     }
   }

@@ -390,6 +390,7 @@ export class Operations {
         query: pairs,
         eventPath: operation.path,
         eventFields: operation.id === undefined ? {} : { operationId: operation.id },
+        ...(operation.id === undefined ? {} : { spanAttributes: { 'tessere.operation.id': operation.id } }),
       },
     };
   }

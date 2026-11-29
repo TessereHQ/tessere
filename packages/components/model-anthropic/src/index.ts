@@ -1,5 +1,5 @@
 import Anthropic from '@anthropic-ai/sdk';
-import type { Config, IEventEmitter } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
 import { AbstractModel, outputInstruction, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -88,23 +88,36 @@ function stopOf(message: Anthropic.Message, calls: number): ModelStop {
 export class AnthropicModel extends AbstractModel {
   private readonly client: Anthropic;
 
+  /**
+   * @param telemetry The type's `$telemetry`, which records each call
+   *   (OBS-003). Undefined to record nothing.
+   */
   constructor(
     id: string,
     description: string | undefined,
     private readonly config: AnthropicModelConfig,
     events: IEventEmitter<ModelEvent>,
+    telemetry?: ITelemetry,
   ) {
-    super(id, description, events);
+    super(id, description, events, telemetry);
+    // The SDK traces its own calls through OpenTelemetry's global tracer
+    // provider, which the engine registers. The model's own span is the
+    // call's, as it is for every provider (AGT-041), so the SDK's is off.
     this.client = new Anthropic({
       apiKey: config.apiKey,
       timeout: config.timeout ?? 120_000,
       maxRetries: config.retryCount ?? 2,
       ...(config.baseUrl === undefined ? {} : { baseURL: config.baseUrl }),
+      openTelemetry: false,
     });
   }
 
   getModel(): string {
     return this.config.model;
+  }
+
+  getProvider(): string {
+    return 'anthropic';
   }
 
   getConfig(): AnthropicModelConfig {

@@ -26,6 +26,15 @@ Its `Config` holds `url`, which is required, `headers`, `timeout` (30000 millise
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **Each attempt** of a listing or a call is in a client span of its own, named as MCP's conventions name it, `tools/call lookup` or `tools/list`, with `mcp.method.name`, `gen_ai.tool.name`, `server.address` and `server.port`. The connector keeps one transport, whose headers are fixed, so the span's trace context goes in the `_meta` of each request instead (SEP-414), and only when there is one. A tool that reports a failure fails the span, as `tool_error`, and so does an attempt that fails. Neither the arguments nor the result are on it.
+- **`mcp.client.operation.duration`**, a histogram of the duration of each attempt, with `mcp.method.name`, `gen_ai.tool.name`, `server.address`, `server.port`, `error.type` and `tessere.component.id`.
+
+MCP's conventions are still in development, so these names may change (OBS-008).
+
 ## Status
 
 Implemented as above, and tested against an MCP server over real HTTP, statelessly and with sessions, and end to end in the runtime with [examples/hello-mcp-client](../../../examples/hello-mcp-client/index.tess), which calls the tools of [examples/hello-mcp](../../../examples/hello-mcp/index.tess) from a workflow and from an agent. Not yet done: the stdio transport, authorization with OAuth 2.1, resources and prompts, and debug points; see the [proposal's open questions](../../../docs/proposals/mcp-connector.md#9-open-questions). Its manifest declares the request a `ConnectorStep` gives it in `options`: `tool`, which is required, and `arguments`, each value an expression or a literal, which `tessere validate` checks, as [the draft proposal for the Postgres connector](../../../docs/proposals/postgres.md) proposes.

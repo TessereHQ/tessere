@@ -31,9 +31,11 @@
 #   TESSERE_DOCKER_OPTS  More options for docker run, separated by spaces,
 #                        such as "-e PG_PASS -p 8080:8080".
 #
-# LOG_LEVEL, LOG_FORMAT, TZ and TESSERE_WORKERS are passed on when they are
-# set. Give the other variables a script reads in a .env file in the working
-# folder, which tessere reads, or as -e NAME in TESSERE_DOCKER_OPTS.
+# LOG_LEVEL, LOG_FORMAT, TZ, TESSERE_WORKERS and TESSERE_TELEMETRY are
+# passed on when they are set, and so is every OTEL_* variable, which
+# configures OpenTelemetry. Give the other variables a script reads in a .env
+# file in the working folder, which tessere reads, or as -e NAME in
+# TESSERE_DOCKER_OPTS.
 
 set -euo pipefail
 
@@ -96,7 +98,9 @@ if [ -t 0 ] && [ -t 1 ] && [ -t 2 ]; then
   options+=(--interactive --tty)
 fi
 
-for name in LOG_LEVEL LOG_FORMAT TZ TESSERE_WORKERS; do
+# compgen lists the variables of the environment whose names start with
+# OTEL_, and fails if there are none.
+for name in LOG_LEVEL LOG_FORMAT TZ TESSERE_WORKERS TESSERE_TELEMETRY $(compgen -e OTEL_ || true); do
   if [ -n "${!name:-}" ]; then
     options+=(--env "$name")
   fi

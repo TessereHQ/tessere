@@ -10,7 +10,7 @@ export const TYPE = 'LogStep';
  * message are the block's (CORE-039). It has no `Result`, since it produces
  * no value.
  */
-export type LogStepOptions = Pick<StepOptions, 'description' | 'condition' | 'logLevel'> & {
+export type LogStepOptions = Pick<StepOptions, 'description' | 'condition' | 'logLevel' | 'source'> & {
   /** Produces the data of the record. Undefined for none. */
   data?: IResolver | undefined;
 };
@@ -39,7 +39,12 @@ export class LogStep extends AbstractStep {
     private readonly events: IEventEmitter<LogStepEvent>,
     options: LogStepOptions = {},
   ) {
-    super(id, TYPE, { description: options.description, condition: options.condition, logLevel: options.logLevel });
+    super(id, TYPE, {
+      description: options.description,
+      condition: options.condition,
+      logLevel: options.logLevel,
+      source: options.source,
+    });
     this.data = options.data;
   }
 

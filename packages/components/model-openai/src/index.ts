@@ -1,6 +1,6 @@
 import OpenAI from 'openai';
 import type { ResponseCreateAndStreamParams } from 'openai/lib/responses/ResponseStream';
-import type { Config, IEventEmitter } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
 import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -86,13 +86,18 @@ function inputOf(messages: readonly ModelMessage[]): InputItem[] {
 export class OpenAIModel extends AbstractModel {
   private readonly client: OpenAI;
 
+  /**
+   * @param telemetry The type's `$telemetry`, which records each call
+   *   (OBS-003). Undefined to record nothing.
+   */
   constructor(
     id: string,
     description: string | undefined,
     private readonly config: OpenAIModelConfig,
     events: IEventEmitter<ModelEvent>,
+    telemetry?: ITelemetry,
   ) {
-    super(id, description, events);
+    super(id, description, events, telemetry);
     this.client = new OpenAI({
       apiKey: config.apiKey,
       timeout: config.timeout ?? 120_000,
@@ -104,6 +109,10 @@ export class OpenAIModel extends AbstractModel {
 
   getModel(): string {
     return this.config.model;
+  }
+
+  getProvider(): string {
+    return 'openai';
   }
 
   getConfig(): OpenAIModelConfig {

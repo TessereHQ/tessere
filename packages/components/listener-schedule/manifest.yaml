@@ -144,7 +144,7 @@ types:
           result: {}
         additionalProperties: false
     construct:
-      args: [$id, description, enabled, Config, Session, '@Logger', $events]
+      args: [$id, description, enabled, Config, Session, '@Logger', $events, $telemetry]
       calls:
         - method: setSchedules
           args: [Schedules]

@@ -2,6 +2,7 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { jest } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import type { HttpConnectorConfig, HttpConnectorRequest } from '.';
 import {
   TYPE,
@@ -988,5 +989,139 @@ describe('HttpConnector, for a connector built on it', () => {
 
     expect(received).toEqual([{ method: 'GET', url: '/stock?token=secret' }]);
     expect(events.emitted.map(({ data }) => (data as { url: string }).url)).toEqual([`${baseUrl}/stock`]);
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  // The traceparent of each request the server received.
+  const sent: (string | undefined)[] = [];
+  const server = createServer((request, response) => {
+    sent.push(request.headers.traceparent as string | undefined);
+    const status = Number(/\/status\/(\d+)/.exec(request.url ?? '')?.[1] ?? '200');
+    response.statusCode = status;
+    response.setHeader('content-type', 'application/json');
+    response.end(JSON.stringify({ status }));
+  });
+  let baseUrl = '';
+  let port = 0;
+
+  beforeAll(async () => {
+    await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+    port = (server.address() as AddressInfo).port;
+    baseUrl = `http://127.0.0.1:${port}`;
+  });
+
+  afterAll(async () => {
+    await new Promise((resolve) => server.close(resolve));
+  });
+
+  beforeEach(() => {
+    global.fetch = realFetch;
+    sent.length = 0;
+  });
+
+  const traced = (telemetry: RecordingTelemetry, config: Partial<HttpConnectorConfig> = {}) =>
+    new HttpConnector(
+      'stock',
+      'Stock',
+      { baseUrl, ...config },
+      new Events(),
+      telemetry.handle('HttpConnector', 'stock'),
+    );
+
+  it('makes each call in a client span, and sends its trace on, beneath the span of the code that calls', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = traced(telemetry);
+    await telemetry
+      .handle('ConnectorStep', 'stock')
+      .span('step stock', {}, () => connector.do({ method: HttpConnectorMethod.GET, path: '/stock?secret=1' }));
+
+    const [step, call] = telemetry.spans;
+    expect(call).toEqual(
+      expect.objectContaining({
+        name: 'GET',
+        kind: 'client',
+        parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'HttpConnector',
+          'tessere.component.id': 'stock',
+          'http.request.method': 'GET',
+          'server.address': '127.0.0.1',
+          'server.port': port,
+          'url.full': `${baseUrl}/stock`,
+          'http.response.status_code': 200,
+        },
+        failure: undefined,
+      }),
+    );
+    expect(sent).toEqual([`00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01`]);
+  });
+
+  it("names a call by its path's template, when a connector built on this one gives it, with its attributes", async () => {
+    const telemetry = new RecordingTelemetry();
+    await traced(telemetry).do(
+      { method: HttpConnectorMethod.GET, path: '/stock/7' },
+      { eventPath: '/stock/{item}', spanAttributes: { 'tessere.operation.id': 'getStock' } },
+    );
+    expect(telemetry.spans[0]).toEqual(
+      expect.objectContaining({
+        name: 'GET /stock/{item}',
+        attributes: expect.objectContaining({
+          'url.template': '/stock/{item}',
+          'url.full': `${baseUrl}/stock/{item}`,
+          'tessere.operation.id': 'getStock',
+        }) as unknown,
+      }),
+    );
+  });
+
+  it('fails the span of a call that gets a status of 400 or above', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = traced(telemetry);
+    await connector.do({ method: HttpConnectorMethod.GET, path: '/status/404' });
+    await connector.do({ method: HttpConnectorMethod.GET, path: '/status/503' });
+    expect(telemetry.spans.map(({ failure }) => failure)).toEqual([{ type: '404' }, { type: '503' }]);
+  });
+
+  it('makes a span for each attempt, which says how many came before, and records the duration of each', async () => {
+    // A port that nothing listens on: one of a server that has closed.
+    const closed = createServer();
+    await new Promise<void>((resolve) => closed.listen(0, '127.0.0.1', resolve));
+    const url = `http://127.0.0.1:${(closed.address() as AddressInfo).port}`;
+    await new Promise((resolve) => closed.close(resolve));
+    const telemetry = new RecordingTelemetry();
+    const connector = new HttpConnector(
+      'stock',
+      'Stock',
+      { baseUrl: url, retryCount: 1 },
+      new Events(),
+      telemetry.handle('HttpConnector', 'stock'),
+    );
+    await expect(connector.do({ method: HttpConnectorMethod.GET, path: '/stock' })).rejects.toThrow(
+      HttpConnectorRequestError,
+    );
+
+    const [first, second] = telemetry.spans;
+    expect(first?.attributes['http.request.resend_count']).toBeUndefined();
+    expect(second?.attributes['http.request.resend_count']).toBe(1);
+    expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual(['TypeError', 'TypeError']);
+    expect(telemetry.values('http.client.request.duration').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'error.type': 'TypeError', 'tessere.component.id': 'stock' }),
+      expect.objectContaining({ 'error.type': 'TypeError', 'tessere.component.id': 'stock' }),
+    ]);
+  });
+
+  it('records the duration of a call with its status', async () => {
+    const telemetry = new RecordingTelemetry();
+    await traced(telemetry).do({ method: HttpConnectorMethod.POST, path: '/status/201' });
+    const [duration] = telemetry.values('http.client.request.duration');
+    expect(duration?.attributes).toEqual({
+      'http.request.method': 'POST',
+      'server.address': '127.0.0.1',
+      'server.port': port,
+      'http.response.status_code': 201,
+      'tessere.component.id': 'stock',
+    });
+    expect(duration?.options).toEqual({ description: 'Duration of HTTP client requests', duration: true });
   });
 });

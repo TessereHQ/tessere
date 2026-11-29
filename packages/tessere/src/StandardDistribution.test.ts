@@ -29,6 +29,17 @@ describe('the Standard Distribution', () => {
     );
   });
 
+  it('records telemetry with OpenTelemetry, which TESSERE_TELEMETRY turns on (OBS-005)', async () => {
+    // Which log records the engine would export tells its switch, without
+    // starting it.
+    const logsOf = async (env: Record<string, string>) => {
+      const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal', ...env });
+      return (locator.telemetry as { logs?: unknown } | undefined)?.logs;
+    };
+    expect(await logsOf({})).toBe('dropped');
+    expect(await logsOf({ TESSERE_TELEMETRY: 'true' })).toBe('waiting');
+  });
+
   it("gives a script's Config pid, arch, platform, cpus, memory, hostname, worker and workers as process (RT-018)", async () => {
     const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal' });
     expect(locator.wiring.process?.schema.properties?.map(({ name }) => name)).toEqual([

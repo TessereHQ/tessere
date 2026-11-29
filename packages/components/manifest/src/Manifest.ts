@@ -186,8 +186,9 @@ export type IdReferenceRule = { reference: string };
  * One argument of a constructor or a method (CORE-020): a property by name,
  * `$id`, `$target` (the instance a block written `Type(@id)` refers to),
  * `$source` (where the block is written), `$attributes`, `$events`,
- * `$context`, `$formats` (the formats of the distribution, SCH-021), or a
- * shared service as `@Name`. Or an object of such names by key, which the
+ * `$telemetry` (the instance's telemetry handle, FW-016), `$context`,
+ * `$formats` (the formats of the distribution, SCH-021), or a shared service
+ * as `@Name`. Or an object of such names by key, which the
  * class receives as one object of their values, without those that are
  * undefined. A key without a value, written `{ store }`, names the property
  * of the same name.
@@ -304,6 +305,8 @@ export type ManifestService = {
   subscriber?: boolean;
   /** Whether it gives the values a script's `Config` reads as `process` (CORE-045). */
   process?: boolean;
+  /** Whether it is the telemetry provider that components record their telemetry through (CORE-047). */
+  telemetry?: boolean;
 };
 
 /** A component's `manifest.yaml`, as data (CORE-016). */

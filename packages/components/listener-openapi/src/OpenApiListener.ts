@@ -6,6 +6,7 @@ import type {
   IListener,
   ILogger,
   IResolver,
+  ITelemetry,
   ListenerContext,
 } from '@tessere/core';
 import { BUILT_IN_RESPONSES, HttpListener, Route } from '@tessere/listener-http';
@@ -118,6 +119,7 @@ export class OpenApiListener implements IListener, IInjectable {
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<OpenApiListenerEvent>,
     private readonly context?: IExecutionContext,
+    private readonly telemetry?: ITelemetry,
   ) {}
 
   getId(): string {
@@ -302,7 +304,7 @@ export class OpenApiListener implements IListener, IInjectable {
       this.logger,
       this.events,
       this.context,
-      { description: this.description, session: this.sessionMapping },
+      { description: this.description, session: this.sessionMapping, telemetry: this.telemetry },
       {
         name: 'OpenAPI',
         builtInResponses: NOT_IMPLEMENTED,

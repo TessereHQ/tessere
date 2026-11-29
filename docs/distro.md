@@ -68,7 +68,7 @@ npx tessere-distro update
 
 - **Components.** `components` lists every Tessere package among the dependencies whose manifest declares types. An entry that is there keeps its place and form, a new one is appended, and one whose package is no longer a dependency is removed.
 - **Root types.** `root` and `testRoot` follow the types the components provide: without `@tessere/test`, there is no `testRoot`, and no `tessere test`.
-- **Shared services that packages declare.** A package can declare shared services in its manifest (CORE-044), as the expression engines do: install `@tessere/expression-mustache`, and `update` adds its engine under the indicator `mus`; uninstall it, and `update` removes it again.
+- **Shared services that packages declare.** A package can declare shared services in its manifest (CORE-044), as the expression engines do: install `@tessere/expression-mustache`, and `update` adds its engine under the indicator `mus`; uninstall it, and `update` removes it again. Install `@tessere/telemetry-otel`, and `update` adds its engine, `Telemetry`, and names it under `telemetry`, as [below](#telemetry).
 
 Everything else in `services.yaml` is yours, such as where the system log goes, and `update` keeps it as you write it, comments included. A shared service that is there is never changed. Only `dependencies` count: a component that is a devDependency isn't wired, since the image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency.
 
@@ -168,6 +168,7 @@ process: '@Process'
 | `expressions` | The expression engines, each a shared service under the indicator that selects it in a script, as in `(mus){{ ... }}`, and the indicator of the default (CORE-035)                                                                                                                                                                                                                                           | Those packages declare |
 | `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                                                                                                                                                           | Those packages declare |
 | `process`     | The shared service that gives what a script's `Config` reads as `process`, an `IProcessValues` (CORE-045). See [below](#process)                                                                                                                                                                                                                                                                             | Those packages declare |
+| `telemetry`   | The shared service the components record their spans and metrics through, an `ITelemetryProvider` (CORE-047). See [below](#telemetry)                                                                                                                                                                                                                                                                        | Those packages declare |
 
 When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong, which is why `update` and `check` load it.
 
@@ -210,6 +211,39 @@ export class AcmeProcess implements IProcessValues {
 `worker` and `workers` come from the variables that `tessere run` sets for each worker of a service that runs on [several](reference.md#running-on-several-workers): `TESSERE_WORKER`, the worker's number, from 1, and `TESSERE_WORKERS`, the count. A class of your own can read them too; a process that `tessere run` didn't start as a worker is worker 1 of 1.
 
 `schema` says which names there are and what each holds; it is read when a script is validated, without the service being started. `getValues()` gives the values, as plain data, or a promise of them. The runtime reads them once each time it builds a script, before it evaluates the `Config`, and checks them against the schema: a value that is missing, or of another type, fails the start. Scripts receive a copy of the data, never Node.js's own `process`, so that an expression can't reach the environment or anything else through it. Without `process` in the definition, `process` has no values.
+
+### telemetry
+
+A distribution records the traces and metrics of its components through one shared service, its **telemetry provider**, named under `telemetry`. Each component instance records through a handle of its own, which the runtime takes from the provider when it creates the instance, and which names the instance in all it records. Without a provider, the handles record nothing, and cost nothing.
+
+`@tessere/telemetry-otel` provides one on OpenTelemetry, which the Standard Distribution wires, and which `update` wires for you once the package is a dependency:
+
+```yaml
+services:
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
+
+telemetry: '@Telemetry'
+```
+
+Its argument is its switch, off unless it is `true`, so that a service sends nothing to a collector until its operator asks it to. A distribution that always records gives `args: [true]`. Once it is on, OpenTelemetry's own variables, such as `OTEL_EXPORTER_OTLP_ENDPOINT`, configure it ([Telemetry](reference.md#telemetry) in the reference). The runtime starts the provider when it starts a service, never for `validate`, `test` or `bundle`, and flushes it last when the service stops, after the logger, so that the last records of the log are exported too. On several workers, each worker starts its own, and the process that watches them starts one for its own records.
+
+To export the system log over OTLP too, add `@tessere/sink-otel` and give the logger its sink, which exports through the provider:
+
+```yaml
+services:
+  SystemOpenTelemetry:
+    class: '@tessere/sink-otel#OpenTelemetrySink'
+    args: ['@Telemetry', 'Exports the system log over OTLP.', true]
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole', '@SystemOpenTelemetry']]
+```
+
+A platform that collects the service's stdout then gets each record twice: `OTEL_LOGS_EXPORTER=none` turns the sink off.
+
+A provider of your own, such as one for a vendor's agent, implements `ITelemetryProvider` from `@tessere/core`: `forComponent`, which gives each instance its handle, an `ITelemetry`; `current`, the trace and span of the code running now, which the logger writes into each record; `start` and `flush`. Its package's manifest declares it with `telemetry: true` among its `services`, so that `update` names it. A definition whose `telemetry` names a service that isn't one fails when it is loaded.
 
 ## The system log
 

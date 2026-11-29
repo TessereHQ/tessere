@@ -123,6 +123,14 @@ A listener of another component can run an `HttpListener`, as the [OpenAPI liste
 
 To be specified: how the component implements the debug points of the listener interface (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **A request** is handled in a server span, from when it arrived, Fastify's `onRequest`, until its response has ended, a stream's included. It is named for its route, `POST /orders/{orderId}`, as the script writes the path, or for its method alone when it matches none. It continues the trace of the request's `traceparent` and `tracestate` headers, if they give one. Its attributes are `http.request.method`, `http.route`, `url.path` (without the query string), `url.scheme`, `server.port`, `tessere.session.id`, `tessere.route.id`, `tessere.operation.id` for a listener built on this one that gives it, `http.response.status_code`, and `tessere.handler.id` for the handler that answered, if it has an id. A response of 500 and above fails the span, with the status as `error.type`; one of 400 to 499 doesn't, since the fault is the client's. A stream whose client went away has `tessere.outcome`, `cancelled`. Everything the execution does runs in the span, its events included, so its workflows' spans are its children. The client's address and the request's headers and body are never on it.
+- **`http.server.request.duration`**, a histogram of the duration of each request, with `http.request.method`, `http.route`, `http.response.status_code`, `url.scheme`, `tessere.component.id`, and `error.type` for a 5xx.
+- **`http.server.active_requests`**, an up-down counter of the requests in progress, with `http.request.method` and `url.scheme`.
+
 ## Status
 
 `HttpListener`, `Route`, `Handler`, `WorkflowCall`, `HttpResponder` and `EventStream` implement LHTTP-001 to LHTTP-019, apart from the withdrawn LHTTP-007, on [Fastify](https://fastify.dev). `Validator` and `ValidatorResponder` implement the validators of [the section above](#validators), a draft, with `checkPart` ([src/Parts.ts](src/Parts.ts)) for the shape of a part; they are tested with stand-in workflows over real HTTP, and end to end in `packages/qa`. They are tested with stand-in workflows and executions over real HTTP, and the runtime runs them end to end for [examples/hello](../../../examples/hello/index.tess), and with a stream for the chat page of [examples/hello-agent](../../../examples/hello-agent/index.tess). Not yet done:
@@ -130,7 +138,6 @@ To be specified: how the component implements the debug points of the listener i
 `HttpListener` implements Core's `IInjectable`: `inject` builds the same Fastify server as `start`, without listening and without keeping it, and sends one request with Fastify's `inject`, through the same routes, hooks, parsers and limits, and gives the response's status, headers and body, parsed when it is JSON. Its manifest declares the request and the reply as `inject`. A test sends it a request so, as [the draft proposal for testing scripts](../../../docs/proposals/testing.md) describes.
 
 - Conditions of reused responders at the place they are reused ([OQ-25](../../../SPEC.md#oq-25-conditions-of-reused-responders)).
-- Tracing (OBS-003) and metrics (OBS-004). The listener emits the events of the [logger SPEC, section 6.4](../logger/SPEC.md#64-events-of-the-standard-components).
 - Debug points (CORE-011).
 - Distinct responses for workflow outcomes ([OQ-12](../../../SPEC.md#oq-12-workflow-outcomes-and-errors)) and replying before a workflow finishes (RSP-003).
 

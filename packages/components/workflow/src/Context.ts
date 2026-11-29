@@ -1,4 +1,12 @@
-import type { Config, ExpressionContext, IResolver, LogLevel, Schema, WorkflowRequest } from '@tessere/core';
+import type {
+  Config,
+  ExpressionContext,
+  IResolver,
+  LogLevel,
+  Schema,
+  SourceLocation,
+  WorkflowRequest,
+} from '@tessere/core';
 
 /** What an expression in a step reads (DSL-092): exactly these names. */
 export type StepContext = ExpressionContext & {
@@ -98,6 +106,11 @@ export interface IStep {
    * no schema.
    */
   getCalledResult?(): Schema | undefined;
+  /**
+   * Where the step is written in the script, which its span names (OBS-003).
+   * Undefined, or not implemented, for a step written in code.
+   */
+  getSource?(): SourceLocation | undefined;
   /**
    * The steps this step holds, if any, so that the workflow can check their
    * `Result` schemas when it is built. Not implemented for a step that holds

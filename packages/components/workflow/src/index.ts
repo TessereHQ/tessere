@@ -2,27 +2,30 @@ import type {
   Config,
   IEventEmitter,
   IExecutionContext,
+  IHistogram,
   IResolver,
+  ITelemetry,
   IWorkflow,
   LogLevel,
   LogLevelName,
   Problem,
   Schema,
   SchemaFormats,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { DomainError, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { DomainError, errorType, NOOP_TELEMETRY, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
 import type { IStep, StepOutcome } from './Context';
 import { assertSchema, ParamsChecker } from './Params';
 import type { WorkflowParams } from './Params';
-import { errorData, inScope, since, StepFailure, StepRunner, storedValue } from './Runner';
+import { errorData, inScope, since, sourceAttributes, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
 
 export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome } from './Context';
-export { StepConditionError, StepResultError, StepRunner } from './Runner';
+export { sourceAttributes, StepConditionError, StepResultError, StepRunner } from './Runner';
 export type { WorkflowEvent } from './Runner';
 export { State, StateError, StateDuplicateError, StateNotFoundError } from './State';
 export type { IWorkflowState, WorkflowSnapshot } from './State';
@@ -84,6 +87,14 @@ export type WorkflowOptions = {
    * (SCH-021). Undefined for the built-in ones only.
    */
   formats?: SchemaFormats | undefined;
+  /**
+   * The workflow's `$telemetry`, in which each run and each step that runs
+   * gets a span (OBS-003), and each run's duration is recorded (OBS-004).
+   * Undefined to record nothing.
+   */
+  telemetry?: ITelemetry | undefined;
+  /** Where the workflow is written, `$source`, which its spans name. Undefined for one written in code. */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -107,6 +118,9 @@ export class Workflow implements IWorkflow {
   private readonly steps: readonly IStep[];
   private readonly logLevel: LogLevel | undefined;
   private readonly runner: StepRunner;
+  private readonly telemetry: ITelemetry;
+  private readonly source: SourceLocation | undefined;
+  private readonly durations: IHistogram;
 
   /**
    * @param context The execution context, `$context`, in which the workflow
@@ -121,7 +135,7 @@ export class Workflow implements IWorkflow {
     private readonly events: IEventEmitter<WorkflowEvent>,
     options: WorkflowOptions = {},
   ) {
-    const { description, params, result, steps, logLevel, formats } = options;
+    const { description, params, result, steps, logLevel, formats, telemetry = NOOP_TELEMETRY, source } = options;
     this.description = description;
     this.formats = formats;
     this.params = new ParamsChecker(id, `workflow '${id}'`, params, formats);
@@ -141,7 +155,13 @@ export class Workflow implements IWorkflow {
       }
     }
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
-    this.runner = new StepRunner(context, events, formats, result?.schema);
+    this.telemetry = telemetry;
+    this.source = source;
+    this.durations = telemetry.histogram('tessere.workflow.duration', {
+      description: 'How long the runs of a workflow take',
+      duration: true,
+    });
+    this.runner = new StepRunner(context, events, formats, result?.schema, telemetry);
   }
 
   getId(): string {
@@ -188,29 +208,52 @@ export class Workflow implements IWorkflow {
 
     // A workflow that a step runs has steps of its own: the caller's step is
     // not one of them, so its records name none until one of its own runs.
-    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
-      const start = performance.now();
-      // A client following the run sees it start once its parameters are
-      // accepted, so that a rejected request is still answered as one.
-      this.context.get(PROGRESS)?.started(this.id);
-      // Values the schemas mark sensitive are left out of the events (WF-024).
-      this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
-      const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
-      try {
-        const result = await this.runSteps(params, config, state);
-        this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration: since(start) }));
-        return { kind: 'completed', result, state: state.values };
-      } catch (thrown) {
-        const failure = thrown instanceof StepFailure ? thrown : undefined;
-        const error = failure === undefined ? thrown : failure.error;
-        const duration = since(start);
-        this.events.emit('workflow.failed', () => ({
-          ...(failure === undefined ? {} : { step: failure.step }),
-          error: errorData(error),
-          duration,
-        }));
-        return { kind: 'failed', error, state: failure?.values ?? state.values };
-      }
+    // The run has a span, in which its events are emitted and its steps run
+    // (OBS-003).
+    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, () => {
+      const span = this.telemetry.startSpan(`workflow ${this.id}`, {
+        attributes: {
+          'tessere.workflow.id': this.id,
+          'tessere.session.id': this.context.session()?.id,
+          ...sourceAttributes(this.source),
+        },
+      });
+      return span.run(async (): Promise<WorkflowRun> => {
+        const start = performance.now();
+        // A client following the run sees it start once its parameters are
+        // accepted, so that a rejected request is still answered as one.
+        this.context.get(PROGRESS)?.started(this.id);
+        // Values the schemas mark sensitive are left out of the events (WF-024).
+        this.events.emit('workflow.started', () => ({ params: redact(this.params.getSchema(), params) }));
+        const state: { values: Readonly<Record<string, unknown>> } = { values: Object.freeze({}) };
+        try {
+          const result = await this.runSteps(params, config, state);
+          const duration = since(start);
+          this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
+          span.setAttributes({ 'tessere.outcome': 'completed' });
+          this.durations.record(duration, { 'tessere.workflow.id': this.id, 'tessere.outcome': 'completed' });
+          return { kind: 'completed', result, state: state.values };
+        } catch (thrown) {
+          const failure = thrown instanceof StepFailure ? thrown : undefined;
+          const error = failure === undefined ? thrown : failure.error;
+          const duration = since(start);
+          this.events.emit('workflow.failed', () => ({
+            ...(failure === undefined ? {} : { step: failure.step }),
+            error: errorData(error),
+            duration,
+          }));
+          span.fail(error);
+          span.setAttributes({ 'tessere.outcome': 'failed' });
+          this.durations.record(duration, {
+            'tessere.workflow.id': this.id,
+            'tessere.outcome': 'failed',
+            'error.type': errorType(error),
+          });
+          return { kind: 'failed', error, state: failure?.values ?? state.values };
+        } finally {
+          span.end();
+        }
+      });
     });
   }
 

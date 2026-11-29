@@ -1,0 +1,19 @@
+# Manifest of @tessere/sink-otel: the types it provides to scripts (CORE-016).
+types:
+  OpenTelemetrySink:
+    kind: sink
+    export: OpenTelemetrySink
+    description: Exports log records as OpenTelemetry log records, over OTLP, each with the trace and span of the code that wrote it.
+    # Nothing refers to a sink, so it has no id.
+    id: none
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # Lets a script turn the sink on or off per environment.
+        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
+      additionalProperties: false
+    construct:
+      # The distribution's OpenTelemetry engine, from @tessere/telemetry-otel,
+      # whose exporters and resource the sink exports with.
+      args: ['@Telemetry', description, enabled]

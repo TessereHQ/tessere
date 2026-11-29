@@ -33,6 +33,7 @@ This guide is for people who write Tessere scripts and run the services they des
 **Operating a service**
 
 - [Logging](#logging)
+- [Traces and metrics](#traces-and-metrics)
 - [Running in production](#running-in-production)
 - [Testing and debugging](#testing-and-debugging)
 - [Troubleshooting](#troubleshooting)
@@ -102,6 +103,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/model-bedrock`        | `BedrockModel`                                                                                                          | [LLM Models](#llm-models)                                                                              |
 | `@tessere/logger`               | `Logger`                                                                                                                | [Logging](#logging)                                                                                    |
 | `@tessere/sink-console`         | `ConsoleSink`                                                                                                           | [Logging](#logging)                                                                                    |
+| `@tessere/sink-otel`            | `OpenTelemetrySink`                                                                                                     | [Traces and metrics](#traces-and-metrics)                                                              |
 | `@tessere/test`                 | `TestSuite`, `Test`, `Expect`, `Check`, `Mocks`                                                                         | [Testing scripts](#testing-scripts)                                                                    |
 
 ## Installing Tessere
@@ -2148,7 +2150,8 @@ Written as JSON, an app record looks like this:
     "data": { "route": "greet", "method": "GET", "path": "/greet/Ada", "statusCode": 200, "duration": 3.2 }
   },
   "component": "api",
-  "session": { "id": "…" }
+  "session": { "id": "…" },
+  "trace": { "id": "4bf92f3577b34da6a3ce929d0e0e4736", "spanId": "00f067aa0ba902b7", "sampled": true }
 }
 ```
 
@@ -2156,6 +2159,7 @@ Written as JSON, an app record looks like this:
 - `component` is the block that reported it.
 - `session.id` ties together the records of one request.
 - `workflow`, where it applies, names the workflow and the step that was running.
+- `trace`, while [traces](#traces-and-metrics) are on, names the trace and the span of the code that wrote the record.
 
 ### Finding a request's records
 
@@ -2244,6 +2248,121 @@ A layout can't read the request itself: take what the log needs from it in the l
 
 [examples/logging](../examples/logging) puts all of this together, and shows what each log contains.
 
+## Traces and metrics
+
+A log says what happened. A **trace** shows where the time of one request went: it is a tree of **spans**, one for each piece of work, such as the request, the workflow its handler ran, each step of the workflow, and each call a step made, each with when it started, how long it took and how it ended, inside the span of the work that started it. A trace follows a request into the services it calls, and on into theirs, as long as they record traces too. **Metrics** count and time the same work over all requests, such as how long requests take, so that a dashboard can show a service's latency and its errors.
+
+Tessere records both with [OpenTelemetry](https://opentelemetry.io), the open standard that most monitoring backends accept, and exports them over its protocol, OTLP, to an OpenTelemetry Collector or straight to a backend. Telemetry is off until you turn it on, and costs nothing while it is off.
+
+### Turning it on
+
+Set `TESSERE_TELEMETRY` to `true`, and say where to send the telemetry with OpenTelemetry's own variables:
+
+```sh
+TESSERE_TELEMETRY=true
+OTEL_SERVICE_NAME=orders
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+tessere run --script service/index.tess
+```
+
+When the service starts, it writes what it exports, and where, to the system log:
+
+```text
+2026-11-29T09:30:12.418Z INFO  system Telemetry is on {"service":"orders","instance":"9fc88217-…","traces":"http://otel-collector:4318/v1/traces (http/protobuf)","metrics":"http://otel-collector:4318/v1/metrics (http/protobuf)","logs":"http://otel-collector:4318/v1/logs (http/protobuf)","sampler":"parentbased_always_on","propagators":"tracecontext"}
+```
+
+- `OTEL_SERVICE_NAME` names the service in the backend. Without it, the service is named for the `title` of the script's `Project`, and its `version` is the service's version.
+- `OTEL_EXPORTER_OTLP_ENDPOINT` is where OTLP is sent, `http://localhost:4318` by default, over HTTP as protobuf. `OTEL_EXPORTER_OTLP_PROTOCOL=http/json` sends JSON instead. gRPC isn't available.
+- `OTEL_EXPORTER_OTLP_HEADERS` gives each export headers, such as the key a hosted backend asks for: `OTEL_EXPORTER_OTLP_HEADERS=x-api-key=…`.
+- `OTEL_RESOURCE_ATTRIBUTES` describes the service further, such as `deployment.environment.name=production`.
+
+The variables can be in the `.env` file beside the script too. The [Reference](reference.md#telemetry) lists every variable the service reads.
+
+To try it on your machine, run a backend that receives OTLP and shows traces, metrics and logs, such as Grafana's `grafana/otel-lgtm` image, and open Grafana on port 3000:
+
+```sh
+docker run --rm -p 3000:3000 -p 4318:4318 grafana/otel-lgtm
+TESSERE_TELEMETRY=true tessere run --script service/index.tess
+```
+
+With `OTEL_TRACES_EXPORTER=console`, the spans are written to stdout instead, among the log's lines.
+
+### What is recorded
+
+| Work                                             | Span                                                                                     |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------- |
+| A request to an HTTP or OpenAPI listener         | Its method and the route's path, as the script writes it: `GET /orders/{id}`             |
+| A request to an MCP listener                     | `tools/call <tool>`, or `tools/list`                                                     |
+| A run of a schedule, or of a filesystem listener | `schedule <id>`, `watch <id>`: each starts a trace of its own                            |
+| A workflow                                       | `workflow <id>`                                                                          |
+| A step that runs                                 | `step <id>`, with the file and the line where the script declares it                     |
+| An agent's run, and each tool it calls           | `invoke_agent <id>`, `execute_tool <tool>`                                               |
+| A call to a model                                | `chat <model>`, with the tokens it used                                                  |
+| A call to an HTTP API                            | Its method, `GET`, for each attempt                                                      |
+| A statement or a MongoDB operation               | Its operation and the query's id, `SELECT order-by-id`, or its collection, `find orders` |
+| A call to an MCP server                          | `tools/call <tool>`, or `tools/list`                                                     |
+
+A span that failed says so, with the error's code. A request answered with a 5xx fails its span; one answered with a 4xx doesn't, since the fault is the client's. A skipped step has no span.
+
+The metrics follow OpenTelemetry's conventions where it has them: `http.server.request.duration`, `http.client.request.duration`, `db.client.operation.duration`, `gen_ai.client.operation.duration` and `gen_ai.client.token.usage` among them, with Tessere's own beside them, such as `tessere.workflow.duration`. Durations are exported in seconds, as the conventions measure them. The [Reference](reference.md#telemetry) lists them all.
+
+What a trace never holds: the bodies, headers and query strings of requests and responses, the values of a statement's parameters, documents and files, a workflow's parameters, result and state, prompts and answers. Traces are often kept longer, and read by more people, than logs.
+
+### Traces across services
+
+A request that comes with a `traceparent` header, [W3C Trace Context](https://www.w3.org/TR/trace-context/)'s, continues the caller's trace, and every call the service makes on its behalf, through an HTTP, OpenAPI or MCP connector, carries the trace on. So a trace shows the work of every service a request passed through that records traces. Baggage, the values a caller may send beside the trace, isn't forwarded unless `OTEL_PROPAGATORS=tracecontext,baggage`, since the service would hand whatever its callers sent to every system it calls.
+
+### Sampling
+
+A busy service can record one trace in so many, which `OTEL_TRACES_SAMPLER` and `OTEL_TRACES_SAMPLER_ARG` choose:
+
+```sh
+# One trace in ten, unless the caller's trace is sampled already.
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1
+```
+
+A trace that isn't sampled is still carried on to the services it calls, so that theirs agree. To keep every trace that failed, whatever the rate, sample in the collector, once the traces have ended.
+
+### Logs and traces together
+
+While telemetry is on, each record written while a span is current has a `trace`, with the ids of its trace and span, so that a backend can show a request's records beside its trace. A [layout](#shaping-records-with-a-layout) reads them as `log.trace`:
+
+```text
+Logger
+  layout
+    message = {{ log.message }}
+    trace_id = {{ log.trace?.id }}
+    span_id = {{ log.trace?.spanId }}
+```
+
+To send the app log over OTLP too, give the `Logger` block an `OpenTelemetrySink`, which exports where the traces go:
+
+```text
+Logger
+  Sinks
+    ConsoleSink
+    OpenTelemetrySink
+```
+
+A platform that also collects the service's stdout, as most container platforms do, then gets each record twice: keep one of the two.
+
+### When something goes wrong
+
+An export that fails, such as one to a collector that is down, never fails a request. It is reported on stderr, once a minute at most for each kind of failure, and never to the log, which may itself be exported:
+
+```text
+Telemetry failed to export: connect ECONNREFUSED 10.0.4.7:4318
+```
+
+When the service stops, it exports what it still holds, after the last records of its log. If the collector can't be reached, the exporters try again for up to `OTEL_EXPORTER_OTLP_TIMEOUT`, 10 seconds by default, which the service waits for before it exits. Lower it where stopping fast matters more.
+
+### On several workers
+
+Each worker records and exports its own telemetry, under an instance id of its own, `service.instance.id`, so that a backend tells their metrics apart.
+
+> **Not available yet.** Spans of requests still in progress when the service stops are lost. Exporting over gRPC, and exporters that a backend pulls from, such as Prometheus's, are planned.
+
 ## Running in production
 
 What works today:
@@ -2253,6 +2372,7 @@ What works today:
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
 - **More than one CPU**: a service runs on one CPU unless `TESSERE_WORKERS` gives it more workers, as [Running on several workers](#running-on-several-workers) describes.
+- **Traces and metrics** go to an OpenTelemetry Collector or a backend over OTLP, once `TESSERE_TELEMETRY` is `true`, as [Traces and metrics](#traces-and-metrics) describes.
 
 - **A service image** is the Standard Distribution's image, or your distribution's, with your script in `/app/script`. By default, the image validates `/app/script/index.tess` and runs it, and stops with the problems if it has any. The Dockerfile needs two lines:
 
@@ -2263,7 +2383,7 @@ What works today:
 
   Run it as any other image, with the environment variables its `Config` reads: `docker run -p 8080:8080 -e PG_PASS my-service`. `docker stop` sends `SIGTERM`, and the service stops as above.
 
-> **Not available yet.** Images of released versions, health and readiness endpoints, OpenTelemetry traces and metrics, and secrets managers are planned.
+> **Not available yet.** Images of released versions, health and readiness endpoints, and secrets managers are planned.
 
 ### Running on several workers
 

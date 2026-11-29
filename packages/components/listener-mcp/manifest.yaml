@@ -137,7 +137,7 @@ types:
           isError: { type: boolean }
         additionalProperties: false
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events, $context]
+      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry]
       calls:
         - method: setTools
           args: [Tools]

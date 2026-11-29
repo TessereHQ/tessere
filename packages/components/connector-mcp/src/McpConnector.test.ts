@@ -3,7 +3,7 @@ import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node
 import type { AddressInfo } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter } from '@tessere/core';
-import { isToolProvider } from '@tessere/core';
+import { isToolProvider, RecordingTelemetry } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
@@ -51,6 +51,8 @@ type ServerState = {
   url: string;
   // The JSON-RPC methods of the requests it received, in order.
   methods: string[];
+  // The `_meta` of each tools/list and tools/call request, in order.
+  metas: unknown[];
   // The headers of the last request.
   headers: IncomingMessage['headers'];
   // How many of the next requests of a method are answered with 503, as if
@@ -128,6 +130,7 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
   const state: ServerState = {
     url: '',
     methods: [],
+    metas: [],
     headers: {},
     unavailable: new Map(),
     sessions: options.sessions === true ? new Set() : undefined,
@@ -152,6 +155,9 @@ async function serve(options: { sessions?: boolean } = {}): Promise<ServerState>
       const message = (await body(req)) as { method?: string } | undefined;
       const method = message?.method ?? '';
       state.methods.push(method);
+      if (method === 'tools/list' || method === 'tools/call') {
+        state.metas.push((message as { params?: { _meta?: unknown } }).params?._meta);
+      }
       const failures = state.unavailable.get(method) ?? 0;
       if (failures > 0) {
         state.unavailable.set(method, failures - 1);
@@ -457,5 +463,85 @@ describe('McpConnector', () => {
       await expect(mcp.listTools()).rejects.toThrow(McpConnectorRequestError);
       await expect(mcp.close()).resolves.toBeUndefined();
     });
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  function traced(server: ServerState, telemetry: RecordingTelemetry): McpConnector {
+    return new McpConnector(
+      'remote',
+      'A remote server',
+      { url: server.url },
+      new Events(),
+      telemetry.handle('McpConnector', 'remote'),
+    );
+  }
+
+  it("calls a tool in a client span beneath the caller's, and sends its trace in the request's _meta", async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry();
+    const remote = traced(server, telemetry);
+    await telemetry
+      .handle('ConnectorStep', 'echo')
+      .span('step echo', {}, () => remote.callTool('echo', { text: 'hi' }));
+
+    const [step, call] = telemetry.spans;
+    const { port } = new URL(server.url);
+    expect(call).toEqual(
+      expect.objectContaining({
+        name: 'tools/call echo',
+        kind: 'client',
+        parentSpanId: step?.spanId,
+        attributes: {
+          'tessere.component.type': 'McpConnector',
+          'tessere.component.id': 'remote',
+          'mcp.method.name': 'tools/call',
+          'gen_ai.tool.name': 'echo',
+          'server.address': '127.0.0.1',
+          'server.port': Number(port),
+        },
+        failure: undefined,
+      }),
+    );
+    expect(server.metas).toEqual([{ traceparent: `00-${call?.traceId ?? ''}-${call?.spanId ?? ''}-01` }]);
+    expect(telemetry.values('mcp.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({
+        'mcp.method.name': 'tools/call',
+        'gen_ai.tool.name': 'echo',
+        'tessere.component.id': 'remote',
+      }),
+    ]);
+  });
+
+  it('lists the tools in a span of its own', async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry();
+    await traced(server, telemetry).listTools();
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['tools/list']);
+    expect(server.metas).toEqual([
+      { traceparent: expect.stringMatching(/^00-[0-9a-f]{32}-[0-9a-f]{16}-01$/) as unknown },
+    ]);
+  });
+
+  it('fails the span of a tool that reports a failure, as tool_error, and of a call that gets no answer', async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry();
+    const remote = traced(server, telemetry);
+    await remote.callTool('broken', {});
+    server.unavailable.set('tools/call', 1);
+    await expect(remote.callTool('refund', {})).rejects.toThrow(McpConnectorRequestError);
+
+    const [broken, refund] = telemetry.spans;
+    expect(broken?.failure).toEqual({ type: 'tool_error' });
+    expect(refund?.failure?.type).toBeDefined();
+    expect(telemetry.values('mcp.client.operation.duration').map(({ attributes }) => attributes['error.type'])).toEqual(
+      ['tool_error', refund?.failure?.type],
+    );
+  });
+
+  it('sends no _meta without telemetry', async () => {
+    const server = await serve();
+    await connector({ url: server.url }).connector.callTool('echo', { text: 'hi' });
+    expect(server.metas).toEqual([undefined]);
   });
 });

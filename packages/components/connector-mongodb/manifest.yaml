@@ -253,7 +253,7 @@ types:
             error: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, Queries, $events]
+      args: [$id, description, Config, Queries, $events, $telemetry]
       calls:
         - method: checkQueries
     types:

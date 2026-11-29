@@ -17,6 +17,10 @@ Its `Config` holds `apiKey`, `model`, `effort`, `maxTokens` (16000), `timeout` (
 - **MDL-012** (MUST) It MUST read the stop reasons `refusal` as a refusal, `max_tokens` and `model_context_window_exceeded` as a reply cut off, and any other as an answer, or as tool calls when the reply has them. Its usage MUST count the tokens read from and written to the cache as input, and those read from it as `cached`.
 - **MDL-013** (MUST) It MUST pass the stream's `text` events on to `onText` (MDL-007). The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `anthropic` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes. The Anthropic SDK traces its own calls through OpenTelemetry's global tracer provider, which the engine registers, and writes trace headers into them; the client is given `openTelemetry: false`, so that a call has one span, the model's, as it has with every provider (AGT-041).
+
 ## Status
 
 Implemented and tested against a local stand-in for the Messages API. The API's server-side refusal fallbacks are a beta feature of the SDK's beta endpoint, which this type does not use yet. Google Vertex AI and Microsoft Foundry, which have clients of their own, are not supported yet; Claude on Amazon Bedrock is, through [`BedrockModel`](../model-bedrock/SPEC.md).

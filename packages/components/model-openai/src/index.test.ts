@@ -195,6 +195,7 @@ describe('OpenAIModel', () => {
     expect(open).toMatchObject({ name: 'open', strict: false, parameters: { type: 'object', properties: { a: {} } } });
     expect(events.emitted).toMatchObject([{ name: 'call.completed', data: { model: 'gpt-test', stop: 'tool_calls' } }]);
     expect(gpt.getModel()).toBe('gpt-test');
+    expect(gpt.getProvider()).toBe('openai');
     expect(gpt.getConfig().organization).toBe('org-test');
   });
 

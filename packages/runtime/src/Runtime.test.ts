@@ -6,6 +6,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
+import { RecordingTelemetry } from '@tessere/core';
 import { decodeDataUrl } from '@tessere/dsl';
 import type { Distribution } from './Distribution';
 import { Runtime } from './Runtime';
@@ -1297,6 +1298,92 @@ describe('a service on several workers', () => {
       'Worker 3 of 2 is not a worker: it is numbered from 1 to the count',
     );
     await expect(runtime.start(file, { worker: { number: 1, count: 0 } })).rejects.toThrow('Worker 1 of 0');
+  });
+});
+
+describe('the telemetry of a service (FW-017)', () => {
+  // The same distribution, with Core's recording telemetry as its provider.
+  const traced: Distribution = {
+    ...distribution,
+    services: fileURLToPath(new URL('../test/telemetry.yaml', import.meta.url)),
+  };
+  const recorded = (runtime: Runtime): RecordingTelemetry => {
+    const { telemetry } = runtime;
+    if (!(telemetry instanceof RecordingTelemetry)) {
+      throw new Error('The distribution has no recording telemetry');
+    }
+    return telemetry;
+  };
+
+  it('starts the provider when a service starts, with its name, version, distribution and worker, and flushes it when it stops', async () => {
+    const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(await freePort()) } });
+    const telemetry = recorded(runtime);
+    expect(telemetry.services).toEqual([]);
+
+    const script = await writeScript(HELLO.replace('  title = "Hello"', '  title = "Hello"\n  version = "1.4.0"'));
+    const { project } = await runtime.start(script);
+    expect(project).not.toBeNull();
+    expect(telemetry.services).toEqual([
+      {
+        name: 'Hello',
+        version: '1.4.0',
+        distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
+        worker: { number: 1, count: 1 },
+      },
+    ]);
+    expect(telemetry.flushes).toBe(0);
+    await runtime.close();
+    expect(telemetry.flushes).toBe(1);
+  });
+
+  it('names the worker a service runs in, on several', async () => {
+    const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(await freePort()) } });
+    running.push(runtime);
+    await runtime.start(await writeScript(HELLO), { worker: { number: 2, count: 3 } });
+    expect(recorded(runtime).services[0]?.worker).toEqual({ number: 2, count: 3 });
+  });
+
+  it('starts nothing for a script with errors, nor to validate or test one', async () => {
+    const runtime = await Runtime.create(traced, { env });
+    const telemetry = recorded(runtime);
+    await runtime.validate(await writeScript(HELLO));
+    const { project } = await runtime.start(await writeScript('Project\n  title = 3\n'));
+    expect(project).toBeNull();
+    expect(telemetry.services).toEqual([]);
+    await runtime.close();
+  });
+
+  it('starts the provider for the primary of a service on several workers, for its own records', async () => {
+    const runtime = await Runtime.create(traced, { env });
+    const { model } = await runtime.validate(await writeScript(HELLO));
+    expect(model).not.toBeNull();
+    if (model !== null) {
+      await runtime.startTelemetry(model, { primary: true });
+    }
+    expect(recorded(runtime).services).toEqual([
+      { name: 'Hello', distribution: { name: '@tessere/test-distribution', version: '0.0.0' }, primary: true },
+    ]);
+    await runtime.close();
+  });
+
+  it('leaves the name and version out when the script gives them as expressions or placeholders', async () => {
+    const runtime = await Runtime.create(traced, { env: { ...env, TITLE: 'Hello' } });
+    const { model } = await runtime.validate(await writeScript(HELLO.replace('"Hello"', '%env(TITLE)%')));
+    if (model !== null) {
+      await runtime.startTelemetry(model, { worker: { number: 1, count: 1 } });
+    }
+    expect(recorded(runtime).services[0]?.name).toBeUndefined();
+    await runtime.close();
+  });
+
+  it('has none in a distribution that names none', async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    expect(runtime.telemetry).toBeUndefined();
+    const { model } = await runtime.validate(await writeScript(HELLO));
+    if (model !== null) {
+      await expect(runtime.startTelemetry(model, { primary: true })).resolves.toBeUndefined();
+    }
+    await runtime.close();
   });
 });
 

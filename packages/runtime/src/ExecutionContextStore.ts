@@ -8,8 +8,10 @@ import type {
   ExecutionValues,
   IExecutionContext,
   IResolver,
+  ITelemetryProvider,
   ScopeKey,
   Session,
+  TraceIds,
 } from '@tessere/core';
 import { EXECUTION_VALUES } from '@tessere/core';
 
@@ -81,10 +83,29 @@ async function mapSession(
 export class ExecutionContextStore implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();
   private outside: ExecutionValues = Object.freeze({ config: {} });
+  private telemetry: Pick<ITelemetryProvider, 'current'> | undefined;
 
   /** Sets the project's config, which every execution, and code outside one, reads. */
   configure(config: Config): void {
     this.outside = Object.freeze({ config });
+  }
+
+  /**
+   * Sets the telemetry provider that `trace` asks, once the shared services
+   * are created. Undefined for none.
+   */
+  useTelemetry(telemetry: Pick<ITelemetryProvider, 'current'> | undefined): void {
+    this.telemetry = telemetry;
+  }
+
+  trace(): TraceIds | undefined {
+    // A provider that fails must not fail the code that asks, such as the
+    // logger writing a record.
+    try {
+      return this.telemetry?.current();
+    } catch {
+      return undefined;
+    }
   }
 
   session(): Session | undefined {

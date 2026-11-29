@@ -30,6 +30,15 @@ Its type declares `workers: all` ([the draft proposal for workers](../../../docs
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **An MCP request**, `tools/call` or `tools/list`, is handled in a server span, named as MCP's conventions name it, `tools/call find-orders` or `tools/list`, with `mcp.method.name`, `gen_ai.tool.name` and `tessere.session.id`. It continues the trace its client sent in the request's `_meta`, as `traceparent` and `tracestate` (SEP-414), or else in the headers of the HTTP request. A tool whose workflow or agent fails fails the span, with `tessere.outcome`, `failed`; arguments the listener or the workflow refuses don't, with `tessere.outcome`, `rejected`, since the fault is the client's. A tool it is given to handle (`inject`) is called in such a span too. Neither the arguments nor the result are on it.
+- **`mcp.server.operation.duration`**, a histogram of the duration of each request, with `mcp.method.name`, `gen_ai.tool.name`, and `error.type` for one that failed.
+
+MCP's conventions are still in development, so these names may change (OBS-008).
+
 ## Status
 
 Implemented and tested over real HTTP, and end to end in the runtime, with a script of the runtime's tests like [examples/hello-mcp](../../../examples/hello-mcp/index.tess), with JSON-RPC requests of the 2025-06-18 revision, which the SDK's stateless fallback serves; the 2026-07-28 revision is served by the same handlers. Not yet done: authorization with OAuth 2.1, the stdio transport, which needs the logs kept off standard output (CLI-008), and validating the `Host` and `Origin` headers, which matters for a listener bound to a local address.

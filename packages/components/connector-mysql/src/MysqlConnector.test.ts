@@ -1,6 +1,7 @@
 import { EventEmitter } from 'node:events';
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 
 // The connector's behavior around the driver, with a stand-in for mysql2
 // that behaves as the driver does: a pool of connections whose `execute`
@@ -760,5 +761,91 @@ describe('the connector', () => {
       expect(caught).toBeInstanceOf(MysqlConnectorConfigError);
       expect((caught as InstanceType<typeof MysqlConnectorConfigError>).field).toBe(field);
     }
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  function traced(telemetry: RecordingTelemetry, queries: InstanceType<typeof MysqlQuery>[] = []): Connector {
+    return new MysqlConnector(
+      'shop',
+      'The shop',
+      where,
+      queries,
+      new Events(),
+      telemetry.handle('MysqlConnector', 'shop'),
+    );
+  }
+
+  it('runs a query in a client span named for its operation and its id, with its SQL and none of its values', async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    server.reply = () => ({ fields: orderFields, rows: [[1, 'open', '12.50']] });
+    const connector = traced(telemetry, [query]);
+    await telemetry
+      .handle('ConnectorStep', 'find')
+      .span('step find', {}, () => connector.do({ query, params: { id: 7 } }));
+
+    const [step, operation] = telemetry.spans;
+    expect(operation).toEqual(
+      expect.objectContaining({
+        name: 'SELECT order-by-id',
+        kind: 'client',
+        parentSpanId: step?.spanId,
+        failure: undefined,
+      }),
+    );
+    expect(operation?.attributes).toEqual({
+      'tessere.component.type': 'MysqlConnector',
+      'tessere.component.id': 'shop',
+      'db.system.name': 'mysql',
+      'db.namespace': 'shop',
+      'db.operation.name': 'SELECT',
+      'server.address': 'db',
+      'server.port': 3306,
+      'tessere.query.id': 'order-by-id',
+      'db.query.text': 'SELECT id, status, total FROM orders WHERE id = ?',
+    });
+    expect(telemetry.values('db.client.connection.wait_time').map(({ attributes }) => attributes)).toEqual([
+      { 'db.client.connection.pool.name': 'shop' },
+    ]);
+  });
+
+  it("fails the span of an operation that fails, with the connector's code and MySQL's error number", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.reply = () => ({ error: serverError(1146, '42S02', "Table 'shop.orderz' doesn't exist") });
+    const connector = traced(telemetry);
+    await expect(connector.do({ sql: 'SELECT id FROM orderz' })).rejects.toBeInstanceOf(MysqlConnectorError);
+
+    const [span] = telemetry.spans;
+    expect(span?.name).toBe('SELECT shop');
+    expect(span?.failure?.type).toMatch(/^MYSQL_/);
+    expect(span?.attributes['db.response.status_code']).toBe('1146');
+    expect(telemetry.values('db.client.operation.duration')[0]?.attributes).toMatchObject({
+      'error.type': span?.failure?.type,
+      'db.response.status_code': '1146',
+      'tessere.component.id': 'shop',
+    });
+  });
+
+  it('names several statements a batch, and reads where the database is from a connection string', async () => {
+    const telemetry = new RecordingTelemetry();
+    server.reply = () => ({ fields: [{ name: 'n', columnType: 3 }], rows: [[1]] });
+    const connector = new MysqlConnector(
+      'db',
+      'Db',
+      { connectionString: 'mysql://shop:secret@[::1]:3307/sh%20op' },
+      [],
+      new Events(),
+      telemetry.handle('MysqlConnector', 'db'),
+    );
+    await connector.do({ sql: 'SELECT 1;\n SELECT 2' });
+    expect(telemetry.spans[0]?.attributes).toMatchObject({
+      'db.operation.name': 'BATCH',
+      'db.operation.batch.size': 2,
+      'db.namespace': 'sh op',
+      'server.address': '[::1]',
+      'server.port': 3307,
+    });
+    expect(JSON.stringify(telemetry.spans[0]?.attributes)).not.toContain('secret');
   });
 });

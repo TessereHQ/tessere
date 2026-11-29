@@ -40,6 +40,8 @@ curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name
 
 The service logs to stdout: the system log, about the service itself, and the app log, about what your script does, such as each request it answers. In a terminal, it writes lines for reading, in color; in a file, a pipe or a container's log, JSON lines. Set `LOG_FORMAT` to `json` or `pretty` to have one of them wherever the log goes, or `auto` (the default) to choose by where it goes. Set `LOG_LEVEL` to `trace`, `debug`, `info` (the default), `warn`, `error` or `fatal` to choose how much. A script can give its app log its own sinks and level with a `Logger` block; see [`@tessere/logger`](../components/logger).
 
+Set `TESSERE_TELEMETRY` to `true` to record traces and metrics with OpenTelemetry, and export them over OTLP to where `OTEL_EXPORTER_OTLP_ENDPOINT` says, `http://localhost:4318` by default. OpenTelemetry's other variables configure it too, such as `OTEL_SERVICE_NAME`; the [User Guide](../../docs/user-guide.md#traces-and-metrics) has the details. It is off by default.
+
 A service runs on one CPU. Set `TESSERE_WORKERS`, or give `tessere run` `--workers`, to run it on several workers, processes that share its listeners' ports: a number, such as `4`; `0`, for one for each CPU; or a share of the CPUs, such as `50%`. The [User Guide](../../docs/user-guide.md#running-on-several-workers) says what changes on several.
 
 ### With Docker

@@ -1,9 +1,9 @@
 import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
-import { describe, expect, it } from '@jest/globals';
-import type { ComponentEvent, ExpressionEngines, IEventEmitter, IExpressionEngine } from '@tessere/core';
-import { LogLevel } from '@tessere/core';
+import { describe, expect, it, jest } from '@jest/globals';
+import type { ComponentEvent, ExpressionEngines, IEventEmitter, IExpressionEngine, ITelemetry } from '@tessere/core';
+import { LogLevel, NOOP_TELEMETRY, RecordingTelemetry } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import type { ComponentPackage } from './ServiceLocator';
 import { ServiceLocator } from './ServiceLocator';
@@ -244,6 +244,107 @@ describe('ServiceLocator.instantiate', () => {
     await expect(locator().instantiate('Nope', { properties: {} })).rejects.toThrow(
       "The distribution has no type 'Nope'",
     );
+  });
+});
+
+describe('ServiceLocator.instantiate gives $telemetry a handle (FW-016)', () => {
+  // A type that records its telemetry, in its constructor and in a method.
+  const traced: ManifestType = {
+    kind: 'step',
+    export: 'Thing',
+    id: 'optional',
+    schema: { type: 'object' },
+    construct: { args: ['$telemetry'], calls: [{ method: 'setItems', args: [{ telemetry: '$telemetry' }] }] },
+  };
+  const component: ComponentPackage = {
+    name: '@acme/steps',
+    version: '1.2.3',
+    manifest: { types: { Traced: traced } },
+    module: { Thing },
+  };
+
+  it('gives each instance a handle of its own, which names its type, id and package', async () => {
+    const telemetry = new RecordingTelemetry();
+    const located = new ServiceLocator({ root: 'Traced', components: [component], engines, telemetry });
+    const thing = (await located.instantiate('Traced', { id: 'check', properties: {} })) as Thing;
+    const handle = thing.args[0] as ITelemetry;
+    // One handle, wherever the type names it.
+    expect(thing.calls).toEqual([[{ telemetry: handle }]]);
+
+    await handle.span('step check', {}, () => undefined);
+    expect(telemetry.spans[0]?.component).toEqual({
+      type: 'Traced',
+      id: 'check',
+      package: { name: '@acme/steps', version: '1.2.3' },
+    });
+    expect(located.telemetry).toBe(telemetry);
+  });
+
+  it('gives a handle that records nothing in a distribution without telemetry', async () => {
+    const located = new ServiceLocator({ root: 'Traced', components: [component], engines });
+    const thing = (await located.instantiate('Traced', { properties: {} })) as Thing;
+    expect(thing.args[0]).toBe(NOOP_TELEMETRY);
+    expect(located.telemetry).toBeUndefined();
+  });
+
+  it("gives the trace of the code running now through the service's executions", async () => {
+    const telemetry = new RecordingTelemetry();
+    const located = new ServiceLocator({ root: 'Traced', components: [component], engines, telemetry });
+    expect(located.context.trace()).toBeUndefined();
+    const inside = await telemetry.handle('Traced').span('work', {}, () => located.context.trace());
+    expect(inside).toEqual({ traceId: telemetry.spans[0]?.traceId, spanId: telemetry.spans[0]?.spanId, sampled: true });
+    expect(new ServiceLocator({ root: 'Traced', components: [component], engines }).context.trace()).toBeUndefined();
+  });
+
+  it('gives no trace when the provider fails to say', () => {
+    const telemetry = new RecordingTelemetry();
+    jest.spyOn(telemetry, 'current').mockImplementation(() => {
+      throw new Error('broken');
+    });
+    const located = new ServiceLocator({ root: 'Traced', components: [component], engines, telemetry });
+    expect(located.context.trace()).toBeUndefined();
+  });
+});
+
+describe('ServiceLocator.close', () => {
+  it('flushes the shared services, and the telemetry provider last (FW-017)', async () => {
+    const order: string[] = [];
+    const telemetry = new RecordingTelemetry();
+    jest.spyOn(telemetry, 'flush').mockImplementation(() => {
+      order.push('telemetry');
+      return Promise.resolve();
+    });
+    const logger = {
+      flush: () =>
+        new Promise<void>((resolve) => {
+          setTimeout(() => {
+            order.push('logger');
+            resolve();
+          }, 10);
+        }),
+    };
+    const located = new ServiceLocator({
+      root: 'Server',
+      components: [],
+      services: { Telemetry: telemetry, Logger: logger, Plain: 'no flush' },
+      engines,
+      telemetry,
+    });
+    await located.close();
+    expect(order).toEqual(['logger', 'telemetry']);
+  });
+
+  it('stops even when the telemetry provider fails to flush, and says so on stderr', async () => {
+    const telemetry = new RecordingTelemetry();
+    jest.spyOn(telemetry, 'flush').mockRejectedValue(new Error('collector down'));
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    try {
+      const located = new ServiceLocator({ root: 'Server', components: [], engines, telemetry });
+      await expect(located.close()).resolves.toBeUndefined();
+      expect(errors).toHaveBeenCalledWith('The telemetry failed to flush:', expect.any(Error));
+    } finally {
+      errors.mockRestore();
+    }
   });
 });
 
@@ -568,6 +669,7 @@ describe('ServiceLocator.create', () => {
       join(component, 'package.json'),
       JSON.stringify({
         name: 'test-component',
+        version: '1.0.0',
         type: 'module',
         main: 'index.js',
         tessere: { manifest: 'manifest.yaml' },
@@ -575,7 +677,13 @@ describe('ServiceLocator.create', () => {
     );
     await writeFile(
       join(component, 'manifest.yaml'),
-      'types:\n  Root:\n    kind: root\n    export: Root\n    id: none\n    schema: { type: object }\n',
+      [
+        'types:',
+        '  Root:\n    kind: root\n    export: Root\n    id: none\n    schema: { type: object }',
+        '  Traced:\n    kind: step\n    export: Traced\n    id: required\n    schema: { type: object }',
+        '    construct: { args: [$telemetry] }',
+        '',
+      ].join('\n'),
     );
     await writeFile(
       join(component, 'index.js'),
@@ -597,6 +705,21 @@ describe('ServiceLocator.create', () => {
         ].join('\n'),
         'export class Subscriber {\n  receive() {}\n}',
         'export class Holder {\n  constructor(context) {\n    this.context = context;\n  }\n}',
+        'export class Traced {\n  constructor(telemetry) {\n    this.telemetry = telemetry;\n  }\n}',
+        // A telemetry provider (CORE-047), which keeps the components it was
+        // asked for.
+        [
+          'export class Telemetry {',
+          '  components = [];',
+          '  forComponent(component) {',
+          '    this.components.push(component);',
+          "    return { name: 'handle' };",
+          '  }',
+          '  current() {}',
+          '  async start() {}',
+          '  async flush() {}',
+          '}',
+        ].join('\n'),
         // What a script's Config reads as process (CORE-045).
         [
           'export class Process {',
@@ -619,6 +742,7 @@ describe('ServiceLocator.create', () => {
         "  Subscriber: { class: 'test-component#Subscriber' }",
         "  Holder: { class: 'test-component#Holder', args: [$context] }",
         "  Process: { class: 'test-component#Process' }",
+        "  Telemetry: { class: 'test-component#Telemetry' }",
         ...extra,
         'expressions:',
         '  default: js',
@@ -712,6 +836,49 @@ describe('ServiceLocator.create', () => {
     ["'@Holder'", "The process values '@Holder' do not implement IProcessValues: getValues(), and an object schema"],
   ])('rejects the process values %s', async (named, message) => {
     const folder = await distribution("['@Subscriber']", [], [`process: ${named}`]);
+    try {
+      await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives each component a handle from the provider it names under telemetry, with its package (CORE-047)', async () => {
+    const folder = await distribution("['@Subscriber']", [], ["telemetry: '@Telemetry'"]);
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+      const provider = locator.getService('Telemetry') as { components: unknown[] };
+      expect(locator.telemetry).toBe(provider);
+      const traced = (await locator.instantiate('Traced', { id: 't', properties: {} })) as { telemetry: unknown };
+      expect(traced.telemetry).toEqual({ name: 'handle' });
+      expect(provider.components).toEqual([
+        { type: 'Traced', id: 't', package: { name: 'test-component', version: '1.0.0' } },
+      ]);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives no telemetry provider to a distribution that names none', async () => {
+    const folder = await distribution();
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+      expect(locator.telemetry).toBeUndefined();
+      const traced = (await locator.instantiate('Traced', { id: 't', properties: {} })) as { telemetry: unknown };
+      expect(traced.telemetry).toBe(NOOP_TELEMETRY);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["'@Nope'", "The telemetry '@Nope' is not a shared service of the distribution"],
+    [
+      "'@Holder'",
+      "The telemetry '@Holder' does not implement ITelemetryProvider: forComponent(), current(), start() and flush()",
+    ],
+  ])('rejects the telemetry %s', async (named, message) => {
+    const folder = await distribution("['@Subscriber']", [], [`telemetry: ${named}`]);
     try {
       await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
     } finally {

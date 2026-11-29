@@ -243,7 +243,7 @@ types:
           body: {}
         additionalProperties: false
     construct:
-      args: [$id, Config, '@Logger', $events, $context, { description, session: Session }]
+      args: [$id, Config, '@Logger', $events, $context, { description, session: Session, telemetry: $telemetry }]
       # Collections can be injected after construction with method calls. The
       # listener-level handlers are not: routes refer to them.
       calls:

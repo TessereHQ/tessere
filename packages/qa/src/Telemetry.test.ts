@@ -1,0 +1,285 @@
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { createServer, type IncomingHttpHeaders, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { Runtime } from '@tessere/runtime';
+import { distribution } from './index';
+
+// Telemetry end to end, on the distribution of the end-to-end tests
+// (NFR-019), which wires the OpenTelemetry engine as the Standard
+// Distribution does: a request to a script's HTTP listener, whose workflow
+// calls another service, makes one trace, from the request down to the call,
+// which the engine exports to a receiver of the test's own that speaks OTLP
+// over HTTP (NFR-017), and the log records the request writes carry the
+// trace's ids. The other service is the test's own too. The script is
+// written to a directory of the test's own (NFR-018).
+
+type AnyValue = { stringValue?: string; intValue?: number | string; boolValue?: boolean; doubleValue?: number };
+type KeyValue = { key: string; value: AnyValue };
+type OtlpSpan = {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  name: string;
+  kind: number;
+  attributes: KeyValue[];
+};
+type OtlpLogRecord = { body?: AnyValue; traceId?: string; spanId?: string; eventName?: string };
+
+function attributesOf(attributes: KeyValue[]): Record<string, unknown> {
+  return Object.fromEntries(
+    attributes.map(({ key, value }) => [
+      key,
+      value.stringValue ??
+        (value.intValue === undefined ? undefined : Number(value.intValue)) ??
+        value.boolValue ??
+        value.doubleValue,
+    ]),
+  );
+}
+
+// A server of the test's own on a free port, which keeps the requests it is
+// sent, and answers each with `answer`.
+async function serve(
+  answer: (path: string) => { status: number; type: string; body: string },
+): Promise<{ server: Server; url: string; requests: { path: string; headers: IncomingHttpHeaders; body: string }[] }> {
+  const requests: { path: string; headers: IncomingHttpHeaders; body: string }[] = [];
+  const server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const path = request.url ?? '';
+      requests.push({ path, headers: request.headers, body: Buffer.concat(chunks).toString('utf8') });
+      const { status, type, body } = answer(path);
+      response.writeHead(status, { 'content-type': type });
+      response.end(body);
+    });
+  });
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  return { server, url: `http://127.0.0.1:${(server.address() as AddressInfo).port}`, requests };
+}
+
+function freePort(): Promise<number> {
+  const server = createServer();
+  return new Promise((resolve) => {
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address() as AddressInfo;
+      server.close(() => {
+        resolve(port);
+      });
+    });
+  });
+}
+
+// An order service: a route whose workflow looks the order up in a shop,
+// another HTTP service. Its app log goes to stdout, as JSON, and over OTLP.
+const ORDERS = `Project
+  title = "Orders"
+  version = "1.4.0"
+
+  Config
+    port = %env(PORT, "8080")%
+    shop_url = %env(SHOP_URL)%
+
+  Logger
+    // From debug, for the steps' records.
+    level = "debug"
+
+    Sinks
+      ConsoleSink
+        format = "json"
+
+      OpenTelemetrySink
+
+  HttpConnector(shop)
+    Config
+      baseUrl = {{ config.shop_url }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(get-order)
+        method = "GET"
+        path = "/orders/{id}"
+
+        Handlers
+          Handler
+            Workflow(@lookup)
+              params
+                id = {{ request.params.id }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(lookup)
+    Params
+      id: string
+
+    Result
+      item: string
+      resolver = {{ ({ item: state.order.data.item }) }}
+
+    Steps
+      ConnectorStep(order)
+        connector = @shop
+        options
+          method = "GET"
+          path = "/orders/{{ params.id }}"
+`;
+
+const INCOMING = { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' };
+
+const closing: (() => Promise<void>)[] = [];
+let saved: Record<string, string | undefined>;
+
+beforeEach(() => {
+  saved = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('OTEL_')));
+});
+
+afterEach(async () => {
+  for (const close of closing.splice(0).reverse()) {
+    await close();
+  }
+  for (const name of Object.keys(process.env).filter((key) => key.startsWith('OTEL_'))) {
+    Reflect.deleteProperty(process.env, name);
+  }
+  Object.assign(process.env, saved);
+  jest.restoreAllMocks();
+});
+
+describe('telemetry', () => {
+  it('makes one trace of a request, from the caller down to the call it makes, and ties its log records to it', async () => {
+    const collector = await serve(() => ({ status: 200, type: 'application/json', body: '{}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          collector.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const shop = await serve(() => ({ status: 200, type: 'application/json', body: '{"item":"tea"}' }));
+    closing.push(
+      () =>
+        new Promise((resolve) =>
+          shop.server.close(() => {
+            resolve();
+          }),
+        ),
+    );
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-telemetry-'));
+    closing.push(() => rm(dir, { recursive: true, force: true }));
+    const script = join(dir, 'index.tess');
+    await writeFile(script, ORDERS);
+
+    // OpenTelemetry's variables are read from the process's environment, as
+    // its exporters read them.
+    for (const name of Object.keys(saved)) {
+      Reflect.deleteProperty(process.env, name);
+    }
+    process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
+    process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+    const port = await freePort();
+    const runtime = await Runtime.create(distribution, {
+      env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port), SHOP_URL: shop.url },
+    });
+    const written: string[] = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+      written.push(String(chunk));
+      const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+      done?.();
+      return true;
+    });
+
+    let answer: unknown;
+    try {
+      expect((await runtime.start(script)).diagnostics).toEqual([]);
+      const response = await fetch(`http://127.0.0.1:${port}/orders/42?expand=all`, {
+        headers: { traceparent: `00-${INCOMING.traceId}-${INCOMING.spanId}-01` },
+      });
+      answer = await response.json();
+    } finally {
+      await runtime.close();
+    }
+    expect(answer).toEqual({ item: 'tea' });
+
+    type Traces = { resourceSpans: { resource: { attributes: KeyValue[] }; scopeSpans: { spans: OtlpSpan[] }[] }[] };
+    const exported = collector.requests
+      .filter(({ path }) => path === '/v1/traces')
+      .map(({ body }) => JSON.parse(body) as Traces);
+    const spans = exported.flatMap(({ resourceSpans }) =>
+      resourceSpans.flatMap(({ scopeSpans }) => scopeSpans.flatMap(({ spans: own }) => own)),
+    );
+    const named = (name: string): OtlpSpan => {
+      const span = spans.find((candidate) => candidate.name === name);
+      if (span === undefined) {
+        throw new Error(`No span named ${name}: ${spans.map((candidate) => candidate.name).join(', ')}`);
+      }
+      return span;
+    };
+
+    // The request's span continues the caller's trace, and is named for its
+    // route, without the query string.
+    const server = named('GET /orders/{id}');
+    expect(server).toMatchObject({ traceId: INCOMING.traceId, parentSpanId: INCOMING.spanId, kind: 2 });
+    expect(attributesOf(server.attributes)).toMatchObject({
+      'http.request.method': 'GET',
+      'http.route': '/orders/{id}',
+      'url.path': '/orders/42',
+      'http.response.status_code': 200,
+      'tessere.component.id': 'api',
+    });
+
+    // The workflow runs in it, its step in the workflow, and the step's call
+    // in the step, all in the one trace.
+    const workflow = named('workflow lookup');
+    const step = named('step order');
+    const call = spans.find(({ kind, parentSpanId }) => kind === 3 && parentSpanId === step.spanId);
+    expect(workflow.parentSpanId).toBe(server.spanId);
+    expect(step.parentSpanId).toBe(workflow.spanId);
+    expect(call).toBeDefined();
+    expect(new Set(spans.map(({ traceId }) => traceId))).toEqual(new Set([INCOMING.traceId]));
+
+    // The call carried the trace on to the shop.
+    expect(shop.requests[0]?.headers.traceparent).toBe(`00-${INCOMING.traceId}-${call?.spanId}-01`);
+
+    // The service exports under the script's title and version.
+    expect(attributesOf(exported[0]?.resourceSpans[0]?.resource.attributes ?? [])).toMatchObject({
+      'service.name': 'Orders',
+      'service.version': '1.4.0',
+      'telemetry.distro.name': '@tessere/qa',
+    });
+
+    // The duration of the request, among the metrics exported when the
+    // service stopped.
+    const metrics = collector.requests.filter(({ path }) => path === '/v1/metrics').map(({ body }) => body);
+    expect(metrics.join('\n')).toContain('http.server.request.duration');
+
+    // The app records of the request carry its trace, on stdout and over OTLP.
+    const records = written
+      .flatMap((chunk) => chunk.split('\n'))
+      .filter((line) => line.startsWith('{'))
+      .map((line) => JSON.parse(line) as { event?: { name?: string }; trace?: { id: string; spanId: string } });
+    const completed = records.find(({ event }) => event?.name === 'request.completed');
+    expect(completed?.trace).toEqual({ id: INCOMING.traceId, spanId: server.spanId, sampled: true });
+    expect(records.find(({ event }) => event?.name === 'step.completed')?.trace?.spanId).toBe(step.spanId);
+
+    type Logs = { resourceLogs: { scopeLogs: { logRecords: OtlpLogRecord[] }[] }[] };
+    const logs = collector.requests
+      .filter(({ path }) => path === '/v1/logs')
+      .flatMap(({ body }) =>
+        (JSON.parse(body) as Logs).resourceLogs.flatMap(({ scopeLogs }) =>
+          scopeLogs.flatMap(({ logRecords }) => logRecords),
+        ),
+      );
+    expect(logs.find(({ eventName }) => eventName === 'request.completed')).toMatchObject({
+      traceId: INCOMING.traceId,
+      spanId: server.spanId,
+    });
+  });
+});

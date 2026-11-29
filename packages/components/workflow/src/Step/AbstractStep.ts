@@ -1,4 +1,4 @@
-import type { IResolver, LogLevel, LogLevelName, Schema } from '@tessere/core';
+import type { IResolver, LogLevel, LogLevelName, Schema, SourceLocation } from '@tessere/core';
 import { parseLogLevel } from '@tessere/core';
 import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec } from '../Context';
 
@@ -17,6 +17,8 @@ export type StepOptions = {
   condition?: IResolver | undefined;
   /** The step's `logLevel` attribute (LOG-014). Undefined to keep the level of the workflow. */
   logLevel?: LogLevelName | undefined;
+  /** Where the step is written, `$source`, which its span names. Undefined for a step written in code. */
+  source?: SourceLocation | undefined;
 };
 
 export abstract class AbstractStep implements IStep {
@@ -24,6 +26,7 @@ export abstract class AbstractStep implements IStep {
   private readonly result: Schema | undefined;
   private readonly condition: IResolver | undefined;
   private readonly logLevel: LogLevel | undefined;
+  private readonly source: SourceLocation | undefined;
 
   /** @throws Error if `options.logLevel` is not a level. */
   constructor(
@@ -35,6 +38,7 @@ export abstract class AbstractStep implements IStep {
     this.result = options.result?.schema;
     this.condition = options.condition;
     this.logLevel = options.logLevel === undefined ? undefined : parseLogLevel(options.logLevel);
+    this.source = options.source;
   }
 
   getId(): string {
@@ -59,6 +63,10 @@ export abstract class AbstractStep implements IStep {
 
   getResult(): Schema | undefined {
     return this.result;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   storesValue(): boolean {

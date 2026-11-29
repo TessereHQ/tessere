@@ -187,6 +187,23 @@ describe('docker/tessere', () => {
     expect(call).not.toContain('--tty');
   });
 
+  it("passes on TESSERE_TELEMETRY and OpenTelemetry's variables when they are set", async () => {
+    const call = runCall(
+      await run(['--version'], {
+        TESSERE_TELEMETRY: 'true',
+        OTEL_EXPORTER_OTLP_ENDPOINT: 'http://localhost:4318',
+        OTEL_SERVICE_NAME: 'orders',
+        OTEL_TRACES_SAMPLER: '',
+        OTELX: 'other',
+      }),
+    );
+    expect(call).toContain('TESSERE_TELEMETRY');
+    expect(call).toContain('OTEL_EXPORTER_OTLP_ENDPOINT');
+    expect(call).toContain('OTEL_SERVICE_NAME');
+    expect(call).not.toContain('OTEL_TRACES_SAMPLER');
+    expect(call).not.toContain('OTELX');
+  });
+
   it('runs as the image user on macOS, where Docker Desktop owns the shared files, and refuses another system', async () => {
     const mac = runCall(await run(['--version'], {}, { system: 'Darwin' }));
     expect(mac).not.toContain('--user');

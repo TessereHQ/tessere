@@ -122,10 +122,16 @@
       "path": "packages/components/sink-console"
     },
     {
+      "path": "packages/components/sink-otel"
+    },
+    {
       "path": "packages/components/sink-splunk"
     },
     {
       "path": "packages/components/test"
+    },
+    {
+      "path": "packages/components/telemetry-otel"
     },
     {
       "path": "packages/components/workflow"

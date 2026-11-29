@@ -47,8 +47,9 @@ Core defines the record (`LogRecord`) and its levels (`LogLevel`), so that sinks
 | `component` | The id of the component that wrote the record, if known                                                                                                 |
 | `session`   | The session the record belongs to (section 3): its `id`, and beside it what its listener's session mapping gave, if anything                            |
 | `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running, if any                                                           |
+| `trace`     | The trace of the code that wrote the record, its `id`, and `spanId`, the span that was current, and whether it is `sampled`, if a span was current      |
 
-A field that does not apply is left out, such as `workflow` outside a workflow. The fields have the names a layout reads them by (section 8), so a record written without a layout shows the names to use in one.
+A field that does not apply is left out, such as `workflow` outside a workflow, or `trace` while telemetry is off. The fields have the names a layout reads them by (section 8), so a record written without a layout shows the names to use in one.
 
 - **LOG-003** (MUST) Every record MUST hold a timestamp, a level, its stream, a message, its event (if any), the component that wrote it (if known), and the session and workflow it belongs to, from the session context of the code that wrote it (section 3). Its fields MUST have the names a layout reads them by (section 8).
 - **LOG-004** (MUST) The structure of the record Tessere builds MUST be the same in every distribution, so that layouts, sinks and tools can rely on it. Changing it MUST be treated as a breaking change of Core (CORE-003). What a sink writes is shaped by a layout (section 8), so that operators can build queries, dashboards and alerts in their organization's own standard.
@@ -470,7 +471,7 @@ A layout is written like a value in a script: an object whose values are data or
 | `vars`     | What the execution's handlers stored (LHTTP-012), such as the user a request is made for. Empty without                                                                                                                                                                                                                                            |
 | `config`   | The project's config. Empty until the service is built                                                                                                                                                                                                                                                                                             |
 
-Trace and span ids, for OpenTelemetry, are not among them yet: where they belong is decided with tracing (OBS-003). With a span for each step, for instance, they would change within a session.
+A record's trace and span ids are in the record, as `log.trace.id` and `log.trace.spanId`, from [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md#9-logs). The logger reads them from the execution context when it builds the record, as it reads the session (section 3), so they are those of the code that wrote it, though the record is delivered later. They change within a session, from one span to the next, such as from one step to another, which lets a backend show the records of each step beside its span.
 
 Each stream has its own layout:
 
@@ -535,7 +536,7 @@ A layout cannot read the request, but it can read what a session, a workflow's r
 
 ## 9. Sinks
 
-A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-splunk`](../sink-splunk/SPEC.md) is a stub that refuses every batch. Proposed sinks are `sink-file` and `sink-otel`.
+A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-splunk`](../sink-splunk/SPEC.md) is a stub that refuses every batch. [`sink-otel`](../sink-otel/SPEC.md) exports records over OTLP, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. A proposed sink is `sink-file`.
 
 - **LOG-017** (MUST) Sinks MUST implement `ILogSink` (CORE-034) and MUST be components of kind `sink` (CORE-019).
 - **LOG-018** (MUST) Tessere's logging contracts MUST NOT depend on OpenTelemetry. Tessere MUST support OpenTelemetry logs through a sink, `sink-otel`, which maps records to the OpenTelemetry logs data model: levels to severity numbers, and the session context to trace and span ids.
@@ -554,3 +555,4 @@ It writes both streams (LOG-001). It is the Standard Distribution's event subscr
 - System records carry no event names (LOG-005), nor the component that wrote them.
 - Layouts (LOG-029 to LOG-033) work: the logger takes the system log's layout and the app log's default from its settings in the service definition, compiled by the runtime (CORE-024), and the `Logger` block's `layout` replaces the app log's. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
 - Nothing checks a manifest's event declarations before it is published (CORE-031); the service locator checks them when a distribution is loaded.
+- Each record has its `trace`, from the execution context's `trace()`, which the distribution's telemetry provider answers, from [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md). `sink-otel`, the sink of LOG-018, is [`@tessere/sink-otel`](../sink-otel/SPEC.md).

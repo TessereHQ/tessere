@@ -17,6 +17,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import { FilesystemConnectorConfigError, FilesystemConnectorError } from './Errors';
 import { FilesystemConnector } from './FilesystemConnector';
 import type { FilesystemConnectorConfig, FilesystemConnectorRequest } from './FilesystemConnector';
@@ -704,5 +705,57 @@ describe('formats and timeouts', () => {
       message: 'it took longer than 10 milliseconds',
     });
     await expect(withTimeout(1000, () => Promise.resolve('done'))).resolves.toBe('done');
+  });
+});
+
+describe('telemetry (OBS-003)', () => {
+  it('performs each operation in a span that names the operation, but neither its path nor what it holds', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = new FilesystemConnector(
+      'files',
+      'Files',
+      { root },
+      new Events(),
+      telemetry.handle('FilesystemConnector', 'files'),
+    );
+    await connector.do({
+      operation: 'write',
+      path: 'inbox/ada.json',
+      content: 'secret order',
+      format: 'text',
+    });
+    await expect(connector.do({ operation: 'read', path: '../outside' })).rejects.toBeInstanceOf(
+      FilesystemConnectorError,
+    );
+
+    const [written, refused] = telemetry.spans;
+    expect(written).toEqual(
+      expect.objectContaining({
+        name: 'fs write',
+        kind: 'internal',
+        attributes: {
+          'tessere.component.type': 'FilesystemConnector',
+          'tessere.component.id': 'files',
+          'tessere.file.operation': 'write',
+        },
+        failure: undefined,
+      }),
+    );
+    expect(refused?.name).toBe('fs read');
+    expect(refused?.failure?.type).toBe('FS_OUTSIDE_ROOT');
+    expect(JSON.stringify(telemetry.spans)).not.toContain('ada');
+  });
+
+  it('names an operation it is not given only as fs', async () => {
+    const telemetry = new RecordingTelemetry();
+    const connector = new FilesystemConnector(
+      'files',
+      'Files',
+      { root },
+      new Events(),
+      telemetry.handle('FilesystemConnector'),
+    );
+    await expect(connector.do({} as FilesystemConnectorRequest)).rejects.toBeInstanceOf(FilesystemConnectorError);
+    expect(telemetry.spans[0]?.name).toBe('fs');
   });
 });
