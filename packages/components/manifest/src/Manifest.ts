@@ -260,6 +260,14 @@ export type ManifestType = {
    * gives back.
    */
   inject?: { event: ManifestSchema; reply?: ManifestSchema };
+  /**
+   * For a type of kind `listener`: whether it runs in every worker of a
+   * service that runs on several, as a listener that serves connections can,
+   * since each connection reaches one worker (`all`), or only in the first,
+   * as one must that acts on what every process sees, such as a timetable or
+   * a directory (`one`). A listener type that doesn't say runs in one.
+   */
+  workers?: 'all' | 'one';
   construct?: ManifestConstruct;
   /** The events its instances emit, by name (CORE-039). */
   events?: Record<string, ManifestEvent>;

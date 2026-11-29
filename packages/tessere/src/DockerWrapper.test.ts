@@ -176,10 +176,13 @@ describe('docker/tessere', () => {
     ]);
   });
 
-  it('passes on LOG_LEVEL, LOG_FORMAT and TZ when they are set, and no terminal when there is none', async () => {
-    const call = runCall(await run(['--version'], { LOG_LEVEL: 'debug', TZ: 'Europe/Amsterdam', LOG_FORMAT: '' }));
+  it('passes on LOG_LEVEL, LOG_FORMAT, TZ and TESSERE_WORKERS when they are set, and no terminal when there is none', async () => {
+    const call = runCall(
+      await run(['--version'], { LOG_LEVEL: 'debug', TZ: 'Europe/Amsterdam', LOG_FORMAT: '', TESSERE_WORKERS: '50%' }),
+    );
     expect(call).toContain('LOG_LEVEL');
     expect(call).toContain('TZ');
+    expect(call).toContain('TESSERE_WORKERS');
     expect(call).not.toContain('LOG_FORMAT');
     expect(call).not.toContain('--tty');
   });

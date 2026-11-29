@@ -133,6 +133,8 @@ ScheduleListener(jobs)
   …
 ```
 
+Workers are not instances: a service that runs on several workers, with `TESSERE_WORKERS`, runs its schedules in its first worker only, by itself, so that each schedule runs once on each instance.
+
 ## Events
 
 | Event              | Level | When                                                                      |

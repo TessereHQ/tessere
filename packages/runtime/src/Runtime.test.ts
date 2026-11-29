@@ -1212,6 +1212,94 @@ ${indent(result, 4)}
   });
 });
 
+// The hello script with a schedule too, whose listener runs in one worker
+// only, while the HTTP listener runs in every worker.
+const WORKERS = `${HELLO}
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 3 * * *"
+
+        Workflow(@greet)
+          params
+            name = "night"
+`;
+
+// A record of the system log, as JSON.
+type SystemRecord = { message: string; event?: Record<string, unknown> };
+
+// Starts the workers script as a worker, answers a request, and gives what
+// the system log recorded.
+async function startWorker(worker: { number: number; count: number }): Promise<SystemRecord[]> {
+  const port = await freePort();
+  const runtime = await Runtime.create(distribution, {
+    env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json', PORT: String(port) },
+  });
+  const file = await writeScript(WORKERS);
+  const lines = await linesOn(process.stdout, async () => {
+    try {
+      const { diagnostics } = await runtime.start(file, { worker });
+      expect(diagnostics).toEqual([]);
+      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Ada' }),
+      });
+      expect(await response.json()).toEqual({ message: 'Hello, Ada!' });
+    } finally {
+      await runtime.close();
+    }
+  });
+  return lines.map((line) => JSON.parse(line) as SystemRecord);
+}
+
+describe('a service on several workers', () => {
+  it('names each listener of a script with the workers it runs in, as its type declares', async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    running.push(runtime);
+    const { model } = await runtime.validate(await writeScript(WORKERS));
+    if (model === null) {
+      throw new Error('The script has errors');
+    }
+    expect(runtime.listeners(model)).toEqual([
+      { id: 'api', type: 'HttpListener', workers: 'all' },
+      { id: 'jobs', type: 'ScheduleListener', workers: 'one' },
+    ]);
+  });
+
+  it('starts only the listeners that run in every worker, in a worker after the first, and names it', async () => {
+    const records = await startWorker({ number: 2, count: 2 });
+    expect(records[0]).toMatchObject({ message: 'The service is starting', event: { worker: 2 } });
+    expect(records.find(({ message }) => message === 'The service started')).toMatchObject({
+      event: { worker: 2, listeners: ['api'] },
+    });
+    expect(records.map(({ message }) => message)).not.toContain('The schedule listener started');
+  });
+
+  it('starts every listener in the first worker', async () => {
+    const records = await startWorker({ number: 1, count: 2 });
+    expect(records.find(({ message }) => message === 'The service started')).toMatchObject({
+      event: { worker: 1, listeners: ['api', 'jobs'] },
+    });
+  });
+
+  it('names no worker in the records of a service that runs on one', async () => {
+    const records = await startWorker({ number: 1, count: 1 });
+    const started = records.find(({ message }) => message === 'The service started');
+    expect(started?.event).toEqual({ project: 'Hello', listeners: ['api', 'jobs'] });
+  });
+
+  it('refuses a worker that is not one of its count', async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    running.push(runtime);
+    const file = await writeScript(HELLO);
+    await expect(runtime.start(file, { worker: { number: 3, count: 2 } })).rejects.toThrow(
+      'Worker 3 of 2 is not a worker: it is numbered from 1 to the count',
+    );
+    await expect(runtime.start(file, { worker: { number: 1, count: 0 } })).rejects.toThrow('Worker 1 of 0');
+  });
+});
+
 describe('Runtime.close', () => {
   it('stops the service that started', async () => {
     const port = await freePort();

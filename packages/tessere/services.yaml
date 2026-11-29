@@ -58,7 +58,7 @@ services:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
 
   # What a script's Config reads as process (RT-018): pid, arch, platform,
-  # cpus, memory and hostname.
+  # cpus, memory, hostname, worker and workers.
   Process:
     class: '@tessere/config#ProcessValues'
 

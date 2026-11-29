@@ -29,7 +29,7 @@ describe('the Standard Distribution', () => {
     );
   });
 
-  it("gives a script's Config pid, arch, platform, cpus, memory and hostname as process (RT-018)", async () => {
+  it("gives a script's Config pid, arch, platform, cpus, memory, hostname, worker and workers as process (RT-018)", async () => {
     const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal' });
     expect(locator.wiring.process?.schema.properties?.map(({ name }) => name)).toEqual([
       'pid',
@@ -38,6 +38,8 @@ describe('the Standard Distribution', () => {
       'cpus',
       'memory',
       'hostname',
+      'worker',
+      'workers',
     ]);
   });
 });

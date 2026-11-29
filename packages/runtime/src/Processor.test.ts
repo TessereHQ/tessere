@@ -145,6 +145,18 @@ describe('Processor', () => {
     expect(second?.session?.id).not.toBe(first?.session?.id);
   });
 
+  it('starts only the listeners it is asked to, and names them', async () => {
+    const [kept, left] = [new FakeListener('kept'), new FakeListener('left')];
+    const { logger, logged } = recordingLogger();
+    const processor = new Processor(project([kept, left]), logger, new ExecutionContextStore());
+    await processor.start((listener) => listener === kept);
+    expect(kept.context).toBeDefined();
+    expect(left.context).toBeUndefined();
+    expect(logged.at(-1)).toEqual(['info', 'The service started', { project: 'P', listeners: ['kept'] }]);
+    await processor.stop();
+    expect([kept.stopped, left.stopped]).toEqual([true, false]);
+  });
+
   it('stops the listeners it started when another cannot start', async () => {
     const first = new FakeListener('first');
     const broken = new FakeListener('broken', true);

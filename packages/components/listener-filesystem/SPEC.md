@@ -17,6 +17,8 @@ The types this component provides to scripts, and how each is constructed, are d
 
 The listener's `enabled` and `Config` hold `root`, which is required, `createRoot` (false), `settle` (2000 milliseconds), `poll` (0), `concurrency` (4) and `drainTimeout` (10000 milliseconds). These, and a watcher's `enabled`, are expressions evaluated at instantiation. `Session` and `params` are run-time values, each one `IResolver` (CORE-037). `Session` has `file` in scope, and a watcher's call `file` and `session`, with `config` in both (DSL-092).
 
+Its type declares `workers: one` ([the draft proposal for workers](../../../docs/proposals/workers.md)): in a service that runs on several workers, it runs in the first only, since each would otherwise see every change.
+
 ## 2. Behavior
 
 - **The root** is resolved when the listener is built, with the `Sandbox` of [`@tessere/connector-filesystem`](../connector-filesystem/SPEC.md), so that its paths are ones the connector takes. A root that doesn't exist, unless `createRoot` is set, and one that isn't a directory fail the build.

@@ -1,6 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { ILogger, ILogSink, IProject, IWorkflow } from '@tessere/core';
+import type { IListener, ILogger, ILogSink, IProject, IWorkflow, LogInput, ServiceModelNode } from '@tessere/core';
 import { Dsl } from '@tessere/dsl';
 import type { DslResult, SourceReader } from '@tessere/dsl';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
@@ -31,6 +31,40 @@ export type ScriptOptions = {
    * not leave (DSL-123). Defaults to the directory of the script.
    */
   root?: string;
+};
+
+/**
+ * One of the workers of a service that runs on several: processes on one
+ * machine, each of which runs the whole service.
+ */
+export type Worker = {
+  /** Its number, from 1. */
+  readonly number: number;
+  /** How many workers run the service. */
+  readonly count: number;
+};
+
+export type StartOptions = ScriptOptions & {
+  /**
+   * The worker that starts the service, for a service that runs on several.
+   * The first starts every listener, and each other one only the listeners
+   * whose type runs in every worker (`workers: all` in its manifest). The
+   * runtime's records name it. Worker 1 of 1 if not given.
+   */
+  worker?: Worker;
+};
+
+/**
+ * A listener of a script, and whether it runs in every worker of a service
+ * that runs on several (`all`), or only in the first (`one`), as its type
+ * declares in its manifest. A type that doesn't say runs in one.
+ */
+export type ListenerWorkers = {
+  /** The listener's id, if it has one. */
+  id: string | undefined;
+  /** Its type, as the distribution names it. */
+  type: string;
+  workers: 'all' | 'one';
 };
 
 export type BundleOptions = ScriptOptions & {
@@ -96,6 +130,47 @@ async function isDirectory(path: string): Promise<boolean> {
 
 function rootOf(script: string, { root }: ScriptOptions): string {
   return root ?? dirname(script);
+}
+
+// The listeners of a script: the blocks of kind listener in its root.
+function listenerNodes(model: ServiceModelNode): ServiceModelNode[] {
+  return Object.values(model.children)
+    .flat()
+    .filter(({ kind }) => kind === 'listener');
+}
+
+// The system log, with the number of the worker that writes it on each
+// record, for a service that runs on several workers.
+function withWorker(logger: ILogger, { number, count }: Worker): ILogger {
+  if (count === 1) {
+    return logger;
+  }
+  const named = (event: LogInput): LogInput => {
+    if (event === undefined) {
+      return { worker: number };
+    }
+    return typeof event === 'object' && event !== null && !Array.isArray(event) ? { worker: number, ...event } : event;
+  };
+  return {
+    trace: (message, event) => {
+      logger.trace(message, named(event));
+    },
+    debug: (message, event) => {
+      logger.debug(message, named(event));
+    },
+    info: (message, event) => {
+      logger.info(message, named(event));
+    },
+    warn: (message, event) => {
+      logger.warn(message, named(event));
+    },
+    error: (message, event) => {
+      logger.error(message, named(event));
+    },
+    fatal: (message, event) => {
+      logger.fatal(message, named(event));
+    },
+  };
 }
 
 // The logger's app log, which a test records itself (LOG-028).
@@ -194,20 +269,31 @@ export class Runtime {
 
   /**
    * Validates a script and, if it has no errors, builds and starts it
-   * (RT-015, CLI-002). It runs until `close`.
+   * (RT-015, CLI-002). It runs until `close`. A worker of a service that runs
+   * on several starts only the listeners its number calls for (`worker` in
+   * `StartOptions`).
    *
    * @throws BuildError if a component cannot be built, or Error if a listener
-   *   cannot start or the runtime already runs a service.
+   *   cannot start, the worker is not one of its count, or the runtime
+   *   already runs a service.
    */
-  async start(script: string, options: ScriptOptions = {}): Promise<StartResult> {
+  async start(script: string, options: StartOptions = {}): Promise<StartResult> {
     if (this.processor !== undefined) {
       throw new Error('The runtime is already running a service');
     }
+    const worker = options.worker ?? { number: 1, count: 1 };
+    const { number, count } = worker;
+    if (!Number.isInteger(count) || count < 1 || !Number.isInteger(number) || number < 1 || number > count) {
+      throw new Error(
+        `Worker ${String(number)} of ${String(count)} is not a worker: it is numbered from 1 to the count`,
+      );
+    }
+    const log = withWorker(this.log, worker);
 
     // Which distribution runs the service, and its version (DIST-004), first,
     // so that the log of a script that doesn't start names them too.
     const { name, version } = this.distribution;
-    this.logger().info('The service is starting', { distribution: name, version, script });
+    log.info('The service is starting', { distribution: name, version, script });
 
     // Parse and validate. A script with errors has no service model.
     const { diagnostics, model } = await this.validate(script, options);
@@ -216,17 +302,40 @@ export class Runtime {
     }
 
     // Build the instances. The root block, `Project`, must give an IProject,
-    // since that is what the Processor runs (CORE-038).
-    const project = await new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options)).build(model);
+    // since that is what the Processor runs (CORE-038). They are built in a
+    // session, so that the listeners' instances can be told by their blocks.
+    const builder = new Builder(this.serviceLocator, this.env, this.read, rootOf(script, options));
+    const session = await builder.session(model);
+    let project: unknown;
+    try {
+      project = await session.instance(model);
+    } catch (error) {
+      await session.close();
+      throw error;
+    }
     if (!isProject(project)) {
       throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
     }
 
+    // The first worker starts every listener, and each other one only the
+    // listeners that run in every worker, so that a listener that acts on
+    // what every process sees, such as a timetable, acts once.
+    let starts: (listener: IListener) => boolean = () => true;
+    if (number > 1) {
+      const everywhere = new Set<unknown>();
+      for (const node of listenerNodes(model)) {
+        if (this.workersOf(node) === 'all') {
+          everywhere.add(await session.instance(node));
+        }
+      }
+      starts = (listener) => everywhere.has(listener);
+    }
+
     // Start the listeners, which start their executions in the store the
     // components were given. If one fails, the log is still flushed.
-    const processor = new Processor(project, this.logger(), this.serviceLocator.context);
+    const processor = new Processor(project, log, this.serviceLocator.context);
     try {
-      await processor.start();
+      await processor.start(starts);
     } catch (error) {
       await this.serviceLocator.close();
       throw error;
@@ -432,6 +541,26 @@ export class Runtime {
     }
   }
 
+  /**
+   * The listeners of a script, by the service model `validate` gives, each
+   * with whether it runs in every worker of a service that runs on several,
+   * as its type declares, in the order the script writes them. Nothing is
+   * built.
+   */
+  listeners(model: ServiceModelNode): ListenerWorkers[] {
+    return listenerNodes(model).map((node) => ({ id: node.id, type: node.type, workers: this.workersOf(node) }));
+  }
+
+  /** The system log, which the distribution's `Logger` shared service writes. */
+  get log(): ILogger {
+    return this.serviceLocator.getService('Logger') as ILogger;
+  }
+
+  // Whether a listener runs in every worker, as its type declares, or in one.
+  private workersOf(node: ServiceModelNode): 'all' | 'one' {
+    return this.serviceLocator.getType(node.type).workers ?? 'one';
+  }
+
   private dsl(): Dsl {
     const { manifests, engines, rootType, process: processValues } = this.serviceLocator.wiring;
     return new Dsl({
@@ -441,9 +570,5 @@ export class Runtime {
       rootType,
       ...(processValues === undefined ? {} : { process: processValues.schema }),
     });
-  }
-
-  private logger(): ILogger {
-    return this.serviceLocator.getService('Logger') as ILogger;
   }
 }

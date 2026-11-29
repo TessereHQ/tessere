@@ -13,6 +13,9 @@ types:
     export: OpenApiListener
     description: Serves the operations of an OpenAPI document, checking requests and responses against it.
     id: required
+    # It runs in every worker of a service that runs on several, as the HTTP
+    # listener does.
+    workers: all
     schema:
       type: object
       properties:

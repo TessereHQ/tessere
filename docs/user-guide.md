@@ -139,7 +139,7 @@ Three environment variables change what it does:
 | `TESSERE_NETWORK`     | The container's network, `host` by default. Set it to `bridge`, and publish the ports, where host networking isn't available                                                                                              |
 | `TESSERE_DOCKER_OPTS` | More options for `docker run`, separated by spaces, such as `-e PG_PASS -p 8080:8080`                                                                                                                                     |
 
-`LOG_LEVEL`, `LOG_FORMAT` and `TZ` are passed on to the container when they are set. Any other variable a script reads, `tessere` doesn't see unless you give it: put it in a `.env` file in the folder, which `tessere` reads, or pass it with `TESSERE_DOCKER_OPTS="-e PG_PASS"`.
+`LOG_LEVEL`, `LOG_FORMAT`, `TZ` and `TESSERE_WORKERS` are passed on to the container when they are set. Any other variable a script reads, `tessere` doesn't see unless you give it: put it in a `.env` file in the folder, which `tessere` reads, or pass it with `TESSERE_DOCKER_OPTS="-e PG_PASS"`.
 
 On Docker Desktop, for macOS and Windows, host networking is a setting that is off by default (Settings, Resources, Network). Without it, run with `TESSERE_NETWORK=bridge TESSERE_DOCKER_OPTS="-p 8080:8080"`, and reach databases on your machine at `host.docker.internal` rather than `localhost`.
 
@@ -194,7 +194,7 @@ GREETING=Hi
 
 Variables that are already set in the environment take precedence over `.env`. Keep `.env` out of version control, since it often holds secrets.
 
-Tessere itself reads two variables: `LOG_LEVEL`, which sets the level of its system log, and `LOG_FORMAT`, which sets how it is written ([Logging](#logging)).
+Tessere itself reads three variables: `LOG_LEVEL`, which sets the level of its system log, and `LOG_FORMAT`, which sets how it is written ([Logging](#logging)), and `TESSERE_WORKERS`, which sets how many workers run the service ([Running on several workers](#running-on-several-workers)).
 
 ## Writing scripts
 
@@ -415,11 +415,12 @@ Besides `config`, an expression in `Config` reads `process`: facts about the pro
 
 ```text
 Config
-  workers = {{ process.cpus * 2 }}
+  // 40 connections for the service, however many workers it runs.
+  pool_size = {{ Math.max(1, Math.floor(40 / process.workers)) }}
   instance = {{ `${process.hostname}-${process.pid}` }}
 ```
 
-The Standard Distribution gives `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`; the [reference](reference.md#process) says what each holds. Only `Config` reads `process`, as it alone reads the environment, and other blocks read what it makes of it, as `config.workers`. A test can [pin](testing.md#pinning-process) the values it depends on.
+The Standard Distribution gives `pid`, `arch`, `platform`, `cpus`, `memory`, `hostname`, `worker` and `workers`; the [reference](reference.md#process) says what each holds. Only `Config` reads `process`, as it alone reads the environment, and other blocks read what it makes of it, as `config.pool_size`. A test can [pin](testing.md#pinning-process) the values it depends on.
 
 ### Values from files
 
@@ -1533,6 +1534,8 @@ ScheduleListener(jobs)
 
 A single schedule can be turned off the same way, such as `enabled = {{ config.env === "PROD" }}`.
 
+Workers are not instances: a service that runs on [several workers](#running-on-several-workers) runs its schedules in the first worker only, by itself, so each instance still runs each schedule once.
+
 ## Working with files
 
 Two blocks work with files at run time: a `FilesystemListener` runs a workflow when a file is created, changed or deleted, and a `FilesystemConnector` reads and writes files for workflows. Each works in a **root**, a directory you choose anywhere on the host, such as a mounted volume or `/tmp`. It needn't have anything to do with your project's directory. Nothing they do can leave the root.
@@ -1677,7 +1680,7 @@ The sandbox protects against bad paths. It doesn't protect against your script, 
 
 ### Watching files on several instances
 
-Every instance of a service that watches a shared directory sees every change, so each instance handles each file. Watch on one instance, and turn the listener off on the others with `enabled = {{ config.watch_files }}`, as for [schedules](#running-schedules-on-several-instances). The instances that don't watch still need the root to exist, or they don't start.
+Every instance of a service that watches a shared directory sees every change, so each instance handles each file. Watch on one instance, and turn the listener off on the others with `enabled = {{ config.watch_files }}`, as for [schedules](#running-schedules-on-several-instances). The instances that don't watch still need the root to exist, or they don't start. A service on [several workers](#running-on-several-workers) watches in its first worker only, by itself.
 
 ## Working with a database
 
@@ -2249,6 +2252,7 @@ What works today:
 - **Logs** go to stdout as JSON lines, as containers expect, unless the script's `Logger` sends the app log elsewhere. If the container runs with a terminal attached, set `LOG_FORMAT=json`: otherwise the log is written for people to read.
 - **Stopping**: on `SIGTERM`, the service stops accepting requests, lets those in progress finish within each listener's `drainTimeout`, and flushes its logs.
 - **More than one instance**: every instance runs every schedule and sees every file change, so turn those listeners off on all but one ([schedules](#running-schedules-on-several-instances), [files](#watching-files-on-several-instances)).
+- **More than one CPU**: a service runs on one CPU unless `TESSERE_WORKERS` gives it more workers, as [Running on several workers](#running-on-several-workers) describes.
 
 - **A service image** is the Standard Distribution's image, or your distribution's, with your script in `/app/script`. By default, the image validates `/app/script/index.tess` and runs it, and stops with the problems if it has any. The Dockerfile needs two lines:
 
@@ -2260,6 +2264,24 @@ What works today:
   Run it as any other image, with the environment variables its `Config` reads: `docker run -p 8080:8080 -e PG_PASS my-service`. `docker stop` sends `SIGTERM`, and the service stops as above.
 
 > **Not available yet.** Images of released versions, health and readiness endpoints, OpenTelemetry traces and metrics, and secrets managers are planned.
+
+### Running on several workers
+
+A service runs its JavaScript on one CPU, however many the machine has. To use more, set `TESSERE_WORKERS`, or give `tessere run` `--workers`, and the service runs on that many **workers**: processes on the same machine, each of which runs the whole service, while the process `tessere run` started shares each listener's port between them and hands each new connection to the next worker.
+
+```sh
+TESSERE_WORKERS=0 tessere run --script service/index.tess
+```
+
+`4` runs four workers, `0` one for each CPU, and `50%` half of the CPUs, rounded down; it is never fewer than one, and by default it is one, which runs the service in a single process, as before. The CPUs are counted as `process.cpus` counts them. A container without a CPU limit, such as a Kubernetes pod with a CPU request but no limit, may use every CPU of its machine, and `0` then starts a worker for each: give a number there. [Running on several workers](reference.md#running-on-several-workers) in the reference has the details.
+
+What changes on several workers:
+
+- **Listeners that run once.** The HTTP, OpenAPI and MCP listeners run in every worker. A `ScheduleListener` and a `FilesystemListener` run in the first worker only, so that each schedule still runs once and each file is still handled once. A script with only such listeners gains nothing from more workers, and runs one.
+- **Connections and memory** are each worker's own. Four workers with a `PostgresConnector` whose `poolSize` is 10 can open 40 connections. Divide what the service may have between its workers with `process.workers`, as in [Values about the process](#values-about-the-process), and give the container memory for each of them.
+- **Crashes.** A worker that crashes is replaced by a new one with the same number. If workers crash five times within a minute, the service stops, and its orchestrator, such as Kubernetes, can start it again.
+- **The log.** Every worker writes to the same stdout. The records of a request name its session, and the system log's records of the service starting and stopping name the `worker`. To name it in the app log too, give `worker = {{ process.worker }}` in `Config` and `worker = {{ config.worker }}` in the `Logger` block's `layout`.
+- **Not instances.** Several workers run on one machine. Several instances, such as the replicas of a Kubernetes deployment, each run their own workers, and still run each schedule once each ([schedules](#running-schedules-on-several-instances)).
 
 ## Testing and debugging
 

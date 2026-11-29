@@ -961,7 +961,7 @@ The system log's settings, such as `LOG_LEVEL`, still come from the machine, sin
 
 ### Pinning process
 
-What the script's `Config` reads of [`process`](reference.md#process), such as `process.cpus`, does come from the machine, since it is a fact about the process that runs the tests. A `Config` that sizes a pool of workers to it gives one number on a laptop and another in CI. `process` pins the values a test depends on:
+What the script's `Config` reads of [`process`](reference.md#process), such as `process.cpus`, does come from the machine, since it is a fact about the process that runs the tests. A `Config` that sizes a pool to it gives one number on a laptop and another in CI. `process` pins the values a test depends on:
 
 ```text
 TestSuite

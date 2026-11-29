@@ -67,14 +67,15 @@ export class Processor {
   ) {}
 
   /**
-   * Starts every listener. If one cannot start, the ones already started are
-   * stopped again.
+   * Starts every listener, or those `starts` accepts, such as those that run
+   * in every worker of a service that runs on several. If one cannot start,
+   * the ones already started are stopped again.
    *
    * @throws Error from the listener that could not start.
    */
-  async start(): Promise<void> {
+  async start(starts: (listener: IListener) => boolean = () => true): Promise<void> {
     const started = listenerContext(this.project, this.context);
-    for (const listener of this.project.getListeners()) {
+    for (const listener of this.project.getListeners().filter(starts)) {
       try {
         await listener.start(started);
       } catch (error) {

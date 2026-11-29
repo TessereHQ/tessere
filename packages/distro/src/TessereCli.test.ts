@@ -1,4 +1,6 @@
+import cluster from 'node:cluster';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -285,5 +287,255 @@ describe('the tessere command', () => {
     }
     expect(process.env.TESSERE_CLI_FROM_FILE).toBe('from the file');
     expect(process.env.TESSERE_CLI_SET).toBe('already set');
+  });
+});
+
+// A route that answers with the worker that handled the request, and the
+// process it runs in, on the port PORT gives.
+const WHO = `Project
+  title = "Who"
+
+  Config
+    port = %env(PORT, "8080")%
+    worker = {{ process.worker }}
+    pid = {{ process.pid }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(who)
+        method = "POST"
+        path = "/who"
+        Handlers
+          Handler
+            Workflow(@who)
+              params
+                worker = {{ config.worker }}
+            Responders
+              Responder(answer)
+                body
+                  worker = {{ workflow.worker }}
+                  pid = {{ config.pid }}
+
+  Workflow(who)
+    Params
+      worker: integer
+    Result
+      worker: integer
+    Steps
+      DataStep(answer)
+        resolver = {{ ({ worker: params.worker }) }}
+`;
+
+// A service whose only listener runs in one worker.
+const NIGHTLY = `Project
+  title = "Nightly"
+
+  ScheduleListener(jobs)
+    Schedules
+      Schedule(nightly)
+        cron = "0 3 * * *"
+
+        Workflow(@nightly)
+
+  Workflow(nightly)
+    Result: string
+      resolver = "done"
+`;
+
+type Who = { worker: number; pid: number };
+
+// Asks the service on a port which worker answers, on a connection of its
+// own, since the primary hands each connection, not each request, to the
+// next worker.
+function who(port: number): Promise<Who> {
+  return new Promise((resolve, reject) => {
+    const asked = request(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/who',
+        method: 'POST',
+        agent: false,
+        headers: { 'content-type': 'application/json' },
+      },
+      (response) => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        response.on('end', () => {
+          resolve(JSON.parse(body) as Who);
+        });
+      },
+    );
+    asked.on('error', reject);
+    asked.end('{}');
+  });
+}
+
+// Waits until a condition holds.
+async function until(condition: () => boolean | Promise<boolean>): Promise<void> {
+  while (!(await condition())) {
+    await new Promise((resolve) => setTimeout(resolve, 20));
+  }
+}
+
+function alive(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+describe('the tessere command on several workers', () => {
+  // The workers run a bin of the tests' own, which runs the command on the
+  // tests' distribution, as a distribution's bin runs it, from what the
+  // package's build wrote.
+  beforeEach(async () => {
+    const entry = new URL('../dist/index.js', import.meta.url).href;
+    const dir = await writeProject({
+      'tessere.mjs': `import { main } from ${JSON.stringify(entry)};\nprocess.exitCode = await main(${JSON.stringify(distribution)});\n`,
+    });
+    cluster.setupPrimary({ exec: join(dir, 'tessere.mjs'), execArgv: [] });
+  });
+
+  // The runs of `tessere run` a test started. One still running when the
+  // test ends, such as one whose expectation failed, is stopped, and so is
+  // any worker left.
+  type Run = { running: Promise<number>; ended: boolean };
+  const runs: Run[] = [];
+
+  afterEach(async () => {
+    const left = runs.splice(0).filter(({ ended }) => !ended);
+    if (left.length > 0) {
+      process.emit('SIGTERM', 'SIGTERM');
+    }
+    for (const worker of Object.values(cluster.workers ?? {})) {
+      worker?.process.kill('SIGKILL');
+    }
+    await Promise.allSettled(left.map(({ running }) => running));
+  });
+
+  // Starts `tessere run` with a script, and gives the run once it waits for
+  // a signal, or has ended.
+  async function run(source: string, args: string[] = []): Promise<Run> {
+    const dir = await writeProject({ 'index.tess': source });
+    const listeners = process.listenerCount('SIGTERM');
+    const started: Run = {
+      running: main(distribution, ['run', '--script', join(dir, 'index.tess'), ...args]),
+      ended: false,
+    };
+    void started.running.finally(() => {
+      started.ended = true;
+    });
+    runs.push(started);
+    await until(() => started.ended || process.listenerCount('SIGTERM') > listeners);
+    return started;
+  }
+
+  // Runs WHO, on a port that is free, on as many workers as `args` and the
+  // environment say.
+  async function runWho(args: string[] = []): Promise<{ port: number; running: Promise<number> }> {
+    const port = await freePort();
+    process.env.PORT = String(port);
+    const { running } = await run(WHO, args);
+    return { port, running };
+  }
+
+  it('runs a service on as many workers as --workers says, in place of TESSERE_WORKERS, and stops them all', async () => {
+    process.env.TESSERE_WORKERS = '1';
+    const { port, running } = await runWho(['--workers', '2']);
+    const answers: Who[] = [];
+    for (let asked = 0; asked < 6; asked += 1) {
+      answers.push(await who(port));
+    }
+    // Each connection goes to the next worker, each in a process of its own,
+    // which knows its number.
+    expect(new Set(answers.map(({ worker }) => worker))).toEqual(new Set([1, 2]));
+    const pids = [...new Set(answers.map(({ pid }) => pid))];
+    expect(pids).toHaveLength(2);
+    expect(pids).not.toContain(process.pid);
+
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+    expect(output.logs.join('')).toContain('Received SIGTERM, stopping');
+    expect(pids.filter(alive)).toEqual([]);
+  }, 60_000);
+
+  it('starts a new worker with the number of one that crashes', async () => {
+    process.env.TESSERE_WORKERS = '2';
+    const { port, running } = await runWho();
+    let second: Who | undefined;
+    await until(async () => {
+      second = await who(port);
+      return second.worker === 2;
+    });
+    process.kill(second?.pid ?? 0, 'SIGKILL');
+
+    // Worker 2 answers again, from a new process.
+    await until(async () => {
+      const answer = await who(port).catch(() => undefined);
+      return answer?.worker === 2 && answer.pid !== second?.pid;
+    });
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+  }, 60_000);
+
+  it('stops with the reason when a worker cannot start', async () => {
+    process.env.TESSERE_WORKERS = '2';
+    const port = await freePort();
+    process.env.PORT = String(port);
+    const taken = createServer();
+    await new Promise<void>((resolve) => taken.listen(port, resolve));
+    try {
+      const { running } = await run(WHO);
+      expect(await running).toBe(1);
+    } finally {
+      await new Promise((resolve) => taken.close(resolve));
+    }
+    expect(output.errors).toEqual([expect.stringMatching(/^Worker [12] could not start: .*cannot listen on/)]);
+  }, 60_000);
+
+  it('runs a service whose listeners all run in one worker in this process, and says why', async () => {
+    process.env.TESSERE_WORKERS = '2';
+    process.env.LOG_LEVEL = 'warn';
+    process.env.LOG_FORMAT = 'json';
+    const written: string[] = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+      written.push(String(chunk));
+      return true;
+    });
+    const fork = jest.spyOn(cluster, 'fork');
+    const { running } = await run(NIGHTLY);
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+    expect(fork).not.toHaveBeenCalled();
+    expect(written.join('')).toContain(
+      'The service runs one worker, since none of its listeners runs in more than one',
+    );
+  });
+
+  it('checks the script once, and starts no worker for one with errors', async () => {
+    process.env.TESSERE_WORKERS = '2';
+    const fork = jest.spyOn(cluster, 'fork');
+    const { running } = await run(BROKEN);
+    expect(await running).toBe(1);
+    expect(output.errors.join('\n')).toContain('Nonsense');
+    expect(fork).not.toHaveBeenCalled();
+  });
+
+  it('refuses a number of workers it does not take', async () => {
+    process.env.TESSERE_WORKERS = 'lots';
+    expect(await (await run(WHO)).running).toBe(1);
+    expect(output.errors).toEqual([
+      expect.stringContaining('TESSERE_WORKERS is "lots", which is not a number of workers'),
+    ]);
+    expect(await (await run(WHO, ['--workers', '150%'])).running).toBe(1);
+    expect(output.errors.at(-1)).toContain('--workers is "150%", which is not a number of workers');
   });
 });

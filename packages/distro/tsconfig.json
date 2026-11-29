@@ -34,6 +34,9 @@
       "path": "../components/listener-http"
     },
     {
+      "path": "../components/listener-schedule"
+    },
+    {
       "path": "../components/logger"
     },
     {

@@ -404,6 +404,20 @@ describe('new ServiceLocator', () => {
     ).not.toThrow();
   });
 
+  it('takes the workers a listener type runs in, all or one, and refuses them on another kind', () => {
+    const listener: ManifestType = { kind: 'listener', export: 'Thing', id: 'required', schema: { type: 'object' } };
+    const withType = (type: ManifestType) => () =>
+      locator([{ name: 'a', manifest: { types: { ...types, Ear: type } }, module: { Thing } }]);
+    expect(withType({ ...listener, workers: 'all' })).not.toThrow();
+    expect(withType({ ...listener, workers: 'one' })).not.toThrow();
+    expect(withType({ ...listener, workers: 'some' as 'all' })).toThrow(
+      "The listener type 'Ear' of 'a' declares workers \"some\": it runs in all workers or in one",
+    );
+    expect(withType({ ...listener, kind: 'connector', request: { type: 'object' }, workers: 'all' })).toThrow(
+      "The type 'Ear' of 'a' declares workers, which only a listener type may",
+    );
+  });
+
   it('rejects a default engine that is not one of the engines', () => {
     expect(
       () =>

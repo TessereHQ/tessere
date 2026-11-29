@@ -14,6 +14,8 @@ This document specifies the MCP listener, which lets agents elsewhere use a proj
 
 Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`) and `drainTimeout` (10000 milliseconds). Its `Session` reads `request`; its tools' `params` read `request` and `session`. A `Progress` block's `Events` declare `x-tessere.firstMatch` with `per: on` (CORE-018), so that `tessere validate` warns about an `Event` block whose events the blocks above it, without a condition, always take first (DSL-127).
 
+Its type declares `workers: all` ([the draft proposal for workers](../../../docs/proposals/workers.md)): in a service that runs on several workers, it runs in each, since it serves MCP statelessly (LMCP-001), so that any worker can answer any request.
+
 ## 2. Behavior
 
 - **LMCP-001** (MUST) The listener MUST serve MCP's Streamable HTTP transport at its `path`, through `@modelcontextprotocol/server`, statelessly, and MUST handle each HTTP request in an execution of its own (LSN-007), with the request's `method`, `path` and `headers` as `request`. A request to another path MUST be answered with 404.

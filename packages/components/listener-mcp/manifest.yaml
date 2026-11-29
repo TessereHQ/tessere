@@ -25,6 +25,9 @@ types:
     export: McpListener
     description: Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol.
     id: required
+    # It runs in every worker of a service that runs on several: it serves MCP
+    # over HTTP statelessly (LMCP-001), so each request can reach any of them.
+    workers: all
     schema:
       type: object
       properties:

@@ -12,7 +12,7 @@ Someone who runs `tessere run` in a terminal, with a script that does not config
 
 - **RT-016** (MUST) The Standard Distribution's system log MUST go to stdout through a `ConsoleSink` in the format that the environment variable `LOG_FORMAT` names, `json`, `pretty` or `auto`, and in `auto` when it is not set (SCON-005, SCON-006). Until a script configures its app log, the app log MUST go there too (LOG-027). An operator who runs the service in a container with a terminal attached sets `LOG_FORMAT=json`.
 
-A script sizes what it runs to the machine it runs on, such as a pool of workers to its CPUs, and names its instance, such as a client id that a broker sees, from the machine's host name. Its `Config` reads both from `process` (CORE-045, DSL-130).
+A script sizes what it runs to the machine it runs on, such as a pool of connections to its CPUs, or to the workers that run it, and names its instance, such as a client id that a broker sees, from the machine's host name. Its `Config` reads both from `process` (CORE-045, DSL-130).
 
 - **RT-018** (MUST) The Standard Distribution MUST give a script's `Config`, as `process`, `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`, through `@tessere/config`'s `ProcessValues`, as [its specification](../components/config/SPEC.md#21-process) defines them.
 
@@ -47,7 +47,7 @@ The image is built from the package as npm installs it, by [Dockerfile](Dockerfi
 - It pulls the image first when `docker image inspect` doesn't find it, with the progress on stderr, and otherwise runs the image it has.
 - It runs the image `TESSERE_IMAGE` names, `ghcr.io/tesserehq/tessere:latest` by default, which CI publishes and `npm run image` also tags, on the network `TESSERE_NETWORK` names, `host` by default, so that a service's ports are the host's and it reaches the host's services on `localhost`, with the options `TESSERE_DOCKER_OPTS` adds, split on spaces.
 - On Linux it runs as the user's uid and gid, so that the files a command writes are the user's. On macOS it runs as the image's user, since Docker Desktop gives shared files the user's ownership. On other systems it stops with exit code 2, naming WSL as the way to run it on Windows.
-- It passes `LOG_LEVEL`, `LOG_FORMAT` and `TZ` on when they are set. Other variables reach a script through a `.env` file in the folder, which the command reads, or `-e NAME` in `TESSERE_DOCKER_OPTS`.
+- It passes `LOG_LEVEL`, `LOG_FORMAT`, `TZ` and `TESSERE_WORKERS` on when they are set. Other variables reach a script through a `.env` file in the folder, which the command reads, or `-e NAME` in `TESSERE_DOCKER_OPTS`.
 - It gives the container a terminal only when stdin, stdout and stderr are all terminals, since a container's terminal joins stdout and stderr (CLI-008). It `exec`s `docker run`, so that the command's exit code is the script's, and the signals it receives reach the container.
 - It stops with exit code 127 when Docker isn't installed.
 

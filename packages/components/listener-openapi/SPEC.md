@@ -21,6 +21,8 @@ The types this component provides to scripts, and how each is constructed, are d
 
 The types nested in the listener, other than `Route`, and its `Session`, `Handlers` and the HTTP listener's part of its `Config`, are copies of the HTTP listener's, whose classes this package exports, since a manifest can't refer to another's types (CORE-029, CORE-031). [src/Manifest.test.ts](src/Manifest.test.ts) compares them, and the events, with the HTTP listener's manifest. The listener's `Responders` have `errors` in scope beside the HTTP listener's names. `Config.spec` is data, never an expression.
 
+Its type declares `workers: all`, as the HTTP listener's does ([the draft proposal for workers](../../../docs/proposals/workers.md)).
+
 ## 2. Behavior
 
 The listener runs an `HttpListener` of `@tessere/listener-http`, which it builds when `checkOperations` has checked the script against the document, with a route for each operation it serves and the HTTP listener's options for listeners built on it: its name in log messages, `not-implemented` (501) among the responses it gives itself, the errors of a refused request in their bodies, and bodies of every media type. Everything the [HTTP listener's specification](../listener-http/SPEC.md) says of handling a request holds, from LHTTP-001 to LHTTP-019, with the differences below.

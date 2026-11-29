@@ -1,12 +1,17 @@
+import cluster from 'node:cluster';
 import { existsSync, readFileSync } from 'node:fs';
+import { availableParallelism } from 'node:os';
 import { parseEnv } from 'node:util';
 import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
 import type { Diagnostic } from '@tessere/dsl';
 import { passed, reportLines } from '@tessere/test';
-import type { Distribution } from '@tessere/runtime';
+import type { Distribution, ScriptOptions } from '@tessere/runtime';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
+import { Primary, runWorker } from './Cluster';
+import type { ForkWorker, IPrimaryChannel } from './Cluster';
+import { resolveWorkers, WORKER_VARIABLE, workerOf, WORKERS_VARIABLE } from './Workers';
 
 // The `tessere` command (RT-014): its CLI definition, the same for every
 // distribution, which gives it its name, its version and the components its
@@ -54,6 +59,15 @@ const against: Option = {
   type: ParameterType.VALUE,
   directives: ['-s', '--script'],
   example: '--script ./index.tess',
+  default: null,
+};
+
+const workers: Option = {
+  name: 'workers',
+  description: `How many workers run the service: a whole number; 0, for one for each CPU; or a share of the CPUs, such as 50%. Defaults to ${WORKERS_VARIABLE}, or 1`,
+  type: ParameterType.VALUE,
+  directives: ['-w', '--workers'],
+  example: '--workers 50%',
   default: null,
 };
 
@@ -117,7 +131,7 @@ const programOf = ({ name, version }: Distribution): Program => ({
       name: 'run',
       description: 'Starts the service a script describes',
       arguments: [script],
-      options: [root],
+      options: [root, workers],
     },
     {
       name: 'bundle',
@@ -144,23 +158,32 @@ interface IRuntimeCommand extends ICommand {
 type StopSignal = 'SIGINT' | 'SIGTERM';
 
 // Resolves with the first of the signals the process receives, and keeps the
-// process alive until then. Listening for a signal doesn't, so without the
-// timer a service whose listeners hold nothing open, such as a schedule
+// process alive until then, or until it is cancelled, after which it never
+// resolves. Listening for a signal doesn't keep the process alive, so without
+// the timer a service whose listeners hold nothing open, such as a schedule
 // listener whose schedules are all turned off, would end at once.
-function waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): Promise<StopSignal> {
-  return new Promise((resolve) => {
+function waitForSignal(signals: readonly StopSignal[] = ['SIGINT', 'SIGTERM']): {
+  signal: Promise<StopSignal>;
+  cancel: () => void;
+} {
+  let cancel: () => void = () => undefined;
+  const signal = new Promise<StopSignal>((resolve) => {
     const alive = setInterval(() => undefined, 2 ** 31 - 1);
-    const handler = (signal: StopSignal) => {
+    const handler = (received: StopSignal) => {
+      cancel();
+      resolve(received);
+    };
+    cancel = () => {
       clearInterval(alive);
       for (const each of signals) {
         process.off(each, handler);
       }
-      resolve(signal);
     };
-    for (const signal of signals) {
-      process.on(signal, handler);
+    for (const each of signals) {
+      process.on(each, handler);
     }
   });
+  return { signal, cancel };
 }
 
 function messageOf(error: unknown): string {
@@ -232,23 +255,149 @@ class BundleCommand implements IRuntimeCommand {
   }
 }
 
-// `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM.
+// Starts each worker of a primary with the cluster module of Node.js, which
+// runs the distribution's bin again, with the arguments the command was
+// given and the environment it sees, which includes what a .env file set,
+// and shares the ports the workers listen on between them.
+function clusterFork(args: readonly string[]): ForkWorker {
+  cluster.setupPrimary({ args: [...args] });
+  return ({ number, count }) => {
+    const worker = cluster.fork({
+      ...process.env,
+      [WORKER_VARIABLE]: String(number),
+      [WORKERS_VARIABLE]: String(count),
+    });
+    return {
+      send: (message) => {
+        if (worker.isConnected()) {
+          worker.send(message);
+        }
+      },
+      onMessage: (listener) => {
+        worker.on('message', listener);
+      },
+      onExit: (listener) => {
+        worker.on('exit', listener);
+      },
+    };
+  };
+}
+
+// The channel of a worker of the cluster module to its primary.
+function primaryChannel(): IPrimaryChannel {
+  return {
+    send: (message) =>
+      new Promise((resolve) => {
+        if (process.send === undefined || !process.connected) {
+          resolve();
+          return;
+        }
+        process.send(message, undefined, undefined, () => {
+          resolve();
+        });
+      }),
+    onMessage: (listener) => {
+      process.on('message', listener);
+    },
+    disconnect: () => {
+      cluster.worker?.disconnect();
+    },
+  };
+}
+
+// `tessere run` (CLI-002): runs the service until SIGINT or SIGTERM, on as
+// many workers as --workers or TESSERE_WORKERS say, one by default. With
+// one, the service runs in this process. With more, this process is their
+// primary, and the workers it starts run this command again, as workers.
 class RunCommand implements IRuntimeCommand {
   constructor(
     private readonly output: Console,
     private readonly distribution: Distribution,
+    private readonly args: readonly string[],
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
+    const script = String(parameters.script);
+    const options = rootOption(parameters);
+    const worker = cluster.isWorker ? workerOf(process.env) : undefined;
+    if (worker !== undefined) {
+      return runWorker(await Runtime.create(this.distribution), script, options, worker, primaryChannel());
+    }
+    const count =
+      typeof parameters.workers === 'string'
+        ? resolveWorkers(parameters.workers, availableParallelism(), '--workers')
+        : resolveWorkers(process.env[WORKERS_VARIABLE], availableParallelism(), WORKERS_VARIABLE);
     const runtime = await Runtime.create(this.distribution);
-    const { diagnostics, project } = await runtime.start(String(parameters.script), rootOption(parameters));
+    if (count === 1) {
+      return this.alone(runtime, script, options, true);
+    }
+
+    // The primary checks the script once, and reports its problems.
+    const { diagnostics, model } = await runtime.validate(script, options);
     report(this.output, diagnostics);
+    if (model === null) {
+      await runtime.close();
+      return 1;
+    }
+    // A script whose listeners all run in one worker gains nothing from more.
+    const listeners = runtime.listeners(model);
+    if (!listeners.some(({ workers: runsIn }) => runsIn === 'all')) {
+      runtime.log.warn('The service runs one worker, since none of its listeners runs in more than one', {
+        workers: count,
+        listeners: listeners.map(({ id, type }) => id ?? type),
+      });
+      return this.alone(runtime, script, options, false);
+    }
+    return this.primary(runtime, script, options, count);
+  }
+
+  // Runs the service in this process, as its only worker, until a signal
+  // stops it.
+  private async alone(runtime: Runtime, script: string, options: ScriptOptions, reports: boolean): Promise<number> {
+    const { diagnostics, project } = await runtime.start(script, options);
+    if (reports) {
+      report(this.output, diagnostics);
+    }
     if (project === null) {
       await runtime.close();
       return 1;
     }
-    const signal = await waitForSignal();
+    const signal = await waitForSignal().signal;
     this.output.writeLog(`Received ${signal}, stopping`);
+    await runtime.close();
+    return 0;
+  }
+
+  // Runs the service on several workers, as their primary, until a signal
+  // stops them, or they crash too often.
+  private async primary(runtime: Runtime, script: string, options: ScriptOptions, count: number): Promise<number> {
+    const { name, version } = this.distribution;
+    runtime.log.info('The service is starting', { distribution: name, version, script, workers: count });
+    const cpus = availableParallelism();
+    if (count > cpus) {
+      runtime.log.warn('The service runs more workers than it has CPUs', { workers: count, cpus });
+    }
+    const primary = new Primary({ count, fork: clusterFork(this.args), log: runtime.log });
+    try {
+      await primary.start();
+    } catch (error) {
+      this.output.writeError(messageOf(error));
+      await runtime.close();
+      return 1;
+    }
+    const waiting = waitForSignal();
+    const ended = await Promise.race([
+      waiting.signal.then((signal) => ({ signal })),
+      primary.failed.then((error) => ({ error })),
+    ]);
+    waiting.cancel();
+    if ('error' in ended) {
+      this.output.writeError(ended.error.message);
+      await runtime.close();
+      return 1;
+    }
+    this.output.writeLog(`Received ${ended.signal}, stopping`);
+    await primary.stop();
     await runtime.close();
     return 0;
   }
@@ -358,7 +507,7 @@ export async function main(
 
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output, distribution),
-    run: new RunCommand(output, distribution),
+    run: new RunCommand(output, distribution, args),
     bundle: new BundleCommand(output, distribution),
     test: new TestCommand(output, distribution),
   };

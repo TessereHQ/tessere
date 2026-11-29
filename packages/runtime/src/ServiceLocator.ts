@@ -366,7 +366,8 @@ export class ServiceLocator implements IServiceLocator {
     // Check that every type can be built, so that a broken distribution fails
     // before any script is built: its class is exported, every shared service
     // it names exists (CORE-024), its events are declared correctly
-    // (CORE-039), and a connector type declares its request (CONN-008).
+    // (CORE-039), a connector type declares its request (CONN-008), and only
+    // a listener type says in which workers it runs, as all or one.
     const check = (resolved: ResolvedType, name: string): void => {
       this.implementation(resolved, name);
       const problems = eventProblems(resolved.type);
@@ -378,6 +379,17 @@ export class ServiceLocator implements IServiceLocator {
       if (resolved.type.kind === 'connector' && resolved.type.request === undefined) {
         throw new Error(
           `The connector type '${name}' of '${resolved.package.name}' declares no request, the schema of what a ConnectorStep gives it in options (CONN-008)`,
+        );
+      }
+      const workers: unknown = resolved.type.workers;
+      if (workers !== undefined && resolved.type.kind !== 'listener') {
+        throw new Error(
+          `The type '${name}' of '${resolved.package.name}' declares workers, which only a listener type may`,
+        );
+      }
+      if (workers !== undefined && workers !== 'all' && workers !== 'one') {
+        throw new Error(
+          `The listener type '${name}' of '${resolved.package.name}' declares workers ${JSON.stringify(workers)}: it runs in all workers or in one`,
         );
       }
       for (const arg of argumentNames(resolved.type.construct)) {

@@ -26,6 +26,10 @@ The package provides `ProcessValues`, which implements `IProcessValues`, and dec
 | `cpus`     | integer | How many CPUs the process may use, `os.availableParallelism()`.                                                                                                     |
 | `memory`   | integer | The bytes of memory the process may use: the limit of its control group, such as a container's, if it is below the machine's memory, and otherwise `os.totalmem()`. |
 | `hostname` | string  | The machine's host name, `os.hostname()`, which by default is the pod's name in Kubernetes, and the container's short id in Docker.                                 |
+| `worker`   | integer | The number of the worker that runs the service, from 1, of a service that runs on several: `TESSERE_WORKER`.                                                        |
+| `workers`  | integer | How many workers run the service: `TESSERE_WORKERS`.                                                                                                                |
+
+`worker` and `workers` are what the primary of `tessere run` sets for each worker it starts, in `TESSERE_WORKER` and `TESSERE_WORKERS` ([the distro SPEC](../../distro/SPEC.md#4-the-tessere-command)), when both are whole numbers above 0, written as JSON writes them, and the first is at most the second. Otherwise, as in a process that runs a service on one worker, or one wired up in TypeScript, they are 1 and 1: `TESSERE_WORKERS` alone is what an operator asked for, such as `50%`, not a count.
 
 Its one argument, which a service definition may give, lists the values it gives, as `args: [[pid, cpus]]`; it gives them in the order above. Without it, it gives them all. A name it doesn't have is an error when the service definition is loaded, which names those it has. A distribution that needs other values, such as the region it runs in, names a shared service of its own under `process` instead.
 
@@ -35,4 +39,4 @@ To be specified: how the component implements the debug points of the Core inter
 
 ## Status
 
-`Config` holds the project's global config, as the runtime evaluated it, top to bottom (DSL-099). Its expressions read `process`, and `ProcessValues` gives the values of [section 2.1](#21-process) (CORE-045).
+`Config` holds the project's global config, as the runtime evaluated it, top to bottom (DSL-099). Its expressions read `process`, and `ProcessValues` gives the values of [section 2.1](#21-process) (CORE-045), `worker` and `workers` among them, from [the draft proposal for workers](../../../docs/proposals/workers.md).
