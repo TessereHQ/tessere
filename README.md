@@ -24,7 +24,7 @@ The result is a more direct relationship between business intent and operational
 Out of the box Tessere comes as the **Standard Distribution**, which includes:
 
 - **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a Kafka message posted on a topic, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
-- **Workflows** The heart of Tessere are the workflows with steps that compute data, call connectors and other workflows, run one after another or a few at once.
+- **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
 - **Connectors**, Connect to HTTP APIs or PostgreSQL, MySQL and MongoDB databases, connectors allow for powerful integrations.
 - **Agents**, Define models from Anthropic, OpenAI or Amazon Bedrock, and combined MCP servers, agent allows you build sophisticated agentic workflows.
 - **Expressions** Write bespoke business logic with out of the box support for JavaScript, Mustache or CoffeeScript.
