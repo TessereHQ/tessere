@@ -469,6 +469,8 @@ To the runtime an agent is a workflow, so listeners, the `Processor` and the lis
 | Agents elsewhere | `McpListener`, which offers workflows and agents as MCP tools                              | [listener-mcp SPEC](packages/components/listener-mcp/SPEC.md)                                                            |
 | Tools elsewhere  | `McpConnector`, whose tools workflows call and agents offer with `Connector(@id)`; a draft | [connector-mcp SPEC](packages/components/connector-mcp/SPEC.md), [the proposal](docs/proposals/mcp-connector.md)         |
 
+A draft of memory for agents, in which an agent's conversation is kept by the service, in a store that a connector provides, and what an agent learns across conversations stays with the workflows that are its tools, is in [the proposal](docs/proposals/ai-agent-memory.md).
+
 - **AGT-040** (MUST) An agent MUST be started like a workflow: by its id, with parameters, returning a result (CORE-009). A listener MUST NOT need to know whether it starts a workflow or an agent, beyond the call it writes and the value it keeps the result as.
 - **AGT-041** (MUST) Tessere MUST run an agent's loop itself, calling a provider's official SDK for each turn, so that an agent's limits, checks, events and errors are the same whichever model it uses, and its tools run in the request's execution.
 - **AGT-042** (MUST) Supporting another LLM provider MUST NOT need a change to the DSL, the runtime or Core: it is a component package with a type of kind `model` (MDL-001).
@@ -964,6 +966,8 @@ _Partly resolved:_ responder and handler types take an optional id, which a list
 ### OQ-27. Conversations and memory
 
 An agent is stateless: earlier turns come in as its `messages`, from the caller. Should agents keep conversations themselves, and where: in a store reached through a connector, such as Redis or PostgreSQL, under a key the script gives?
+
+A draft answer is in [the proposal](docs/proposals/ai-agent-memory.md). A `Conversation` block keeps an agent's conversation in a connector that implements a contract of Core for it, under a key whose every part must have a value. Memory across conversations stays with tools and workflows.
 
 ### OQ-28. Approving actions
 
