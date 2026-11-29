@@ -17,6 +17,10 @@ Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (160
 - **MDL-022** (MUST) It MUST read function calls as tool calls, refusal content without text or calls as a refusal, and an incomplete response cut off at `max_output_tokens` as a reply cut off. Its usage MUST give the cached input tokens as `cached`.
 - **MDL-023** (MUST) It MUST stream the response (`responses.stream`), so that a long reply does not run into an HTTP timeout, pass the text of `response.output_text.delta` on to `onText` (MDL-007), and read the reply from the final response. The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `openai` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes.
+
 ## Status
 
 Implemented and tested against a local stand-in for the Responses API. Azure OpenAI is not supported yet.

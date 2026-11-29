@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, jest } from '@jest/globals';
 import type { IEventEmitter, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import { Decimal128, ObjectId } from 'mongodb';
 
 // The connector's behavior around the driver, with a stand-in for its client
@@ -1189,5 +1190,83 @@ describe('redacted', () => {
     );
     expect(redacted("Unrecognized expression '$foo'")).toBe("Unrecognized expression '$foo'");
     expect(redacted('say "hi \\" there" and \'it\\\'s\'')).toBe('say "…" and \'…\'');
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  function traced(telemetry: RecordingTelemetry, queries: Query[] = []): Connector {
+    return new MongodbConnector(
+      'shop',
+      'The shop',
+      where,
+      queries,
+      new Events(),
+      telemetry.handle('MongodbConnector', 'shop'),
+    );
+  }
+
+  it('runs an operation in a client span named for its operation and its collection, without its documents', async () => {
+    const telemetry = new RecordingTelemetry();
+    const query = byId();
+    server.reply = () => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
+    const connector = traced(telemetry, [query]);
+    await telemetry
+      .handle('ConnectorStep', 'find')
+      .span('step find', {}, () => connector.do({ query, params: { id: orderId } }));
+
+    const [step, operation] = telemetry.spans;
+    expect(operation).toEqual(
+      expect.objectContaining({ name: 'find orders', kind: 'client', parentSpanId: step?.spanId, failure: undefined }),
+    );
+    expect(operation?.attributes).toEqual({
+      'tessere.component.type': 'MongodbConnector',
+      'tessere.component.id': 'shop',
+      'db.system.name': 'mongodb',
+      'db.namespace': 'shop',
+      'db.collection.name': 'orders',
+      'db.operation.name': 'find',
+      'server.address': 'db',
+      'server.port': 27017,
+      'tessere.query.id': 'order-by-id',
+    });
+    expect(JSON.stringify(operation?.attributes)).not.toContain(orderId);
+    expect(telemetry.values('db.client.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      expect.objectContaining({ 'db.operation.name': 'find', 'tessere.component.id': 'shop' }),
+    ]);
+  });
+
+  it("fails the span of an operation that fails, with the connector's code and MongoDB's", async () => {
+    const telemetry = new RecordingTelemetry();
+    server.reply = () => ({ error: serverError(11000, 'DuplicateKey', 'E11000 duplicate key error') });
+    const connector = traced(telemetry);
+    await expect(
+      connector.do({
+        collection: 'customers',
+        operation: 'insertOne',
+        document: { email: ':e' },
+        params: { e: 'a@b.c' },
+      }),
+    ).rejects.toBeInstanceOf(MongodbConnectorError);
+    const [span] = telemetry.spans;
+    expect(span?.name).toBe('insertOne customers');
+    expect(span?.failure?.type).toBe('MONGODB_CONSTRAINT');
+    expect(span?.attributes['db.response.status_code']).toBe('11000');
+  });
+
+  it('names no server for a uri of several hosts, or of a cluster', async () => {
+    for (const uri of ['mongodb://a:27017,b:27017/shop', 'mongodb+srv://cluster.example.com']) {
+      const telemetry = new RecordingTelemetry();
+      server.reply = () => ({ documents: [] });
+      const connector = new MongodbConnector(
+        'shop',
+        'The shop',
+        { uri, database: 'shop' },
+        [],
+        new Events(),
+        telemetry.handle('MongodbConnector', 'shop'),
+      );
+      await connector.do({ collection: 'orders', operation: 'find' });
+      expect(telemetry.spans[0]?.attributes['server.address']).toBeUndefined();
+    }
   });
 });

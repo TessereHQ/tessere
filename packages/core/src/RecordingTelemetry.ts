@@ -1,0 +1,297 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import type {
+  IHistogram,
+  InstrumentOptions,
+  ISpan,
+  ITelemetry,
+  ITelemetryProvider,
+  MeasurementRecorder,
+  SpanKind,
+  SpanOptions,
+  TelemetryAttributes,
+  TelemetryComponent,
+  TelemetryService,
+  TelemetryValue,
+  TraceCarrier,
+  TraceIds,
+  TraceParent,
+} from './Telemetry';
+import { errorType, NOOP_TELEMETRY } from './Telemetry';
+
+/** A span as `RecordingTelemetry` keeps it, which changes until the span ends. */
+export type RecordedSpan = {
+  /** Its name, as it is now. */
+  readonly name: string;
+  readonly kind: SpanKind;
+  /** The component whose handle started it. */
+  readonly component: TelemetryComponent;
+  readonly traceId: string;
+  readonly spanId: string;
+  /** The span it is a child of. Undefined for a span that starts a trace. */
+  readonly parentSpanId: string | undefined;
+  /** Whether its parent is the trace of an incoming event, from `extract`. */
+  readonly remoteParent: boolean;
+  /** The traces it links to. */
+  readonly links: readonly TraceIds[];
+  /** Its attributes, as they are now, with the component's type and id. */
+  readonly attributes: Readonly<Record<string, TelemetryValue>>;
+  /** In milliseconds since the epoch. */
+  readonly startTime: number;
+  /** In milliseconds since the epoch. Undefined until it ends. */
+  readonly endTime: number | undefined;
+  /** How it failed: its `error.type`, and the error's message. Undefined for a span that hasn't failed. */
+  readonly failure: { readonly type: string; readonly message?: string } | undefined;
+};
+
+/** One value that an instrument recorded, or an observer reported. */
+export type RecordedMeasurement = {
+  readonly instrument: string;
+  readonly kind: 'histogram' | 'counter' | 'upDownCounter' | 'observableUpDownCounter';
+  readonly options: InstrumentOptions;
+  readonly component: TelemetryComponent;
+  readonly value: number;
+  readonly attributes: Readonly<Record<string, TelemetryValue>>;
+};
+
+type MutableSpan = {
+  -readonly [K in keyof RecordedSpan]: RecordedSpan[K];
+} & { attributes: Record<string, TelemetryValue> };
+
+type Observer = {
+  instrument: string;
+  options: InstrumentOptions;
+  component: TelemetryComponent;
+  observe: (record: MeasurementRecorder) => void;
+};
+
+const TRACEPARENT = /^([0-9a-f]{2})-([0-9a-f]{32})-([0-9a-f]{16})-([0-9a-f]{2})$/;
+
+function randomHex(bytes: number): string {
+  return Array.from(globalThis.crypto.getRandomValues(new Uint8Array(bytes)), (byte) =>
+    byte.toString(16).padStart(2, '0'),
+  ).join('');
+}
+
+// The attributes that have a value: undefined ones are left out, as the
+// contract says.
+function defined(attributes: TelemetryAttributes | undefined): Record<string, TelemetryValue> {
+  const kept: Record<string, TelemetryValue> = {};
+  for (const [name, value] of Object.entries(attributes ?? {})) {
+    if (value !== undefined) {
+      kept[name] = value;
+    }
+  }
+  return kept;
+}
+
+function messageOf(error: unknown): string | undefined {
+  if (typeof error === 'object' && error !== null) {
+    const { message } = error as { message?: unknown };
+    return typeof message === 'string' && message !== '' ? message : undefined;
+  }
+  return undefined;
+}
+
+/**
+ * Telemetry that keeps everything it records in memory, for the tests of
+ * components: the spans, with their parents, attributes and outcomes, and the
+ * values instruments record. The span that is current follows the code
+ * across `await`, as the real engine's does. A component under test is given
+ * `handle(type, id)`, or a provider's handle for each component, which share
+ * one trace.
+ */
+export class RecordingTelemetry implements ITelemetryProvider {
+  /** Every span, in the order they started. */
+  readonly spans: RecordedSpan[] = [];
+  /** Every value recorded, in the order it was recorded. */
+  readonly measurements: RecordedMeasurement[] = [];
+  /** The services `start` was called for. */
+  readonly services: TelemetryService[] = [];
+  /** How many times `flush` was called. */
+  flushes = 0;
+
+  private readonly storage = new AsyncLocalStorage<RecordedSpan>();
+  private readonly parents = new WeakMap<TraceParent, TraceIds>();
+  private readonly observers: Observer[] = [];
+
+  /** @param enabled False to give handles that record nothing, as while telemetry is off. */
+  constructor(private readonly enabled = true) {}
+
+  forComponent(component: TelemetryComponent): ITelemetry {
+    return this.enabled ? this.handleFor(component) : NOOP_TELEMETRY;
+  }
+
+  /** The handle of a component of a type, for the test of one component. */
+  handle(type: string, id?: string): ITelemetry {
+    return this.forComponent({ type, id });
+  }
+
+  current(): TraceIds | undefined {
+    const span = this.storage.getStore();
+    return span === undefined ? undefined : { traceId: span.traceId, spanId: span.spanId, sampled: true };
+  }
+
+  start(service: TelemetryService): Promise<void> {
+    this.services.push(service);
+    return Promise.resolve();
+  }
+
+  flush(): Promise<void> {
+    this.flushes += 1;
+    return Promise.resolve();
+  }
+
+  /** The spans with a name, in the order they started. */
+  named(name: string): RecordedSpan[] {
+    return this.spans.filter((span) => span.name === name);
+  }
+
+  /** The spans that are children of a span, in the order they started. */
+  childrenOf(parent: RecordedSpan): RecordedSpan[] {
+    return this.spans.filter((span) => span.parentSpanId === parent.spanId && span.traceId === parent.traceId);
+  }
+
+  /** The values recorded by an instrument, in the order they were recorded. */
+  values(instrument: string): RecordedMeasurement[] {
+    return this.measurements.filter((measurement) => measurement.instrument === instrument);
+  }
+
+  /** Asks every observable instrument for its values, as a collection of metrics does. */
+  collect(): void {
+    for (const { instrument, options, component, observe } of this.observers) {
+      observe((value, attributes) => {
+        this.measurements.push({
+          instrument,
+          kind: 'observableUpDownCounter',
+          options,
+          component,
+          value,
+          attributes: defined(attributes),
+        });
+      });
+    }
+  }
+
+  // A handle that records for one component, into this telemetry.
+  private handleFor(component: TelemetryComponent): ITelemetry {
+    const recorder =
+      (instrument: string, kind: RecordedMeasurement['kind'], options: InstrumentOptions) =>
+      (value: number, attributes?: TelemetryAttributes) => {
+        this.measurements.push({ instrument, kind, options, component, value, attributes: defined(attributes) });
+      };
+    const histogram = (name: string, options: InstrumentOptions): IHistogram => ({
+      record: recorder(name, 'histogram', options),
+    });
+    return {
+      enabled: true,
+      span: async (name, options, fn) => {
+        const span = this.startSpan(component, name, options);
+        try {
+          return await span.run(() => fn(span));
+        } catch (error) {
+          span.fail(error);
+          throw error;
+        } finally {
+          span.end();
+        }
+      },
+      startSpan: (name, options = {}) => this.startSpan(component, name, options),
+      extract: (carrier) => this.extract(carrier),
+      inject: (carrier) => {
+        const current = this.storage.getStore();
+        if (current !== undefined) {
+          carrier.traceparent = `00-${current.traceId}-${current.spanId}-01`;
+        }
+      },
+      histogram,
+      counter: (name, options) => ({ add: recorder(name, 'counter', options) }),
+      upDownCounter: (name, options) => ({ add: recorder(name, 'upDownCounter', options) }),
+      observableUpDownCounter: (name, options, observe) => {
+        this.observers.push({ instrument: name, options, component, observe });
+      },
+    };
+  }
+
+  // A W3C `traceparent`, as the engine's default propagator reads it.
+  private extract(carrier: TraceCarrier): TraceParent | undefined {
+    const header = carrier.traceparent;
+    const value = typeof header === 'string' ? header : header?.[0];
+    const match = value === undefined ? null : TRACEPARENT.exec(value.trim().toLowerCase());
+    if (match === null) {
+      return undefined;
+    }
+    const [, version = '', traceId = '', spanId = '', flags = '00'] = match;
+    if (version === 'ff' || /^0+$/.test(traceId) || /^0+$/.test(spanId)) {
+      return undefined;
+    }
+    const parent = Object.freeze({}) as TraceParent;
+    this.parents.set(parent, { traceId, spanId, sampled: (Number.parseInt(flags, 16) & 1) === 1 });
+    return parent;
+  }
+
+  private startSpan(component: TelemetryComponent, name: string, options: SpanOptions): ISpan {
+    const remote = options.parent === undefined ? undefined : this.parents.get(options.parent);
+    const local = this.storage.getStore();
+    const links = (options.links ?? []).flatMap((link) => this.parents.get(link) ?? []);
+    let traceId = randomHex(16);
+    let parentSpanId: string | undefined;
+    if (options.root === true) {
+      if (remote !== undefined) {
+        links.unshift(remote);
+      }
+    } else if (remote !== undefined) {
+      ({ traceId } = remote);
+      parentSpanId = remote.spanId;
+    } else if (local !== undefined) {
+      ({ traceId } = local);
+      parentSpanId = local.spanId;
+    }
+
+    const record: MutableSpan = {
+      name,
+      kind: options.kind ?? 'internal',
+      component,
+      traceId,
+      spanId: randomHex(8),
+      parentSpanId,
+      remoteParent: options.root !== true && remote !== undefined,
+      links,
+      attributes: {
+        'tessere.component.type': component.type,
+        ...(component.id === undefined ? {} : { 'tessere.component.id': component.id }),
+        ...defined(options.attributes),
+      },
+      startTime: options.startTime ?? Date.now(),
+      endTime: undefined,
+      failure: undefined,
+    };
+    this.spans.push(record);
+
+    const ended = () => record.endTime !== undefined;
+    return {
+      setAttributes: (attributes) => {
+        if (!ended()) {
+          Object.assign(record.attributes, defined(attributes));
+        }
+      },
+      setName: (renamed) => {
+        if (!ended()) {
+          record.name = renamed;
+        }
+      },
+      fail: (error) => {
+        if (!ended()) {
+          const message = messageOf(error);
+          record.failure = { type: errorType(error), ...(message === undefined ? {} : { message }) };
+        }
+      },
+      end: (time) => {
+        if (!ended()) {
+          record.endTime = time ?? Date.now();
+        }
+      },
+      run: (fn) => this.storage.run(record, fn),
+      isRecording: () => !ended(),
+    };
+  }
+}

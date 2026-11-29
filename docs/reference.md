@@ -14,6 +14,7 @@ The details of everything a script author uses: the `tessere` command, the scrip
 - [Blocks](#blocks)
 - [Log records](#log-records)
 - [Events](#events)
+- [Telemetry](#telemetry)
 - [Diagnostics](#diagnostics)
 
 ## The tessere command
@@ -103,12 +104,14 @@ The report goes to stdout: each file, by its suite's `description`, if it gives 
 
 ### Environment
 
-| Name              | What it is                                                                                                                                                                                                         |
-| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `LOG_LEVEL`       | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
-| `LOG_FORMAT`      | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
-| `TESSERE_WORKERS` | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
-| Any other name    | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
+| Name                | What it is                                                                                                                                                                                                         |
+| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LOG_LEVEL`         | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
+| `LOG_FORMAT`        | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
+| `TESSERE_WORKERS`   | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
+| `TESSERE_TELEMETRY` | `true` to record traces and metrics and export them with OpenTelemetry, configured by its `OTEL_*` variables: see [Telemetry](#telemetry). `true` or `false`, in any case. By default off                          |
+| `OTEL_*`            | OpenTelemetry's variables, which configure telemetry while it is on: see [Telemetry](#telemetry)                                                                                                                   |
+| Any other name      | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
@@ -906,6 +909,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Schema](#named-schemas)                                                                                                     | `@tessere/project`                                        | `Project`                                                                             | Required: the schema's name                                    |
 | [Logger](#logger)                                                                                                            | `@tessere/logger`                                         | `Project`                                                                             | None                                                           |
 | [ConsoleSink](#consolesink)                                                                                                  | `@tessere/sink-console`                                   | `Logger.Sinks`                                                                        | None                                                           |
+| [OpenTelemetrySink](#opentelemetrysink)                                                                                      | `@tessere/sink-otel`                                      | `Logger.Sinks`                                                                        | None                                                           |
 | [HttpListener](#httplistener)                                                                                                | `@tessere/listener-http`                                  | `Project`                                                                             | Required                                                       |
 | [Route](#route)                                                                                                              | `@tessere/listener-http`                                  | `HttpListener.Routes`                                                                 | Required                                                       |
 | [Handler](#handler)                                                                                                          | `@tessere/listener-http`                                  | `HttpListener.Handlers`, `Route.Handlers`                                             | Required in the listener's `Handlers`, optional in a route     |
@@ -1134,6 +1138,17 @@ Writes log records to standard output or standard error. It takes no id. [Manife
 In a terminal that can show color, `pretty` lines are in color: the level by its severity (`DEBUG` blue, `INFO` green, `WARN` yellow, `ERROR` red, `FATAL` white on red), the message in the terminal's own color, where the record comes from in cyan, and the time, the stream, the event and `TRACE` dimmed. When the output goes to a file or a pipe, the lines are plain text. `color = false` always writes plain text. `json` lines are never in color, since they are data for other programs.
 
 `enabled = false` turns the sink off, such as `enabled = {{ config.env !== "prod" }}`.
+
+### OpenTelemetrySink
+
+Exports log records over OTLP, as OpenTelemetry log records, where the service's [telemetry](#telemetry) goes, each with the trace and span of the code that wrote it. It takes no id. [Manifest](../packages/components/sink-otel/manifest.yaml)
+
+| Attribute     | Value   | Default | Expression |
+| ------------- | ------- | ------- | ---------- |
+| `description` | String  |         | —          |
+| `enabled`     | Boolean | `true`  | At start   |
+
+It drops every record while telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`. A record's level is its severity, its message the body, and an app record's event its event name; its event's data, and the ids of its component, session, workflow and step, are attributes, named `tessere.event.data`, `tessere.component.id`, `tessere.session.id`, `tessere.workflow.id` and `tessere.step.id`. The sink exports what it is given and ignores the `Logger`'s `layout`, since OpenTelemetry's records have fields of their own. A batch that fails is sent again with the next, up to 2048 records.
 
 ### HttpListener
 
@@ -4185,16 +4200,17 @@ These packages declare blocks, but don't work yet, and the Standard Distribution
 
 A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:
 
-| Field       | What it holds                                                                                                                |
-| ----------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `timestamp` | When the record was written, ISO 8601 in UTC                                                                                 |
-| `level`     | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`                                                                         |
-| `stream`    | `system`, the system log, or `app`, the app log                                                                              |
-| `message`   | A message for people                                                                                                         |
-| `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details |
-| `component` | The id of the block that reported the record, if known                                                                       |
-| `session`   | The request the record belongs to: `id`, which is unique to the request, and beside it what the listener's `Session` gave    |
-| `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                        |
+| Field       | What it holds                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `timestamp` | When the record was written, ISO 8601 in UTC                                                                                                                       |
+| `level`     | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`                                                                                                               |
+| `stream`    | `system`, the system log, or `app`, the app log                                                                                                                    |
+| `message`   | A message for people                                                                                                                                               |
+| `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details                                       |
+| `component` | The id of the block that reported the record, if known                                                                                                             |
+| `session`   | The request the record belongs to: `id`, which is unique to the request, and beside it what the listener's `Session` gave                                          |
+| `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                                                              |
+| `trace`     | While [telemetry](#telemetry) is on, the trace of the code that wrote the record: its `id`, the `spanId` of the span that was current, and whether it is `sampled` |
 
 A field that doesn't apply is left out, such as `workflow` outside a workflow.
 
@@ -4464,6 +4480,68 @@ One for each operation and retry. None holds the value of a parameter or a docum
 | `call.failed`     | `warn`  | An operation failed                                                     | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
 The other blocks of the Standard Distribution emit no events of their own.
+
+## Telemetry
+
+With `TESSERE_TELEMETRY=true`, the Standard Distribution records traces and metrics with OpenTelemetry, and exports them over OTLP. It is configured by OpenTelemetry's variables, read from the environment, and the `.env` file:
+
+| Variable                                                                                                          | What it sets                                                                                                                                           | Default                           |
+| ----------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------- |
+| `OTEL_SERVICE_NAME`                                                                                               | The service's name                                                                                                                                     | The `Project`'s `title`           |
+| `OTEL_RESOURCE_ATTRIBUTES`                                                                                        | More attributes of the service, such as `deployment.environment.name=production`                                                                       |                                   |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`                                                                                     | Where OTLP goes, with `/v1/traces`, `/v1/metrics` and `/v1/logs`                                                                                       | `http://localhost:4318`           |
+| `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_…`, `…_LOGS_…`                                                   | Where one signal goes, as a whole URL                                                                                                                  |                                   |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, and `…_TRACES_PROTOCOL` and so on                                                  | `http/protobuf` or `http/json`                                                                                                                         | `http/protobuf`                   |
+| `OTEL_EXPORTER_OTLP_HEADERS`                                                                                      | Headers of each export, as `name=value,…`, such as a backend's key                                                                                     |                                   |
+| `OTEL_EXPORTER_OTLP_TIMEOUT`                                                                                      | Milliseconds an export may take, its retries included                                                                                                  | `10000`                           |
+| `OTEL_EXPORTER_OTLP_COMPRESSION`                                                                                  | `gzip` or `none`                                                                                                                                       | `none`                            |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`                                             | `otlp`, `console` or `none`, for each signal                                                                                                           | `otlp`                            |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`                                                                  | `always_on`, `always_off`, `traceidratio`, `parentbased_always_on`, `parentbased_always_off` or `parentbased_traceidratio`, with the ratio from 0 to 1 | `parentbased_always_on`           |
+| `OTEL_PROPAGATORS`                                                                                                | `tracecontext`, `baggage` or `none`                                                                                                                    | `tracecontext`                    |
+| `OTEL_METRIC_EXPORT_INTERVAL`                                                                                     | Milliseconds between exports of metrics                                                                                                                | `60000`                           |
+| `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_EXPORT_TIMEOUT` | How spans are batched                                                                                                                                  | `5000`, `2048`, `512` and `30000` |
+| `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`                                            | How long an attribute's value may be, and how many a span keeps                                                                                        | No limit, and `128`               |
+| `OTEL_SDK_DISABLED`                                                                                               | `true` keeps telemetry off, whatever `TESSERE_TELEMETRY` says                                                                                          | `false`                           |
+
+A value that can't be used, such as a sampler the service doesn't have, is written to the system log as a warning, and the default is used. gRPC isn't available. Every span, metric and record carries the service's `service.name`, `service.version` (the `Project`'s `version`), `service.instance.id`, a new one each time a process starts, `telemetry.distro.name` and `telemetry.distro.version`, the distribution's, `tessere.worker` on several workers, and the host's and the process's attributes.
+
+### Spans
+
+| Block                                                                                         | Span                                                                                                                     | Kind     |
+| --------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------ | -------- |
+| [HttpListener](#httplistener), [OpenApiListener](#openapilistener)                            | A request, named for its method and route, `GET /orders/{id}`, or its method alone when it matches no route              | Server   |
+| [McpListener](#mcplistener)                                                                   | A request, `tools/call <tool>` or `tools/list`                                                                           | Server   |
+| [ScheduleListener](#schedulelistener)                                                         | A run, `schedule <id>`, which starts a trace of its own                                                                  | Internal |
+| [FilesystemListener](#filesystemlistener)                                                     | A run, `watch <id>` for its watcher, which starts a trace of its own                                                     | Internal |
+| [Workflow](#workflow)                                                                         | A run, `workflow <id>`, and each step that runs, `step <id>`, with `code.file.path` and `code.line.number`               | Internal |
+| [Agent](#agent)                                                                               | A run, `invoke_agent <id>`, and each tool it calls, `execute_tool <tool>`                                                | Internal |
+| [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel), [BedrockModel](#bedrockmodel) | A call, `chat <model>`, with the tokens it used                                                                          | Client   |
+| [HttpConnector](#httpconnector), [OpenApiConnector](#openapiconnector)                        | Each attempt of a call, named for its method, `GET`, and for an OpenApiConnector the path's template, `GET /orders/{id}` | Client   |
+| [McpConnector](#mcpconnector)                                                                 | Each attempt, `tools/call <tool>` or `tools/list`                                                                        | Client   |
+| [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector)                    | Each attempt of a statement, its operation and the query's id, `SELECT order-by-id`                                      | Client   |
+| [MongodbConnector](#mongodbconnector)                                                         | Each attempt of an operation, with its collection, `find orders`                                                         | Client   |
+| [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
+
+Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, and the HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
+
+### Metrics
+
+| Metric                                                                | What it measures                                                                                | Unit                        |
+| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------- |
+| `http.server.request.duration`                                        | Requests to an HTTP or OpenAPI listener                                                         | `s`                         |
+| `http.server.active_requests`                                         | Requests in progress                                                                            | `{request}`                 |
+| `http.client.request.duration`                                        | Attempts of an HttpConnector's or an OpenApiConnector's calls                                   | `s`                         |
+| `mcp.server.operation.duration`, `mcp.client.operation.duration`      | Requests to an McpListener, and an McpConnector's attempts                                      | `s`                         |
+| `db.client.operation.duration`                                        | Attempts of a PostgresConnector's, a MysqlConnector's or a MongodbConnector's operations        | `s`                         |
+| `db.client.connection.wait_time`                                      | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool | `s`                         |
+| `db.client.connection.count`, `db.client.connection.pending_requests` | A PostgresConnector's connections, idle or used, and the requests waiting for one               | `{connection}`, `{request}` |
+| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`       | Calls to a model, and the tokens they used, as input and output                                 | `s`, `{token}`              |
+| `tessere.workflow.duration`                                           | Runs of a workflow, with their outcome                                                          | `s`                         |
+| `tessere.agent.duration`                                              | Runs of an agent                                                                                | `s`                         |
+| `tessere.listener.run.duration`                                       | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
+| `tessere.schedule.runs.skipped`                                       | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
+
+Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, status codes and outcomes, never a session or a value of a request.
 
 ## Diagnostics
 

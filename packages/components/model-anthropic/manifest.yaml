@@ -80,4 +80,4 @@ types:
             error: { type: string }
             duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, $events]
+      args: [$id, description, Config, $events, $telemetry]

@@ -11,7 +11,7 @@ export const TYPE = 'AssertStep';
  * It has no `Result`, since it produces no value, and its condition is the
  * assertion, not whether it runs.
  */
-export type AssertStepOptions = Pick<StepOptions, 'description' | 'logLevel'> & {
+export type AssertStepOptions = Pick<StepOptions, 'description' | 'logLevel' | 'source'> & {
   /** What should have held, in the author's words. Undefined for none. */
   message?: string | undefined;
   /** Produces the values that explain a failure, evaluated only when the assertion fails. Undefined for none. */
@@ -98,7 +98,7 @@ export class AssertStep extends AbstractStep {
   ) {
     // The condition is the step's own: the runner does not see it, so the
     // step is never skipped.
-    super(id, TYPE, { description: options.description, logLevel: options.logLevel });
+    super(id, TYPE, { description: options.description, logLevel: options.logLevel, source: options.source });
     this.message = options.message;
     this.data = options.data;
   }

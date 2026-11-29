@@ -326,6 +326,57 @@ describe('update and check', () => {
     expect((parse(await services(dir)) as Record<string, unknown>).process).toBeUndefined();
   });
 
+  it('name the telemetry provider a package declares, unless another is named, and remove it with its package', async () => {
+    const dir = await distribution();
+    const provider = [
+      'export class Telemetry {',
+      '  forComponent() {}',
+      '  current() {}',
+      '  async start() {}',
+      '  async flush() {}',
+      '}',
+      '',
+    ].join('\n');
+    await install(
+      dir,
+      '@acme/telemetry',
+      "types: {}\nservices:\n  AcmeTelemetry:\n    export: Telemetry\n    args: ['%env(ACME_TELEMETRY)%']\n    telemetry: true\n",
+      provider,
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/telemetry'] = '^1.0.0';
+    });
+    expect(await update(dir)).toEqual({
+      changes: ['+ service AcmeTelemetry (@acme/telemetry#Telemetry)', '+ telemetry @AcmeTelemetry'],
+      warnings: [],
+    });
+    expect(parse(await services(dir))).toMatchObject({
+      services: { AcmeTelemetry: { class: '@acme/telemetry#Telemetry', args: ['%env(ACME_TELEMETRY)%'] } },
+      telemetry: '@AcmeTelemetry',
+    });
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+
+    // A second provider leaves the first one named.
+    await install(
+      dir,
+      '@acme/telemetry-other',
+      'types: {}\nservices:\n  OtherTelemetry:\n    export: Telemetry\n    telemetry: true\n',
+      provider,
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/telemetry-other'] = '^1.0.0';
+    });
+    expect((await update(dir)).warnings).toEqual([
+      "telemetry is @AcmeTelemetry already, so the shared service OtherTelemetry isn't it: name one of them in telemetry",
+    ]);
+
+    await dependencies(dir, (all) => {
+      delete all['@acme/telemetry'];
+    });
+    expect((await update(dir)).changes).toEqual(['- service AcmeTelemetry', '- telemetry @AcmeTelemetry']);
+    expect((parse(await services(dir)) as Record<string, unknown>).telemetry).toBeUndefined();
+  });
+
   it('warn about an engine whose indicator is taken, and a component that is a devDependency', async () => {
     const dir = await distribution();
     await install(

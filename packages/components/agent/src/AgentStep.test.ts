@@ -20,6 +20,7 @@ const context: IExecutionContext = {
   values: () => ({ config: {} }),
   scope: () => ({}),
   get: () => undefined,
+  trace: () => undefined,
   within: (_scope, fn) => fn(),
   withValue: (_key, _value, fn) => fn(),
 };

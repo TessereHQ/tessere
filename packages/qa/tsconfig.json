@@ -76,7 +76,13 @@
       "path": "../components/sink-console"
     },
     {
+      "path": "../components/sink-otel"
+    },
+    {
       "path": "../components/test"
+    },
+    {
+      "path": "../components/telemetry-otel"
     },
     {
       "path": "../components/workflow"

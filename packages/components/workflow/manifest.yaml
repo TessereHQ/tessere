@@ -144,7 +144,16 @@ types:
           $id,
           $context,
           $events,
-          { description, params: Params, result: Result, steps: Steps, logLevel, formats: $formats },
+          {
+            description,
+            params: Params,
+            result: Result,
+            steps: Steps,
+            logLevel,
+            formats: $formats,
+            telemetry: $telemetry,
+            source: $source,
+          },
         ]
 
   ConnectorStep:
@@ -169,7 +178,7 @@ types:
       required: [connector]
       additionalProperties: false
     construct:
-      args: [$id, connector, { description, options, result: Result, condition, logLevel }]
+      args: [$id, connector, { description, options, result: Result, condition, logLevel, source: $source }]
 
   # Runs another workflow, a sub-workflow (WF-005), and stores its result
   # under the step's id.
@@ -195,7 +204,7 @@ types:
       required: [workflow]
       additionalProperties: false
     construct:
-      args: [$id, workflow, { description, params, result: Result, condition, logLevel }]
+      args: [$id, workflow, { description, params, result: Result, condition, logLevel, source: $source }]
 
   HaltStep:
     kind: step
@@ -212,7 +221,7 @@ types:
         resolver: { x-tessere: { expression: runtime } }
       additionalProperties: false
     construct:
-      args: [$id, { resolver, condition, logLevel }]
+      args: [$id, { resolver, condition, logLevel, source: $source }]
 
   # Checks something the workflow relies on, such as a value another system
   # must give (WF-046). Its condition is the assertion, not whether the step
@@ -261,7 +270,7 @@ types:
                 value: { type: string, description: What the condition gave }
             data: { description: "What the step's data gave, if it gives any" }
     construct:
-      args: [$id, condition, $events, { description, message, data, logLevel }]
+      args: [$id, condition, $events, { description, message, data, logLevel, source: $source }]
 
   DataStep:
     kind: step
@@ -278,7 +287,7 @@ types:
       required: [resolver]
       additionalProperties: false
     construct:
-      args: [$id, resolver, { result: Result, condition, logLevel }]
+      args: [$id, resolver, { result: Result, condition, logLevel, source: $source }]
 
   # Groups steps: runs them one after another or all at once, and once all
   # have finished, stores what its resolver builds from them under its id.
@@ -312,7 +321,7 @@ types:
       required: [Steps, resolver]
       additionalProperties: false
     construct:
-      args: [$id, Steps, resolver, { description, concurrent, result: Result, condition, logLevel }]
+      args: [$id, Steps, resolver, { description, concurrent, result: Result, condition, logLevel, source: $source }]
 
   # Waits a number of milliseconds, and stores that number under the step's
   # id. The wait happens in the process; long waits that do not hold
@@ -339,7 +348,7 @@ types:
       required: [duration]
       additionalProperties: false
     construct:
-      args: [$id, duration, { description, result: Result, condition, logLevel }]
+      args: [$id, duration, { description, result: Result, condition, logLevel, source: $source }]
 
   # Writes an app record on purpose (LOG-015). It produces no value, so it
   # leaves the state and the workflow's result as they were, even when its
@@ -370,4 +379,4 @@ types:
         message: { attribute: message }
         description: The step ran. The data is the block's data.
     construct:
-      args: [$id, $events, { description, data, condition, logLevel }]
+      args: [$id, $events, { description, data, condition, logLevel, source: $source }]

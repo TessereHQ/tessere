@@ -86,6 +86,11 @@ export type LogRecord = {
   session?: Session;
   /** The workflow the record belongs to, and the step that was running. */
   workflow?: { id: string; stepId?: string };
+  /**
+   * The trace of the code that wrote the record, and the span that was
+   * current in it, if one was (LOG-034).
+   */
+  trace?: { id: string; spanId: string; sampled: boolean };
 };
 
 /**

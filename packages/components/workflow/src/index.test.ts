@@ -12,7 +12,7 @@ import type {
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, LogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, PROGRESS, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type { Schema } from '@tessere/core';
 import type { IStep, IStepRunner, ParamsRule, StepContext, StepOutcome, WorkflowResultSpec } from '.';
 import {
@@ -55,6 +55,10 @@ class Sessions implements IExecutionContext {
 
   get<T>(key: ScopeKey<T>): T | undefined {
     return this.frame().values.get(key) as T | undefined;
+  }
+
+  trace(): undefined {
+    return undefined;
   }
 
   within<T>(scope: ExecutionScope, fn: () => T): T {
@@ -1887,5 +1891,250 @@ describe('Workflow.runStep', () => {
     await expect(workflow([value('a', () => 1)]).runStep('b', {}, {}, {})).rejects.toThrow(
       "The workflow 'greet' has no step 'b'",
     );
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  const source = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  // Records, for each event, the span that was current when it was emitted.
+  class TracedEvents implements IEventEmitter {
+    readonly spans: [string, string | undefined][] = [];
+
+    constructor(private readonly telemetry: RecordingTelemetry) {}
+
+    emit(name: string): void {
+      this.spans.push([name, this.telemetry.current()?.spanId]);
+    }
+  }
+
+  function traced(
+    steps: IStep[],
+    telemetry: RecordingTelemetry,
+    events: IEventEmitter = new Events(store),
+    id = 'order',
+  ): Workflow {
+    return new Workflow(id, store, events, {
+      steps,
+      telemetry: telemetry.handle('Workflow', id),
+      source: source(10),
+    });
+  }
+
+  it('runs a workflow in a span, and each step that runs in a span of its own beneath it', async () => {
+    const telemetry = new RecordingTelemetry();
+    const order = traced(
+      [
+        new DataStep(
+          'stock',
+          resolver(() => 3),
+          { source: source(14) },
+        ),
+        new DataStep(
+          'skipped',
+          resolver(() => 'never'),
+          { condition: resolver(() => false) },
+        ),
+        new DataStep(
+          'price',
+          resolver(() => 12),
+        ),
+      ],
+      telemetry,
+    );
+    await store.start('s1', () => order.run({}, {}));
+
+    const [run] = telemetry.named('workflow order');
+    expect(run).toEqual(
+      expect.objectContaining({
+        kind: 'internal',
+        parentSpanId: undefined,
+        attributes: {
+          'tessere.component.type': 'Workflow',
+          'tessere.component.id': 'order',
+          'tessere.workflow.id': 'order',
+          'tessere.session.id': 's1',
+          'code.file.path': 'index.tess',
+          'code.line.number': 10,
+          'tessere.outcome': 'completed',
+        },
+        failure: undefined,
+      }),
+    );
+    if (run === undefined) {
+      return;
+    }
+    // A step whose condition doesn't hold didn't run, so it has no span.
+    expect(telemetry.childrenOf(run).map(({ name }) => name)).toEqual(['step stock', 'step price']);
+    expect(telemetry.named('step stock')[0]?.attributes).toEqual({
+      'tessere.component.type': 'Workflow',
+      'tessere.component.id': 'order',
+      'tessere.step.id': 'stock',
+      'tessere.step.type': 'DataStep',
+      'tessere.workflow.id': 'order',
+      'code.file.path': 'index.tess',
+      'code.line.number': 14,
+    });
+    expect(telemetry.spans.every(({ endTime }) => endTime !== undefined)).toBe(true);
+  });
+
+  it("emits a run's and each step's events in their spans, so that their records name them", async () => {
+    const telemetry = new RecordingTelemetry();
+    const events = new TracedEvents(telemetry);
+    await traced(
+      [
+        new DataStep(
+          'stock',
+          resolver(() => 3),
+        ),
+      ],
+      telemetry,
+      events,
+    ).run({}, {});
+
+    const [run, step] = telemetry.spans;
+    expect(events.spans).toEqual([
+      ['workflow.started', run?.spanId],
+      ['step.started', step?.spanId],
+      ['step.completed', step?.spanId],
+      ['workflow.completed', run?.spanId],
+    ]);
+  });
+
+  it('marks failed the span of a step that fails, with its error, and those of the steps and the run around it', async () => {
+    const telemetry = new RecordingTelemetry();
+    const events = new TracedEvents(telemetry);
+    const failing = new DataStep(
+      'inner',
+      resolver(() => {
+        throw new StepResultError('inner', []);
+      }),
+    );
+    const order = traced(
+      [
+        new BundleStep(
+          'bundle',
+          [failing],
+          resolver(({ state }) => state),
+        ),
+      ],
+      telemetry,
+      events,
+    );
+    await expect(order.run({}, {})).rejects.toThrow("The value of step 'inner' is not valid");
+
+    const failure = { type: 'WORKFLOW_STEP_INVALID_RESULT', message: "The value of step 'inner' is not valid: " };
+    const [run, bundle, inner] = telemetry.spans;
+    expect(inner?.name).toBe('step inner');
+    expect(inner?.parentSpanId).toBe(bundle?.spanId);
+    expect([run?.failure, bundle?.failure, inner?.failure]).toEqual([failure, failure, failure]);
+    expect(run?.attributes['tessere.outcome']).toBe('failed');
+    expect(events.spans).toContainEqual(['step.failed', inner?.spanId]);
+    expect(events.spans).toContainEqual(['workflow.failed', run?.spanId]);
+  });
+
+  it('runs a workflow that a step calls beneath the span of that step', async () => {
+    const telemetry = new RecordingTelemetry();
+    const inner = traced(
+      [
+        new DataStep(
+          'greeting',
+          resolver(() => 'Hello'),
+        ),
+      ],
+      telemetry,
+      new Events(store),
+      'inner',
+    );
+    await traced([new WorkflowStep('call', inner, {})], telemetry).run({}, {});
+
+    const [call] = telemetry.named('step call');
+    const [innerRun] = telemetry.named('workflow inner');
+    expect(innerRun?.parentSpanId).toBe(call?.spanId);
+    expect(telemetry.named('step greeting')[0]?.parentSpanId).toBe(innerRun?.spanId);
+  });
+
+  it('says on the span of a halt step that it ended the workflow', async () => {
+    const telemetry = new RecordingTelemetry();
+    await traced([new HaltStep('done', { resolver: resolver(() => 'early') })], telemetry).run({}, {});
+    expect(telemetry.named('step done')[0]?.attributes['tessere.step.halted']).toBe(true);
+  });
+
+  it('makes no span for a run whose parameters are rejected, nor for a condition that fails', async () => {
+    const telemetry = new RecordingTelemetry();
+    const strict = new Workflow('strict', store, new Events(store), {
+      params: { schema: object({ name: { type: 'string' } }) },
+      steps: [
+        new DataStep(
+          'a',
+          resolver(() => 1),
+        ),
+      ],
+      telemetry: telemetry.handle('Workflow', 'strict'),
+    });
+    await expect(strict.run({}, {})).rejects.toBeInstanceOf(WorkflowParamsError);
+    expect(telemetry.spans).toEqual([]);
+
+    const broken = traced(
+      [
+        new DataStep(
+          'a',
+          resolver(() => 1),
+          { condition: resolver(() => 'yes') },
+        ),
+      ],
+      telemetry,
+    );
+    await expect(broken.run({}, {})).rejects.toBeInstanceOf(StepConditionError);
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['workflow order']);
+  });
+
+  it("records each run's duration, with its outcome and, for one that failed, its error", async () => {
+    const telemetry = new RecordingTelemetry();
+    await traced(
+      [
+        new DataStep(
+          'a',
+          resolver(() => 1),
+        ),
+      ],
+      telemetry,
+    ).run({}, {});
+    const failing = traced(
+      [
+        new DataStep(
+          'a',
+          resolver(() => {
+            throw new TypeError('not a function');
+          }),
+        ),
+      ],
+      telemetry,
+    );
+    await expect(failing.run({}, {})).rejects.toThrow('not a function');
+
+    const durations = telemetry.values('tessere.workflow.duration');
+    expect(durations.map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.workflow.id': 'order', 'tessere.outcome': 'completed' },
+      { 'tessere.workflow.id': 'order', 'tessere.outcome': 'failed', 'error.type': 'TypeError' },
+    ]);
+    expect(durations[0]?.options).toEqual({ description: 'How long the runs of a workflow take', duration: true });
+    expect(durations.every(({ value }) => value >= 0)).toBe(true);
+  });
+
+  it('records nothing without telemetry', async () => {
+    const events = new Events(store);
+    expect(
+      await workflow(
+        [
+          new DataStep(
+            'a',
+            resolver(() => 1),
+          ),
+        ],
+        { events },
+      ).run({}, {}),
+    ).toBe(1);
+    expect(events.names()).toEqual(['workflow.started', 'step.started', 'step.completed', 'workflow.completed']);
   });
 });

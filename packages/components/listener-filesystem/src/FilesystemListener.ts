@@ -3,15 +3,18 @@ import type {
   Config,
   Execution,
   IEventEmitter,
+  IHistogram,
   IInjectable,
   ILogger,
   IListener,
   IResolver,
+  ISpan,
+  ITelemetry,
   ListenerContext,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import { Queue } from './Queue';
 import type { ChangeKind, Watcher } from './Watcher';
@@ -132,6 +135,7 @@ function outermost(paths: readonly string[]): string[] {
  */
 export class FilesystemListener implements IListener, IInjectable {
   private readonly enabled: boolean;
+  private readonly durations: IHistogram;
   // The root, opened when the listener starts, so that building it touches
   // nothing, as a test builds it without starting it.
   private sandbox: Sandbox | undefined;
@@ -161,8 +165,13 @@ export class FilesystemListener implements IListener, IInjectable {
     private readonly session: IResolver | undefined,
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<FilesystemListenerEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
     private readonly fileWatcherFactory: FileWatcherFactory = watchFiles,
   ) {
+    this.durations = telemetry.histogram('tessere.listener.run.duration', {
+      description: 'How long the runs a listener starts take',
+      duration: true,
+    });
     this.enabled = enabled ?? true;
     this.settle = this.setting('settle', DEFAULT_SETTLE, 0);
     this.poll = this.setting('poll', 0, 0);
@@ -385,25 +394,54 @@ export class FilesystemListener implements IListener, IInjectable {
   // mapping (EXC-004). A mapping that fails doesn't fail the run: the
   // listener reports it first. Each change ends in exactly one of
   // run.completed, run.rejected and run.failed.
+  //
+  // Each run is in a span that starts a trace of its own, since nothing
+  // calls it (OBS-003), named for its watcher. The file's path isn't on it:
+  // a name can be personal data.
   private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
-        if (execution.sessionError !== undefined) {
-          this.events.emit('session.unmapped', {
+        const span = this.telemetry.startSpan(`watch ${file.watcher}`, {
+          root: true,
+          attributes: {
+            'tessere.watcher.id': file.watcher,
+            'tessere.file.event': file.event,
+            'tessere.session.id': execution.session.id,
+          },
+        });
+        const start = performance.now();
+        const outcome = await span.run(async (): Promise<FilesystemOutcome> => {
+          if (execution.sessionError !== undefined) {
+            this.events.emit('session.unmapped', {
+              watcher: file.watcher,
+              path: file.path,
+              error: execution.sessionError,
+            });
+          }
+          const call = watcher.getCall();
+          const fields = {
             watcher: file.watcher,
+            event: file.event,
             path: file.path,
-            error: execution.sessionError,
-          });
-        }
-        const call = watcher.getCall();
-        const fields = { watcher: file.watcher, event: file.event, path: file.path, [call.kind]: call.getWorkflowId() };
-        try {
-          return await this.run(context, call, execution, fields);
-        } catch (error) {
-          this.failedUnexpectedly(file, error);
-          this.events.emit('run.failed', { ...fields, reason: 'internal' });
-          return { outcome: 'failed' };
-        }
+            [call.kind]: call.getWorkflowId(),
+          };
+          try {
+            return await this.run(context, call, execution, fields, span);
+          } catch (error) {
+            span.fail(error);
+            this.failedUnexpectedly(file, error);
+            this.events.emit('run.failed', { ...fields, reason: 'internal' });
+            return { outcome: 'failed' };
+          }
+        });
+        span.setAttributes({ 'tessere.outcome': outcome.outcome });
+        span.end();
+        this.durations.record(since(start), {
+          'tessere.component.id': this.id,
+          'tessere.watcher.id': file.watcher,
+          'tessere.outcome': outcome.outcome,
+        });
+        return outcome;
       });
     } catch (error) {
       // No execution could be started for it, so only the operator is told.
@@ -421,6 +459,7 @@ export class FilesystemListener implements IListener, IInjectable {
     call: WorkflowCall,
     execution: Execution,
     fields: Readonly<Record<string, string>>,
+    span: ISpan,
   ): Promise<FilesystemOutcome> {
     this.events.emit('run.started', fields);
     const start = performance.now();
@@ -428,6 +467,7 @@ export class FilesystemListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      span.fail(error);
       this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
       return { outcome: 'rejected' };
     }
@@ -436,6 +476,9 @@ export class FilesystemListener implements IListener, IInjectable {
     try {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
     } catch (error) {
+      // A run's parameters come from the script and the change, so
+      // parameters that are refused fail the run's span too.
+      span.fail(error);
       if (error instanceof WorkflowParamsError) {
         this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
         return { outcome: 'rejected' };

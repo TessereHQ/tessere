@@ -348,6 +348,9 @@ class RunCommand implements IRuntimeCommand {
       });
       return this.alone(runtime, script, options, false);
     }
+    // The primary builds nothing, but its own records, such as of a worker
+    // that crashed, go where the workers' telemetry goes (RT-019).
+    await runtime.startTelemetry(model, { primary: true });
     return this.primary(runtime, script, options, count);
   }
 

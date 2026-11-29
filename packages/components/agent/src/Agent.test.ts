@@ -16,7 +16,7 @@ import type {
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { APP_LOG_LEVEL, PROGRESS, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
 import { Agent } from './Agent';
 import type { AgentParams, AgentResult, AgentTool } from './Agent';
@@ -47,6 +47,10 @@ class Sessions implements IExecutionContext {
 
   get<T>(key: ScopeKey<T>): T | undefined {
     return this.frame().values.get(key) as T | undefined;
+  }
+
+  trace(): undefined {
+    return undefined;
   }
 
   within<T>(scope: ExecutionScope, fn: () => T): T {
@@ -190,6 +194,7 @@ type Options = {
   parallelTools?: boolean;
   events?: Events;
   logLevel?: 'debug';
+  telemetry?: RecordingTelemetry;
 };
 
 function agent(model: IModel, options: Options = {}): Agent {
@@ -210,6 +215,8 @@ function agent(model: IModel, options: Options = {}): Agent {
     store,
     options.events ?? new Events(),
     options.logLevel,
+    undefined,
+    options.telemetry?.handle('Agent', options.id ?? 'shipping-assistant'),
   );
 }
 
@@ -954,5 +961,70 @@ describe('Agent, with the tools of a connector', () => {
       code: 'AGENT_TOOL_CONFLICT',
       message: "The agent 'shipping-assistant' has two tools named 'shipping-cost'; give a connector's tools a prefix",
     });
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  it('runs in an invoke_agent span, with each tool it calls in an execute_tool span, its workflow beneath', async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const shipping = new Workflow('shipping-cost', store, new Events(), {
+      params: { schema: shippingParams },
+      result: { resolver: resolver(() => ({ cost: 9.5 })) },
+      telemetry: telemetry.handle('Workflow', 'shipping-cost'),
+    });
+    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined);
+    await agent(model, { tools: [tool], telemetry }).run(ask('What does it cost?'), {});
+
+    const [run] = telemetry.named('invoke_agent shipping-assistant');
+    expect(run?.attributes).toEqual({
+      'tessere.component.type': 'Agent',
+      'tessere.component.id': 'shipping-assistant',
+      'gen_ai.operation.name': 'invoke_agent',
+      'gen_ai.agent.name': 'shipping-assistant',
+      'tessere.outcome': 'completed',
+      'tessere.agent.turns': 2,
+    });
+    const [tool_] = telemetry.named('execute_tool shipping-cost');
+    expect(tool_?.parentSpanId).toBe(run?.spanId);
+    expect(tool_?.attributes).toMatchObject({
+      'gen_ai.operation.name': 'execute_tool',
+      'gen_ai.tool.name': 'shipping-cost',
+      'gen_ai.tool.call.id': 'call-shipping-cost',
+    });
+    expect(telemetry.named('workflow shipping-cost')[0]?.parentSpanId).toBe(tool_?.spanId);
+    expect(telemetry.values('tessere.agent.duration').map(({ attributes }) => attributes)).toEqual([
+      { 'gen_ai.agent.name': 'shipping-assistant', 'tessere.outcome': 'completed' },
+    ]);
+  });
+
+  it('fails the span of a tool that fails, or that does not exist, and the run goes on', async () => {
+    const telemetry = new RecordingTelemetry();
+    const broken = new Workflow('broken', store, new Events(), {
+      result: {
+        resolver: resolver(() => {
+          throw new TypeError('not a function');
+        }),
+      },
+    });
+    const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: '{"answer":"sorry"}' });
+    await agent(model, { tools: [new ToolCall('broken', broken, undefined, undefined)], telemetry }).run(ask('?'), {});
+
+    expect(telemetry.named('execute_tool broken')[0]?.failure?.type).toBe('TypeError');
+    expect(telemetry.named('execute_tool nope')[0]?.failure?.type).toBe('unknown_tool');
+    expect(telemetry.named('invoke_agent shipping-assistant')[0]?.failure).toBeUndefined();
+  });
+
+  it('fails the span of a run that fails, with its code', async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = scripted({ text: 'no answer' }, { text: 'still none' }, { text: 'none' });
+    await expect(agent(model, { telemetry, maxTurns: 1 }).run(ask('?'), {})).rejects.toBeInstanceOf(AgentError);
+    const [run] = telemetry.spans;
+    expect(run?.failure?.type).toMatch(/^AGENT_/);
+    expect(run?.attributes['tessere.outcome']).toBe('failed');
+    expect(telemetry.values('tessere.agent.duration')[0]?.attributes['error.type']).toBe(run?.failure?.type);
   });
 });

@@ -44,6 +44,13 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 To be specified (CORE-011, DBG-011): each change a watcher handles is the listener's debug point, before the workflow starts, exposing `file` and the mapped parameters.
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **A run** is in a span that starts a trace of its own, since nothing calls it, named for its watcher, `watch <id>`, with `tessere.watcher.id`, `tessere.file.event` (`created`, `changed` or `deleted`), `tessere.session.id` and `tessere.outcome`. The file's path is not on it, since a name can be personal data. A run that fails, or whose parameters can't be mapped or are refused, fails the span.
+- **`tessere.listener.run.duration`**, a histogram of the duration of each run, with `tessere.component.id`, `tessere.watcher.id` and `tessere.outcome`.
+
 ## Status
 
 Implemented as above. The listener, `Watcher` and `Queue` are tested with a stand-in file watcher and stand-in executions. `FileWatcher` is tested with chokidar on real directories: files there when it starts, created, changed and deleted, renamed into place, written in parts, links to files and directories outside the root, a directory that appears later, one file, and polling; and with a stand-in for chokidar, which sends it the changes of a file seen again as it was, and of one deleted and created again, and none for the changes it finds when it looks once more, after starting and after a directory appears, or for a watched path that appeared, which it then watches afresh. The tests with chokidar don't look once more, so that they test the notifications. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Not yet done: coordination between the instances of a service, catching up on changes made while it was stopped, a root for each watcher, changes to directories, checking patterns when the script is validated, and debug points; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions).

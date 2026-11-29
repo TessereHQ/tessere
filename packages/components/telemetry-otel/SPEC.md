@@ -1,0 +1,116 @@
+# @tessere/telemetry-otel specification
+
+This document specifies the OpenTelemetry engine: the telemetry provider a distribution names under `telemetry` (CORE-047), which records the spans and metrics of a service's components on the OpenTelemetry SDK and exports them. It is part of the Tessere specification: read [Appendix B of the top-level SPEC.md](../../../SPEC.md#appendix-b-opentelemetry) first. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+
+> The engine follows [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md), whose section 6 designs it. The requirements of the top-level SPEC that this document cites, such as CORE-047 and FW-017, are the proposal's, and are added to the SPEC when it is accepted.
+
+## 1. Manifest
+
+The package provides no types to scripts. Its [manifest](manifest.yaml) declares one service, `Telemetry`, the engine, with `telemetry: true` (CORE-044), which `tessere-distro update` wires into a distribution that depends on the package and names under `telemetry`:
+
+```yaml
+# The service definition of a distribution, as tessere-distro update writes it
+services:
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
+
+telemetry: '@Telemetry'
+```
+
+`OpenTelemetry` implements Core's `ITelemetryProvider` (CORE-046). The runtime gives each component instance its handle, from `forComponent`, as `$telemetry`, starts the engine when it starts a service, and flushes it last when the service stops (FW-017).
+
+## 2. The switch
+
+Telemetry is off unless the operator turns it on, because it sends data to a collector that someone has to run (OBS-005).
+
+- **TOTEL-001** (MUST) The engine's first argument MUST be its switch, which a service definition reads from an environment variable without a manifest checking it (CORE-024): `true` or `false`, in any case and with whitespace around it ignored, or a boolean, as YAML writes one. Unset or empty, it MUST be off. Any other value MUST fail `start` with an error that gives the value and names `TESSERE_TELEMETRY`, and MUST NOT fail the construction, so that commands that start no service, such as `tessere validate`, run whatever the switch is.
+- **TOTEL-002** (MUST) `OTEL_SDK_DISABLED`, when it is `true`, in any case, MUST keep the engine off whatever the switch says, as OpenTelemetry asks of an SDK, and `start` MUST write one `info` record saying so.
+- **TOTEL-003** (MUST) While the switch is off, `forComponent` MUST give `NOOP_TELEMETRY`, `start` MUST write one `debug` record, `Telemetry is off`, and the engine MUST NOT import the SDK's packages (OBS-006). They are imported by one module, `Sdk.ts`, which `start` loads only when telemetry is on.
+
+## 3. Starting and stopping
+
+- **TOTEL-004** (MUST) The engine MUST record nothing until it is started. A handle given before, when the service is built, MUST record once it has started: `enabled` MUST tell whether it records at the moment it is read, and an instrument MUST take its OpenTelemetry instrument from the meter the first time it records after the start, since the metrics API has no proxy and an instrument taken before would record nothing, ever.
+- **TOTEL-005** (MUST) `start` MUST take effect once. With telemetry on, it MUST read OpenTelemetry's variables (section 4), write each value it can't use to the system log as a warning, set up the SDK, and then write one `info` record, `Telemetry is on`, with the service's name and instance id, where each signal goes (an endpoint without its user, password or query, which may hold a secret, and its protocol, `console`, or `none`), the sampler, and the propagators.
+- **TOTEL-006** (MUST) `flush` MUST export what the SDK holds and shut it down, and the engine MUST record nothing after it. A second `flush` MUST do nothing. A service that stops while the engine is starting MUST NOT be left with an SDK running.
+
+## 4. Configuration
+
+The engine is configured as OpenTelemetry is, through its environment variables (OBS-005), read from the process's environment. Version 3 of the SDK reads only some of them itself: the OTLP exporters read their endpoints, headers, timeouts, compression and certificates, and the resource detector reads `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES`. The engine reads the rest.
+
+- **TOTEL-007** (MUST) The engine MUST honor these variables:
+
+| Variable                                                                                                                                              | What it sets                                                                                  | By default                                      |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------- | ----------------------------------------------- |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES`                                                                                                       | The service's name, and more attributes of its resource (section 5)                           | The `title` of the script's root block          |
+| `OTEL_TRACES_EXPORTER`, `OTEL_METRICS_EXPORTER`, `OTEL_LOGS_EXPORTER`                                                                                 | `otlp`, `console` or `none`, or a list of the first two, for each signal                      | `otlp`                                          |
+| `OTEL_EXPORTER_OTLP_PROTOCOL`, and for one signal `OTEL_EXPORTER_OTLP_TRACES_PROTOCOL`, `…_METRICS_…` and `…_LOGS_…`                                  | `http/protobuf` or `http/json`                                                                | `http/protobuf`                                 |
+| `OTEL_EXPORTER_OTLP_ENDPOINT`, and for one signal `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`, `…_METRICS_…` and `…_LOGS_…`                                  | Where OTLP is sent: an endpoint of all signals, with `/v1/traces` and so on, or one's own URL | `http://localhost:4318`                         |
+| `OTEL_EXPORTER_OTLP_HEADERS`, `…_TIMEOUT`, `…_COMPRESSION`, `…_CERTIFICATE`, `…_CLIENT_CERTIFICATE`, `…_CLIENT_KEY`, and per signal                   | What the OTLP exporters read themselves                                                       | The exporters'                                  |
+| `OTEL_TRACES_SAMPLER`, `OTEL_TRACES_SAMPLER_ARG`                                                                                                      | `always_on`, `always_off`, `traceidratio`, or one of those `parentbased_`, with its ratio     | `parentbased_always_on`, with a ratio of 1      |
+| `OTEL_PROPAGATORS`                                                                                                                                    | `tracecontext`, `baggage`, or `none`                                                          | `tracecontext`, without `baggage` (section 6.2) |
+| `OTEL_METRIC_EXPORT_INTERVAL`, `OTEL_METRIC_EXPORT_TIMEOUT`                                                                                           | Milliseconds between exports of metrics, and how long one may take, within the interval       | `60000` and `30000`                             |
+| `OTEL_BSP_SCHEDULE_DELAY`, `…_EXPORT_TIMEOUT`, `…_MAX_QUEUE_SIZE`, `…_MAX_EXPORT_BATCH_SIZE`, and `OTEL_BLRP_*` for log records                       | How spans, and the records of libraries that log through OpenTelemetry, are batched           | The SDK's                                       |
+| `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_ATTRIBUTE_COUNT_LIMIT`, `OTEL_SPAN_*` and `OTEL_LOGRECORD_*` of the same, and `OTEL_SPAN_LINK_COUNT_LIMIT` | What a span or a record keeps, a signal's own limit before that of all signals                | The SDK's                                       |
+| `OTEL_SDK_DISABLED`                                                                                                                                   | Off, whatever the switch says (TOTEL-002)                                                     | `false`                                         |
+
+- **TOTEL-008** (MUST) The engine MUST read the variables as OpenTelemetry specifies them: an empty value is unset, names and values are read in any case, and a value it can't use, such as a sampler or an exporter it doesn't have, `grpc`, or a number that isn't a whole number, MUST be written to the system log as a warning and replaced by the default.
+
+gRPC is left out, so that its client, `@grpc/grpc-js`, isn't in every image. `OTEL_SEMCONV_STABILITY_OPT_IN` is for the components whose telemetry follows a convention still in development, and none of them has a second version of its telemetry yet.
+
+## 5. The resource
+
+- **TOTEL-009** (MUST) Every span, metric and record the engine exports MUST carry these attributes of its resource, where the variables come last, so that `OTEL_SERVICE_NAME` and `OTEL_RESOURCE_ATTRIBUTES` win over the script:
+
+| Attribute                                           | Value                                                                                                 |
+| --------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `service.name`                                      | `OTEL_SERVICE_NAME`, else the `title` of the script's root block, else OpenTelemetry's default        |
+| `service.version`                                   | The `version` of the script's root block, if it gives one                                             |
+| `service.instance.id`                               | A UUID made when the engine starts, so that each worker, and the primary, has its own                 |
+| `telemetry.distro.name`, `telemetry.distro.version` | The distribution's name and version (DIST-004)                                                        |
+| `tessere.worker`                                    | The worker's number, on a service with several workers                                                |
+| `telemetry.sdk.*`, `host.*`, `os.*`, `process.*`    | From OpenTelemetry's default resource and its detectors of the host, the operating system and process |
+
+The engine waits for the attributes the detectors find asynchronously, such as the host's id, before it writes the record of its start.
+
+## 6. Recording
+
+### 6.1 Spans and metrics
+
+- **TOTEL-010** (MUST) A handle MUST name its component in all it records: its tracer and meter MUST be those of the instrumentation scope of the component's package and version, or of its type for a component without a package, and every span it starts MUST carry `tessere.component.type` and, for an instance with an id, `tessere.component.id`.
+- **TOTEL-011** (MUST) A span MUST map Core's contract one to one: its kind, its attributes without the undefined ones, its start time, a parent from `extract`, its links, and, for a `root` span with a parent, a trace of its own that links to the parent. `fail` MUST set the status to an error, with the error's message if it has one, and `error.type` to `errorType(error)`. A span MUST do nothing once it has ended, rather than have the SDK warn about it. No span has events, which OpenTelemetry is deprecating.
+- **TOTEL-012** (MUST) An instrument whose options say `duration` MUST record milliseconds (NFR-014) and export seconds, with the unit `s`. Its buckets MUST be those the instrument gives, in milliseconds, or else those OpenTelemetry's HTTP conventions advise, from 5 ms to 10 s. The buckets of any other histogram MUST be those it gives, in its unit, or the SDK's.
+
+### 6.2 Propagation
+
+- **TOTEL-013** (MUST) `extract` and `inject` MUST use W3C Trace Context, and W3C Baggage only if `OTEL_PROPAGATORS` names it, unlike OpenTelemetry's default: a service would otherwise forward the baggage of its callers to every system it calls. `extract` MUST give a parent only for a valid trace context. A span that isn't sampled MUST still propagate its trace, with its flags.
+- **TOTEL-014** (MUST) `current` MUST give the trace and span ids of the span that is current in OpenTelemetry's context, and whether it is sampled, and nothing while the engine isn't started.
+
+### 6.3 Globals and library mode
+
+- **TOTEL-015** (MUST) In a distribution, the engine MUST register its tracer, meter and logger providers, its context manager, built on `AsyncLocalStorage`, and its propagator as OpenTelemetry's globals, so that libraries that trace themselves join its traces. It MUST register each only if none is registered, and MUST take away, when it is flushed, only those it registered. It records through its own providers whichever is global.
+- **TOTEL-016** (MUST) With `register: false` among its options, for a service in TypeScript (FW-009), the engine MUST register nothing and start no SDK of its own, and MUST record through OpenTelemetry's API, into the SDK the application has set up before the service starts. It MUST then not read OpenTelemetry's variables, which are the application's SDK's.
+
+## 7. Failures
+
+- **TOTEL-017** (MUST) A failure of telemetry MUST NOT fail, slow or change an execution. What the SDK reports, such as an export that failed, MUST be written on stderr, as an error or a warning, and never to the system log, which `sink-otel` may deliver: a failed export of logs would otherwise report a failure, which would be exported, and fail again. Each kind of failure MUST be written at most once a minute, with the count of those left out since; failures that differ only in numbers, such as a port or a count of spans, are one kind.
+
+## 8. Logs for sinks
+
+`sink-otel` exports the log records the logger gives it through the engine (LOG-018), with its exporters and resource, so that a record is exported where its service's spans are.
+
+- **TOTEL-018** (MUST) `logs` MUST tell a sink what becomes of the records it gives now: `waiting` until the engine starts with telemetry on, which the sink keeps them for; `exported`; and `dropped` while telemetry is off, `OTEL_LOGS_EXPORTER` is `none`, or the engine has stopped.
+- **TOTEL-019** (MUST) `exportLogs` MUST export records with the exporters `OTEL_LOGS_EXPORTER` names, each batch as it is given, and MUST settle when they are exported, or reject if they couldn't be, so that the sink can report the failure (LOG-019). It MUST export nothing, and resolve, unless `logs` is `exported`. A record's attributes may be lists and objects, as those of OpenTelemetry's log records may; undefined ones are left out. In library mode, the records go to the application's logger provider, whose outcome isn't known.
+
+## 9. Unit tests
+
+The engine is tested against a receiver of the tests' own that speaks OTLP over HTTP, on a free port, so that the real SDK and exporters run (NFR-017): what each signal exports, the resource, the switch and `OTEL_SDK_DISABLED`, durations in seconds, propagation, a flush, and an export that fails. One test replaces `Sdk.ts`, to check that it is loaded only when telemetry starts on, and library mode is tested with an SDK the test registers itself.
+
+## Status
+
+`OpenTelemetry` implements TOTEL-001 to TOTEL-019 on version 3 of the OpenTelemetry SDK for JavaScript. Not yet done:
+
+- gRPC, as section 4 says, and exporters that are pulled, such as Prometheus's, which don't work on more than one worker.
+- A detector of the container, which needs another package of OpenTelemetry's.
+- A bound on the time `flush` takes, beyond the exporters' timeouts, which the runtime's grace period will give (RT-007).
+- The limits of `OTEL_LOGRECORD_*` apply to the records of libraries that log through OpenTelemetry, and not to those of `sink-otel`, which the engine exports directly.

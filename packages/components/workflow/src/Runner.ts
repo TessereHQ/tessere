@@ -2,12 +2,16 @@ import type {
   ExecutionScope,
   IEventEmitter,
   IExecutionContext,
+  ISpan,
+  ITelemetry,
   LogLevel,
   Problem,
   Schema,
   SchemaFormats,
+  SourceLocation,
+  TelemetryAttributes,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError } from '@tessere/core';
+import { APP_LOG_LEVEL, DomainError, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
 import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
 import { State, StateDuplicateError } from './State';
@@ -25,6 +29,18 @@ export type WorkflowEvent =
 /** Milliseconds since `start`, to a tenth. */
 export function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
+}
+
+/**
+ * The attributes of a span that say where its definition is written in the
+ * script: `code.file.path`, the file as the script names it, and
+ * `code.line.number`. None for a definition written in code.
+ */
+export function sourceAttributes(source: SourceLocation | undefined): TelemetryAttributes {
+  if (source === undefined) {
+    return {};
+  }
+  return { 'code.file.path': source.file ?? undefined, 'code.line.number': source.line };
 }
 
 /** An error as event data: its code, for one that has one (CORE-004), and its message. */
@@ -135,51 +151,83 @@ export class StepRunner implements IStepRunner {
    * @param result The schema of the workflow's `Result`. A halt's result is
    *   the workflow's, so what this schema marks `sensitive` is left out of
    *   the `step.completed` of a step that halts (WF-024). Undefined for none.
+   * @param telemetry The workflow's `$telemetry`, in which each step that
+   *   runs gets a span (OBS-003). Undefined for none.
    */
   constructor(
     private readonly context: IExecutionContext,
     private readonly events: IEventEmitter<WorkflowEvent>,
     private readonly formats?: SchemaFormats,
     private readonly result?: Schema,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {}
 
   runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
     const id = step.getId();
     return inScope(this.context, { stepId: id }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
       const start = performance.now();
+      // The step's events are emitted in its span, so that their records
+      // name it, as the code the step runs does.
+      let span: ISpan = NOOP_SPAN;
       let outcome: StepOutcome;
       try {
-        // A skipped step did not start: it has only its step.skipped.
+        // A skipped step did not start: it has only its step.skipped, and no
+        // span.
         if (!(await holds(step, context))) {
           this.events.emit('step.skipped', { type: step.getType() });
           return { kind: 'skipped' };
         }
-        this.events.emit('step.started', { type: step.getType() });
-        outcome = this.checked(step, storable(await step.run(context, this)));
+        span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) });
+        const current = span;
+        current.run(() => {
+          this.events.emit('step.started', { type: step.getType() });
+        });
+        outcome = this.checked(step, storable(await current.run(() => step.run(context, this))));
       } catch (thrown) {
         // A step inside this one failed: this one fails too, but the failure
         // names the inner step, which is where the error is.
         const error = thrown instanceof StepFailure ? thrown.error : thrown;
         const duration = since(start);
-        this.events.emit('step.failed', () => ({ error: errorData(error), duration }));
+        span.fail(error);
+        span.run(() => {
+          this.events.emit('step.failed', () => ({ error: errorData(error), duration }));
+        });
+        span.end();
         throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
       }
       const duration = since(start);
+      if (outcome.kind === 'halt') {
+        span.setAttributes({ 'tessere.step.halted': true });
+      }
       // Without what a schema marks sensitive (WF-024): for a halt, whose
       // result is the workflow's, the workflow's Result; for a value, the
       // step's own Result, and the Result of what the step calls, if any.
-      this.events.emit('step.completed', () => {
-        if (outcome.kind === 'halt') {
-          return { output: redact(this.result, outcome.result), duration, halted: true };
-        }
-        if (outcome.kind === 'value') {
-          const shown = redact(step.getCalledResult?.(), outcome.value);
-          return { output: redact(step.getResult?.(), shown), duration };
-        }
-        return { duration };
+      span.run(() => {
+        this.events.emit('step.completed', () => {
+          if (outcome.kind === 'halt') {
+            return { output: redact(this.result, outcome.result), duration, halted: true };
+          }
+          if (outcome.kind === 'value') {
+            const shown = redact(step.getCalledResult?.(), outcome.value);
+            return { output: redact(step.getResult?.(), shown), duration };
+          }
+          return { duration };
+        });
       });
+      span.end();
       return outcome;
     });
+  }
+
+  // What a step's span says about it: its id and type, the workflow it runs
+  // in, and where it is written.
+  private attributesOf(step: IStep): TelemetryAttributes {
+    return {
+      'tessere.step.id': step.getId(),
+      'tessere.step.type': step.getType(),
+      'tessere.workflow.id': this.context.scope().workflowId,
+      ...sourceAttributes(step.getSource?.()),
+    };
   }
 
   // A step's value, checked against its Result, if it has one, with the

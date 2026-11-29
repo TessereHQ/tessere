@@ -5,16 +5,20 @@ import type {
   ExecutionStarter,
   IEventEmitter,
   IExecutionContext,
+  IHistogram,
   IInjectable,
   IListener,
   ILogger,
   IResolver,
+  ISpan,
+  ITelemetry,
+  IUpDownCounter,
   ListenerContext,
   WorkflowRequest,
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
-import { PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
@@ -49,6 +53,12 @@ export type HttpListenerOptions = {
    * `config` (EXC-004). Undefined for none.
    */
   session?: IResolver | undefined;
+  /**
+   * The listener's `$telemetry`: a span for each request, which continues
+   * its caller's trace, and the durations of requests (OBS-003, OBS-004).
+   * Undefined to record nothing.
+   */
+  telemetry?: ITelemetry | undefined;
 };
 
 /**
@@ -204,6 +214,17 @@ function durationOf(request: FastifyRequest): number {
   return Math.round((performance.now() - arrived) * 10) / 10;
 }
 
+// When the request arrived, in milliseconds since the epoch, for its span.
+function arrivedAt(request: FastifyRequest): number {
+  return performance.timeOrigin + (arrivals.get(request) ?? performance.now());
+}
+
+// The port the request came in on, when it came on a socket.
+function localPort(request: FastifyRequest): number | undefined {
+  const port = (request.raw.socket as { localPort?: unknown } | undefined)?.localPort;
+  return typeof port === 'number' ? port : undefined;
+}
+
 // Whether a request asks for server-sent events.
 function acceptsEventStream(request: HttpRequest): boolean {
   return [request.headers.accept].flat().some((value) => value?.includes('text/event-stream') === true);
@@ -302,6 +323,9 @@ export class HttpListener implements IListener, IInjectable {
   private server: FastifyInstance | null = null;
   private readonly name: string;
   private readonly builtInResponses: Readonly<Record<string, number>>;
+  private readonly telemetry: ITelemetry;
+  private readonly durations: IHistogram;
+  private readonly active: IUpDownCounter;
 
   /**
    * @param context The execution context, in which a streaming call's run
@@ -321,6 +345,15 @@ export class HttpListener implements IListener, IInjectable {
     this.sessionMapping = options.session;
     this.name = extension.name ?? 'HTTP';
     this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
+    this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.durations = this.telemetry.histogram('http.server.request.duration', {
+      description: 'Duration of HTTP server requests',
+      duration: true,
+    });
+    this.active = this.telemetry.upDownCounter('http.server.active_requests', {
+      description: 'Number of active HTTP server requests',
+      unit: '{request}',
+    });
   }
 
   getId(): string {
@@ -448,7 +481,7 @@ export class HttpListener implements IListener, IInjectable {
         handler: (request, reply) => {
           const httpRequest = toHttpRequest(request);
           const fields = route.getFields();
-          return this.inExecution(execute, httpRequest, fields, async (execution) => {
+          return this.inExecution(execute, request, httpRequest, route, fields, async (execution, span) => {
             const { method, path } = httpRequest;
             this.events.emit('request.received', { ...fields, method, path });
             // A request that asks for server-sent events may be answered with
@@ -460,6 +493,9 @@ export class HttpListener implements IListener, IInjectable {
             const answered = await this.outcome(route, execution, workflowResolver, stream);
             if (stream?.isClosed() === true) {
               const { handler, workflow, agent } = answered.data;
+              // The stream had started, with a 200, when its client went away.
+              span.setAttributes({ 'tessere.outcome': 'cancelled' });
+              this.answered(span, request, route, 200, answered.data);
               this.events.emit('request.cancelled', {
                 ...fields,
                 ...idsOf({ handler, workflow, agent } as Record<string, string | undefined>),
@@ -473,6 +509,7 @@ export class HttpListener implements IListener, IInjectable {
             // hasn't is checked.
             const streamed = stream?.isOpen() === true;
             const outcome = streamed ? answered : await this.checked(route, answered, execution);
+            this.answered(span, request, route, outcome.response.statusCode, outcome.data);
             this.events.emit(outcome.event, {
               ...fields,
               ...outcome.data,
@@ -499,7 +536,7 @@ export class HttpListener implements IListener, IInjectable {
     // another method, with the methods it does allow (LHTTP-014), and 404
     // otherwise (LSN-004). Both are handled in an execution of their own too.
     server.setNotFoundHandler((request, reply) =>
-      this.inExecution(execute, toHttpRequest(request), {}, async (execution) => {
+      this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, span) => {
         // Fastify's types leave out that findRoute gives null for no route.
         const allowed: string[] = METHODS.filter(
           (method) => (server.findRoute({ method, url: request.url }) as unknown) !== null,
@@ -511,6 +548,7 @@ export class HttpListener implements IListener, IInjectable {
           allow.length === 0
             ? outcome.response
             : { ...outcome.response, headers: { ...outcome.response.headers, allow: allow.join(', ') } };
+        this.answered(span, request, undefined, response.statusCode, outcome.data);
         this.events.emit(outcome.event, {
           ...outcome.data,
           method: request.method,
@@ -526,7 +564,7 @@ export class HttpListener implements IListener, IInjectable {
     // a body that is not valid JSON, keeps the 4xx status Fastify gives it.
     // Anything else is unexpected.
     server.setErrorHandler((error, request, reply) =>
-      this.inExecution(execute, toHttpRequest(request), {}, async (execution) => {
+      this.inExecution(execute, request, toHttpRequest(request), undefined, {}, async (execution, span) => {
         const status = (error as { statusCode?: unknown }).statusCode;
         const statusCode = typeof status === 'number' && status >= 400 && status < 500 ? status : 500;
         const fields = { method: request.method, path: pathOf(request) };
@@ -545,6 +583,7 @@ export class HttpListener implements IListener, IInjectable {
         } else {
           outcome = await this.builtIn(statusCode, execution, 'request.malformed', { error: messageOf(error) });
         }
+        this.answered(span, request, undefined, outcome.response.statusCode, outcome.data);
         this.events.emit(outcome.event, {
           ...outcome.data,
           ...fields,
@@ -585,25 +624,88 @@ export class HttpListener implements IListener, IInjectable {
   // session mapping (EXC-004). A mapping that fails does not fail the request:
   // the runtime says what went wrong, and the listener reports it first, in
   // that execution. `fields` names the route, for a request that matches one.
+  //
+  // The request has a server span (OBS-003), from when it arrived until it
+  // is answered, a stream included, which continues the trace its caller
+  // sent, if any. It is named for its route, `GET /orders/{id}`, or for its
+  // method alone when it matches none. Everything the execution does runs in
+  // it, its events included.
   private inExecution<T>(
     execute: ExecutionStarter,
+    raw: FastifyRequest,
     request: HttpRequest,
+    route: Route | undefined,
     fields: Readonly<Record<string, string>>,
-    fn: (execution: Execution) => Promise<T>,
+    fn: (execution: Execution, span: ISpan) => Promise<T>,
   ): Promise<T> {
     const values = this.extension.errorsInScope === true ? { request, errors: undefined } : { request };
     return execute({ values, session: this.sessionMapping }, (execution) => {
-      const { sessionError } = execution;
-      if (sessionError !== undefined) {
-        const { method, path } = request;
-        this.events.emit('session.unmapped', {
-          ...fields,
-          method,
-          path,
-          error: sessionError,
-        });
-      }
-      return fn(execution);
+      const { method, path } = request;
+      const span = this.telemetry.startSpan(route === undefined ? method : `${method} ${route.getPath()}`, {
+        kind: 'server',
+        parent: this.telemetry.extract(request.headers),
+        startTime: arrivedAt(raw),
+        attributes: {
+          'http.request.method': method,
+          'http.route': route?.getPath(),
+          'url.path': path,
+          'url.scheme': 'http',
+          'server.port': localPort(raw),
+          'tessere.session.id': execution.session.id,
+          'tessere.route.id': fields.route,
+          'tessere.operation.id': fields.operation,
+        },
+      });
+      const counted = { 'http.request.method': method, 'url.scheme': 'http' };
+      this.active.add(1, counted);
+      return span.run(async () => {
+        try {
+          const { sessionError } = execution;
+          if (sessionError !== undefined) {
+            this.events.emit('session.unmapped', {
+              ...fields,
+              method,
+              path,
+              error: sessionError,
+            });
+          }
+          return await fn(execution, span);
+        } catch (error) {
+          span.fail(error);
+          throw error;
+        } finally {
+          span.end();
+          this.active.add(-1, counted);
+        }
+      });
+    });
+  }
+
+  // What a request's span and the duration of requests say once it is
+  // answered: its status, and the handler that answered, if it has an id. A
+  // 5xx fails the span; a 4xx is the client's, so it doesn't (OBS-003).
+  private answered(
+    span: ISpan,
+    request: FastifyRequest,
+    route: Route | undefined,
+    statusCode: number,
+    data: Readonly<Record<string, unknown>>,
+  ): void {
+    const failed = statusCode >= 500;
+    span.setAttributes({
+      'http.response.status_code': statusCode,
+      'tessere.handler.id': typeof data.handler === 'string' ? data.handler : undefined,
+    });
+    if (failed) {
+      span.fail(String(statusCode));
+    }
+    this.durations.record(durationOf(request), {
+      'http.request.method': request.method,
+      'http.route': route?.getPath(),
+      'http.response.status_code': statusCode,
+      'url.scheme': 'http',
+      'error.type': failed ? String(statusCode) : undefined,
+      'tessere.component.id': this.id,
     });
   }
 

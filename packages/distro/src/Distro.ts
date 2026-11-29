@@ -323,8 +323,8 @@ function updateRoots(document: Document, found: readonly TesserePackage[], chang
 
 // The shared services: those whose package is no longer a dependency go, with
 // their entries among the expression engines and the event subscribers, and
-// as what gives `process`, and those the packages declare that aren't there
-// yet come (CORE-044).
+// as what gives `process` or the telemetry, and those the packages declare
+// that aren't there yet come (CORE-044).
 function updateServices(
   document: Document,
   found: readonly TesserePackage[],
@@ -378,10 +378,12 @@ function updateServices(
       return false;
     });
   }
-  const named = document.get('process', true);
-  if (named !== undefined && removedRef(named) !== undefined) {
-    document.delete('process');
-    changes.push(`- process ${String(valueOf(named))}`);
+  for (const key of ['process', 'telemetry'] as const) {
+    const named = document.get(key, true);
+    if (named !== undefined && removedRef(named) !== undefined) {
+      document.delete(key);
+      changes.push(`- ${key} ${String(valueOf(named))}`);
+    }
   }
   const data = document.toJS() as ServiceDefinitionData;
   for (const [name, service] of Object.entries(data.services ?? {})) {
@@ -421,7 +423,10 @@ function updateServices(
         }
       }
       if (declared.process === true) {
-        addProcess(document, name, changes, warnings);
+        addNamed(document, 'process', name, changes, warnings);
+      }
+      if (declared.telemetry === true) {
+        addNamed(document, 'telemetry', name, changes, warnings);
       }
     }
   }
@@ -460,17 +465,25 @@ function addEngine(
 }
 
 // Names a new shared service as what gives the values a script's Config
-// reads as `process` (CORE-045), unless another service does.
-function addProcess(document: Document, service: string, changes: string[], warnings: string[]): void {
-  const taken = document.get('process');
+// reads as `process` (CORE-045), or as the telemetry provider (CORE-047),
+// unless another service is named there.
+function addNamed(
+  document: Document,
+  key: 'process' | 'telemetry',
+  service: string,
+  changes: string[],
+  warnings: string[],
+): void {
+  const taken = document.get(key);
   if (taken !== undefined) {
+    const what = key === 'process' ? "doesn't give it" : "isn't it";
     warnings.push(
-      `process is ${textOf(taken)} already, so the shared service ${service} doesn't give it: name one of them in process`,
+      `${key} is ${textOf(taken)} already, so the shared service ${service} ${what}: name one of them in ${key}`,
     );
     return;
   }
-  document.set('process', `@${service}`);
-  changes.push(`+ process @${service}`);
+  document.set(key, `@${service}`);
+  changes.push(`+ ${key} @${service}`);
 }
 
 // What update would make of a distribution's service definition, and the

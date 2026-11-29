@@ -11,17 +11,21 @@ import type {
   LogRecord,
   ScopeKey,
   Session,
+  TraceIds,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, LogLevel } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, RecordingTelemetry } from '@tessere/core';
 import type { AppLogTarget } from '.';
 import { AppLog, Logger } from '.';
 
 type Frame = { session?: Session; scope: ExecutionScope; values: ReadonlyMap<ScopeKey<unknown>, unknown> };
 
 // An execution context as the runtime's, on AsyncLocalStorage, whose
-// executions the tests start with session ids of their own.
+// executions the tests start with session ids of their own, and whose trace
+// is that of the telemetry it is given.
 class Sessions implements IExecutionContext {
   private readonly storage = new AsyncLocalStorage<Frame>();
+
+  constructor(private readonly telemetry?: RecordingTelemetry) {}
 
   session(): Session | undefined {
     return this.frame().session;
@@ -37,6 +41,10 @@ class Sessions implements IExecutionContext {
 
   get<T>(key: ScopeKey<T>): T | undefined {
     return this.frame().values.get(key) as T | undefined;
+  }
+
+  trace(): TraceIds | undefined {
+    return this.telemetry?.current();
   }
 
   within<T>(scope: ExecutionScope, fn: () => T): T {
@@ -173,6 +181,47 @@ describe('Logger', () => {
     expect(Object.keys(records[0]?.workflow ?? {})).toEqual(['id']);
     expect(Object.keys(records[2]?.session ?? {})).toEqual(['id']);
     expect(Object.keys(records[3] ?? {})).toEqual(['timestamp', 'level', 'stream', 'message']);
+  });
+
+  it('records the trace and span of the code that logged, if one is current (LOG-034)', async () => {
+    const sink = new MemorySink();
+    const telemetry = new RecordingTelemetry();
+    const logger = new Logger(undefined, new Sessions(telemetry), [sink]);
+    logger.info('outside');
+    await telemetry.handle('Workflow', 'order').span('workflow order', {}, async () => {
+      logger.info('in the workflow');
+      await telemetry.handle('ConnectorStep', 'stock').span('step stock', {}, () => {
+        logger.info('in a step');
+      });
+    });
+    // The records are delivered later, and keep the spans they were written in.
+    await logger.flush();
+    const [outside, inWorkflow, inStep] = sink.batches.flat();
+    const [workflow, step] = telemetry.spans;
+    expect(Object.keys(outside ?? {})).not.toContain('trace');
+    expect(inWorkflow?.trace).toEqual({ id: workflow?.traceId, spanId: workflow?.spanId, sampled: true });
+    expect(inStep?.trace).toEqual({ id: workflow?.traceId, spanId: step?.spanId, sampled: true });
+  });
+
+  it('gives a layout the trace of a record as log.trace', async () => {
+    const sink = new MemorySink();
+    const telemetry = new RecordingTelemetry();
+    const logger = new Logger({
+      context: new Sessions(telemetry),
+      system: {
+        sinks: [sink],
+        layout: {
+          trace: { id: resolver(({ log }) => (log as LogRecord).trace?.id) },
+          span: { id: resolver(({ log }) => (log as LogRecord).trace?.spanId) },
+        },
+      },
+    });
+    await telemetry.handle('Workflow').span('work', {}, () => {
+      logger.info('traced');
+    });
+    await logger.flush();
+    const [span] = telemetry.spans;
+    expect(sink.outputs.flat()).toEqual([{ trace: { id: span?.traceId }, span: { id: span?.spanId } }]);
   });
 
   it('calls a log factory, and awaits the promise it returns', async () => {
@@ -382,6 +431,10 @@ class Values implements IExecutionContext {
   }
 
   get<T>(_key: ScopeKey<T>): T | undefined {
+    return undefined;
+  }
+
+  trace(): undefined {
     return undefined;
   }
 

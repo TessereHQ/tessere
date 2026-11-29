@@ -1,0 +1,822 @@
+import { createServer, type Server } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { context, trace } from '@opentelemetry/api';
+import { AsyncLocalStorageContextManager } from '@opentelemetry/context-async-hooks';
+import { InMemorySpanExporter, SimpleSpanProcessor, TracerProvider } from '@opentelemetry/sdk-trace';
+import { NOOP_TELEMETRY, type ILogger, type TelemetryService } from '@tessere/core';
+import { OpenTelemetry } from './OpenTelemetry';
+
+// These tests run the real SDK and its exporters, against a receiver of the
+// test's own that speaks OTLP over HTTP (NFR-017), mostly as JSON, which the
+// tests read. A flush exports all the engine holds.
+
+type AnyValue = {
+  stringValue?: string;
+  intValue?: number | string;
+  doubleValue?: number;
+  boolValue?: boolean;
+  arrayValue?: { values?: AnyValue[] };
+  kvlistValue?: { values?: KeyValue[] };
+};
+type KeyValue = { key: string; value: AnyValue };
+type Resource = { attributes: KeyValue[] };
+type Scope = { name: string; version?: string };
+type OtlpSpan = {
+  traceId: string;
+  spanId: string;
+  parentSpanId?: string;
+  name: string;
+  kind: number;
+  startTimeUnixNano: string;
+  endTimeUnixNano: string;
+  attributes: KeyValue[];
+  status?: { code?: number; message?: string };
+  links?: { traceId: string; spanId: string }[];
+};
+type DataPoint = {
+  attributes: KeyValue[];
+  sum?: number;
+  count?: number | string;
+  explicitBounds?: number[];
+  asDouble?: number;
+  asInt?: number | string;
+};
+type OtlpMetric = {
+  name: string;
+  description?: string;
+  unit?: string;
+  histogram?: { dataPoints: DataPoint[] };
+  sum?: { dataPoints: DataPoint[]; isMonotonic?: boolean };
+};
+type OtlpLogRecord = {
+  severityNumber?: number;
+  severityText?: string;
+  body?: AnyValue;
+  attributes: KeyValue[];
+  traceId?: string;
+  spanId?: string;
+  flags?: number;
+  eventName?: string;
+  timeUnixNano?: string;
+};
+type Received = { path: string; contentType: string | undefined; body: Buffer };
+
+// A value as JavaScript has it, from OTLP's JSON.
+function valueOf(value: AnyValue): unknown {
+  if (value.stringValue !== undefined) {
+    return value.stringValue;
+  }
+  if (value.intValue !== undefined) {
+    return Number(value.intValue);
+  }
+  if (value.doubleValue !== undefined) {
+    return value.doubleValue;
+  }
+  if (value.boolValue !== undefined) {
+    return value.boolValue;
+  }
+  if (value.arrayValue !== undefined) {
+    return (value.arrayValue.values ?? []).map(valueOf);
+  }
+  if (value.kvlistValue !== undefined) {
+    return attributesOf(value.kvlistValue.values ?? []);
+  }
+  return undefined;
+}
+
+function attributesOf(attributes: KeyValue[]): Record<string, unknown> {
+  return Object.fromEntries(attributes.map(({ key, value }) => [key, valueOf(value)]));
+}
+
+class Receiver {
+  readonly received: Received[] = [];
+  /** The status of every answer. */
+  status = 200;
+  url = '';
+  private readonly server: Server = createServer((request, response) => {
+    const chunks: Buffer[] = [];
+    request.on('data', (chunk: Buffer) => chunks.push(chunk));
+    request.on('end', () => {
+      const contentType = request.headers['content-type'];
+      this.received.push({ path: request.url ?? '', contentType, body: Buffer.concat(chunks) });
+      const json = contentType?.includes('json') === true;
+      response.writeHead(this.status, { 'content-type': json ? 'application/json' : 'application/x-protobuf' });
+      response.end(json ? '{}' : '');
+    });
+  });
+
+  async start(): Promise<void> {
+    await new Promise<void>((resolve) => this.server.listen(0, '127.0.0.1', resolve));
+    this.url = `http://127.0.0.1:${(this.server.address() as AddressInfo).port}`;
+  }
+
+  stop(): Promise<void> {
+    return new Promise((resolve) =>
+      this.server.close(() => {
+        resolve();
+      }),
+    );
+  }
+
+  private bodies<T>(path: string): T[] {
+    return this.received
+      .filter((request) => request.path === path)
+      .map((request) => JSON.parse(request.body.toString('utf8')) as T);
+  }
+
+  spans(): (OtlpSpan & { scope: Scope; resource: Resource })[] {
+    type Request = { resourceSpans: { resource: Resource; scopeSpans: { scope: Scope; spans: OtlpSpan[] }[] }[] };
+    return this.bodies<Request>('/v1/traces').flatMap(({ resourceSpans }) =>
+      resourceSpans.flatMap(({ resource, scopeSpans }) =>
+        scopeSpans.flatMap(({ scope, spans }) => spans.map((span) => ({ ...span, scope, resource }))),
+      ),
+    );
+  }
+
+  span(name: string): OtlpSpan & { scope: Scope; resource: Resource } {
+    const found = this.spans().find((span) => span.name === name);
+    if (found === undefined) {
+      throw new Error(
+        `No span named ${name}: ${this.spans()
+          .map((span) => span.name)
+          .join(', ')}`,
+      );
+    }
+    return found;
+  }
+
+  metric(name: string): OtlpMetric {
+    type Request = { resourceMetrics: { scopeMetrics: { metrics: OtlpMetric[] }[] }[] };
+    const found = this.bodies<Request>('/v1/metrics')
+      .flatMap(({ resourceMetrics }) => resourceMetrics.flatMap(({ scopeMetrics }) => scopeMetrics))
+      .flatMap(({ metrics }) => metrics)
+      .find((metric) => metric.name === name);
+    if (found === undefined) {
+      throw new Error(`No metric named ${name}`);
+    }
+    return found;
+  }
+
+  logs(): (OtlpLogRecord & { scope: Scope; resource: Resource })[] {
+    type Request = {
+      resourceLogs: { resource: Resource; scopeLogs: { scope: Scope; logRecords: OtlpLogRecord[] }[] }[];
+    };
+    return this.bodies<Request>('/v1/logs').flatMap(({ resourceLogs }) =>
+      resourceLogs.flatMap(({ resource, scopeLogs }) =>
+        scopeLogs.flatMap(({ scope, logRecords }) => logRecords.map((record) => ({ ...record, scope, resource }))),
+      ),
+    );
+  }
+}
+
+type Written = { level: keyof ILogger; message: string; event?: unknown };
+
+// A system log that keeps what is written to it.
+function systemLog(): { log: ILogger; written: Written[] } {
+  const written: Written[] = [];
+  const at =
+    (level: keyof ILogger) =>
+    (message: string, event?: unknown): void => {
+      written.push(event === undefined ? { level, message } : { level, message, event });
+    };
+  return {
+    log: {
+      trace: at('trace'),
+      debug: at('debug'),
+      info: at('info'),
+      warn: at('warn'),
+      error: at('error'),
+      fatal: at('fatal'),
+    },
+    written,
+  };
+}
+
+const SERVICE: TelemetryService = {
+  name: 'orders',
+  version: '1.2.0',
+  distribution: { name: '@tessere/tessere', version: '0.1.0' },
+};
+
+const CONNECTOR = { type: 'HttpConnector', id: 'shop', package: { name: '@tessere/connector-http', version: '0.1.0' } };
+
+const TRACEPARENT = '00-4bf92f3577b34da6a3ce929d0e0e4736-00f067aa0ba902b7-01';
+
+let receiver: Receiver;
+let engine: OpenTelemetry | undefined;
+let saved: Record<string, string | undefined>;
+
+// A started engine, which `afterEach` flushes.
+async function started(service: TelemetryService = SERVICE, log = systemLog().log): Promise<OpenTelemetry> {
+  engine = new OpenTelemetry('true');
+  await engine.start(service, log);
+  return engine;
+}
+
+beforeEach(async () => {
+  saved = Object.fromEntries(Object.entries(process.env).filter(([name]) => name.startsWith('OTEL_')));
+  for (const name of Object.keys(saved)) {
+    Reflect.deleteProperty(process.env, name);
+  }
+  receiver = new Receiver();
+  await receiver.start();
+  process.env.OTEL_EXPORTER_OTLP_ENDPOINT = receiver.url;
+  process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
+});
+
+afterEach(async () => {
+  await engine?.flush();
+  engine = undefined;
+  await receiver.stop();
+  for (const name of Object.keys(process.env).filter((key) => key.startsWith('OTEL_'))) {
+    Reflect.deleteProperty(process.env, name);
+  }
+  Object.assign(process.env, saved);
+  jest.restoreAllMocks();
+});
+
+describe('OpenTelemetry', () => {
+  describe('its switch', () => {
+    it.each([[undefined], [''], ['false'], [' FALSE '], [false]])(
+      'is off for %p: it records nothing, and starts nothing',
+      async (value) => {
+        const { log, written } = systemLog();
+        engine = new OpenTelemetry(value);
+
+        expect(engine.forComponent(CONNECTOR)).toBe(NOOP_TELEMETRY);
+        expect(engine.logs).toBe('dropped');
+        await engine.start(SERVICE, log);
+
+        expect(written).toEqual([{ level: 'debug', message: 'Telemetry is off' }]);
+        expect(engine.logs).toBe('dropped');
+        expect(engine.current()).toBeUndefined();
+      },
+    );
+
+    it('is read in any case', async () => {
+      engine = new OpenTelemetry(' TRUE ');
+      const handle = engine.forComponent(CONNECTOR);
+      await engine.start(SERVICE, systemLog().log);
+
+      expect(handle.enabled).toBe(true);
+    });
+
+    it('fails the start, not the construction, on a value that is neither true nor false', async () => {
+      engine = new OpenTelemetry('yes');
+
+      await expect(engine.start(SERVICE, systemLog().log)).rejects.toThrow(
+        "'yes' is not a telemetry switch: use true or false, as in TESSERE_TELEMETRY=true",
+      );
+      expect(engine.forComponent(CONNECTOR)).toBe(NOOP_TELEMETRY);
+    });
+
+    it('gives way to OTEL_SDK_DISABLED', async () => {
+      process.env.OTEL_SDK_DISABLED = 'true';
+      const { log, written } = systemLog();
+      engine = new OpenTelemetry(true);
+      const handle = engine.forComponent(CONNECTOR);
+      await engine.start(SERVICE, log);
+
+      expect(handle.enabled).toBe(false);
+      expect(written).toEqual([{ level: 'info', message: 'Telemetry is off, since OTEL_SDK_DISABLED is true' }]);
+      await handle.span('call', {}, () => undefined);
+      await engine.flush();
+      expect(receiver.received).toEqual([]);
+    });
+  });
+
+  it('writes what it exports, and where, to the system log, and warns about variables it cannot use', async () => {
+    process.env.OTEL_TRACES_EXPORTER = 'zipkin';
+    process.env.OTEL_METRICS_EXPORTER = 'none';
+    process.env.OTEL_TRACES_SAMPLER = 'traceidratio';
+    process.env.OTEL_TRACES_SAMPLER_ARG = '0.5';
+    process.env.OTEL_SERVICE_NAME = 'checkout';
+    const { log, written } = systemLog();
+    await started(SERVICE, log);
+
+    expect(written).toEqual([
+      {
+        level: 'warn',
+        message:
+          'Telemetry: OTEL_TRACES_EXPORTER names zipkin, which is not an exporter of the engine: otlp, console or none',
+      },
+      {
+        level: 'info',
+        message: 'Telemetry is on',
+        event: {
+          service: 'checkout',
+          instance: expect.stringMatching(/^[0-9a-f-]{36}$/),
+          traces: 'none',
+          metrics: 'none',
+          logs: `${receiver.url}/v1/logs (http/json)`,
+          sampler: 'traceidratio 0.5',
+          propagators: 'tracecontext',
+        },
+      },
+    ]);
+  });
+
+  it('starts once', async () => {
+    const { log, written } = systemLog();
+    const telemetry = await started(SERVICE, log);
+    await telemetry.start(SERVICE, log);
+
+    expect(written.filter(({ message }) => message === 'Telemetry is on')).toHaveLength(1);
+  });
+
+  describe('spans', () => {
+    it('exports spans with their parents, kinds, attributes and component', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+
+      await handle.span(
+        'GET /orders',
+        { kind: 'server', attributes: { 'http.request.method': 'GET', left: undefined } },
+        async (span) => {
+          span.setAttributes({ 'http.response.status_code': 200, tags: ['a', 'b'] });
+          await handle.span('SELECT orders', { kind: 'client' }, () => Promise.resolve());
+        },
+      );
+      await telemetry.flush();
+
+      const server = receiver.span('GET /orders');
+      const client = receiver.span('SELECT orders');
+      expect(server.kind).toBe(2);
+      expect(client.kind).toBe(3);
+      expect(client.traceId).toBe(server.traceId);
+      expect(client.parentSpanId).toBe(server.spanId);
+      expect(server.parentSpanId).toBeFalsy();
+      expect(attributesOf(server.attributes)).toEqual({
+        'tessere.component.type': 'HttpConnector',
+        'tessere.component.id': 'shop',
+        'http.request.method': 'GET',
+        'http.response.status_code': 200,
+        tags: ['a', 'b'],
+      });
+      expect(server.scope).toEqual({ name: '@tessere/connector-http', version: '0.1.0' });
+    });
+
+    it('marks a span failed with the error type and message, and throws the error on', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent({ type: 'Workflow' });
+      const error = Object.assign(new Error('The order is not there'), { code: 'NOT_FOUND' });
+
+      await expect(
+        handle.span('workflow orders', {}, () => {
+          throw error;
+        }),
+      ).rejects.toBe(error);
+      const status = handle.startSpan('status');
+      status.fail('503');
+      status.end();
+      await telemetry.flush();
+
+      const failed = receiver.span('workflow orders');
+      expect(failed.status).toEqual({ code: 2, message: 'The order is not there' });
+      expect(attributesOf(failed.attributes)).toMatchObject({ 'error.type': 'NOT_FOUND' });
+      // A component without a package is its own scope, and one without an
+      // id has no tessere.component.id.
+      expect(failed.scope.name).toBe('Workflow');
+      expect(attributesOf(failed.attributes)['tessere.component.id']).toBeUndefined();
+      expect(receiver.span('status').status).toEqual({ code: 2 });
+      expect(attributesOf(receiver.span('status').attributes)).toMatchObject({ 'error.type': '503' });
+    });
+
+    it('ends a span whose start it was given on the clock of its start, never before it', async () => {
+      const warnings = jest.spyOn(console, 'warn').mockImplementation(() => undefined);
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+
+      const arrived = performance.timeOrigin + performance.now();
+      handle.startSpan('arrived', { kind: 'server', startTime: arrived }).end();
+      // A start in the future, from a clock that runs ahead.
+      handle.startSpan('ahead', { startTime: arrived + 60_000 }).end();
+      await telemetry.flush();
+
+      expect(warnings).not.toHaveBeenCalled();
+      for (const name of ['arrived', 'ahead']) {
+        const { startTimeUnixNano, endTimeUnixNano } = receiver.span(name);
+        expect(BigInt(endTimeUnixNano)).toBeGreaterThanOrEqual(BigInt(startTimeUnixNano));
+      }
+    });
+
+    it('renames a span, and does nothing to one that has ended', async () => {
+      const telemetry = await started();
+      const span = telemetry.forComponent(CONNECTOR).startSpan('GET', { startTime: Date.now() - 1000 });
+      span.setName('GET /orders/{id}');
+      expect(span.isRecording()).toBe(true);
+      span.end();
+      span.setName('changed');
+      span.setAttributes({ late: true });
+      span.fail(new Error('late'));
+      span.end();
+
+      expect(span.isRecording()).toBe(false);
+      await telemetry.flush();
+      const ended = receiver.span('GET /orders/{id}');
+      expect(attributesOf(ended.attributes).late).toBeUndefined();
+      expect(ended.status?.code ?? 0).toBe(0);
+    });
+
+    it('continues an incoming trace, and writes the trace of the code running now into outgoing calls', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+      const parent = handle.extract({ traceparent: TRACEPARENT });
+      const carrier: Record<string, string> = {};
+
+      expect(parent).toBeDefined();
+      await handle.span('POST /orders', { kind: 'server', parent }, (span) => {
+        expect(span.isRecording()).toBe(true);
+        handle.inject(carrier);
+      });
+      await telemetry.flush();
+
+      const server = receiver.span('POST /orders');
+      expect(server.traceId).toBe('4bf92f3577b34da6a3ce929d0e0e4736');
+      expect(server.parentSpanId).toBe('00f067aa0ba902b7');
+      expect(carrier).toEqual({ traceparent: `00-${server.traceId}-${server.spanId}-01` });
+    });
+
+    it('reads a trace context from headers as a list, and nothing from one that is not one', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+
+      expect(handle.extract({ traceparent: [TRACEPARENT] })).toBeDefined();
+      expect(handle.extract({ traceparent: 'not a trace' })).toBeUndefined();
+      expect(handle.extract({})).toBeUndefined();
+    });
+
+    it('starts a trace of its own for a root span, linked to the trace it would have continued', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent({ type: 'ScheduleListener', id: 'nightly' });
+      const parent = handle.extract({ traceparent: TRACEPARENT });
+      const other = handle.extract({ traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' });
+      const links = other === undefined ? [] : [other];
+
+      await handle.span('outer', {}, () =>
+        handle.span('schedule nightly', { root: true, parent, links }, () => undefined),
+      );
+      await telemetry.flush();
+
+      const root = receiver.span('schedule nightly');
+      expect(root.traceId).not.toBe('4bf92f3577b34da6a3ce929d0e0e4736');
+      expect(root.traceId).not.toBe(receiver.span('outer').traceId);
+      expect(root.parentSpanId).toBeFalsy();
+      expect(root.links?.map(({ traceId, spanId }) => ({ traceId, spanId }))).toEqual([
+        { traceId: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7' },
+        { traceId: '0af7651916cd43dd8448eb211c80319c', spanId: 'b7ad6b7169203331' },
+      ]);
+    });
+
+    it('forwards no baggage, unless OTEL_PROPAGATORS names it', async () => {
+      const incoming = { traceparent: TRACEPARENT, baggage: 'tenant=acme' };
+      const forwarded = async (): Promise<Record<string, string>> => {
+        const telemetry = await started();
+        const handle = telemetry.forComponent(CONNECTOR);
+        const carrier: Record<string, string> = {};
+        await handle.span('call', { parent: handle.extract(incoming) }, () => {
+          handle.inject(carrier);
+        });
+        await telemetry.flush();
+        return carrier;
+      };
+
+      expect(Object.keys(await forwarded())).toEqual(['traceparent']);
+      process.env.OTEL_PROPAGATORS = 'tracecontext,baggage';
+      expect(await forwarded()).toMatchObject({ baggage: 'tenant=acme' });
+    });
+
+    it('gives the trace and span of the code running now', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+      let current: ReturnType<OpenTelemetry['current']>;
+
+      expect(telemetry.current()).toBeUndefined();
+      await handle.span('call', {}, async () => {
+        await Promise.resolve();
+        current = telemetry.current();
+      });
+      await telemetry.flush();
+
+      const span = receiver.span('call');
+      expect(current).toEqual({ traceId: span.traceId, spanId: span.spanId, sampled: true });
+    });
+
+    it('propagates the trace of a span that is not sampled, and exports nothing of it', async () => {
+      process.env.OTEL_TRACES_SAMPLER = 'always_off';
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+      const carrier: Record<string, string> = {};
+
+      await handle.span('call', {}, (span) => {
+        expect(span.isRecording()).toBe(false);
+        expect(telemetry.current()?.sampled).toBe(false);
+        handle.inject(carrier);
+      });
+      await telemetry.flush();
+
+      expect(carrier.traceparent).toMatch(/^00-[0-9a-f]{32}-[0-9a-f]{16}-00$/);
+      expect(receiver.spans()).toEqual([]);
+    });
+
+    it('sends OTLP as protobuf by default', async () => {
+      delete process.env.OTEL_EXPORTER_OTLP_PROTOCOL;
+      process.env.OTEL_METRICS_EXPORTER = 'none';
+      const telemetry = await started();
+
+      await telemetry.forComponent(CONNECTOR).span('protobuf span', {}, () => undefined);
+      await telemetry.flush();
+
+      const [request] = receiver.received;
+      expect(request?.path).toBe('/v1/traces');
+      expect(request?.contentType).toBe('application/x-protobuf');
+      expect(request?.body.includes('protobuf span')).toBe(true);
+    });
+  });
+
+  it('gives every span the resource of its process', async () => {
+    const telemetry = await started({ ...SERVICE, worker: { number: 2, count: 4 } });
+    await telemetry.forComponent(CONNECTOR).span('call', {}, () => undefined);
+    await telemetry.flush();
+
+    const resource = attributesOf(receiver.span('call').resource.attributes);
+    expect(resource).toMatchObject({
+      'service.name': 'orders',
+      'service.version': '1.2.0',
+      'service.instance.id': expect.stringMatching(/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/),
+      'telemetry.distro.name': '@tessere/tessere',
+      'telemetry.distro.version': '0.1.0',
+      'telemetry.sdk.name': 'opentelemetry',
+      'tessere.worker': 2,
+      'process.pid': process.pid,
+    });
+  });
+
+  it("takes OTEL_SERVICE_NAME and OTEL_RESOURCE_ATTRIBUTES over the script's title", async () => {
+    process.env.OTEL_SERVICE_NAME = 'checkout';
+    process.env.OTEL_RESOURCE_ATTRIBUTES = 'deployment.environment.name=production,service.version=9';
+    const telemetry = await started();
+    await telemetry.forComponent(CONNECTOR).span('call', {}, () => undefined);
+    await telemetry.flush();
+
+    expect(attributesOf(receiver.span('call').resource.attributes)).toMatchObject({
+      'service.name': 'checkout',
+      'service.version': '9',
+      'deployment.environment.name': 'production',
+    });
+  });
+
+  it('is live: a handle made before the start records once the engine has started', async () => {
+    engine = new OpenTelemetry('true');
+    const handle = engine.forComponent(CONNECTOR);
+    const requests = handle.counter('tessere.test.requests', { description: 'Requests', unit: '{request}' });
+
+    expect(handle.enabled).toBe(false);
+    let before = 0;
+    await handle.span('before', {}, (span) => {
+      before += 1;
+      expect(span.isRecording()).toBe(false);
+    });
+    expect(handle.startSpan('before').isRecording()).toBe(false);
+    expect(handle.extract({ traceparent: TRACEPARENT })).toBeUndefined();
+    requests.add(5);
+
+    await engine.start(SERVICE, systemLog().log);
+    expect(handle.enabled).toBe(true);
+    await handle.span('after', {}, () => undefined);
+    requests.add(2);
+    await engine.flush();
+
+    expect(before).toBe(1);
+    expect(receiver.spans().map(({ name }) => name)).toEqual(['after']);
+    expect(receiver.metric('tessere.test.requests').sum?.dataPoints[0]?.asDouble).toBe(2);
+  });
+
+  describe('metrics', () => {
+    it("exports a duration in seconds, into the buckets of OpenTelemetry's HTTP conventions", async () => {
+      const telemetry = await started();
+      const duration = telemetry
+        .forComponent(CONNECTOR)
+        .histogram('http.client.request.duration', { description: 'How long requests take', duration: true });
+
+      duration.record(1500, { 'http.request.method': 'GET', left: undefined });
+      duration.record(500, { 'http.request.method': 'GET' });
+      await telemetry.flush();
+
+      const metric = receiver.metric('http.client.request.duration');
+      expect(metric).toMatchObject({ description: 'How long requests take', unit: 's' });
+      const [point] = metric.histogram?.dataPoints ?? [];
+      expect(point?.sum).toBe(2);
+      expect(Number(point?.count)).toBe(2);
+      expect(attributesOf(point?.attributes ?? [])).toEqual({ 'http.request.method': 'GET' });
+      expect(point?.explicitBounds).toEqual([
+        0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10,
+      ]);
+    });
+
+    it('takes the buckets an instrument gives, in the unit it records', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+
+      handle
+        .histogram('tessere.test.duration', { description: 'Durations', duration: true, buckets: [100, 1000] })
+        .record(250);
+      handle
+        .histogram('tessere.test.tokens', { description: 'Tokens', unit: '{token}', buckets: [10, 100] })
+        .record(42);
+      await telemetry.flush();
+
+      expect(receiver.metric('tessere.test.duration').histogram?.dataPoints[0]?.explicitBounds).toEqual([0.1, 1]);
+      const tokens = receiver.metric('tessere.test.tokens');
+      expect(tokens.unit).toBe('{token}');
+      expect(tokens.histogram?.dataPoints[0]).toMatchObject({ sum: 42, explicitBounds: [10, 100] });
+    });
+
+    it('counts with counters and up-down counters', async () => {
+      const telemetry = await started();
+      const handle = telemetry.forComponent(CONNECTOR);
+
+      const skipped = handle.counter('tessere.test.skipped', { description: 'Skipped' });
+      skipped.add(2);
+      skipped.add(3);
+      const active = handle.upDownCounter('tessere.test.active', { description: 'Active', unit: '{request}' });
+      active.add(1);
+      active.add(1);
+      active.add(-1);
+      await telemetry.flush();
+
+      expect(receiver.metric('tessere.test.skipped').sum).toMatchObject({ isMonotonic: true });
+      expect(receiver.metric('tessere.test.skipped').sum?.dataPoints[0]?.asDouble).toBe(5);
+      expect(receiver.metric('tessere.test.active').sum).toMatchObject({ isMonotonic: false });
+      expect(receiver.metric('tessere.test.active').sum?.dataPoints[0]?.asDouble).toBe(1);
+    });
+
+    it('asks an observer for its values when metrics are collected, even one given before the start', async () => {
+      engine = new OpenTelemetry('true');
+      const handle = engine.forComponent({ type: 'PostgresConnector', id: 'db' });
+      handle.observableUpDownCounter('db.client.connection.count', { description: 'Connections' }, (record) => {
+        record(3, { 'db.client.connection.state': 'idle' });
+        record(1, { 'db.client.connection.state': 'used' });
+      });
+      await engine.start(SERVICE, systemLog().log);
+      handle.observableUpDownCounter('tessere.test.later', { description: 'Later' }, (record) => {
+        record(7);
+      });
+      await engine.flush();
+
+      const points = receiver.metric('db.client.connection.count').sum?.dataPoints ?? [];
+      expect(
+        points.map(({ attributes, asDouble }) => [attributesOf(attributes)['db.client.connection.state'], asDouble]),
+      ).toEqual(
+        expect.arrayContaining([
+          ['idle', 3],
+          ['used', 1],
+        ]),
+      );
+      expect(receiver.metric('tessere.test.later').sum?.dataPoints[0]?.asDouble).toBe(7);
+    });
+  });
+
+  describe('log records', () => {
+    const record = {
+      timestamp: Date.parse('2026-11-29T09:30:12.418Z'),
+      severityNumber: 9,
+      severityText: 'INFO',
+      body: 'The request was answered',
+      eventName: 'request.completed',
+      attributes: {
+        'tessere.log.stream': 'app',
+        'tessere.event.data': { route: 'get-order', statusCode: 200 },
+        left: undefined,
+      },
+      trace: { id: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true },
+    };
+
+    it('are waiting until the engine starts, exported once it has, and dropped once it stops', async () => {
+      engine = new OpenTelemetry('true');
+      expect(engine.logs).toBe('waiting');
+      await engine.start(SERVICE, systemLog().log);
+      expect(engine.logs).toBe('exported');
+      await engine.flush();
+      expect(engine.logs).toBe('dropped');
+    });
+
+    it('are exported for sink-otel, with their trace, event and attributes, as they are given', async () => {
+      const telemetry = await started();
+
+      await telemetry.exportLogs([record], { name: '@tessere/sink-otel' });
+
+      const [exported] = receiver.logs();
+      expect(exported).toMatchObject({
+        severityNumber: 9,
+        severityText: 'INFO',
+        traceId: '4bf92f3577b34da6a3ce929d0e0e4736',
+        spanId: '00f067aa0ba902b7',
+        flags: 1,
+        eventName: 'request.completed',
+        timeUnixNano: '1795944612418000000',
+        scope: { name: '@tessere/sink-otel' },
+      });
+      expect(valueOf(exported?.body ?? {})).toBe('The request was answered');
+      expect(attributesOf(exported?.attributes ?? [])).toEqual({
+        'tessere.log.stream': 'app',
+        'tessere.event.data': { route: 'get-order', statusCode: 200 },
+      });
+      expect(attributesOf(exported?.resource.attributes ?? [])).toMatchObject({ 'service.name': 'orders' });
+    });
+
+    it('reject when the export fails', async () => {
+      const telemetry = await started();
+      receiver.status = 400;
+
+      await expect(telemetry.exportLogs([record], { name: '@tessere/sink-otel' })).rejects.toThrow();
+    });
+
+    it('are dropped while OTEL_LOGS_EXPORTER is none', async () => {
+      process.env.OTEL_LOGS_EXPORTER = 'none';
+      process.env.OTEL_METRICS_EXPORTER = 'none';
+      const telemetry = await started();
+
+      expect(telemetry.logs).toBe('dropped');
+      await telemetry.exportLogs([record], { name: '@tessere/sink-otel' });
+      await telemetry.flush();
+      expect(receiver.received).toEqual([]);
+    });
+  });
+
+  it('reports a failed export on stderr, once for each kind in an interval, and never to the system log', async () => {
+    process.env.OTEL_METRICS_EXPORTER = 'none';
+    process.env.OTEL_LOGS_EXPORTER = 'none';
+    process.env.OTEL_BSP_MAX_EXPORT_BATCH_SIZE = '1';
+    receiver.status = 400;
+    const failures = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const { log, written } = systemLog();
+    const telemetry = await started(SERVICE, log);
+    const handle = telemetry.forComponent(CONNECTOR);
+
+    await handle.span('first', {}, () => undefined);
+    await handle.span('second', {}, () => undefined);
+    await telemetry.flush();
+    // The SDK reports a failure a few turns after the export settles.
+    await new Promise((resolve) => setImmediate(resolve));
+
+    expect(receiver.received.length).toBeGreaterThan(1);
+    expect(failures).toHaveBeenCalledTimes(1);
+    expect(failures.mock.calls[0]?.[0]).toMatch(/^Telemetry failed to export: Bad Request \(400\)/);
+    expect(written.filter(({ level }) => level !== 'info')).toEqual([]);
+  });
+
+  it('stops recording once flushed', async () => {
+    const telemetry = await started();
+    const handle = telemetry.forComponent(CONNECTOR);
+    await telemetry.flush();
+    await telemetry.flush();
+
+    expect(handle.enabled).toBe(false);
+    expect(telemetry.current()).toBeUndefined();
+    const carrier: Record<string, string> = {};
+    handle.inject(carrier);
+    expect(carrier).toEqual({});
+    await handle.span('late', {}, () => undefined);
+    expect(receiver.spans()).toEqual([]);
+  });
+
+  describe('in library mode', () => {
+    it("records through the application's SDK, and registers nothing of its own", async () => {
+      const exporter = new InMemorySpanExporter();
+      const provider = new TracerProvider({ spanProcessors: [new SimpleSpanProcessor({ exporter })] });
+      trace.setGlobalTracerProvider(provider);
+      context.setGlobalContextManager(new AsyncLocalStorageContextManager().enable());
+      try {
+        const { log, written } = systemLog();
+        engine = new OpenTelemetry(true, { register: false });
+        const handle = engine.forComponent(CONNECTOR);
+        await engine.start(SERVICE, log);
+
+        await handle.span('outer', {}, () => handle.span('inner', {}, () => undefined));
+        await engine.exportLogs(
+          [{ timestamp: Date.now(), severityNumber: 9, severityText: 'INFO', body: 'x', attributes: {} }],
+          {
+            name: '@tessere/sink-otel',
+          },
+        );
+        await engine.flush();
+        // The application's provider is still the global one.
+        trace.getTracer('app').startSpan('the application').end();
+
+        const spans = exporter.getFinishedSpans();
+        expect(spans.map(({ name }) => name)).toEqual(['inner', 'outer', 'the application']);
+        expect(spans[0]?.parentSpanContext?.spanId).toBe(spans[1]?.spanContext().spanId);
+        expect(written).toEqual([
+          { level: 'info', message: "Telemetry is on, through the application's OpenTelemetry SDK" },
+        ]);
+        expect(receiver.received).toEqual([]);
+      } finally {
+        await provider.shutdown();
+        trace.disable();
+        context.disable();
+      }
+    });
+  });
+});

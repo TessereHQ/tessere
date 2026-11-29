@@ -9,7 +9,7 @@ export const TYPE = 'HaltStep';
  * What a HaltStep may take besides its id. It has no description and no
  * `Result`, since its result is the workflow's.
  */
-export type HaltStepOptions = Pick<StepOptions, 'condition' | 'logLevel'> & {
+export type HaltStepOptions = Pick<StepOptions, 'condition' | 'logLevel' | 'source'> & {
   /** Produces the workflow's result. Undefined for `null`. */
   resolver?: IResolver | undefined;
 };
@@ -28,7 +28,7 @@ export class HaltStep extends AbstractStep {
   private readonly resolver: IResolver | undefined;
 
   constructor(id: string, options: HaltStepOptions = {}) {
-    super(id, TYPE, { condition: options.condition, logLevel: options.logLevel });
+    super(id, TYPE, { condition: options.condition, logLevel: options.logLevel, source: options.source });
     this.resolver = options.resolver;
   }
 

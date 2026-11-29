@@ -31,6 +31,13 @@ Its `Config` takes `uri` and `database`, both required, `user`, `password`, `tls
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **Each attempt** of an operation is in a client span of its own, named for its operation and its collection, `find orders`, with `db.system.name` (`mongodb`), `db.namespace`, `db.collection.name`, `db.operation.name`, `tessere.query.id`, and `server.address` and `server.port` for a `mongodb://` uri with one host: one with several, or a `mongodb+srv://` one, names a deployment rather than a server. A failure fails the span with the connector's code as `error.type`, and MongoDB's code, if it gave one, as `db.response.status_code`. No filter, document or value is on it.
+- **`db.client.operation.duration`**, a histogram of the duration of each attempt, with the span's attributes, `error.type` and `db.response.status_code` for one that failed, and `tessere.component.id`.
+
 ## Status
 
 Implemented as above. Its unit tests need no database. They run it around a stand-in for the driver's client: every request, operation, document, parameter, value, failure, retry, timeout, check and setting. And they run it with the real driver against a stand-in for MongoDB's server that speaks its wire protocol, [src/Driver.test.ts](src/Driver.test.ts), to show the commands the connector sends and what it makes of the driver's cursors, values and errors, a deployment it can't reach included. It hasn't run against MongoDB itself, which is for end-to-end tests, and neither has [examples/hello-mongodb](../../../examples/hello-mongodb/index.tess), whose script `tessere validate` accepts. Not yet done: transactions, health, tools for agents, and debug points; see the [proposal's open questions](../../../docs/proposals/mongodb.md#12-open-questions).

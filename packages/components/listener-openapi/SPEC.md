@@ -75,6 +75,12 @@ The HTTP listener's events, with `operation` beside `route`; `response.invalid` 
 
 To be specified: how the component implements the debug points of the listener interface (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+The listener's requests are handled by the HTTP listener it runs, which it gives its own handle, so they have the HTTP listener's spans and metrics ([listener-http SPEC](../listener-http/SPEC.md#telemetry)), with `tessere.operation.id`, the operation's operationId, beside `tessere.route.id`.
+
 ## Status
 
 `OpenApiListener`, `OpenApiRoute` and the check of each operation implement section 2, on the HTTP listener, for OpenAPI 3.0 and 3.1 in one file. They are tested with stand-in workflows and executions over real HTTP, and the runtime's tests run a script and a document like those of [examples/hello-openapi](../../../examples/hello-openapi/index.tess) end to end. Not yet done, as section 15 of the proposal lists: documents in several files, other media types of bodies, `security`, `Accept`, serving the document, and checking routes against the document when the script is validated.

@@ -213,6 +213,7 @@ types:
         - $events
         - logLevel
         - $formats
+        - $telemetry
     types:
       # Inside an agent's Tools, Workflow means the call of a workflow, not a
       # workflow: Workflow(@my-workflow).
@@ -278,7 +279,7 @@ types:
       required: [agent]
       additionalProperties: false
     construct:
-      args: [$id, description, agent, params, Result, condition, logLevel]
+      args: [$id, description, agent, params, Result, condition, logLevel, $source]
 
   # Asks a model once, in a workflow (AGT-030). Inside an agent's run, such as
   # in a workflow that is one of its tools, it spends from the run's budget
@@ -306,4 +307,4 @@ types:
       required: [model, prompt]
       additionalProperties: false
     construct:
-      args: [$id, description, model, instructions, prompt, Result, condition, logLevel, $formats, $context]
+      args: [$id, description, model, instructions, prompt, Result, condition, logLevel, $formats, $context, $source]

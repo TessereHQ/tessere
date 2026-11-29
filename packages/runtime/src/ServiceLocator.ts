@@ -7,9 +7,12 @@ import type {
   IEventSubscriber,
   IExpressionEngine,
   IProcessValues,
+  ITelemetry,
+  ITelemetryProvider,
   SchemaFormats,
 } from '@tessere/core';
-import { argumentNames, linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
+import { isTelemetryProvider, NOOP_TELEMETRY } from '@tessere/core';
+import { argumentNames, linkManifest, readManifest, readPackage, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
 import type { Manifest, ManifestArgument, ManifestType } from '@tessere/manifest';
 import { parse } from 'yaml';
@@ -47,12 +50,19 @@ export type ServiceDefinition = {
    * as `process` (CORE-045). Undefined for a distribution that gives none.
    */
   process?: string;
+  /**
+   * The shared service, as `@Name`, that components record their telemetry
+   * through (CORE-047). Undefined for a distribution without telemetry.
+   */
+  telemetry?: string;
 };
 
 /** A component package: its manifest, and the module that implements it. */
 export type ComponentPackage = {
   /** The package name, such as `@tessere/listener-http`. */
   name: string;
+  /** The package's version, which names it in the telemetry it records. Undefined if not known. */
+  version?: string | undefined;
   manifest: Manifest;
   /** The package's exports, which include the classes its manifest names. */
   module: Readonly<Record<string, unknown>>;
@@ -75,6 +85,12 @@ export type ServiceLocatorOptions = {
    * distribution that gives none.
    */
   process?: IProcessValues | undefined;
+  /**
+   * The shared service components record their telemetry through, which
+   * gives each one its handle as `$telemetry` (CORE-047). Undefined for none:
+   * each handle then records nothing.
+   */
+  telemetry?: ITelemetryProvider | undefined;
   /**
    * The executions of the service (EXC-002), which components receive as
    * `$context`. Give the store the shared services were created with, if any
@@ -183,8 +199,9 @@ async function loadComponent(file: string, entry: ServiceDefinition['components'
 
   const entryPoint = createRequire(file).resolve(name);
   const module = (await import(pathToFileURL(entryPoint).href)) as Module;
+  const { version } = (await readPackage(name, file)).metadata;
 
-  return { name, manifest, module };
+  return { name, version, manifest, module };
 }
 
 // Creates the shared services a definition declares (CORE-024), each once and
@@ -313,6 +330,11 @@ export class ServiceLocator implements IServiceLocator {
    */
   readonly context: ExecutionContextStore;
   private readonly types = new Map<string, ResolvedType>();
+  /**
+   * The shared service components record their telemetry through, which the
+   * runtime starts when it starts a service (CORE-047). Undefined for none.
+   */
+  readonly telemetry: ITelemetryProvider | undefined;
   private readonly services: Readonly<Record<string, unknown>>;
   private readonly subscribers: readonly IEventSubscriber[];
   private readonly checker = new ValuesChecker();
@@ -336,11 +358,14 @@ export class ServiceLocator implements IServiceLocator {
       engines,
       subscribers = [],
       process: processValues,
+      telemetry,
       context = new ExecutionContextStore(),
     } = options;
     this.services = services;
     this.subscribers = subscribers;
+    this.telemetry = telemetry;
     this.context = context;
+    context.useTelemetry(telemetry);
     this.wiring = {
       rootType: root,
       ...(testRoot === undefined ? {} : { testRootType: testRoot }),
@@ -487,6 +512,23 @@ export class ServiceLocator implements IServiceLocator {
       processValues = values;
     }
 
+    // So is the service components record their telemetry through
+    // (CORE-047).
+    let telemetry: ITelemetryProvider | undefined;
+    if (definition.telemetry !== undefined) {
+      const name = definition.telemetry.replace(/^@/, '');
+      if (!Object.hasOwn(services, name)) {
+        throw new Error(`The telemetry '${definition.telemetry}' is not a shared service of the distribution`);
+      }
+      const provider = services[name];
+      if (!isTelemetryProvider(provider)) {
+        throw new Error(
+          `The telemetry '${definition.telemetry}' does not implement ITelemetryProvider: forComponent(), current(), start() and flush()`,
+        );
+      }
+      telemetry = provider;
+    }
+
     return new ServiceLocator({
       root: definition.root,
       testRoot: definition.testRoot,
@@ -495,6 +537,7 @@ export class ServiceLocator implements IServiceLocator {
       engines: { default: definition.expressions.default, engines },
       subscribers,
       process: processValues,
+      telemetry,
       context,
     });
   }
@@ -532,12 +575,13 @@ export class ServiceLocator implements IServiceLocator {
     // the methods it lists, in order (CORE-020). `$target` is the instance
     // the block's reference id refers to, `$source` where the block is
     // written, `$events` the instance's own
-    // emitter (FW-012), created once, `$formats` the formats of the
-    // distribution (SCH-021), and `$context` the service's executions
-    // (EXC-002).
+    // emitter (FW-012), created once, `$telemetry` its own telemetry handle
+    // (FW-016), created once, `$formats` the formats of the distribution
+    // (SCH-021), and `$context` the service's executions (EXC-002).
     // An object of names gives an object of their values, without those that
     // are undefined.
     let emitter: EventEmitter | undefined;
+    let telemetry: ITelemetry | undefined;
     const argument = (arg: ManifestArgument): unknown => {
       if (typeof arg !== 'string') {
         const entries = Object.entries(arg).map(([key, name]) => [key, argument(name ?? key)] as const);
@@ -560,6 +604,16 @@ export class ServiceLocator implements IServiceLocator {
       if (arg === '$events') {
         emitter ??= new EventEmitter(name, id, declarationsOf(type, properties), this.subscribers, this.context);
         return emitter;
+      }
+      if (arg === '$telemetry') {
+        const { package: component } = resolved;
+        telemetry ??=
+          this.telemetry?.forComponent({
+            type: name,
+            id,
+            package: { name: component.name, version: component.version },
+          }) ?? NOOP_TELEMETRY;
+        return telemetry;
       }
       if (arg === '$context') {
         return this.context;
@@ -584,16 +638,27 @@ export class ServiceLocator implements IServiceLocator {
     return instance;
   }
 
-  /** Flushes shared services that hold anything back, such as the logger. */
+  /**
+   * Flushes shared services that hold anything back, such as the logger, and
+   * then the telemetry provider, last, since what the others deliver may go
+   * through it (FW-017).
+   */
   async close(): Promise<void> {
     await Promise.allSettled(
       Object.values(this.services).map(async (service) => {
         const flush = (service as { flush?: unknown } | null)?.flush;
-        if (typeof flush === 'function') {
+        if (service !== this.telemetry && typeof flush === 'function') {
           await (flush as () => Promise<void>).call(service);
         }
       }),
     );
+    try {
+      await this.telemetry?.flush();
+    } catch (error) {
+      // A provider that fails to flush must not stop the service from
+      // stopping; the rest is flushed already.
+      console.error('The telemetry failed to flush:', error);
+    }
   }
 
   // A type by its qualified name. A nested type, such as `HttpListener/Route`,

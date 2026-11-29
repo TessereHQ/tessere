@@ -1,4 +1,5 @@
-import type { Config, IConnector, IEventEmitter } from '@tessere/core';
+import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
+import { NOOP_TELEMETRY } from '@tessere/core';
 import type {
   AbstractCursor,
   Collection,
@@ -84,6 +85,21 @@ export type MongodbConnectorRequest = {
 // What events and errors name an operation by: its query's id, if it is one,
 // its collection and its name.
 type Label = { query?: string; collection?: string; operation?: string };
+
+// The server telemetry names, from a uri with one host: its name and port.
+// A uri with several hosts, or a mongodb+srv one, names a deployment rather
+// than a server, so neither is given.
+function serverOf(uri: string | undefined): { address?: string; port?: number } {
+  if (uri?.startsWith('mongodb://') !== true) {
+    return {};
+  }
+  try {
+    const url = new URL(uri);
+    return url.hostname === '' ? {} : { address: url.hostname, port: url.port === '' ? 27017 : Number(url.port) };
+  } catch {
+    return {};
+  }
+}
 
 // An attempt that failed: whether it was because it took too long, and if
 // so, whether no server was known all the while, so that nothing was sent.
@@ -324,6 +340,7 @@ export class MongodbConnector implements IConnector {
   private readonly db: Db;
   private readonly database: string;
   private readonly queries: readonly MongodbQuery[];
+  private readonly durations: IHistogram;
   private readonly readOnly: boolean;
   private readonly timeout: number;
   private readonly maxDocuments: number;
@@ -340,6 +357,9 @@ export class MongodbConnector implements IConnector {
   private unknownSince: number | undefined = Number.NEGATIVE_INFINITY;
 
   /**
+   * @param telemetry The connector's `$telemetry`: a client span for each
+   *   attempt of an operation, and the durations of operations (OBS-003,
+   *   OBS-004). Undefined to record nothing.
    * @throws MongodbConnectorConfigError if the settings don't say where the
    *   deployment is, say a thing twice, or a setting is not valid; or if the
    *   connector is readOnly and one of its queries writes.
@@ -350,7 +370,12 @@ export class MongodbConnector implements IConnector {
     private readonly config: MongodbConnectorConfig,
     queries: readonly MongodbQuery[] | undefined,
     private readonly events: IEventEmitter<MongodbConnectorEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
+    this.durations = telemetry.histogram('db.client.operation.duration', {
+      description: 'Duration of database client operations',
+      duration: true,
+    });
     this.queries = queries ?? [];
     this.readOnly = this.flag('readOnly', false);
     this.verify = this.flag('verify', true);
@@ -663,7 +688,9 @@ export class MongodbConnector implements IConnector {
   private async attempts(operation: Operation, filled: Filled, label: Label): Promise<MongodbConnectorResponse> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.deadline((signal) => this.run(operation, filled, signal));
+        return await this.traced(operation, label, () =>
+          this.deadline((signal) => this.run(operation, filled, signal)),
+        );
       } catch (error) {
         if (attempt > this.retryCount || !this.repeatable(error, operation.writes)) {
           throw error;
@@ -680,6 +707,46 @@ export class MongodbConnector implements IConnector {
           await sleep(this.retryDelay);
         }
       }
+    }
+  }
+
+  // One attempt in a client span of its own, named for its operation and its
+  // collection, `find orders` (OBS-003). Neither a filter nor a document is
+  // on it. A failure fails the span with the connector's code for it, and
+  // MongoDB's own, if MongoDB gave one.
+  private async traced(
+    operation: Operation,
+    label: Label,
+    fn: () => Promise<MongodbConnectorResponse>,
+  ): Promise<MongodbConnectorResponse> {
+    const server = serverOf(this.config.uri);
+    const attributes: TelemetryAttributes = {
+      'db.system.name': 'mongodb',
+      'db.namespace': this.database,
+      'db.collection.name': operation.collection,
+      'db.operation.name': operation.operation,
+      'server.address': server.address,
+      'server.port': server.port,
+      'tessere.query.id': label.query,
+    };
+    const span = this.telemetry.startSpan(`${operation.operation} ${operation.collection}`, {
+      kind: 'client',
+      attributes,
+    });
+    const start = performance.now();
+    let failure: TelemetryAttributes = {};
+    try {
+      return await span.run(fn);
+    } catch (error) {
+      const known = this.failure(error, operation.writes);
+      const code = known.fields.serverCode;
+      failure = { 'error.type': known.code, 'db.response.status_code': code === undefined ? undefined : String(code) };
+      span.setAttributes(failure);
+      span.fail(known);
+      throw error;
+    } finally {
+      span.end();
+      this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
     }
   }
 

@@ -66,6 +66,10 @@ class Runtime implements IExecutionContext {
     return this.storage.getStore()?.values.get(key) as T | undefined;
   }
 
+  trace(): undefined {
+    return undefined;
+  }
+
   within<T>(scope: ExecutionScope, fn: () => T): T {
     const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
     return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);

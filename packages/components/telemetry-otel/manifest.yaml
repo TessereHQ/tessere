@@ -1,0 +1,11 @@
+# The component manifest of @tessere/telemetry-otel (CORE-016). It provides no
+# types to scripts. Its service is the telemetry provider a distribution names
+# under `telemetry` (CORE-047), which `tessere-distro update` wires, switched
+# by TESSERE_TELEMETRY: off unless it is true (OBS-005).
+types: {}
+
+services:
+  Telemetry:
+    export: OpenTelemetry
+    args: ['%env(TESSERE_TELEMETRY)%']
+    telemetry: true

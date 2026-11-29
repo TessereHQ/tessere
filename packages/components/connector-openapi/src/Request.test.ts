@@ -239,6 +239,7 @@ describe('a request that matches the document', () => {
         ],
         eventPath: '/stock/{item}',
         eventFields: { operationId: 'getStock' },
+        spanAttributes: { 'tessere.operation.id': 'getStock' },
       },
     });
   });

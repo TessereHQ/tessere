@@ -207,7 +207,7 @@ The root block, `Project`, gives a [`Project`](../packages/components/project/sr
 
 ### Starting
 
-`Processor.start` gets the project's config and starts each listener with three things:
+Once the script is valid, and before it is built, `Runtime.start` starts the distribution's telemetry provider, if it has one, so that what components do while they are built, such as checking their queries, is recorded too. `Processor.start` then gets the project's config and starts each listener with three things:
 
 - a **workflow resolver**, a function that runs a workflow by id: `(id, params) => project.getWorkflow(id).run(params, config)`. Listeners never see the project.
 - the **config**, for the listener's own expressions.
@@ -230,7 +230,7 @@ A workflow that throws gives a 500, and so does a request that no handler answer
 
 ### Stopping
 
-On Ctrl+C or SIGTERM, the `tessere` command stops the service. `Processor.stop` stops each listener, which lets requests in progress finish (by default within 10 seconds). Then the distribution flushes the logger.
+On Ctrl+C or SIGTERM, the `tessere` command stops the service. `Processor.stop` stops each listener, which lets requests in progress finish (by default within 10 seconds). Then the service locator closes the connectors, flushes the shared services, the logger among them, and flushes the telemetry provider last, so that it exports what the logger's last records gave it.
 
 ## Working in the repository
 
@@ -463,6 +463,7 @@ Each entry of `construct.args`, and of the `args` of each of `construct.calls`, 
 | `$target`                         | For a block whose id is a reference, `Type(@id)`, the instance of the definition it refers to    |
 | `$attributes`                     | All of the block's attributes as one object, for a type whose keys are open-ended, as `Config`   |
 | `$events`                         | The instance's event emitter ([Events](#events))                                                 |
+| `$telemetry`                      | The instance's telemetry handle, an `ITelemetry` ([Telemetry](#telemetry))                       |
 | `@Name`                           | The shared service of that name, from the service definition                                     |
 | An object of these, by key        | One object with the value of each, without those that are `undefined`; `{ store }` names `store` |
 
@@ -507,6 +508,34 @@ Whether something is an event or a system record:
 | The operator has to act: a port in use, a sink failing, a drain timing out | The author or an end user wants to follow it: a request, a workflow, a step |
 | It is a fault the script didn't cause, such as a bug in a component        | It is an outcome of the script's own logic, including its errors            |
 
+### Telemetry
+
+A component records its spans and metrics through its telemetry handle, an `ITelemetry` from Core, which it receives by naming `$telemetry` in `construct.args`. The handle names the instance in all it records, and records into whatever telemetry provider the distribution wires, such as OpenTelemetry's ([telemetry](distro.md#telemetry) in the distribution guide). Without one, the handle is `NOOP_TELEMETRY`, which records nothing and costs a function call: default the constructor's parameter to it, so that code that creates the component with `new` doesn't have to give one. Never import `@opentelemetry/api` in a component: the contract keeps components apart from the technology, as `ILogger` does from where records go.
+
+Record a span where the component already knows that work starts and ends, around the call it makes or the event it handles. `span` runs a function in a new span, a child of the current one, ends it when the function settles, and marks it failed if it throws:
+
+```ts
+const response = await this.telemetry.span(
+  method,
+  { kind: 'client', attributes: { 'http.request.method': method, 'url.full': url } },
+  async (span) => {
+    const headers: Record<string, string> = {};
+    this.telemetry.inject(headers); // traceparent, so the trace goes on in the system called
+    const response = await fetch(url, { method, headers });
+    span.setAttributes({ 'http.response.status_code': response.status });
+    return response;
+  },
+);
+```
+
+- **A listener** starts the span of each event it handles, with `kind: 'server'`, and continues the caller's trace with `parent: this.telemetry.extract(headers)`. Run the execution inside it, with `span.run`, so that what the event's workflows record are its children, and its events' records carry its ids. A listener that nothing calls, such as a schedule, gives `root: true`.
+- **Names** follow OpenTelemetry's conventions where it has them, such as `GET /orders/{id}` for a request: few distinct values, never a value of the event. Its attributes describe the work, never the data it handles: no bodies, headers, query strings, parameters, rows, prompts or results (NFR-002).
+- **Failures** go through `span.fail(error)`, which sets `error.type` from the error's code. Fail a span for what is the component's or its system's fault, not a 4xx, which is the client's.
+- **Metrics** are instruments the handle gives, `histogram`, `counter`, `upDownCounter` and `observableUpDownCounter`, taken once, in the constructor. A duration is recorded in milliseconds, with `duration: true`, and exported in seconds. Their attributes are few: ids, methods, routes, outcomes, never a session.
+- **Costly attributes** are built only when `span.isRecording()` is true, which is false while telemetry is off or the trace isn't sampled.
+
+Names of spans, attributes and metrics are part of the component's public interface, as its events' are: list them in a `Telemetry` section of its SPEC. Test them with Core's `RecordingTelemetry`, which keeps what a component records, with the parents of its spans: give the component `telemetry.handle('HttpConnector', 'shop')`, and read `telemetry.named('GET')` or `telemetry.values('http.client.request.duration')`.
+
 ### The system log
 
 A component writes to the system log through the shared logger, which it receives by naming `'@Logger'` in `construct.args`. `ILogger` has a method for each level, `trace` to `fatal`, which takes a message and optional details, or a `LogFactory` for them:
@@ -549,6 +578,7 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 
 - **An execution context** on `AsyncLocalStorage`, as the runtime's `ExecutionContextStore`, which components can't import, and **a recording emitter** that keeps each event with the execution context it was emitted in: see [workflow's tests](../packages/components/workflow/src/index.test.ts).
 - **A memory sink**, which keeps each batch it is given: see [logger's tests](../packages/components/logger/src/index.test.ts).
+- **A recording telemetry**, Core's `RecordingTelemetry`, which keeps the spans and the values a component records: see [the HTTP connector's tests](../packages/components/connector-http/src/index.test.ts).
 - **Creating a type through the service locator**, to test the manifest and the class together: see [the runtime's tests](../packages/runtime/src/ServiceLocator.test.ts).
 - **Running a script end to end** with the runtime engine: see [the runtime's tests](../packages/runtime/src/Runtime.test.ts), on a distribution of their own, and [the components' end-to-end tests](../packages/qa/src/Components.test.ts), in `packages/qa` (NFR-019).
 
@@ -557,29 +587,31 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 - `README.md`: how to use the package, for script authors, or for engineers if it provides no types.
 - `SPEC.md`: what the package must do, as requirements, and a Status section that says what is implemented. Every component has one (NFR-011); see [packages/components/SPEC.md](../packages/components/SPEC.md).
 - `manifest.yaml`: a `description` for each type, and comments for anything a schema can't say.
-- A component of the Standard Distribution also lists its events in the [logger SPEC, section 6.4](../packages/components/logger/SPEC.md#64-events-of-the-standard-components), and its blocks in the [Reference](reference.md#blocks).
+- A component of the Standard Distribution also lists its events in the [logger SPEC, section 6.4](../packages/components/logger/SPEC.md#64-events-of-the-standard-components), its blocks in the [Reference](reference.md#blocks), and its spans and metrics in the Reference's [Telemetry](reference.md#telemetry).
 
 ## Core contracts
 
 `@tessere/core` defines what the other packages share. Its [SPEC](../packages/core/SPEC.md) has the requirements.
 
-| Contract            | Methods                                                                                               | Implemented by                                                   | Used by                              |
-| ------------------- | ----------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------- | ------------------------------------ |
-| `IListener`         | `getId`, `getDescription`, `getType`, `getConfig`, `start(context)`, `stop()`                         | Listeners, such as `HttpListener`                                | `Processor`                          |
-| `IConnector`        | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`, and `close()` if it holds something | Connectors, such as `HttpConnector`                              | `ConnectorStep`                      |
-| `IToolProvider`     | `listTools(signal)`, `callTool(name, args, signal)`                                                   | Connectors whose system offers tools, such as `McpConnector`     | Agents, through `Connector(@id)`     |
-| `IWorkflow`         | `getId`, `getDescription`, `getSignature`, `run(params, config)`                                      | `Workflow`, `Agent`                                              | The workflow resolver, agents' tools |
-| `IProject`          | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`           | The root type, `Project`                                         | `Processor`                          |
-| `WorkflowResolver`  | `(workflowId, params) => Promise<result>`                                                             | `Processor`                                                      | Listeners                            |
-| `IResolver`         | `resolve(context)`                                                                                    | Expression engines, and the builder for plain values             | Components with run-time values      |
-| `IExpressionEngine` | `scan`, `check(source)`, `compile(source, scope)`                                                     | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder              |
-| `ILogger`           | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                                    | `Logger` in `@tessere/logger`                                    | Every component, for the system log  |
-| `IExecutionContext` | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)`      | `ExecutionContextStore` in `@tessere/runtime`                    | The workflow, the logger             |
-| `ExecutionStarter`  | `(input, fn) => result`, where `fn` receives the `Execution`                                          | `Processor`                                                      | Listeners                            |
-| `ILogSink`          | `write(records)`, `flush()`                                                                           | Sinks, such as `ConsoleSink`                                     | The logger                           |
-| `IEventEmitter`     | `emit(name, data)`                                                                                    | The runtime, one per instance                                    | Components that declare events       |
-| `IEventSubscriber`  | `receive(event)`                                                                                      | `Logger`, and any subscriber a distribution adds                 | The runtime                          |
-| `DomainError`       | An `Error` subclass with a stable `code`                                                              | Components' expected errors                                      | Workflows, listeners                 |
+| Contract             | Methods                                                                                                      | Implemented by                                                   | Used by                              |
+| -------------------- | ------------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------- | ------------------------------------ |
+| `IListener`          | `getId`, `getDescription`, `getType`, `getConfig`, `start(context)`, `stop()`                                | Listeners, such as `HttpListener`                                | `Processor`                          |
+| `IConnector`         | `getId`, `getDescription`, `getType`, `getConfig`, `do(request)`, and `close()` if it holds something        | Connectors, such as `HttpConnector`                              | `ConnectorStep`                      |
+| `IToolProvider`      | `listTools(signal)`, `callTool(name, args, signal)`                                                          | Connectors whose system offers tools, such as `McpConnector`     | Agents, through `Connector(@id)`     |
+| `IWorkflow`          | `getId`, `getDescription`, `getSignature`, `run(params, config)`                                             | `Workflow`, `Agent`                                              | The workflow resolver, agents' tools |
+| `IProject`           | `getTitle`, `getConfig`, `getListeners`, `getConnectors`, `getWorkflows`, `getWorkflow(id)`                  | The root type, `Project`                                         | `Processor`                          |
+| `WorkflowResolver`   | `(workflowId, params) => Promise<result>`                                                                    | `Processor`                                                      | Listeners                            |
+| `IResolver`          | `resolve(context)`                                                                                           | Expression engines, and the builder for plain values             | Components with run-time values      |
+| `IExpressionEngine`  | `scan`, `check(source)`, `compile(source, scope)`                                                            | `@tessere/expression-javascript`, `@tessere/expression-mustache` | The DSL and the builder              |
+| `ILogger`            | `trace`, `debug`, `info`, `warn`, `error`, `fatal`                                                           | `Logger` in `@tessere/logger`                                    | Every component, for the system log  |
+| `IExecutionContext`  | `session()`, `values()`, `scope()`, `get(key)`, `within(scope, fn)`, `withValue(key, value, fn)`             | `ExecutionContextStore` in `@tessere/runtime`                    | The workflow, the logger             |
+| `ExecutionStarter`   | `(input, fn) => result`, where `fn` receives the `Execution`                                                 | `Processor`                                                      | Listeners                            |
+| `ILogSink`           | `write(records)`, `flush()`                                                                                  | Sinks, such as `ConsoleSink`                                     | The logger                           |
+| `IEventEmitter`      | `emit(name, data)`                                                                                           | The runtime, one per instance                                    | Components that declare events       |
+| `IEventSubscriber`   | `receive(event)`                                                                                             | `Logger`, and any subscriber a distribution adds                 | The runtime                          |
+| `ITelemetry`         | `span`, `startSpan`, `extract`, `inject`, `histogram`, `counter`, `upDownCounter`, `observableUpDownCounter` | A telemetry provider, one per instance                           | Components that record telemetry     |
+| `ITelemetryProvider` | `forComponent(component)`, `current()`, `start(service, log)`, `flush()`                                     | `OpenTelemetry` in `@tessere/telemetry-otel`                     | The runtime, the logger              |
+| `DomainError`        | An `Error` subclass with a stable `code`                                                                     | Components' expected errors                                      | Workflows, listeners                 |
 
 Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the runtime doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).
 

@@ -90,10 +90,11 @@ async function evaluate(layout: unknown, context: ExecutionValues): Promise<unkn
 }
 
 // The fields of a record that tie it to the code that wrote it (LOG-003).
-type ContextFields = Pick<LogRecord, 'component' | 'session' | 'workflow'>;
+type ContextFields = Pick<LogRecord, 'component' | 'session' | 'workflow' | 'trace'>;
 
 // A record's session and workflow, from the session context of the code that
-// writes it (LOG-006), with the names a layout reads them by (LOG-029).
+// writes it (LOG-006), and its trace and span, if one is current (LOG-034),
+// with the names a layout reads them by (LOG-029).
 function contextFields(context: IExecutionContext): ContextFields {
   const fields: ContextFields = {};
   const session = context.session();
@@ -103,6 +104,10 @@ function contextFields(context: IExecutionContext): ContextFields {
   const { workflowId, stepId } = context.scope();
   if (workflowId !== undefined) {
     fields.workflow = stepId === undefined ? { id: workflowId } : { id: workflowId, stepId };
+  }
+  const trace = context.trace();
+  if (trace !== undefined) {
+    fields.trace = { id: trace.traceId, spanId: trace.spanId, sampled: trace.sampled };
   }
   return fields;
 }

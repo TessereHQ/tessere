@@ -1,4 +1,5 @@
 import type { IResolver } from './Resolver';
+import type { TraceIds } from './Telemetry';
 
 /**
  * The session of an execution (EXC-001): `id`, which the runtime makes and
@@ -57,6 +58,11 @@ export interface IExecutionContext {
   scope(): ExecutionScope;
   /** The value set under `key` for the code running now, if any. */
   get<T>(key: ScopeKey<T>): T | undefined;
+  /**
+   * The trace and span of the code running now, from the service's telemetry
+   * provider. Undefined while no span is current, or without telemetry.
+   */
+  trace(): TraceIds | undefined;
   /** Runs `fn` with `scope` added to the current scope, in the same execution. */
   within<T>(scope: ExecutionScope, fn: () => T): T;
   /** Runs `fn` with `value` set under `key`, in the same execution and scope. */

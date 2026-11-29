@@ -7,12 +7,13 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  ITelemetry,
   ListenerContext,
   Session,
   WorkflowRequest,
 } from '@tessere/core';
 import { Handler, HttpResponder, WorkflowCall } from '@tessere/listener-http';
-import { WorkflowParamsError } from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type { CheckError } from '@tessere/listener-http';
 import { OpenApiListener } from './OpenApiListener';
 import type { OpenApiListenerConfig } from './OpenApiListener';
@@ -279,7 +280,7 @@ type Served = {
 function listenerOf(
   spec: unknown,
   routes: OpenApiRoute[],
-  options: { config?: Partial<OpenApiListenerConfig>; responders?: HttpResponder[] } = {},
+  options: { config?: Partial<OpenApiListenerConfig>; responders?: HttpResponder[]; telemetry?: ITelemetry } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -290,6 +291,8 @@ function listenerOf(
     undefined,
     logs,
     events,
+    undefined,
+    options.telemetry,
   );
   listener.setRoutes(routes);
   listener.setResponders(options.responders);
@@ -303,6 +306,7 @@ async function serve(
     config?: Partial<OpenApiListenerConfig>;
     responders?: HttpResponder[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
+    telemetry?: ITelemetry;
   } = {},
 ): Promise<Served> {
   const { listener, logs, events } = listenerOf(spec, routes, options);
@@ -920,5 +924,29 @@ describe('a request it is given to handle (inject)', () => {
     const refused = await listener.inject(context, { method: 'POST', path: '/orders', headers, body: { items: [] } });
     expect(refused.statusCode).toBe(400);
     expect(calls).toHaveLength(1);
+  });
+});
+
+describe('telemetry (OBS-003)', () => {
+  it("handles a request in the HTTP listener's server span, named for its operation's path, with its operationId", async () => {
+    const telemetry = new RecordingTelemetry();
+    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+      telemetry: telemetry.handle('OpenApiListener', 'orders-api'),
+    });
+    expect((await postOrder(url, ORDER)).status).toBe(201);
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'POST /orders',
+        kind: 'server',
+        attributes: expect.objectContaining({
+          'tessere.component.type': 'OpenApiListener',
+          'http.route': '/orders',
+          'tessere.route.id': 'createOrder',
+          'tessere.operation.id': 'createOrder',
+          'http.response.status_code': 201,
+        }) as unknown,
+      }),
+    ]);
   });
 });

@@ -1,0 +1,41 @@
+# @tessere/telemetry-otel
+
+OpenTelemetry for Tessere: the engine that records the traces and metrics of a service's components, and exports them over OTLP to a collector or a backend.
+
+A distribution wires it as its telemetry provider, which the Standard Distribution does:
+
+```yaml
+services:
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
+
+telemetry: '@Telemetry'
+```
+
+Telemetry is off until `TESSERE_TELEMETRY` is `true`. While it is off, the OpenTelemetry SDK isn't even loaded. Once it is on, it is configured by OpenTelemetry's own environment variables:
+
+```sh
+TESSERE_TELEMETRY=true
+OTEL_SERVICE_NAME=orders
+OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-collector:4318
+# One trace in ten, unless a caller's trace is sampled already.
+OTEL_TRACES_SAMPLER=parentbased_traceidratio
+OTEL_TRACES_SAMPLER_ARG=0.1
+```
+
+When a service starts, the engine writes one record to the system log: which signals it exports, and where.
+
+In TypeScript, with an OpenTelemetry SDK the application sets up itself, give it `register: false`, and the components record into that SDK:
+
+```ts
+import { OpenTelemetry } from '@tessere/telemetry-otel';
+
+const telemetry = new OpenTelemetry(true, { register: false });
+```
+
+Log records go over OTLP through a sink, [`@tessere/sink-otel`](../sink-otel/README.md). The behavior is specified in [SPEC.md](SPEC.md).
+
+## License
+
+GPL-3.0-only. See [LICENSE](LICENSE).

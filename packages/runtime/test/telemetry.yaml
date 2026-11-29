@@ -1,0 +1,39 @@
+# The distribution of the runtime's tests of telemetry (FW-017): the same as
+# services.yaml, with Core's RecordingTelemetry as its telemetry provider, so
+# that a test can see when the runtime starts and flushes it.
+
+root: Project
+testRoot: TestSuite
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/listener-schedule'
+  - '@tessere/connector-http'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  Telemetry:
+    class: '@tessere/core#RecordingTelemetry'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']
+
+telemetry: '@Telemetry'

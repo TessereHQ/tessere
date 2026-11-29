@@ -183,7 +183,7 @@ types:
           properties:
             error: { type: string }
     construct:
-      args: [$id, description, Config, Queries, $events]
+      args: [$id, description, Config, Queries, $events, $telemetry]
       calls:
         - method: checkQueries
     types:

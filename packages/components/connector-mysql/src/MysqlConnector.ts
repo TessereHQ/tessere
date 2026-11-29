@@ -1,4 +1,5 @@
-import type { Config, IConnector, IEventEmitter } from '@tessere/core';
+import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
+import { NOOP_TELEMETRY } from '@tessere/core';
 import mysql from 'mysql2';
 import type { ConnectionOptions, FieldPacket, Pool, PoolConnection, PoolOptions, ResultSetHeader } from 'mysql2';
 import { MysqlConnectorConfigError, MysqlConnectorError, Problem } from './Errors';
@@ -133,6 +134,39 @@ function sleep(ms: number): Promise<void> {
 // come from another realm.
 type ServerError = { errno: number; sqlState: string; sqlMessage: string };
 
+// Where the database is, as telemetry names it: its host, port and name,
+// from the connection string or the parts, never with the credentials.
+function whereOf(config: MysqlConnectorConfig): { address?: string; port?: number; namespace?: string } {
+  if (typeof config.connectionString === 'string') {
+    try {
+      const url = new URL(config.connectionString);
+      const namespace = decodeURIComponent(url.pathname.replace(/^\//, ''));
+      return {
+        ...(url.hostname === '' ? {} : { address: url.hostname }),
+        port: url.port === '' ? 3306 : Number(url.port),
+        ...(namespace === '' ? {} : { namespace }),
+      };
+    } catch {
+      return {};
+    }
+  }
+  return {
+    ...(config.host === undefined ? {} : { address: config.host }),
+    port: config.port ?? 3306,
+    ...(config.database === undefined ? {} : { namespace: config.database }),
+  };
+}
+
+// The operation of an operation's SQL, as the database conventions name it:
+// the first word of its one statement, such as SELECT, or BATCH for several.
+function operationOf(sql: Sql): string {
+  const [first, ...rest] = sql.statements;
+  if (first === undefined || rest.length > 0) {
+    return 'BATCH';
+  }
+  return /^\s*([A-Za-z]+)/.exec(first.text)?.[1]?.toUpperCase() ?? 'BATCH';
+}
+
 function serverError(error: unknown): ServerError | undefined {
   if (typeof error !== 'object' || error === null) {
     return undefined;
@@ -233,6 +267,9 @@ function run(connection: PoolConnection, sql: string): Promise<void> {
  */
 export class MysqlConnector implements IConnector {
   private readonly pool: Pool;
+  private readonly durations: IHistogram;
+  private readonly waits: IHistogram;
+  private readonly where: { address?: string; port?: number; namespace?: string };
   private readonly options: ConnectionOptions;
   private readonly queries: readonly MysqlQuery[];
   private readonly readOnly: boolean;
@@ -249,6 +286,10 @@ export class MysqlConnector implements IConnector {
   private closed = false;
 
   /**
+   * @param telemetry The connector's `$telemetry`: a client span for each
+   *   attempt of an operation, and the durations of operations and of the
+   *   waits for a connection (OBS-003, OBS-004). Undefined to record
+   *   nothing.
    * @throws MysqlConnectorConfigError if the settings don't say where the
    *   database is, or say it twice, or a setting is not valid.
    */
@@ -258,7 +299,17 @@ export class MysqlConnector implements IConnector {
     private readonly config: MysqlConnectorConfig,
     queries: readonly MysqlQuery[] | undefined,
     private readonly events: IEventEmitter<MysqlConnectorEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
+    this.where = whereOf(config);
+    this.durations = telemetry.histogram('db.client.operation.duration', {
+      description: 'Duration of database client operations',
+      duration: true,
+    });
+    this.waits = telemetry.histogram('db.client.connection.wait_time', {
+      description: 'The time it took to obtain an open connection from the pool',
+      duration: true,
+    });
     this.queries = queries ?? [];
     this.readOnly = this.flag('readOnly', false);
     this.verify = this.flag('verify', true);
@@ -593,7 +644,7 @@ export class MysqlConnector implements IConnector {
   ): Promise<MysqlConnectorResponse> {
     for (let attempt = 1; ; attempt += 1) {
       try {
-        return await this.attempt(sql, params);
+        return await this.attempt(sql, params, label);
       } catch (error) {
         if (attempt > this.retryCount || !this.repeatable(error)) {
           throw error;
@@ -631,19 +682,89 @@ export class MysqlConnector implements IConnector {
 
   // One attempt: a connection from the pool, its statements in a transaction
   // of their own, and their result read and converted before the commit.
-  private async attempt(sql: Sql, params: Readonly<Record<string, unknown>>): Promise<MysqlConnectorResponse> {
+  // The wait for the connection is recorded on its own, so that a pool that
+  // is too small shows as waiting rather than as a slow database; the
+  // attempt's span starts once it has a connection (OBS-003).
+  private async attempt(
+    sql: Sql,
+    params: Readonly<Record<string, unknown>>,
+    label: Label,
+  ): Promise<MysqlConnectorResponse> {
     // One budget for the attempt: waiting for a connection, which the pool
     // doesn't bound, and then running the statements.
     const deadline = performance.now() + this.timeout;
     let connection: PoolConnection;
     let release: (destroy: boolean) => void;
+    const waiting = performance.now();
     try {
       ({ connection, release } = await this.borrow(this.timeout));
     } catch (error) {
       throw new AttemptError('connect', error instanceof WaitTimeout || messageOf(error).includes('ETIMEDOUT'), {
         cause: error,
       });
+    } finally {
+      this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
     }
+    return this.traced(sql, label, () => this.runOn(connection, release, sql, params, deadline));
+  }
+
+  // An attempt that has a connection, in a client span of its own, named for
+  // its operation and its query, or its database: `SELECT find-orders`. Its
+  // SQL is on it, since its values are always sent apart from it; they never
+  // are. A failure fails the span with the connector's code for it, and
+  // MySQL's error number, if MySQL gave one.
+  private async traced(
+    sql: Sql,
+    label: Label,
+    fn: () => Promise<MysqlConnectorResponse>,
+  ): Promise<MysqlConnectorResponse> {
+    const operation = operationOf(sql);
+    const query = 'query' in label ? label.query : undefined;
+    const attributes: TelemetryAttributes = {
+      'db.system.name': 'mysql',
+      'db.namespace': this.where.namespace,
+      'db.operation.name': operation,
+      'server.address': this.where.address,
+      'server.port': this.where.port,
+      'tessere.query.id': query,
+    };
+    const target = query ?? this.where.namespace;
+    const span = this.telemetry.startSpan(target === undefined ? operation : `${operation} ${target}`, {
+      kind: 'client',
+      attributes: {
+        ...attributes,
+        'db.query.text': sql.statements.map(({ text }) => text).join(';\n'),
+        'db.operation.batch.size': sql.statements.length > 1 ? sql.statements.length : undefined,
+      },
+    });
+    const start = performance.now();
+    let failure: TelemetryAttributes = {};
+    try {
+      return await span.run(fn);
+    } catch (error) {
+      const known = this.failure(error, false);
+      const errno = known.fields.errno;
+      failure = {
+        'error.type': known.code,
+        'db.response.status_code': errno === undefined ? undefined : String(errno),
+      };
+      span.setAttributes(failure);
+      span.fail(known);
+      throw error;
+    } finally {
+      span.end();
+      this.durations.record(since(start), { ...attributes, ...failure, 'tessere.component.id': this.id });
+    }
+  }
+
+  // What an attempt does once it has a connection.
+  private async runOn(
+    connection: PoolConnection,
+    release: (destroy: boolean) => void,
+    sql: Sql,
+    params: Readonly<Record<string, unknown>>,
+    deadline: number,
+  ): Promise<MysqlConnectorResponse> {
     // Where the attempt is, and whether it timed out, which the timer and
     // the statements share.
     const state: { phase: Phase; timedOut: boolean } = { phase: 'connect', timedOut: false };

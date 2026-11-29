@@ -1,4 +1,4 @@
-import type { IResolver, IWorkflow, LogLevelName, Schema, WorkflowRequest } from '@tessere/core';
+import type { IResolver, IWorkflow, LogLevelName, Schema, SourceLocation, WorkflowRequest } from '@tessere/core';
 import { WorkflowParamsError } from '@tessere/core';
 import { AbstractStep, WorkflowStepParamsError } from '@tessere/workflow';
 import type { StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
@@ -16,8 +16,9 @@ export class AgentStep extends AbstractStep {
     result?: StepResultSpec,
     condition?: IResolver,
     logLevel?: LogLevelName,
+    source?: SourceLocation,
   ) {
-    super(id, TYPE, { description, result, condition, logLevel });
+    super(id, TYPE, { description, result, condition, logLevel, source });
   }
 
   /** The agent's `Result`, which says what of the step's value is sensitive. */

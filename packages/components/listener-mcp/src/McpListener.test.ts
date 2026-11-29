@@ -9,6 +9,7 @@ import type {
   IExecutionContext,
   ILogger,
   IResolver,
+  ITelemetry,
   IWorkflow,
   Schema,
   ListenerContext,
@@ -17,7 +18,7 @@ import type {
   Session,
   WorkflowResolver,
 } from '@tessere/core';
-import { PROGRESS, ProgressEventForm, ProgressOptions, WorkflowParamsError } from '@tessere/core';
+import { PROGRESS, ProgressEventForm, ProgressOptions, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { McpListener } from './McpListener';
 import { McpTool } from './Tool';
 
@@ -104,7 +105,7 @@ afterEach(async () => {
 async function serve(
   tools: McpTool[],
   resolve: WorkflowResolver,
-  options: { session?: IResolver; path?: string; context?: IExecutionContext } = {},
+  options: { session?: IResolver; path?: string; context?: IExecutionContext; telemetry?: ITelemetry } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -116,6 +117,7 @@ async function serve(
     logs,
     events,
     options.context,
+    options.telemetry,
   );
   listener.setTools(tools);
   const context = contextOf(resolve);
@@ -125,7 +127,7 @@ async function serve(
   let id = 0;
   // One JSON-RPC request, as an MCP client of the 2025-06-18 revision sends
   // it, with the result or error its server-sent event holds.
-  const rpc = async (method: string, params: Record<string, unknown> = {}) => {
+  const rpc = async (method: string, params: Record<string, unknown> = {}, headers: Record<string, string> = {}) => {
     id += 1;
     const response = await fetch(`${base}${options.path ?? '/mcp'}`, {
       method: 'POST',
@@ -134,6 +136,7 @@ async function serve(
         accept: 'application/json, text/event-stream',
         'mcp-protocol-version': '2025-06-18',
         'x-customer-id': 'c1',
+        ...headers,
       },
       body: JSON.stringify({ jsonrpc: '2.0', id, method, params }),
     });
@@ -403,6 +406,10 @@ class Values implements IExecutionContext {
     return this.storage.getStore()?.values.get(key) as T | undefined;
   }
 
+  trace(): undefined {
+    return undefined;
+  }
+
   within<T>(scope: ExecutionScope, fn: () => T): T {
     const frame = this.storage.getStore() ?? { values: new Map<ScopeKey<unknown>, unknown>(), scope: {} };
     return this.storage.run({ ...frame, scope: { ...frame.scope, ...scope } }, fn);
@@ -583,5 +590,112 @@ describe('a call of a tool it is given to handle (inject)', () => {
     const { listener: empty } = listenerOf();
     empty.setTools(undefined);
     await expect(empty.inject(context, null)).rejects.toThrow("has no tool 'undefined'. Its tools: none");
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  const TRACE_ID = '4bf92f3577b34da6a3ce929d0e0e4736';
+  const PARENT_ID = '00f067aa0ba902b7';
+  const traceparent = `00-${TRACE_ID}-${PARENT_ID}-01`;
+  // A tool whose parameters all come from the client.
+  const plain = new McpTool('find-orders', workflow('find-orders', orders), 'Lists the orders', undefined);
+  const ORDERS = { status: 'open', customerId: 'c1' };
+
+  it("calls a tool in a server span that continues the trace of the request's _meta, in which its workflow runs", async () => {
+    const telemetry = new RecordingTelemetry();
+    const inside: (string | undefined)[] = [];
+    const { rpc } = await serve(
+      [plain],
+      () => {
+        inside.push(telemetry.current()?.spanId);
+        return Promise.resolve({ orders: [] });
+      },
+      { telemetry: telemetry.handle('McpListener', 'order-tools') },
+    );
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS, _meta: { traceparent } });
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'tools/call find-orders',
+        kind: 'server',
+        traceId: TRACE_ID,
+        parentSpanId: PARENT_ID,
+        attributes: {
+          'tessere.component.type': 'McpListener',
+          'tessere.component.id': 'order-tools',
+          'mcp.method.name': 'tools/call',
+          'gen_ai.tool.name': 'find-orders',
+          'tessere.session.id': 's1',
+        },
+        failure: undefined,
+      }),
+    ]);
+    expect(inside).toEqual([telemetry.spans[0]?.spanId]);
+    expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes)).toEqual([
+      { 'mcp.method.name': 'tools/call', 'gen_ai.tool.name': 'find-orders' },
+    ]);
+  });
+
+  it('continues the trace of the headers of an MCP request without one in its _meta, and lists tools in a span', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { rpc } = await serve([plain], () => Promise.resolve({}), {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/list', {}, { traceparent });
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({ name: 'tools/list', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
+    ]);
+  });
+
+  it('fails the span of a tool whose workflow fails, and not of one whose arguments are refused', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { rpc } = await serve(
+      [plain],
+      (_id, params) =>
+        (params as { status?: string }).status === 'open'
+          ? Promise.reject(new Error('database password is wrong'))
+          : Promise.reject(new WorkflowParamsError('find-orders', [{ message: 'status is required' }])),
+      { telemetry: telemetry.handle('McpListener', 'order-tools') },
+    );
+    await rpc('tools/call', { name: 'find-orders', arguments: ORDERS });
+    await rpc('tools/call', { name: 'find-orders', arguments: { customerId: 'c1' } });
+    await rpc('tools/call', { name: 'nope', arguments: {} });
+
+    const [failed, refused, unknown] = telemetry.spans;
+    expect(failed?.failure).toEqual({ type: 'Error', message: 'database password is wrong' });
+    expect(failed?.attributes['tessere.outcome']).toBe('failed');
+    expect(refused?.failure).toBeUndefined();
+    expect(refused?.attributes['tessere.outcome']).toBe('rejected');
+    expect(unknown?.name).toBe('tools/call nope');
+    expect(unknown?.failure?.type).toBeDefined();
+    expect(telemetry.values('mcp.server.operation.duration').map(({ attributes }) => attributes['error.type'])).toEqual(
+      ['Error', undefined, unknown?.failure?.type],
+    );
+  });
+
+  it('calls a tool it is given to handle in a span too', async () => {
+    const telemetry = new RecordingTelemetry();
+    const listener = new McpListener(
+      'order-tools',
+      undefined,
+      { port: 0 },
+      undefined,
+      new Logs(),
+      new Events(),
+      undefined,
+      telemetry.handle('McpListener', 'order-tools'),
+    );
+    listener.setTools([plain]);
+    await listener.inject(
+      contextOf(() => Promise.resolve({})),
+      {
+        tool: 'find-orders',
+        arguments: ORDERS,
+        headers: { traceparent },
+      },
+    );
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({ name: 'tools/call find-orders', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
+    ]);
   });
 });

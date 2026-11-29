@@ -108,6 +108,10 @@ Project
       workflow = {{ log.workflow?.id }}
       step = {{ log.workflow?.stepId }}
       correlation_id = {{ session?.correlationId }}
+      // The trace and span of the code that wrote the record, while the
+      // distribution's telemetry is on, which tie the record to them.
+      trace = {{ log.trace?.id }}
+      span = {{ log.trace?.spanId }}
       data = {{ log.event.data }}
 
     // Sinks accepts any type of kind "sink" in the distribution, so sinks can be
@@ -123,6 +127,10 @@ Project
         Config
           baseUrl = "https://location.of.my.splunk.hec:8181"
           token = {{ config.splunk_token }}
+
+      // Exports the app log over OTLP, as OpenTelemetry log records, through
+      // the distribution's OpenTelemetry engine, while its telemetry is on.
+      OpenTelemetrySink
 
   // The models that agents and prompt steps think with: a connection to an LLM
   // provider, with its key, the model, and limits for each call. A model is

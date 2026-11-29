@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
-import type { IEventEmitter, LogInput } from '@tessere/core';
+import type { IEventEmitter, ITelemetry, LogInput } from '@tessere/core';
+import { RecordingTelemetry } from '@tessere/core';
 import { AbstractModel } from './AbstractModel';
 import type { ModelEvent } from './AbstractModel';
 import { AgentError } from './Errors';
@@ -16,8 +17,9 @@ class Stub extends AbstractModel {
   constructor(
     events: Recorder,
     private readonly answer: () => Promise<ModelReply>,
+    telemetry?: ITelemetry,
   ) {
-    super('stub', 'A stand-in', events);
+    super('stub', 'A stand-in', events, telemetry);
   }
   getModel(): string {
     return 'stub-1';
@@ -72,5 +74,61 @@ describe('AbstractModel', () => {
     const error = new AgentError('MODEL_REFUSED', 'no');
     const model = new Stub(new Recorder(), () => Promise.reject(error));
     await expect(model.generate(request)).rejects.toBe(error);
+  });
+});
+
+describe('AbstractModel telemetry (OBS-003, OBS-004)', () => {
+  const reply: ModelReply = {
+    message: { role: 'assistant', text: 'the secret answer', calls: [] },
+    stop: 'end',
+    usage: { input: 10, output: 2, cached: 4 },
+  };
+
+  it('makes each call in a chat client span, with what it used and nothing that was said', async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = new Stub(new Recorder(), () => Promise.resolve(reply), telemetry.handle('StubModel', 'stub'));
+    await model.generate({ ...request, instructions: 'the secret instructions' });
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'chat stub-1',
+        kind: 'client',
+        attributes: {
+          'tessere.component.type': 'StubModel',
+          'tessere.component.id': 'stub',
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.request.model': 'stub-1',
+          'gen_ai.response.finish_reasons': ['end'],
+          'gen_ai.usage.input_tokens': 10,
+          'gen_ai.usage.output_tokens': 2,
+          'gen_ai.usage.cache_read.input_tokens': 4,
+        },
+        failure: undefined,
+      }),
+    ]);
+    expect(JSON.stringify(telemetry.spans)).not.toContain('secret');
+    expect(telemetry.values('gen_ai.client.token.usage').map(({ value, attributes }) => [value, attributes])).toEqual([
+      [10, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'stub-1', 'gen_ai.token.type': 'input' }],
+      [2, { 'gen_ai.operation.name': 'chat', 'gen_ai.request.model': 'stub-1', 'gen_ai.token.type': 'output' }],
+    ]);
+    const [duration] = telemetry.values('gen_ai.client.operation.duration');
+    expect(duration?.options.duration).toBe(true);
+    expect(duration?.options.buckets?.[0]).toBe(10);
+  });
+
+  it('fails the span of a call that fails', async () => {
+    const telemetry = new RecordingTelemetry();
+    const model = new Stub(
+      new Recorder(),
+      () => Promise.reject(new TypeError('fetch failed')),
+      telemetry.handle('StubModel', 'stub'),
+    );
+    await expect(model.generate(request)).rejects.toBeInstanceOf(AgentError);
+    expect(telemetry.spans[0]?.failure).toEqual({ type: 'TypeError', message: 'fetch failed' });
+    expect(telemetry.values('gen_ai.client.operation.duration')[0]?.attributes['error.type']).toBe('TypeError');
+  });
+
+  it('names no provider unless the model type gives one', () => {
+    expect(new Stub(new Recorder(), () => Promise.resolve(reply)).getProvider()).toBeUndefined();
   });
 });

@@ -1,5 +1,5 @@
-import type { Config, IConnector, IEventEmitter } from '@tessere/core';
-import { DomainError } from '@tessere/core';
+import type { Config, IConnector, IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
+import { DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import {
   buildHeaders,
   mergeHeaders,
@@ -72,6 +72,8 @@ export type HttpCallOptions = {
   readonly eventPath?: string | undefined;
   /** More data for each of the call's events, such as the operation it is of. */
   readonly eventFields?: Readonly<Record<string, unknown>> | undefined;
+  /** More attributes for the span of each attempt, such as the operation it is of. */
+  readonly spanAttributes?: TelemetryAttributes | undefined;
 };
 
 export type HttpConnectorResponse = {
@@ -145,12 +147,19 @@ export class HttpConnector implements IConnector {
   protected readonly baseUrl: string;
   protected readonly retryCount: number;
   protected readonly retryDelay: number;
+  private readonly durations: IHistogram;
 
+  /**
+   * @param telemetry The connector's `$telemetry`: a client span for each
+   *   attempt of a call, which carries the trace on to the other system, and
+   *   the duration of each (OBS-003, OBS-004). Undefined to record nothing.
+   */
   constructor(
     protected readonly id: string,
     protected readonly description: string,
     config: HttpConnectorConfig,
     private readonly events: IEventEmitter<HttpConnectorEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
     const retryCount = config.retryCount;
     const retryDelay = config.retryDelay;
@@ -180,6 +189,10 @@ export class HttpConnector implements IConnector {
 
     // Remove trailing slash from baseUrl if present to ensure consistent URL construction
     this.baseUrl = config.baseUrl = this.config.baseUrl.endsWith('/') ? config.baseUrl.slice(0, -1) : config.baseUrl;
+    this.durations = telemetry.histogram('http.client.request.duration', {
+      description: 'Duration of HTTP client requests',
+      duration: true,
+    });
   }
 
   getType(): string {
@@ -247,17 +260,7 @@ export class HttpConnector implements IConnector {
     for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
       attempts = attempt;
       try {
-        const fetchResponse = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
-
-        const data = await parseResponseBody(fetchResponse);
-
-        const response: HttpConnectorResponse = {
-          status: fetchResponse.status,
-          statusText: fetchResponse.statusText,
-          headers: parseResponseHeaders(fetchResponse.headers),
-          data,
-        };
-
+        const response = await this.attempt(url, init, timeout, attempt, call, options);
         this.events.emit('call.completed', { ...call, statusCode: response.status, duration: since(start) });
         return response;
       } catch (error: unknown) {
@@ -277,6 +280,74 @@ export class HttpConnector implements IConnector {
     }
 
     throw this.failed(call, start, request, lastError, attempts);
+  }
+
+  // One attempt of a call, in a client span of its own, as the HTTP
+  // conventions have it, named for its method, and for the path's template if
+  // a connector built on this one gives it, as `GET /stock/{item}`. The span's
+  // trace goes on to the other system in the attempt's headers. A status of
+  // 400 and above fails the span, as does an attempt that gets no response.
+  private async attempt(
+    url: URL,
+    init: RequestInit,
+    timeout: number,
+    attempt: number,
+    call: Call,
+    options: HttpCallOptions,
+  ): Promise<HttpConnectorResponse> {
+    const method = String(init.method);
+    const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
+    const counted = { 'http.request.method': method, 'server.address': url.hostname, 'server.port': port };
+    const begun = performance.now();
+    try {
+      const response = await this.telemetry.span(
+        options.eventPath === undefined ? method : `${method} ${options.eventPath}`,
+        {
+          kind: 'client',
+          attributes: {
+            ...counted,
+            'url.full': call.url,
+            'url.template': options.eventPath,
+            'http.request.resend_count': attempt > 1 ? attempt - 1 : undefined,
+            ...options.spanAttributes,
+          },
+        },
+        async (span) => {
+          const carrier: Record<string, string> = {};
+          this.telemetry.inject(carrier);
+          const headers = new Headers(init.headers);
+          for (const [name, value] of Object.entries(carrier)) {
+            headers.set(name, value);
+          }
+          const fetchResponse = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeout) });
+          const data = await parseResponseBody(fetchResponse);
+          span.setAttributes({ 'http.response.status_code': fetchResponse.status });
+          if (fetchResponse.status >= 400) {
+            span.fail(String(fetchResponse.status));
+          }
+          return {
+            status: fetchResponse.status,
+            statusText: fetchResponse.statusText,
+            headers: parseResponseHeaders(fetchResponse.headers),
+            data,
+          };
+        },
+      );
+      this.durations.record(since(begun), {
+        ...counted,
+        'http.response.status_code': response.status,
+        'error.type': response.status >= 400 ? String(response.status) : undefined,
+        'tessere.component.id': this.id,
+      });
+      return response;
+    } catch (error) {
+      this.durations.record(since(begun), {
+        ...counted,
+        'error.type': errorType(error),
+        'tessere.component.id': this.id,
+      });
+      throw error;
+    }
   }
 
   // Reports a call that failed for good, and gives the error to throw for it.

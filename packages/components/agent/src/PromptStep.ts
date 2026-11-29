@@ -1,4 +1,4 @@
-import type { IExecutionContext, IResolver, LogLevelName, Schema, SchemaFormats } from '@tessere/core';
+import type { IExecutionContext, IResolver, LogLevelName, Schema, SchemaFormats, SourceLocation } from '@tessere/core';
 import { toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { AbstractStep, assertSchema } from '@tessere/workflow';
@@ -47,8 +47,9 @@ export class PromptStep extends AbstractStep {
     logLevel?: LogLevelName,
     private readonly formats?: SchemaFormats,
     private readonly execution?: IExecutionContext,
+    source?: SourceLocation,
   ) {
-    super(id, TYPE, { description, result, condition, logLevel });
+    super(id, TYPE, { description, result, condition, logLevel, source });
     if (result !== undefined) {
       assertSchema(result.schema, `The Result schema of step '${id}'`, formats);
     }

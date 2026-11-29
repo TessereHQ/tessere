@@ -31,6 +31,14 @@ Its `Config` is the Postgres connector's, with `port` 3306. Its `request` is the
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **Each attempt** of an operation is in a client span of its own, from when it has a connection, named for its operation and its query's id, `SELECT order-by-id`, or its database for SQL a step gives. The operation is the first word of its one statement, or `BATCH` for several. Its attributes are `db.system.name` (`mysql`), `db.namespace`, `db.operation.name`, `db.query.text`, the statements as they are sent, with `?` in place of each value, `db.operation.batch.size` for several, `server.address`, `server.port` and `tessere.query.id`. A failure fails the span with the connector's code as `error.type`, and MySQL's error number, if it gave one, as `db.response.status_code`. No value of a parameter or a row is on it.
+- **`db.client.operation.duration`**, a histogram of the duration of each attempt, with the span's attributes but the query's text, `error.type` and `db.response.status_code` for one that failed, and `tessere.component.id`.
+- **`db.client.connection.wait_time`**, a histogram of the time each attempt waited for a connection of the pool, with `db.client.connection.pool.name`, the connector's id. mysql2's pool says nothing public of its connections, so their count is not recorded.
+
 ## Status
 
 Implemented as above. Its unit tests need no database. They run it around a stand-in for `mysql2`, which behaves as the driver does, as its source shows: every request, statement, value, failure, retry, timeout, lost connection, check and setting. And they run it with the real driver against a stand-in for MySQL's server that speaks its client/server protocol, [src/Driver.test.ts](src/Driver.test.ts), to show what the connector sends on each connection, a handshake, a transaction, a check, a timeout's `KILL QUERY` and a retry included, and what it makes of the driver's values and errors. It hasn't run against MySQL itself, which is for end-to-end tests, and neither has [examples/hello-mysql](../../../examples/hello-mysql/index.tess), whose script `tessere validate` accepts. Not yet done: MariaDB, health, tools for agents, and debug points; see the [proposal's open questions](../../../docs/proposals/mysql.md#8-open-questions).

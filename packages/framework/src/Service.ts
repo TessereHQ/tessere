@@ -1,7 +1,15 @@
 import { join } from 'node:path';
-import type { IEventEmitter, ILogSink, IProject } from '@tessere/core';
+import type {
+  IEventEmitter,
+  ILogSink,
+  IProject,
+  ITelemetry,
+  ITelemetryProvider,
+  TelemetryComponent,
+} from '@tessere/core';
+import { NOOP_TELEMETRY } from '@tessere/core';
 import { Logger } from '@tessere/logger';
-import { readManifest } from '@tessere/manifest';
+import { readManifest, readPackage } from '@tessere/manifest';
 import type { ManifestType } from '@tessere/manifest';
 import { declarationsOf, EventEmitter, ExecutionContextStore, Processor } from '@tessere/runtime';
 import type { Environment } from '@tessere/runtime';
@@ -30,6 +38,14 @@ export type ServiceOptions = {
    * the format `LOG_FORMAT` names (RT-016).
    */
   sinks?: readonly ILogSink[] | undefined;
+  /**
+   * What the components record their telemetry through, as a distribution's
+   * service definition names it under `telemetry` (CORE-047), such as
+   * `@tessere/telemetry-otel`'s `OpenTelemetry`. The service starts it with
+   * the project, and flushes it when the project stops. Undefined for none:
+   * each component's handle then records nothing.
+   */
+  telemetry?: ITelemetryProvider | undefined;
 };
 
 /**
@@ -46,14 +62,20 @@ export class Service {
    * and the app log from the events the components emit (LOG-026).
    */
   readonly logger: Logger;
+  /** What the components record their telemetry through. Undefined for none. */
+  readonly telemetry: ITelemetryProvider | undefined;
   // The project the service runs, and what runs it.
   private running: { project: IProject; processor: Processor } | undefined;
 
   private constructor(
     private readonly types: ReadonlyMap<string, ManifestType>,
+    private readonly packages: ReadonlyMap<string, NonNullable<TelemetryComponent['package']>>,
     sinks: readonly ILogSink[] | undefined,
     env: Environment,
+    telemetry: ITelemetryProvider | undefined,
   ) {
+    this.telemetry = telemetry;
+    this.context.useTelemetry(telemetry);
     // As the Standard Distribution's services.yaml wires them. The console
     // sink checks the format, and the logger the level.
     this.logger = new Logger(
@@ -80,19 +102,20 @@ export class Service {
   static async create(options: ServiceOptions): Promise<Service> {
     const from = options.from ?? process.argv[1] ?? join(process.cwd(), 'index.js');
     const types = new Map<string, ManifestType>();
-    const owners = new Map<string, string>();
+    const owners = new Map<string, NonNullable<TelemetryComponent['package']>>();
     for (const component of options.components) {
       const manifest = await readManifest(component, from);
+      const { version } = (await readPackage(component, from)).metadata;
       for (const [name, type] of Object.entries(manifest.types)) {
         const other = owners.get(name);
         if (other !== undefined) {
-          throw new Error(`The packages '${other}' and '${component}' both provide the type '${name}' (CORE-022)`);
+          throw new Error(`The packages '${other.name}' and '${component}' both provide the type '${name}' (CORE-022)`);
         }
-        owners.set(name, component);
+        owners.set(name, { name: component, version });
         types.set(name, type);
       }
     }
-    return new Service(types, options.sinks, options.env ?? process.env);
+    return new Service(types, owners, options.sinks, options.env ?? process.env, options.telemetry);
   }
 
   /**
@@ -118,12 +141,30 @@ export class Service {
   }
 
   /**
-   * Starts the project's listeners, which handle each event in an execution
-   * of `context` (FW-005, EXC-003).
+   * The telemetry handle of a component of a type, as a distribution's
+   * service locator gives it as `$telemetry` (FW-016): it names the
+   * component's type, its id and its package in all it records. It records
+   * nothing for a service without telemetry.
    *
-   * @throws Error if the service already runs a project, or from a listener
-   *   that cannot start, once the listeners started before it are stopped
-   *   and the log is delivered.
+   * @param type The type's name, such as `HttpConnector`, or a qualified
+   *   name for a nested type.
+   * @param id The component's id. Undefined for a component without one.
+   * @throws Error if none of the service's packages provides the type.
+   */
+  telemetryOf(type: string, id?: string): ITelemetry {
+    this.type(type);
+    const [first = ''] = type.split('/');
+    return this.telemetry?.forComponent({ type, id, package: this.packages.get(first) }) ?? NOOP_TELEMETRY;
+  }
+
+  /**
+   * Starts the service's telemetry, if it has any, for the project, then the
+   * project's listeners, which handle each event in an execution of
+   * `context` (FW-005, EXC-003).
+   *
+   * @throws Error if the service already runs a project, or from the
+   *   telemetry or a listener that cannot start, once the listeners started
+   *   before it are stopped, and the log and the telemetry are delivered.
    */
   async start(project: IProject): Promise<void> {
     if (this.running !== undefined) {
@@ -131,9 +172,10 @@ export class Service {
     }
     const processor = new Processor(project, this.logger, this.context);
     try {
+      await this.telemetry?.start({ name: project.getTitle() }, this.logger);
       await processor.start();
     } catch (error) {
-      await this.logger.flush();
+      await this.flush();
       throw error;
     }
     this.running = { project, processor };
@@ -142,14 +184,20 @@ export class Service {
   /**
    * Stops the project's listeners, letting the executions in flight finish
    * (LSN-002), closes its connectors (CONN-005), then delivers what the
-   * logger still holds (LOG-012). Without a project running, it only
-   * delivers the log.
+   * logger still holds (LOG-012), and the telemetry, last. Without a project
+   * running, it only delivers them.
    */
   async stop(): Promise<void> {
     const running = this.running;
     this.running = undefined;
     await running?.processor.stop();
+    await this.flush();
+  }
+
+  // The log, then the telemetry, which what the log delivers may go through.
+  private async flush(): Promise<void> {
     await this.logger.flush();
+    await this.telemetry?.flush();
   }
 
   /**

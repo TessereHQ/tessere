@@ -32,6 +32,7 @@ components:
   - '@tessere/sink-console'
   - '@tessere/test'
   - '@tessere/connector-openapi'
+  - '@tessere/sink-otel'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives
@@ -62,6 +63,13 @@ services:
   Process:
     class: '@tessere/config#ProcessValues'
 
+  # Records the spans and metrics of the components, and exports them with
+  # OpenTelemetry, configured by its OTEL_* variables, while
+  # TESSERE_TELEMETRY is true. Off by default (OBS-005).
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
+
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.
 expressions:
@@ -81,3 +89,7 @@ events:
 # The shared service that gives what a script's Config reads as process
 # (CORE-045).
 process: '@Process'
+
+# The shared service the components record their telemetry through
+# (CORE-047).
+telemetry: '@Telemetry'

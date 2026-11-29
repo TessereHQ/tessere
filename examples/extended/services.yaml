@@ -41,16 +41,30 @@ components:
   - '@tessere/model-openai'
   - '@tessere/logger'
   - '@tessere/sink-console'
+  - '@tessere/sink-otel'
   - '@tessere/sink-splunk'
   - '@tessere/test'
 
 # Shared services: created once and injected wherever a manifest names them,
 # such as "@Logger" in construct.args.
 services:
-  # Where the system log goes.
+  # Where the system log goes: stdout, and over OTLP while telemetry is on,
+  # each record with the trace and span of the code that wrote it. A platform
+  # that also collects stdout gets each record twice: OTEL_LOGS_EXPORTER=none
+  # turns the second off.
   SystemConsole:
     class: '@tessere/sink-console#ConsoleSink'
     args: ['Writes the system log to stdout.', true, 'stdout', 'json']
+  SystemOpenTelemetry:
+    class: '@tessere/sink-otel#OpenTelemetrySink'
+    args: ['@Telemetry', 'Exports the system log over OTLP.', true]
+
+  # Records the spans and metrics of the components, and exports them with
+  # OpenTelemetry, configured by its OTEL_* variables, such as
+  # OTEL_EXPORTER_OTLP_ENDPOINT, while TESSERE_TELEMETRY is true.
+  Telemetry:
+    class: '@tessere/telemetry-otel#OpenTelemetry'
+    args: ['%env(TESSERE_TELEMETRY)%']
 
   # The logger, configured for each stream as a script's Logger block is: its
   # level, its sinks and its layout (LOG-013, LOG-030). Without layouts, the
@@ -70,7 +84,7 @@ services:
         # change it (LOG-020).
         system:
           level: '%env(LOG_LEVEL)%'
-          sinks: ['@SystemConsole']
+          sinks: ['@SystemConsole', '@SystemOpenTelemetry']
 
           # What a sink writes for each system record: here the organization's
           # standard, in the style of the Elastic Common Schema. Each value is
@@ -98,6 +112,12 @@ services:
             http:
               request:
                 id: '{{ session?.correlationId }}'
+            # The trace and span of the code that wrote the record, while
+            # telemetry is on, so that a backend shows the record beside them.
+            trace:
+              id: '{{ log.trace?.id }}'
+            span:
+              id: '{{ log.trace?.spanId }}'
             tessere:
               component: '{{ log.component }}'
               details: '{{ log.event }}'
@@ -122,6 +142,10 @@ services:
             http:
               request:
                 id: '{{ session?.correlationId }}'
+            trace:
+              id: '{{ log.trace?.id }}'
+            span:
+              id: '{{ log.trace?.spanId }}'
             tessere:
               component: '{{ log.component }}'
               workflow: '{{ log.workflow?.id }}'
@@ -161,3 +185,6 @@ events:
 
 # The shared service that gives what a script's Config reads as process.
 process: '@Process'
+
+# The shared service the components record their telemetry through.
+telemetry: '@Telemetry'

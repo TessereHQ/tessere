@@ -1,5 +1,14 @@
-import type { Config, IConnector, IEventEmitter, IToolProvider, ProvidedTool, ProvidedToolResult } from '@tessere/core';
-import { DomainError } from '@tessere/core';
+import type {
+  Config,
+  IConnector,
+  IEventEmitter,
+  IHistogram,
+  ITelemetry,
+  IToolProvider,
+  ProvidedTool,
+  ProvidedToolResult,
+} from '@tessere/core';
+import { DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { CallToolResult, ContentBlock, Tool } from '@modelcontextprotocol/client';
 
@@ -144,6 +153,12 @@ function provided(tool: Tool): ProvidedTool {
 // tried again when it gets no answer.
 type Call = { operation: McpConnectorOperation; tool?: string | undefined; repeatable: boolean };
 
+// The `_meta` that carries the trace context of a request (SEP-414), or
+// nothing when there is none to send.
+function metaOf(meta: Readonly<Record<string, string>>): { _meta?: Record<string, string> } {
+  return Object.keys(meta).length === 0 ? {} : { _meta: { ...meta } };
+}
+
 /**
  * Calls the tools of a remote MCP server, over Streamable HTTP. The script
  * type `McpConnector`. A workflow calls one tool with a ConnectorStep, and an
@@ -162,8 +177,13 @@ export class McpConnector implements IConnector, IToolProvider {
   private connection: { client: Client; transport: StreamableHTTPClientTransport; ready: Promise<void> } | undefined;
   // The last listing of the server's tools, and when it was made.
   private listing: { tools: readonly Tool[]; at: number } | undefined;
+  private readonly durations: IHistogram;
 
   /**
+   * @param telemetry The connector's `$telemetry`: a client span for each
+   *   attempt of a listing or a call, which carries the trace on to the
+   *   server in the request's `_meta`, and the duration of each (OBS-003,
+   *   OBS-004). Undefined to record nothing.
    * @throws McpConnectorConfigError if the url is not a valid http(s) URL,
    *   or a number of milliseconds or retries is not a whole number of zero
    *   or more.
@@ -173,7 +193,12 @@ export class McpConnector implements IConnector, IToolProvider {
     private readonly description: string,
     private readonly config: McpConnectorConfig,
     private readonly events: IEventEmitter<McpConnectorEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
+    this.durations = telemetry.histogram('mcp.client.operation.duration', {
+      description: 'Duration of the MCP requests a client sends',
+      duration: true,
+    });
     this.url = this.parseUrl(config.url);
     // A timeout of 0 would abort every call at once, so it means the default.
     this.timeout = this.setting('timeout', DEFAULT_TIMEOUT) || DEFAULT_TIMEOUT;
@@ -297,7 +322,10 @@ export class McpConnector implements IConnector, IToolProvider {
     const { tools } = await this.attempt(
       { operation: 'tools/list', repeatable: true },
       signal,
-      async (client, options) => client.listTools(undefined, { ...options, cacheMode: 'refresh' }),
+      async (client, options, meta) => {
+        const params = metaOf(meta);
+        return client.listTools(params._meta === undefined ? undefined : params, { ...options, cacheMode: 'refresh' });
+      },
     );
     this.listing = { tools, at: performance.now() };
     this.events.emit('tools.listed', { url: withoutQuery(this.url), count: tools.length, duration: since(start) });
@@ -314,8 +342,10 @@ export class McpConnector implements IConnector, IToolProvider {
     const tool = this.listing?.tools.find((candidate) => candidate.name === name);
     const repeatable = tool?.annotations?.readOnlyHint === true || tool?.annotations?.idempotentHint === true;
     const start = performance.now();
-    const result = await this.attempt({ operation: 'tools/call', tool: name, repeatable }, signal, (client, options) =>
-      client.callTool({ name, arguments: { ...args } }, options),
+    const result = await this.attempt(
+      { operation: 'tools/call', tool: name, repeatable },
+      signal,
+      (client, options, meta) => client.callTool({ name, arguments: { ...args }, ...metaOf(meta) }, options),
     );
     this.events.emit('call.completed', { tool: name, isError: result.isError === true, duration: since(start) });
     return result;
@@ -328,7 +358,7 @@ export class McpConnector implements IConnector, IToolProvider {
   private async attempt<T>(
     call: Call,
     signal: AbortSignal | undefined,
-    fn: (client: Client, options: { signal: AbortSignal }) => Promise<T>,
+    fn: (client: Client, options: { signal: AbortSignal }, meta: Record<string, string>) => Promise<T>,
   ): Promise<T> {
     const start = performance.now();
     const maxAttempts = call.repeatable ? this.retryCount + 1 : 1;
@@ -345,9 +375,11 @@ export class McpConnector implements IConnector, IToolProvider {
           : AbortSignal.any([signal, AbortSignal.timeout(this.timeout)]);
       let session: string | undefined;
       try {
-        const client = await this.connect(attemptSignal);
-        session = this.connection?.transport.sessionId;
-        return await fn(client, { signal: attemptSignal });
+        return await this.traced(call, async (meta) => {
+          const client = await this.connect(attemptSignal);
+          session = this.connection?.transport.sessionId;
+          return fn(client, { signal: attemptSignal }, meta);
+        });
       } catch (error) {
         lastError = error;
         if (error instanceof ProtocolError) {
@@ -386,6 +418,42 @@ export class McpConnector implements IConnector, IToolProvider {
     });
     const what = call.tool !== undefined ? `call the MCP tool '${call.tool}'` : 'list the MCP tools';
     throw new McpConnectorRequestError(`Failed to ${what}`, this.id, call.operation, call.tool, lastError, attempts);
+  }
+
+  // One attempt in a client span of its own, named as MCP's conventions name
+  // it, `tools/call lookup` or `tools/list`, whose trace goes on to the
+  // server in the request's `_meta` (SEP-414). An attempt that fails fails the
+  // span, and so does a tool that reports a failure, as `tool_error`.
+  private async traced<T>(call: Call, fn: (meta: Record<string, string>) => Promise<T>): Promise<T> {
+    const attributes = {
+      'mcp.method.name': call.operation,
+      'gen_ai.tool.name': call.tool,
+      'server.address': this.url.hostname,
+      'server.port': this.url.port === '' ? (this.url.protocol === 'https:' ? 443 : 80) : Number(this.url.port),
+    };
+    const start = performance.now();
+    let failure: string | undefined;
+    try {
+      return await this.telemetry.span(
+        call.tool === undefined ? call.operation : `${call.operation} ${call.tool}`,
+        { kind: 'client', attributes },
+        async (span) => {
+          const meta: Record<string, string> = {};
+          this.telemetry.inject(meta);
+          const result = await fn(meta);
+          if ((result as { isError?: unknown } | null)?.isError === true) {
+            failure = 'tool_error';
+            span.fail(failure);
+          }
+          return result;
+        },
+      );
+    } catch (error) {
+      failure = errorType(error);
+      throw error;
+    } finally {
+      this.durations.record(since(start), { ...attributes, 'error.type': failure, 'tessere.component.id': this.id });
+    }
   }
 
   // The connection to the server, opened the first time it is needed.

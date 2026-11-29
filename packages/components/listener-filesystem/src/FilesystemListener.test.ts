@@ -8,12 +8,13 @@ import type {
   IEventEmitter,
   ILogger,
   IResolver,
+  ITelemetry,
   ListenerContext,
   LogInput,
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { WorkflowParamsError } from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { FilesystemListener } from './FilesystemListener';
 import type { FileValue, FilesystemListenerConfig } from './FilesystemListener';
 import { Watcher } from './Watcher';
@@ -214,7 +215,12 @@ afterEach(async () => {
 
 function listenerOf(
   watchers: Watcher[],
-  options: { enabled?: boolean; config?: Partial<FilesystemListenerConfig>; session?: IResolver } = {},
+  options: {
+    enabled?: boolean;
+    config?: Partial<FilesystemListenerConfig>;
+    session?: IResolver;
+    telemetry?: ITelemetry;
+  } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -227,6 +233,7 @@ function listenerOf(
     options.session,
     logs,
     events,
+    options.telemetry,
     fileWatcher.factory,
   );
   listener.setWatchers(watchers);
@@ -721,5 +728,58 @@ describe('a change it is given to handle (inject)', () => {
     );
     await expect(listener.inject(context, { event: 'created' })).rejects.toThrow('needs its event');
     await expect(listener.inject(context, undefined)).rejects.toThrow('needs its event');
+  });
+});
+
+describe('telemetry (OBS-003, OBS-004)', () => {
+  it('runs each change in a span that starts a trace, named for its watcher, without its path', async () => {
+    const telemetry = new RecordingTelemetry();
+    const inside: (string | undefined)[] = [];
+    const { resolve } = resolverOf(() => {
+      inside.push(telemetry.current()?.spanId);
+      return Promise.resolve('done');
+    });
+    const { context } = contextOf(resolve);
+    const { listener, fileWatcher } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.start(context);
+    fileWatcher.change('created', 'inbox/order-1.json');
+    await flush();
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'watch orders',
+        kind: 'internal',
+        parentSpanId: undefined,
+        attributes: {
+          'tessere.component.type': 'FilesystemListener',
+          'tessere.component.id': 'inbox',
+          'tessere.watcher.id': 'orders',
+          'tessere.file.event': 'created',
+          'tessere.session.id': 's1',
+          'tessere.outcome': 'completed',
+        },
+        failure: undefined,
+      }),
+    ]);
+    expect(inside).toEqual([telemetry.spans[0]?.spanId]);
+    expect(telemetry.values('tessere.listener.run.duration').map(({ attributes }) => attributes)).toEqual([
+      { 'tessere.component.id': 'inbox', 'tessere.watcher.id': 'orders', 'tessere.outcome': 'completed' },
+    ]);
+  });
+
+  it('fails the span of a run whose workflow fails', async () => {
+    const telemetry = new RecordingTelemetry();
+    const { resolve } = resolverOf(() => Promise.reject(new TypeError('not a function')));
+    const { context } = contextOf(resolve);
+    const { listener, fileWatcher } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.start(context);
+    fileWatcher.change('created', 'inbox/order-1.json');
+    await flush();
+    expect(telemetry.spans[0]?.failure).toEqual({ type: 'TypeError', message: 'not a function' });
+    expect(telemetry.spans[0]?.attributes['tessere.outcome']).toBe('failed');
   });
 });

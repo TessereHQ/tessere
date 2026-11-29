@@ -250,6 +250,7 @@ describe('BedrockModel', () => {
       { name: 'call.completed', data: { model: 'anthropic.claude-test', stop: 'tool_calls' } },
     ]);
     expect(bedrock.getModel()).toBe('anthropic.claude-test');
+    expect(bedrock.getProvider()).toBe('aws.bedrock');
     expect(bedrock.getConfig().region).toBe('us-east-1');
   });
 

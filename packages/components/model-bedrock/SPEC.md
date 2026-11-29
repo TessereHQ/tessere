@@ -19,6 +19,10 @@ Its `Config` holds `region`, `model`, `apiKey`, `accessKeyId`, `secretAccessKey`
 
 The Converse API has no setting for parallel tool calls: with `parallelTools` off, a model may still ask for several tools in one turn, which the agent then runs one by one (AGT-004). A tool result's status is sent only for an error, since not every model takes it.
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `aws.bedrock` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes.
+
 ## Status
 
 Implemented and tested against a local stand-in for the Converse API, over HTTP/2 as the SDK calls it. Bedrock's guardrails, prompt management and service tiers are not supported yet.

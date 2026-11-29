@@ -51,6 +51,8 @@
     "@tessere/project": "^0",
     "@tessere/runtime": "^0",
     "@tessere/sink-console": "^0",
+    "@tessere/sink-otel": "^0",
+    "@tessere/telemetry-otel": "^0",
     "@tessere/test": "^0",
     "@tessere/workflow": "^0"
   },

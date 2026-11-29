@@ -31,6 +31,15 @@ Its `Config` holds `connectionString`, or `host`, `port` (5432), `database`, `us
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+- **Each attempt** of an operation is in a client span of its own, from when it has a connection, named for its operation and its query's id, `SELECT order-by-id`, or its database for SQL a step gives, `SELECT shop`. The operation is the first word of its one statement, or `BATCH` for several. Its attributes are `db.system.name` (`postgresql`), `db.namespace`, `db.operation.name`, `db.query.text`, the statements as they are sent, with `$1` in place of each value, `db.operation.batch.size` for several, `server.address`, `server.port` and `tessere.query.id`. Where the database is comes from the parts of the config or its connection string, never with the credentials. A failure fails the span with the connector's code as `error.type`, and Postgres's SQLSTATE, if it gave one, as `db.response.status_code`. No value of a parameter or a row is on it.
+- **`db.client.operation.duration`**, a histogram of the duration of each attempt, with the span's attributes but the query's text, `error.type` and `db.response.status_code` for one that failed, and `tessere.component.id`.
+- **`db.client.connection.wait_time`**, a histogram of the time each attempt waited for a connection of the pool, with `db.client.connection.pool.name`, the connector's id. So a pool that is too small shows as waiting, not as a slow database.
+- **`db.client.connection.count`** and **`db.client.connection.pending_requests`**, observed when metrics are collected: the pool's connections, with `db.client.connection.state`, `idle` or `used`, and the operations waiting for one.
+
 ## Status
 
 Implemented as above, and tested against Postgres itself, PGlite served over Postgres's protocol, or the database `TESSERE_TEST_PG_URL` names: reads, writes and `RETURNING`, transactions of several statements and their rollback, every type of value and the numbers that are refused, `maxRows`, parameters and the requests that are refused, the checks by Postgres when the service starts and on first use, constraints and type errors without their values, `readOnly`, timeouts, retries of conflicts and of connections that can't be had, connections lost while idle and while they run, the settings, and closing. The runtime runs it end to end for [examples/hello-postgres](../../../examples/hello-postgres/index.tess). Not yet done: health, tools for agents, and debug points; see the [proposal's open questions](../../../docs/proposals/postgres.md#15-open-questions).

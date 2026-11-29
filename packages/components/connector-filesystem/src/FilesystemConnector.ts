@@ -1,4 +1,5 @@
-import type { Config, IConnector, IEventEmitter } from '@tessere/core';
+import type { Config, IConnector, IEventEmitter, ITelemetry } from '@tessere/core';
+import { NOOP_TELEMETRY } from '@tessere/core';
 import { FilesystemConnectorConfigError, FilesystemConnectorError, Problem } from './Errors';
 import type { FilesystemErrorCode } from './Errors';
 import { copy, encode, list, MAX_LIST_LIMIT, mkdir, move, read, remove, stat, withTimeout, write } from './operations';
@@ -176,6 +177,9 @@ export class FilesystemConnector implements IConnector {
   private readonly timeout: number;
 
   /**
+   * @param telemetry The connector's `$telemetry`: a span for each operation
+   *   (OBS-003), which names the operation, but neither a path nor what a
+   *   file holds. Undefined to record nothing.
    * @throws FilesystemConnectorConfigError if the root doesn't exist and
    *   isn't to be created, isn't a directory, or a number of bytes or
    *   milliseconds is not a whole number in range.
@@ -185,6 +189,7 @@ export class FilesystemConnector implements IConnector {
     private readonly description: string,
     private readonly config: FilesystemConnectorConfig,
     private readonly events: IEventEmitter<FilesystemConnectorEvent>,
+    private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
   ) {
     this.readOnly = config.readOnly === true;
     this.maxReadSize = this.setting('maxReadSize', DEFAULT_MAX_READ_SIZE, 1);
@@ -223,9 +228,21 @@ export class FilesystemConnector implements IConnector {
    *   refused, or the operation fails.
    */
   async do(request: FilesystemConnectorRequest): Promise<FilesystemConnectorResponse> {
-    const start = performance.now();
     const raw: Record<string, unknown> = isRecord(request) ? request : {};
     const operation = typeof raw.operation === 'string' ? raw.operation : undefined;
+    // A failure, or a refusal, fails the span with the connector's code.
+    return this.telemetry.span(
+      operation === undefined ? 'fs' : `fs ${operation}`,
+      { attributes: { 'tessere.file.operation': operation } },
+      () => this.perform(raw, operation),
+    );
+  }
+
+  private async perform(
+    raw: Record<string, unknown>,
+    operation: string | undefined,
+  ): Promise<FilesystemConnectorResponse> {
+    const start = performance.now();
     // The path the operation is about, as it was given, for its events.
     const subject = raw.path ?? raw.from;
     try {

@@ -13,6 +13,7 @@ import type {
   LogEntry,
   LogRecord,
 } from '@tessere/core';
+import { NOOP_TELEMETRY, RecordingTelemetry } from '@tessere/core';
 import { Service } from './Service';
 
 // The manifests of the test's own component packages: a listener with
@@ -71,6 +72,7 @@ async function project(packages: Record<string, string | undefined>): Promise<st
     await mkdir(folder, { recursive: true });
     const metadata = {
       name,
+      version: '1.0.0',
       main: 'index.js',
       ...(manifest === undefined ? {} : { tessere: { manifest: 'manifest.yaml' } }),
     };
@@ -355,5 +357,59 @@ describe('Service.run', () => {
   it('gives the error of a project that cannot start, without waiting for a signal', async () => {
     const { service } = await serviceOf();
     await expect(service.run(projectOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
+  });
+});
+
+describe('telemetry (FW-016, FW-017)', () => {
+  async function traced() {
+    const from = await project({ 'fake-listener': LISTENER });
+    const sink = new Sink();
+    const telemetry = new RecordingTelemetry();
+    const service = await Service.create({ components: ['fake-listener'], from, sinks: [sink], telemetry });
+    return { service, sink, telemetry };
+  }
+
+  it('gives a component the handle that names its type, its id and its package', async () => {
+    const { service, telemetry } = await traced();
+    await service.telemetryOf('FakeListener', 'api').span('work', {}, () => undefined);
+    await service.telemetryOf('FakeListener/Part').span('part', {}, () => undefined);
+    expect(telemetry.spans.map(({ component }) => component)).toEqual([
+      { type: 'FakeListener', id: 'api', package: { name: 'fake-listener', version: '1.0.0' } },
+      { type: 'FakeListener/Part', id: undefined, package: { name: 'fake-listener', version: '1.0.0' } },
+    ]);
+    expect(() => service.telemetryOf('Missing')).toThrow(
+      "None of the service's components provides the type 'Missing'",
+    );
+  });
+
+  it('gives handles that record nothing without telemetry', async () => {
+    const { service } = await serviceOf();
+    expect(service.telemetry).toBeUndefined();
+    expect(service.telemetryOf('FakeListener', 'api')).toBe(NOOP_TELEMETRY);
+  });
+
+  it('starts the telemetry with the project, and flushes it after the log when the project stops', async () => {
+    const { service, sink, telemetry } = await traced();
+    await service.start(projectOf([new Listener()]));
+    expect(telemetry.services).toEqual([{ name: 'Fake' }]);
+    await service.stop();
+    expect(telemetry.flushes).toBe(1);
+    expect(sink.flushes).toBeGreaterThan(0);
+  });
+
+  it('ties the log of the service to the trace of the code that writes it', async () => {
+    const { service, sink, telemetry } = await traced();
+    await telemetry.handle('Test').span('work', {}, () => {
+      service.logger.info('traced');
+    });
+    await service.stop();
+    const [span] = telemetry.spans;
+    expect(sink.records[0]?.trace).toEqual({ id: span?.traceId, spanId: span?.spanId, sampled: true });
+  });
+
+  it('flushes the telemetry when a listener cannot start', async () => {
+    const { service, telemetry } = await traced();
+    await expect(service.start(projectOf([new Listener(new Error('port in use'))]))).rejects.toThrow('port in use');
+    expect(telemetry.flushes).toBe(1);
   });
 });

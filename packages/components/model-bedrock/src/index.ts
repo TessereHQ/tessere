@@ -11,7 +11,7 @@ import type {
   Tool,
   TokenUsage,
 } from '@aws-sdk/client-bedrock-runtime';
-import type { Config, IEventEmitter } from '@tessere/core';
+import type { Config, IEventEmitter, ITelemetry } from '@tessere/core';
 import { AbstractModel, outputInstruction, parseJson, toStrict, toStructuredOutput } from '@tessere/agent';
 import type { AssistantMessage, ModelEvent, ModelMessage, ModelReply, ModelRequest, ModelStop } from '@tessere/agent';
 
@@ -149,13 +149,18 @@ function blockOf(part: Part): ContentBlock {
 export class BedrockModel extends AbstractModel {
   private readonly client: BedrockRuntimeClient;
 
+  /**
+   * @param telemetry The type's `$telemetry`, which records each call
+   *   (OBS-003). Undefined to record nothing.
+   */
   constructor(
     id: string,
     description: string | undefined,
     private readonly config: BedrockModelConfig,
     events: IEventEmitter<ModelEvent>,
+    telemetry?: ITelemetry,
   ) {
-    super(id, description, events);
+    super(id, description, events, telemetry);
     const { apiKey, accessKeyId, secretAccessKey, sessionToken } = config;
     let auth: Partial<BedrockRuntimeClientConfig> = {};
     if (apiKey !== undefined) {
@@ -182,6 +187,10 @@ export class BedrockModel extends AbstractModel {
 
   getModel(): string {
     return this.config.model;
+  }
+
+  getProvider(): string {
+    return 'aws.bedrock';
   }
 
   getConfig(): BedrockModelConfig {

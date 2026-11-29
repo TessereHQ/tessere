@@ -169,6 +169,7 @@ describe('AnthropicModel', () => {
       { name: 'call.completed', data: { model: 'claude-test', stop: 'tool_calls' } },
     ]);
     expect(claude.getModel()).toBe('claude-test');
+    expect(claude.getProvider()).toBe('anthropic');
     expect(claude.getConfig().apiKey).toBe('test-key');
   });
 

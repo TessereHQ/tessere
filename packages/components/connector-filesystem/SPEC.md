@@ -33,6 +33,12 @@ Its `Config` holds `root`, which is required, `createRoot` (false), `readOnly` (
 
 To be specified (CORE-011, DBG-011).
 
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+Each operation is in a span, `fs <operation>`, such as `fs read`, with `tessere.file.operation`, or `fs` for a request that names none. Neither a path nor what a file holds is on it. An operation that fails, or is refused, fails the span with the connector's code, such as `FS_OUTSIDE_ROOT`.
+
 ## Status
 
 Implemented as above, and tested on real directories: links to files and directories outside the root and inside it, links that point nowhere, pipes, permissions, every operation, format and mode, and the events. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Not yet done: tools for agents, health, `O_NOFOLLOW` on Windows, and debug points; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions). Its manifest declares the request a `ConnectorStep` gives it in `options`: `operation`, which is required, and every argument of every operation, which go with which the connector checks when it runs, each value an expression or a literal, which `tessere validate` checks, as [the draft proposal for the Postgres connector](../../../docs/proposals/postgres.md) proposes.

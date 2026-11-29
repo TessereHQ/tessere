@@ -1,0 +1,245 @@
+import type { ILogger } from './Logger';
+
+/** The value of an attribute of a span or a measurement: OpenTelemetry's primitive values, and lists of them. */
+export type TelemetryValue = string | number | boolean | readonly string[] | readonly number[] | readonly boolean[];
+
+/**
+ * The attributes of a span or a measurement, by name. An attribute whose value
+ * is undefined is left out, so that code can give one it may not have.
+ */
+export type TelemetryAttributes = Readonly<Record<string, TelemetryValue | undefined>>;
+
+/** What a span stands for, as OpenTelemetry tells its spans apart. */
+export type SpanKind = 'internal' | 'server' | 'client' | 'producer' | 'consumer';
+
+/**
+ * Where an incoming event carries its caller's trace: the headers of a
+ * request, or the `_meta` of an MCP request, with their names in lower case.
+ */
+export type TraceCarrier = Readonly<Record<string, string | readonly string[] | undefined>>;
+
+declare const TRACE_PARENT: unique symbol;
+
+/**
+ * The trace of an incoming event, which `extract` gives, for a span's
+ * `parent` or `links`. Only the telemetry that made it can read it.
+ */
+export type TraceParent = { readonly [TRACE_PARENT]: true };
+
+/** How a span starts. */
+export type SpanOptions = {
+  /** `internal` unless given. */
+  kind?: SpanKind | undefined;
+  attributes?: TelemetryAttributes | undefined;
+  /** The trace of an incoming event, from `extract`. Undefined for the span of the code running now. */
+  parent?: TraceParent | undefined;
+  /** Starts a new trace, even inside one. With `parent`, the span links to it instead of continuing it. */
+  root?: boolean | undefined;
+  /** Other traces the span relates to, such as the run a resumed one continues. */
+  links?: readonly TraceParent[] | undefined;
+  /** When the work began, in milliseconds since the epoch (NFR-014), if before the span starts. */
+  startTime?: number | undefined;
+};
+
+/** One span: a piece of work, from its start to its end, with its outcome. */
+export interface ISpan {
+  setAttributes(attributes: TelemetryAttributes): void;
+  /** Renames the span, once what names it is known, such as the route of a request. */
+  setName(name: string): void;
+  /**
+   * Marks the span failed. Its `error.type` is `errorType(error)`, and its
+   * status has the error's message, if it has one.
+   */
+  fail(error: unknown): void;
+  /** Ends the span, now or at `time`, in milliseconds since the epoch. Ending it again does nothing. */
+  end(time?: number): void;
+  /** Runs `fn` with the span current, so that the spans `fn` starts are its children. */
+  run<T>(fn: () => T): T;
+  /** Whether the span is recorded, so that attributes that are costly to build can be left out. */
+  isRecording(): boolean;
+}
+
+/** How an instrument records its measurements. */
+export type InstrumentOptions = {
+  description: string;
+  /**
+   * The measurements are durations in milliseconds (NFR-014), which are
+   * exported in seconds, as OpenTelemetry's conventions measure them.
+   */
+  duration?: boolean | undefined;
+  /** The unit of anything but a duration, as UCUM writes it, such as `{request}` or `By`. */
+  unit?: string | undefined;
+  /**
+   * The bounds of a histogram's buckets, in the unit it records, such as
+   * milliseconds for a duration. Undefined for the defaults: for a duration,
+   * those of OpenTelemetry's HTTP conventions.
+   */
+  buckets?: readonly number[] | undefined;
+};
+
+/** Records values whose distribution matters, such as durations. */
+export interface IHistogram {
+  record(value: number, attributes?: TelemetryAttributes): void;
+}
+
+/** Counts what only grows, such as runs that were skipped. */
+export interface ICounter {
+  add(value: number, attributes?: TelemetryAttributes): void;
+}
+
+/** Counts what goes up and down, such as requests in progress. */
+export interface IUpDownCounter {
+  add(value: number, attributes?: TelemetryAttributes): void;
+}
+
+/** What an observer reports a value with, when metrics are collected. */
+export type MeasurementRecorder = (value: number, attributes?: TelemetryAttributes) => void;
+
+/**
+ * What a component records spans and metrics through (CORE-046). Each
+ * instance has its own, as `$telemetry`, which names the instance in all it
+ * records. When telemetry is off, every method records nothing, and `span`
+ * only runs its function.
+ */
+export interface ITelemetry {
+  /** Whether anything is recorded now. False before a service starts, and while telemetry is off. */
+  readonly enabled: boolean;
+  /**
+   * Runs `fn` in a new span, a child of the current one, or of
+   * `options.parent`, and ends the span when `fn` settles. If `fn` throws,
+   * the span is marked failed, and the error is thrown on.
+   */
+  span<T>(name: string, options: SpanOptions, fn: (span: ISpan) => T | Promise<T>): Promise<T>;
+  /** Starts a span that no single function encloses, such as one that ends in a callback. The caller ends it. */
+  startSpan(name: string, options?: SpanOptions): ISpan;
+  /** The trace an incoming event belongs to, from what its caller sent, if it sent one. */
+  extract(carrier: TraceCarrier): TraceParent | undefined;
+  /** Writes the trace context of the code running now, if any, into the headers of an outgoing call. */
+  inject(carrier: Record<string, string>): void;
+  histogram(name: string, options: InstrumentOptions): IHistogram;
+  counter(name: string, options: InstrumentOptions): ICounter;
+  upDownCounter(name: string, options: InstrumentOptions): IUpDownCounter;
+  /** An up-down counter whose values `observe` reports when metrics are collected, such as a pool's connections. */
+  observableUpDownCounter(
+    name: string,
+    options: InstrumentOptions,
+    observe: (record: MeasurementRecorder) => void,
+  ): void;
+}
+
+/** The trace of the code running now, the span that is current in it, and whether it is sampled. */
+export type TraceIds = {
+  /** 32 hexadecimal digits. */
+  readonly traceId: string;
+  /** 16 hexadecimal digits. */
+  readonly spanId: string;
+  readonly sampled: boolean;
+};
+
+/** The component instance a handle records for. */
+export type TelemetryComponent = {
+  /** Its type, such as `HttpConnector`. */
+  readonly type: string;
+  /** Its id. Undefined for a block without one. */
+  readonly id?: string | undefined;
+  /** The package that provides the type, which OpenTelemetry names as the instrumentation scope. */
+  readonly package?: { readonly name: string; readonly version?: string | undefined } | undefined;
+};
+
+/** The service that telemetry starts for (FW-017). */
+export type TelemetryService = {
+  /** Its name: the `title` of the script's root block, if it has one. */
+  readonly name?: string | undefined;
+  /** Its version: the `version` of the script's root block, if it has one. */
+  readonly version?: string | undefined;
+  /** The distribution that runs it (DIST-004). */
+  readonly distribution?: { readonly name: string; readonly version: string } | undefined;
+  /** The worker it runs in, for a service that runs on several. */
+  readonly worker?: { readonly number: number; readonly count: number } | undefined;
+  /** Whether this is the primary of a service on several workers, which runs no listeners. */
+  readonly primary?: boolean | undefined;
+};
+
+/**
+ * What the shared service a distribution names under `telemetry` implements
+ * (CORE-047): the engine that records and exports the components' telemetry.
+ */
+export interface ITelemetryProvider {
+  /** The handle of one instance, which names it in all it records. */
+  forComponent(component: TelemetryComponent): ITelemetry;
+  /** The trace and span of the code running now, if a span is current. */
+  current(): TraceIds | undefined;
+  /**
+   * Starts recording and exporting, when the runtime starts a service. It
+   * writes what it exports, and where, to the system log.
+   */
+  start(service: TelemetryService, log: ILogger): Promise<void>;
+  /** Exports what it still holds, and stops, when the service stops. */
+  flush(): Promise<void>;
+}
+
+/** Whether a value, such as a shared service, is a telemetry provider. */
+export function isTelemetryProvider(value: unknown): value is ITelemetryProvider {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const candidate = value as Partial<Record<keyof ITelemetryProvider, unknown>>;
+  return (['forComponent', 'current', 'start', 'flush'] as const).every(
+    (name) => typeof candidate[name] === 'function',
+  );
+}
+
+/**
+ * The `error.type` of an error, as OpenTelemetry's conventions name it: a
+ * string as it is, such as a status code; the code of an error that has one
+ * (CORE-004); the name of another error, such as `TypeError`; and `_OTHER`
+ * for anything else.
+ */
+export function errorType(error: unknown): string {
+  if (typeof error === 'string' && error !== '') {
+    return error;
+  }
+  if (typeof error === 'object' && error !== null) {
+    const { code, name } = error as { code?: unknown; name?: unknown };
+    if (typeof code === 'string' && code !== '') {
+      return code;
+    }
+    if (typeof name === 'string' && name !== '') {
+      return name;
+    }
+  }
+  return '_OTHER';
+}
+
+/** A span that records nothing. */
+export const NOOP_SPAN: ISpan = Object.freeze({
+  setAttributes: () => undefined,
+  setName: () => undefined,
+  fail: () => undefined,
+  end: () => undefined,
+  run: <T>(fn: () => T): T => fn(),
+  isRecording: () => false,
+});
+
+const NOOP_INSTRUMENT: IHistogram & ICounter & IUpDownCounter = Object.freeze({
+  record: () => undefined,
+  add: () => undefined,
+});
+
+/**
+ * Telemetry that records nothing, which a component gets in a distribution
+ * without a telemetry provider, and by default when it is created with `new`.
+ * `span` only runs its function.
+ */
+export const NOOP_TELEMETRY: ITelemetry = Object.freeze({
+  enabled: false,
+  span: async <T>(_name: string, _options: SpanOptions, fn: (span: ISpan) => T | Promise<T>): Promise<T> =>
+    fn(NOOP_SPAN),
+  startSpan: () => NOOP_SPAN,
+  extract: () => undefined,
+  inject: () => undefined,
+  histogram: () => NOOP_INSTRUMENT,
+  counter: () => NOOP_INSTRUMENT,
+  upDownCounter: () => NOOP_INSTRUMENT,
+  observableUpDownCounter: () => undefined,
+});
