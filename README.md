@@ -31,7 +31,7 @@ Out of the box Tessere comes as the **Standard Distribution**, which includes:
 - **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
 - **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
 
-Tessere doesn't have a plugins but works on distributions. An organization that needs other components (or fewer), such as a connector to a system of its own, or fewer, builds a distribution of its own: see [Building a distribution](docs/distro.md).
+Tessere doesn't have a plugin system but works on a model distributions instead. An organization that needs other components, such as a connector to a system of its own, or fewer components, builds a distribution of its own: see [Building a distribution](docs/distro.md).
 
 ## Installing
 
