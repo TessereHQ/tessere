@@ -89,6 +89,10 @@ type Form = 'attribute' | 'block' | 'collection';
 
 const CONFIG = 'config';
 
+// What a script's Config reads as `process` in a distribution that gives none
+// (CORE-045): an object without properties.
+const NO_PROCESS: Schema = { type: 'object', properties: [] };
+
 // What applies at one position in the script, from the properties enclosing it.
 type Place = {
   /** Tables of types a name can resolve to, nearest first (DSL-070). */
@@ -112,6 +116,12 @@ type Place = {
   deterministic: boolean;
   /** The names whose shape a schema gives here, such as `params` (DSL-094). */
   shapes: ReadonlyMap<string, Schema>;
+  /**
+   * The shapes of the names the runtime engine gives to expressions evaluated
+   * at instantiation, such as `process` (CORE-045), which are shapes where a
+   * manifest's `instantiationScope` names them (DSL-130).
+   */
+  given: ReadonlyMap<string, Schema>;
   /**
    * Below something already reported as unknown or wrongly written. Nothing is
    * known about what is allowed here, so only what does not depend on the
@@ -162,10 +172,15 @@ function enter(place: Place, schema: ManifestSchema | undefined): Place {
   if (options === undefined) {
     return place;
   }
+  const entering = (options.instantiationScope ?? []).flatMap((name) => {
+    const shape = place.given.get(name);
+    return shape === undefined ? [] : [[name, shape] as const];
+  });
   return {
     ...place,
     scope: [...place.scope, ...(options.scope ?? [])],
     instantiationScope: [...place.instantiationScope, ...(options.instantiationScope ?? [])],
+    shapes: entering.length === 0 ? place.shapes : new Map([...place.shapes, ...entering]),
     timing: options.expression ?? place.timing,
     placeholders: options.placeholders ?? place.placeholders,
     fixed: place.fixed || options.events === true,
@@ -271,11 +286,17 @@ export class Validator {
   private readonly topLevel: TypeTable;
   private readonly formats: SchemaFormats;
 
-  /** @param rootType The type of a script's root block (DSL-072). */
+  /**
+   * @param rootType The type of a script's root block (DSL-072).
+   * @param process The shape of what the distribution gives as `process`
+   *   (CORE-045). Undefined for a distribution that gives none, whose
+   *   `process` has no properties.
+   */
   constructor(
     manifests: readonly Manifest[],
     private readonly engines: ExpressionEngines,
     private readonly rootType: string,
+    private readonly process: Schema = NO_PROCESS,
   ) {
     this.topLevel = linkManifests(manifests);
     this.formats = manifestFormats(manifests);
@@ -292,7 +313,15 @@ export class Validator {
       shapeTree(root, this.topLevel);
       groupInline(root, this.topLevel);
     }
-    return new Validation(this.topLevel, this.engines, this.rootType, this.formats, root, options.projectRoot).run();
+    return new Validation(
+      this.topLevel,
+      this.engines,
+      this.rootType,
+      this.formats,
+      root,
+      options.projectRoot,
+      this.process,
+    ).run();
   }
 }
 
@@ -336,6 +365,7 @@ class Validation {
     private readonly formats: SchemaFormats,
     private readonly root: Node,
     private readonly projectRoot: string | undefined,
+    process: Schema,
   ) {
     this.schemas = new SchemaValidation<Place>({
       report: (code, message, location, severity) => {
@@ -364,6 +394,7 @@ class Validation {
       data: false,
       deterministic: false,
       shapes: new Map(),
+      given: new Map([['process', process]]),
       unresolved: type === undefined,
       opaque: false,
     };

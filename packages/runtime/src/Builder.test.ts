@@ -831,3 +831,94 @@ describe('Builder sessions with values given by name', () => {
     );
   });
 });
+
+describe('Builder with the values of process (CORE-045)', () => {
+  // A distribution's process values, which give what they are made with.
+  const processValues = (values: () => Promise<Record<string, unknown>> | Record<string, unknown>) => ({
+    schema: {
+      type: 'object' as const,
+      properties: [
+        { name: 'pid', schema: { type: 'integer' as const }, required: true },
+        { name: 'cpus', schema: { type: 'integer' as const }, required: true },
+      ],
+    },
+    getValues: values,
+  });
+  const locatorWith = (process?: ReturnType<typeof processValues>) =>
+    new ServiceLocator({
+      root: 'Root',
+      components: [{ name: 'test', manifest: { types }, module: { Thing, Settings, Pool } }],
+      services: { Service: 'the service' },
+      engines,
+      process,
+    });
+  const root = (attributes: Record<string, ServiceModelValue>) =>
+    node('Root', { children: { Config: node('Config', { attributes }) } });
+
+  it("gives them to the Config's expressions, and to every other one evaluated at instantiation", async () => {
+    const session = await new Builder(locatorWith(processValues(() => ({ pid: 7, cpus: 4 }))), {}).session(
+      root({ workers: expression('process.cpus * 2'), id: expression('"shop-" + process.pid') }),
+    );
+    expect(session.config).toEqual({ workers: 8, id: 'shop-7' });
+    const later = (await session.instance(node('Root', { attributes: { later: expression('process.pid') } }))) as Thing;
+    expect(later.args[1]).toBe(7);
+  });
+
+  it('reads them once for each build, with those pinned in their place', async () => {
+    let reads = 0;
+    const locator = locatorWith(
+      processValues(() => {
+        reads += 1;
+        return Promise.resolve({ pid: 7, cpus: 4 });
+      }),
+    );
+    const session = await new Builder(locator, {}).session(
+      root({ workers: expression('process.cpus'), pid: expression('process.pid') }),
+      { process: { cpus: 3 } },
+    );
+    expect(session.config).toEqual({ workers: 3, pid: 7 });
+    expect(reads).toBe(1);
+  });
+
+  it('gives a process without values in a distribution that gives none', async () => {
+    const session = await new Builder(locatorWith(), {}).session(root({ keys: expression('Object.keys(process)') }));
+    expect(session.config).toEqual({ keys: [] });
+  });
+
+  it('refuses a pin of a value the distribution does not give, naming those it gives', async () => {
+    await expect(
+      new Builder(locatorWith(processValues(() => ({ pid: 7, cpus: 4 }))), {}).session(root({}), {
+        process: { cpu: 3, region: 'eu' },
+      }),
+    ).rejects.toThrow(
+      "Cannot pin process.cpu, process.region, which the distribution doesn't give. It gives: pid, cpus",
+    );
+    await expect(new Builder(locatorWith(), {}).session(root({}), { process: { cpus: 3 } })).rejects.toThrow(
+      "Cannot pin process.cpus, which the distribution doesn't give. It gives: none",
+    );
+  });
+
+  it("refuses values that don't match the distribution's schema, as a pin's or the distribution's own", async () => {
+    await expect(
+      new Builder(locatorWith(processValues(() => ({ pid: 7, cpus: 4 }))), {}).session(root({}), {
+        process: { cpus: 'four' },
+      }),
+    ).rejects.toThrow(BuildError);
+    await expect(new Builder(locatorWith(processValues(() => ({ pid: 7 }))), {}).session(root({}))).rejects.toThrow(
+      "The values of process don't match the distribution's schema: cpus is required",
+    );
+  });
+
+  it('names values that can not be read', async () => {
+    await expect(
+      new Builder(
+        locatorWith(
+          processValues(() => {
+            throw new Error('No metadata');
+          }),
+        ),
+        {},
+      ).session(root({})),
+    ).rejects.toThrow('Cannot read the values of process: No metadata');
+  });
+});

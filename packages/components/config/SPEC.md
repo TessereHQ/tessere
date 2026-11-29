@@ -12,10 +12,27 @@ The types this component provides to scripts, and how each is constructed, are d
 
 To be specified: how placeholders are resolved when the service starts (DSL-052), how instantiation expressions see the configuration, and how secrets are kept out of logs (FW-007, NFR-002).
 
+### 2.1 `process`
+
+Expressions in `Config` read `process` besides `config`: what the distribution gives about the process that runs the service (CORE-045, DSL-130). The manifest names it in the `instantiationScope` of Config's attributes, so no other block reads it; they read what `Config` makes of it, as `config.<key>`. The values are read when the service starts, so they describe the process as it starts, and a script is validated against their schema without them.
+
+The package provides `ProcessValues`, which implements `IProcessValues`, and declares it in its manifest as the shared service `Process`, with `process: true` (CORE-044), so that `tessere-distro update` wires it in every distribution that depends on the package. It gives these values, each required:
+
+| Name       | Type    | Value                                                                                                                                                               |
+| ---------- | ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `pid`      | integer | The id of the process, `process.pid`.                                                                                                                               |
+| `arch`     | string  | The CPU architecture Node.js was built for, `process.arch`, such as `x64` or `arm64`.                                                                               |
+| `platform` | string  | The operating system, `process.platform`, such as `linux` or `darwin`.                                                                                              |
+| `cpus`     | integer | How many CPUs the process may use, `os.availableParallelism()`.                                                                                                     |
+| `memory`   | integer | The bytes of memory the process may use: the limit of its control group, such as a container's, if it is below the machine's memory, and otherwise `os.totalmem()`. |
+| `hostname` | string  | The machine's host name, `os.hostname()`, which by default is the pod's name in Kubernetes, and the container's short id in Docker.                                 |
+
+Its one argument, which a service definition may give, lists the values it gives, as `args: [[pid, cpus]]`; it gives them in the order above. Without it, it gives them all. A name it doesn't have is an error when the service definition is loaded, which names those it has. A distribution that needs other values, such as the region it runs in, names a shared service of its own under `process` instead.
+
 ## 3. Debugging
 
 To be specified: how the component implements the debug points of the Core interfaces it implements (CORE-011, DBG-011).
 
 ## Status
 
-`Config` holds the project's global config, as the runtime evaluated it, top to bottom (DSL-099).
+`Config` holds the project's global config, as the runtime evaluated it, top to bottom (DSL-099). Its expressions read `process`, and `ProcessValues` gives the values of [section 2.1](#21-process) (CORE-045).

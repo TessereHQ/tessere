@@ -16,3 +16,5 @@ export class Config {
     return this.values;
   }
 }
+
+export { PROCESS_VALUE_NAMES, ProcessValues } from './ProcessValues';

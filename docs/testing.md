@@ -173,10 +173,11 @@ A `TestSuite` holds `Test` blocks, and can give, for all of them:
 
 - **`description`**, which the report shows before the file's path, as in `What shipping a parcel costs (src/workflow/web/quote-shipping.test.tess)`.
 - **`env`**, the values of the environment variables and secrets that the script's `Config` reads ([Environment and determinism](#environment-and-determinism)).
+- **`process`**, values of `process` that the script's `Config` reads in place of the machine's ([Pinning process](#pinning-process)).
 - **`fixtures`**, values by name that the tests read ([Fixtures](#fixtures)).
 - **`Mocks`**, which every test of the file gets ([Mocks](#mocks)).
 
-A test can give an `env`, `fixtures` and `Mocks` of its own as well, besides its call and its `Expect`. A test file can also import files, as a script can ([Sharing mocks between files](#sharing-mocks-between-files)).
+A test can give an `env`, `process`, `fixtures` and `Mocks` of its own as well, besides its call and its `Expect`. A test file can also import files, as a script can ([Sharing mocks between files](#sharing-mocks-between-files)).
 
 ### Suites in suites
 
@@ -957,6 +958,23 @@ The rest of what makes a test give the same result every time:
 - **What is still open.** `util.uuid()` in a session mapping, and the session's id, differ on every run, so a test shouldn't expect them. A `DelayStep` waits for real, so keep the delays a mock gives short.
 
 The system log's settings, such as `LOG_LEVEL`, still come from the machine, since they are the distribution's rather than the script's.
+
+### Pinning process
+
+What the script's `Config` reads of [`process`](reference.md#process), such as `process.cpus`, does come from the machine, since it is a fact about the process that runs the tests. A `Config` that sizes a pool of workers to it gives one number on a laptop and another in CI. `process` pins the values a test depends on:
+
+```text
+TestSuite
+  process
+    cpus = 4
+
+  Test(pool)
+    Workflow(@pool-size)
+    Expect
+      result = 8
+```
+
+Each value replaces the machine's with the same name, and the others stay the machine's. A suite's and a test's `process` replace the values of the levels around it with the same names, as `env` does. A name the distribution doesn't give, such as `cpu`, or a value of another type, such as `cpus = "four"`, fails the test, and the failure names it.
 
 ## Troubleshooting
 

@@ -74,6 +74,14 @@ types:
         env:
           type: object
           additionalProperties: { type: string }
+        # Values of process that the script's Config reads in place of the
+        # machine's, such as cpus, so that a test gives the same result on
+        # every machine (CORE-045). Each must be one the distribution gives;
+        # the others are the machine's. A suite's values replace those of the
+        # suites around it with the same names.
+        process:
+          type: object
+          additionalProperties: true
         # Values by name that every test in the suite reads, at any depth, as
         # fixtures.<name>, in its mocks, its calls and its expectations, so
         # that a value is written once. A suite's or a test's replace those of
@@ -100,7 +108,7 @@ types:
           x-tessere: { inline: true, instantiationScope: [fixtures] }
       additionalProperties: false
     construct:
-      args: [$id, description, env, Mocks, Tests]
+      args: [$id, description, env, process, Mocks, Tests]
 
     types:
       # One test: a call, of a workflow, one of its steps, an agent or a
@@ -119,6 +127,11 @@ types:
             env:
               type: object
               additionalProperties: { type: string }
+            # Values of process of its own, which replace those of the suites
+            # around it with the same names.
+            process:
+              type: object
+              additionalProperties: true
             # Fixtures of its own, which replace those of the suites around it
             # with the same names.
             fixtures:

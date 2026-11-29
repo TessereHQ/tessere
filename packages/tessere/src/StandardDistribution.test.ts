@@ -1,7 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
-import { Runtime } from '@tessere/runtime';
+import { Runtime, ServiceLocator } from '@tessere/runtime';
 import { distribution } from './index';
 
 // What the Standard Distribution adds to its components: its name, version
@@ -27,5 +27,17 @@ describe('the Standard Distribution', () => {
     await expect(Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', LOG_FORMAT: 'xml' } })).rejects.toThrow(
       "'xml' is not a format of the console sink: auto, json or pretty",
     );
+  });
+
+  it("gives a script's Config pid, arch, platform, cpus, memory and hostname as process (RT-018)", async () => {
+    const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal' });
+    expect(locator.wiring.process?.schema.properties?.map(({ name }) => name)).toEqual([
+      'pid',
+      'arch',
+      'platform',
+      'cpus',
+      'memory',
+      'hostname',
+    ]);
   });
 });

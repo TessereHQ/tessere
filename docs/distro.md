@@ -141,6 +141,8 @@ services:
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+  Process:
+    class: '@tessere/config#ProcessValues'
 
 expressions:
   default: js
@@ -149,6 +151,8 @@ expressions:
 
 events:
   subscribers: ['@Logger']
+
+process: '@Process'
 ```
 
 ## The service definition
@@ -163,10 +167,47 @@ events:
 | `services`    | Shared services, created once and injected wherever a manifest names them: each a `class`, written as `<package>#<export>`, and its constructor `args`, in which `@Name` is another shared service, `%env(NAME)%` an environment variable, `$context` the service's execution context, and a whole value `{{ ... }}` an expression. An argument can be a list or an object of these, at any depth (CORE-024) | Those packages declare |
 | `expressions` | The expression engines, each a shared service under the indicator that selects it in a script, as in `(mus){{ ... }}`, and the indicator of the default (CORE-035)                                                                                                                                                                                                                                           | Those packages declare |
 | `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                                                                                                                                                           | Those packages declare |
+| `process`     | The shared service that gives what a script's `Config` reads as `process`, an `IProcessValues` (CORE-045). See [below](#process)                                                                                                                                                                                                                                                                             | Those packages declare |
 
 When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong, which is why `update` and `check` load it.
 
 > **Not available yet.** Renaming a type with `rename` (CORE-022).
+
+### process
+
+A script's `Config` reads `process`: facts about the process that runs the service, such as `process.cpus`, with which a script sizes a pool of workers ([Config](reference.md#process) in the reference). Which facts are there is yours to choose. `@tessere/config`, which every distribution has, declares `Process`, a `ProcessValues` that gives `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`, and `update` names it in `process`. To give only some of them, list them in its arguments:
+
+```yaml
+services:
+  Process:
+    class: '@tessere/config#ProcessValues'
+    args: [[pid, cpus, hostname]]
+```
+
+A name `ProcessValues` doesn't have fails when the definition is loaded, and lists those it has. A script that reads a name your distribution doesn't give gets `DSL_UNKNOWN_PROPERTY` when it is validated, which lists the names you give.
+
+To give other facts, such as the region a service runs in, write a class of your own that implements `IProcessValues` from `@tessere/core`, declare it as a shared service, and name it in `process`:
+
+```ts
+import { availableParallelism } from 'node:os';
+import type { IProcessValues, Schema } from '@tessere/core';
+
+export class AcmeProcess implements IProcessValues {
+  readonly schema: Schema = {
+    type: 'object',
+    properties: [
+      { name: 'cpus', schema: { type: 'integer' }, required: true },
+      { name: 'region', schema: { type: 'string' }, required: true },
+    ],
+  };
+
+  getValues() {
+    return { cpus: availableParallelism(), region: process.env.AWS_REGION ?? 'local' };
+  }
+}
+```
+
+`schema` says which names there are and what each holds; it is read when a script is validated, without the service being started. `getValues()` gives the values, as plain data, or a promise of them. The runtime reads them once each time it builds a script, before it evaluates the `Config`, and checks them against the schema: a value that is missing, or of another type, fails the start. Scripts receive a copy of the data, never Node.js's own `process`, so that an expression can't reach the environment or anything else through it. Without `process` in the definition, `process` has no values.
 
 ## The system log
 

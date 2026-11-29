@@ -97,6 +97,11 @@ services:
     class: '@tessere/expression-javascript#ExpressionEngine'
   MustacheExpressions:
     class: '@tessere/expression-mustache#ExpressionEngine'
+  # What a script's Config reads as process: some of the values that
+  # @tessere/config's ProcessValues can give.
+  Process:
+    class: '@tessere/config#ProcessValues'
+    args: [[pid, cpus, hostname]]
 
 # The expression engines scripts can use, by the indicator that selects them.
 expressions:
@@ -110,6 +115,9 @@ expressions:
 # configures its own (LOG-026, LOG-027).
 events:
   subscribers: ['@Logger']
+
+# The shared service that gives what a script's Config reads as process.
+process: '@Process'
 ```
 
 - **CORE-022** (MUST) A service definition MUST list the component packages it includes. The distribution's top-level types MUST be the union of the top-level types in their manifests. An entry MAY `exclude` types or `rename` them. Two packages that provide the same top-level type name MUST be an error unless one of them is excluded or renamed.
@@ -119,6 +127,7 @@ events:
 - **CORE-035** (MUST) A service definition MUST name the shared services that are its expression engines, each under an indicator, and which indicator is the default (DSL-098). Core MUST define the contract of an engine, `IExpressionEngine`: `check` reports problems with an expression, what it reads and whether its result can differ between runs, without evaluating it, given the names in scope where they are known, so that it reports a declaration that hides one (DSL-110), and `compile` returns an `IResolver` that evaluates it against an `ExpressionContext`. An engine MUST declare how the end of its expressions is found (DSL-090). The DSL component and the runtime engine MUST use the same engines, so that a script that validates also compiles.
 
 - **CORE-041** (MUST) A service definition MAY name the shared services that subscribe to events, under `events.subscribers`. Each MUST implement `IEventSubscriber` (CORE-040). The runtime delivers every event to each of them (FW-012). A distribution adds a subscriber, such as one that keeps an audit trail, without changing any component.
+- **CORE-045** (MUST) A service definition MAY name, under `process`, the shared service that gives what a script's `Config` reads as `process` (DSL-130): facts about the process that runs the service, which the distribution chooses, such as its id or how many CPUs it may use. It MUST implement `IProcessValues`: `schema`, an object schema in the schema language (SCH-001) whose properties are the names on `process`, which the DSL component checks scripts against without starting the service, and `getValues()`, which gives the values as plain JSON data, or a promise of them. The runtime MUST read the values once each time it builds a script, before it evaluates the `Config`, and MUST check them against the schema, failing the start, naming the problem, if they don't match. What expressions receive MUST be data, never an object of Node.js such as its `process`, so that an expression can reach nothing else through it (Appendix C). A service definition that names a service that does not exist, or one that doesn't implement `IProcessValues`, MUST be an error when it is loaded. Without `process`, a script's `process` has no values.
 
 The same structure MUST be constructible in TypeScript for library use (FW-009, FW-011).
 
@@ -150,7 +159,7 @@ The root node is the model. A value that is not plain data is an object with a `
 
 ## Status
 
-`src/` holds `IListener` with `ListenerContext`, `IConnector`, `IToolProvider` with `ProvidedTool`, `ProvidedToolResult` and `isToolProvider`, `IWorkflow` with `WorkflowSignature`, the schema types (`Schema`, `SchemaProperty`, `SchemaType`, `Problem`, `SchemaFormat`, `SchemaFormats`), `ParamsProblem`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver` with `ResolverOrigin`, the expression a resolver evaluates and its place in the script, and `resolver`, which makes a resolver of a function, for code that creates components without a script (FW-009), `IExpressionEngine`, the execution context contracts (`Session`, `ExecutionValues`, `EXECUTION_VALUES`, `ExecutionScope`, `ScopeKey`, `IExecutionContext`, `ExecutionInput`, `Execution`, `ExecutionStarter`), the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `APP_LOG_LEVEL`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), the progress contracts (`IProgress`, `PROGRESS`, `ProgressRun`, `ProgressEvent`, `ProgressOptions`, `ProgressEventForm`, `ProgressChannel`, `matchesEvent`, CORE-043), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
+`src/` holds `IListener` with `ListenerContext`, `IConnector`, `IToolProvider` with `ProvidedTool`, `ProvidedToolResult` and `isToolProvider`, `IWorkflow` with `WorkflowSignature`, the schema types (`Schema`, `SchemaProperty`, `SchemaType`, `Problem`, `SchemaFormat`, `SchemaFormats`), `ParamsProblem`, `IProject`, `WorkflowResolver`, `WorkflowParamsError`, `IResolver` with `ResolverOrigin`, the expression a resolver evaluates and its place in the script, and `resolver`, which makes a resolver of a function, for code that creates components without a script (FW-009), `IExpressionEngine`, the execution context contracts (`Session`, `ExecutionValues`, `EXECUTION_VALUES`, `ExecutionScope`, `ScopeKey`, `IExecutionContext`, `ExecutionInput`, `Execution`, `ExecutionStarter`), the logging contracts (`ILogger`, `LogLevel`, `LogRecord`, `LogStream`, `APP_LOG_LEVEL`, `ILogSink`) with `parseLogLevel`, which reads a level's name, the event contracts (`ComponentEvent`, `IEventEmitter`, `IEventSubscriber`), `IProcessValues` (CORE-045), the progress contracts (`IProgress`, `PROGRESS`, `ProgressRun`, `ProgressEvent`, `ProgressOptions`, `ProgressEventForm`, `ProgressChannel`, `matchesEvent`, CORE-043), and the service model. The types of component manifests are in `@tessere/manifest`. Gaps against the specification:
 
 `IInjectable`, with `isInjectable`, is the contract of a listener that can be given one event to handle without being started, as a test does, from [the draft proposal for testing scripts](../../docs/proposals/testing.md). Its kinds `suite`, `test` and `mock` are used by `@tessere/test`, and are not yet in CORE-019.
 

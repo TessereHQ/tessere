@@ -761,7 +761,7 @@ _Resolved._ An expression is written in the language of an **expression engine**
 - **`pour`** (`@tessere/expression-coffeescript`): CoffeeScript, compiled to JavaScript that the `js` engine checks and evaluates, so it meets DSL-003 and NFR-003 in the same way.
 - **Determinism (DUR-005):** the helpers offered to expressions leave out what differs between runs, such as `Math.random`, `new Date()` and lodash's `random`. The one exception is `util.uuid()`, which is refused where an expression must give the same value on every run, as in a workflow's steps and result, which a durable workflow replays (DSL-102). Elsewhere, such as in a listener's `Session`, it is allowed.
 - **Ids that contain `-`:** JavaScript reads `-` as subtraction, so expressions use `state["resource-data"]` for them.
-- **Names in scope:** `config` everywhere, and whatever else the manifests declare (`x-tessere.scope`, CORE-018, DSL-092).
+- **Names in scope:** `config` everywhere, and whatever else the manifests declare (`x-tessere.scope`, CORE-018, DSL-092), such as `process` in the project's `Config`, which holds what the distribution gives about the process that runs the service (CORE-045, DSL-130).
 
 ### OQ-3. Built-in durable storage
 

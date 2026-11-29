@@ -9,8 +9,19 @@ types:
     id: none
     schema:
       type: object
+      # Expressions here also read process, the values the distribution
+      # gives about the process that runs the service (CORE-045, DSL-130).
       additionalProperties:
-        x-tessere: { placeholders: true, expression: instantiation }
+        x-tessere: { placeholders: true, expression: instantiation, instantiationScope: [process] }
     construct:
       # All of the block's attribute values, as one object (CORE-020).
       args: [$attributes]
+
+# The shared services this package can provide to a distribution (CORE-044).
+services:
+  # What a script's Config reads as process: pid, arch, platform, cpus,
+  # memory and hostname (CORE-045). A distribution gives a subset by naming
+  # them in its args, as [[pid, cpus]].
+  Process:
+    export: ProcessValues
+    process: true

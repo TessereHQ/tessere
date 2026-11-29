@@ -25,6 +25,12 @@ export type PlannedTest = {
    */
   readonly env: Readonly<Record<string, string>>;
   /**
+   * The values of `process` that the script's `Config` reads in place of the
+   * distribution's (CORE-045): the file's, with those of each suite around the
+   * test, and then of the test, in place of those with the same names.
+   */
+  readonly process: Readonly<Record<string, unknown>>;
+  /**
    * The values the test's expressions read as `fixtures`, as the model
    * writes them: the file's, with those of each suite around the test, and
    * then of the test, in place of those with the same names. A level that
@@ -62,6 +68,12 @@ export type Plan = {
 function childrenOf(node: ServiceModelNode | undefined, name: string): ServiceModelNode[] {
   const child = node?.children[name];
   return child === undefined ? [] : [child].flat();
+}
+
+// The entries of an object of the model, as data. Anything else, such as a
+// placeholder, gives none.
+function entriesOf(value: ServiceModelValue | undefined): Record<string, unknown> {
+  return isEntries(value) ? { ...value } : {};
 }
 
 function stringsOf(value: ServiceModelValue | undefined): Record<string, string> {
@@ -229,6 +241,7 @@ function checkProblems(expect: ServiceModelNode | undefined): string[] {
 type Inherited = {
   readonly mocks: ReadonlyMap<ServiceModelNode, ServiceModelNode>;
   readonly env: Readonly<Record<string, string>>;
+  readonly process: Readonly<Record<string, unknown>>;
   readonly fixtures: ServiceModelValue | undefined;
   /** What is wrong with what the levels give, such as fixtures that can't be merged. */
   readonly problems: readonly string[];
@@ -320,6 +333,7 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
       suites: inherited.suites,
       node: test,
       env: { ...inherited.env, ...stringsOf(test.attributes.env) },
+      process: { ...inherited.process, ...entriesOf(test.attributes.process) },
       fixtures: fixtures.fixtures ?? {},
       substitutes,
       mocks: [...replaced.keys()],
@@ -339,6 +353,7 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
       return walk(entry, {
         mocks: withLevel(inherited.mocks, mocksOf(childrenOf(entry, 'Mocks')[0]), modelType),
         env: { ...inherited.env, ...stringsOf(entry.attributes.env) },
+        process: { ...inherited.process, ...entriesOf(entry.attributes.process) },
         fixtures: fixtures.fixtures,
         problems: fixtures.problem === undefined ? inherited.problems : [...inherited.problems, fixtures.problem],
         suites: [
@@ -351,6 +366,7 @@ export function planTests(model: ServiceModelNode, suiteType: string): Plan {
   const tests = walk(suite, {
     mocks: mocksOf(childrenOf(suite, 'Mocks')[0]),
     env: stringsOf(suite.attributes.env),
+    process: entriesOf(suite.attributes.process),
     fixtures: suite.attributes.fixtures,
     problems: [],
     suites: [],

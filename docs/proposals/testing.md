@@ -197,6 +197,7 @@ The rules of a test file:
 
 - **It can import files**, as any script can (DSL-080). Mocks that several test files share can be written once, such as in `http-api.mock.tess`, and imported into each file's `Mocks`.
 - **`env`** holds the values of the environment variables and secrets that the script's placeholders read (DSL-052). They are its only source. `tessere test` reads neither the machine's environment nor a `.env` file for them, so a test gives the same result on every machine, and can't use a production secret by mistake. A placeholder that has neither a value in `env` nor a default fails the test, as it would stop the service from starting. The system log's settings, such as `LOG_LEVEL`, still come from the machine, since they are the distribution's rather than the script's.
+- **`process`** holds values of `process`, which the script's `Config` reads (CORE-045), in place of the machine's with the same names, such as `cpus = 4`, so that a `Config` that sizes a pool to the machine gives the same result on every machine. Unlike `env`, the values it doesn't give stay the machine's: they are facts about the process that runs the tests, not the script's settings, and a test pins only those its expectations depend on. A name the distribution doesn't give fails the test.
 
 ## 3. Testing a workflow
 

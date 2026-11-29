@@ -109,6 +109,7 @@ describe('planTests', () => {
     const [one, two] = plan.tests;
     expect(one?.env).toEqual({ MODE: 'ONE', SECRET: 'x' });
     expect(two?.env).toEqual({ MODE: 'TEST', SECRET: 'x' });
+    expect(one?.process).toEqual({});
     expect(one).toMatchObject({ id: 'first', description: 'The first', node: first, problems: [] });
     expect(two?.description).toBeUndefined();
   });
@@ -267,17 +268,23 @@ describe('planTests with suites nested in the file', () => {
   const innerReply = node('TestSuite/Mocks/Model/Reply', 'mock', 'inner');
 
   const plain = test('plain');
-  const own = test('own', { Mocks: mocks(mockOf(api, [refused])) }, { env: { MODE: 'OWN' } });
+  const own = test('own', { Mocks: mocks(mockOf(api, [refused])) }, { env: { MODE: 'OWN' }, process: { pid: 7 } });
   const replacing = test('replacing', { Mocks: mocks(mockOf(api, [refused], { replace: true })) });
   const talking = test('talking', {
     Mocks: mocks(referring('TestSuite/Mocks/Model', 'mock', claude, {}, { Replies: [innerReply] })),
   });
-  const deeper = node('TestSuite', 'suite', 'deeper', { env: { REGION: 'eu' } }, { Tests: [test('deep')] });
+  const deeper = node(
+    'TestSuite',
+    'suite',
+    'deeper',
+    { env: { REGION: 'eu' }, process: { hostname: 'deep' } },
+    { Tests: [test('deep')] },
+  );
   const inner = node(
     'TestSuite',
     'suite',
     'submitting',
-    { description: 'Once fetched', env: { MODE: 'SUITE' } },
+    { description: 'Once fetched', env: { MODE: 'SUITE' }, process: { cpus: 4 } },
     {
       Mocks: mocks(mockOf(api, [submit], { tools: [{ name: 'suite' }] })),
       Tests: [plain, own, replacing, talking, deeper],
@@ -287,7 +294,7 @@ describe('planTests with suites nested in the file', () => {
     'TestSuite',
     'suite',
     undefined,
-    { env: { MODE: 'FILE', SECRET: 'x' } },
+    { env: { MODE: 'FILE', SECRET: 'x' }, process: { cpus: 2, hostname: 'file' } },
     {
       Mocks: mocks(
         mockOf(api, [fetch], { tools: [{ name: 'file' }] }),
@@ -332,6 +339,13 @@ describe('planTests with suites nested in the file', () => {
     expect(byId('plain')?.env).toEqual({ MODE: 'SUITE', SECRET: 'x' });
     expect(byId('own')?.env).toEqual({ MODE: 'OWN', SECRET: 'x' });
     expect(byId('deep')?.env).toEqual({ MODE: 'SUITE', SECRET: 'x', REGION: 'eu' });
+  });
+
+  it("gives each test the values of process every level around it pins, the innermost's first", () => {
+    expect(byId('outside')?.process).toEqual({ cpus: 2, hostname: 'file' });
+    expect(byId('plain')?.process).toEqual({ cpus: 4, hostname: 'file' });
+    expect(byId('own')?.process).toEqual({ cpus: 4, hostname: 'file', pid: 7 });
+    expect(byId('deep')?.process).toEqual({ cpus: 4, hostname: 'deep' });
   });
 
   it('finds an id given to more than one test or suite of the file, at any depth', () => {

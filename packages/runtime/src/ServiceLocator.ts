@@ -2,7 +2,13 @@ import { readFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
-import type { ExpressionEngines, IEventSubscriber, IExpressionEngine, SchemaFormats } from '@tessere/core';
+import type {
+  ExpressionEngines,
+  IEventSubscriber,
+  IExpressionEngine,
+  IProcessValues,
+  SchemaFormats,
+} from '@tessere/core';
 import { argumentNames, linkManifest, readManifest, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
 import type { Manifest, ManifestArgument, ManifestType } from '@tessere/manifest';
@@ -36,6 +42,11 @@ export type ServiceDefinition = {
   expressions: { default: string; engines: Record<string, string> };
   /** The shared services that receive every event, as `@Name` (CORE-041). */
   events?: { subscribers?: string[] };
+  /**
+   * The shared service, as `@Name`, that gives what a script's `Config` reads
+   * as `process` (CORE-045). Undefined for a distribution that gives none.
+   */
+  process?: string;
 };
 
 /** A component package: its manifest, and the module that implements it. */
@@ -59,6 +70,11 @@ export type ServiceLocatorOptions = {
   engines: ExpressionEngines;
   /** What receives the events components emit, such as the logger (CORE-041). */
   subscribers?: readonly IEventSubscriber[];
+  /**
+   * What a script's `Config` reads as `process` (CORE-045). Undefined for a
+   * distribution that gives none.
+   */
+  process?: IProcessValues | undefined;
   /**
    * The executions of the service (EXC-002), which components receive as
    * `$context`. Give the store the shared services were created with, if any
@@ -97,6 +113,19 @@ function isEngine(value: unknown): value is IExpressionEngine {
   }
   const { check, compile } = value as Partial<IExpressionEngine>;
   return typeof check === 'function' && typeof compile === 'function';
+}
+
+function isProcessValues(value: unknown): value is IProcessValues {
+  if (typeof value !== 'object' || value === null) {
+    return false;
+  }
+  const { schema, getValues } = value as { schema?: unknown; getValues?: unknown };
+  return (
+    typeof getValues === 'function' &&
+    typeof schema === 'object' &&
+    schema !== null &&
+    (schema as { type?: unknown }).type === 'object'
+  );
 }
 
 function messageOf(error: unknown): string {
@@ -306,6 +335,7 @@ export class ServiceLocator implements IServiceLocator {
       services = {},
       engines,
       subscribers = [],
+      process: processValues,
       context = new ExecutionContextStore(),
     } = options;
     this.services = services;
@@ -316,6 +346,7 @@ export class ServiceLocator implements IServiceLocator {
       ...(testRoot === undefined ? {} : { testRootType: testRoot }),
       manifests: components.map(({ manifest }) => manifest),
       engines,
+      ...(processValues === undefined ? {} : { process: processValues }),
     };
 
     // Index the top-level types by name. Two packages must not provide a type
@@ -427,6 +458,23 @@ export class ServiceLocator implements IServiceLocator {
       return subscriber;
     });
 
+    // What a script's Config reads as process is a shared service too
+    // (CORE-045).
+    let processValues: IProcessValues | undefined;
+    if (definition.process !== undefined) {
+      const name = definition.process.replace(/^@/, '');
+      if (!Object.hasOwn(services, name)) {
+        throw new Error(`The process values '${definition.process}' are not a shared service of the distribution`);
+      }
+      const values = services[name];
+      if (!isProcessValues(values)) {
+        throw new Error(
+          `The process values '${definition.process}' do not implement IProcessValues: getValues(), and an object schema`,
+        );
+      }
+      processValues = values;
+    }
+
     return new ServiceLocator({
       root: definition.root,
       testRoot: definition.testRoot,
@@ -434,6 +482,7 @@ export class ServiceLocator implements IServiceLocator {
       services,
       engines: { default: definition.expressions.default, engines },
       subscribers,
+      process: processValues,
       context,
     });
   }

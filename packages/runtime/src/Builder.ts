@@ -14,6 +14,7 @@ import type {
 import { SERVICE_MODEL_VALUE_KEY } from '@tessere/core';
 import { decodeDataUrl, isDataUrl, parseData } from '@tessere/dsl';
 import { argumentNames, propertyOf } from '@tessere/manifest';
+import { checkValue } from '@tessere/schema';
 import type { ManifestSchema } from '@tessere/manifest';
 import type { Environment, IServiceLocator } from './IServiceLocator';
 
@@ -56,6 +57,10 @@ function describe(node: ServiceModelNode): string {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+function listOf(names: readonly string[]): string {
+  return names.length === 0 ? 'none' : names.join(', ');
 }
 
 /**
@@ -108,7 +113,7 @@ export class Builder {
    */
   async session(model: ServiceModelNode, options: BuildOptions = {}): Promise<IBuildSession> {
     const build = new Build(this.locator, this.env, this.read, this.root, options.substitutes ?? new Map());
-    await build.prepare(model, options.given ?? {});
+    await build.prepare(model, options.given ?? {}, options.process ?? {});
     return build;
   }
 }
@@ -132,6 +137,11 @@ export type BuildOptions = {
    * `Config` is, as literals are, so that they can read files.
    */
   given?: Readonly<Record<string, ServiceModelValue>>;
+  /**
+   * Values of `process` that replace the distribution's, by name, such as
+   * those a test pins (CORE-045). Each must be one the distribution gives.
+   */
+  process?: Readonly<Record<string, unknown>>;
 };
 
 /** A model being built, node by node (`Builder.session`). */
@@ -180,8 +190,18 @@ class Build implements IBuildSession {
   // block itself, and a referenced block when the reference is evaluated.
   // When a block can't be built, the connectors built before it are closed,
   // since nothing else will close them (CONN-005).
-  async prepare(root: ServiceModelNode, given: Readonly<Record<string, ServiceModelValue>>): Promise<void> {
+  async prepare(
+    root: ServiceModelNode,
+    given: Readonly<Record<string, ServiceModelValue>>,
+    pinned: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
     this.collectScopes(root, []);
+    // Expressions evaluated at instantiation read `process` where a manifest
+    // names it, as the project's Config does (CORE-045), so it is read before
+    // the Config is evaluated. The values the build is given are evaluated
+    // after the Config.
+    const processValues = await this.processValues(pinned);
+    this.given = { process: processValues };
     await this.evaluateConfig(root);
     const values: Record<string, unknown> = {};
     for (const [name, value] of Object.entries(given)) {
@@ -191,11 +211,38 @@ class Build implements IBuildSession {
         throw new BuildError(`Cannot evaluate ${name}: ${messageOf(error)}`, { cause: error });
       }
     }
-    this.given = values;
+    this.given = { ...values, process: processValues };
   }
 
   close(): Promise<void> {
     return this.closeConnectors();
+  }
+
+  // The values of `process`: the distribution's, with those pinned in their
+  // place, checked against the distribution's schema, so that what the
+  // script was validated against holds (DSL-130). A distribution that gives
+  // none has a `process` without values.
+  private async processValues(pinned: Readonly<Record<string, unknown>>): Promise<Readonly<Record<string, unknown>>> {
+    const provider = this.locator.wiring.process;
+    const schema = provider?.schema ?? { type: 'object', properties: [] };
+    const names = (schema.properties ?? []).map(({ name }) => name);
+    const unknown = Object.keys(pinned).filter((name) => !names.includes(name));
+    if (unknown.length > 0) {
+      const pins = unknown.map((name) => `process.${name}`).join(', ');
+      throw new BuildError(`Cannot pin ${pins}, which the distribution doesn't give. It gives: ${listOf(names)}`);
+    }
+    let values: unknown;
+    try {
+      values = { ...(provider === undefined ? {} : await provider.getValues()), ...pinned };
+    } catch (error) {
+      throw new BuildError(`Cannot read the values of process: ${messageOf(error)}`, { cause: error });
+    }
+    const check = checkValue(schema, values, { what: 'process' });
+    if (!check.ok) {
+      const problems = check.problems.map(({ message }) => message).join('; ');
+      throw new BuildError(`The values of process don't match the distribution's schema: ${problems}`);
+    }
+    return Object.freeze(check.value as Record<string, unknown>);
   }
 
   // Closes every connector built so far that holds something. A connector
@@ -369,7 +416,8 @@ class Build implements IBuildSession {
     }
     if (isMarked(value)) {
       // Instantiation expressions read only `config` (DSL-092), and the
-      // values the build is given by name, such as a test's fixtures.
+      // values the build is given by name, such as a test's fixtures, and
+      // `process` (CORE-045).
       return (await this.compile(value, Object.keys(this.given)))({ ...this.given, config: { ...this.config } });
     }
     const entries: [string, unknown][] = [];

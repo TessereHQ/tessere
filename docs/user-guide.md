@@ -409,6 +409,18 @@ HttpListener(api)
     port = {{ Number(config.port) }}
 ```
 
+### Values about the process
+
+Besides `config`, an expression in `Config` reads `process`: facts about the process that runs the service, which the distribution gives when it starts. A script sizes what it runs to the machine with them, or names its instance:
+
+```text
+Config
+  workers = {{ process.cpus * 2 }}
+  instance = {{ `${process.hostname}-${process.pid}` }}
+```
+
+The Standard Distribution gives `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`; the [reference](reference.md#process) says what each holds. Only `Config` reads `process`, as it alone reads the environment, and other blocks read what it makes of it, as `config.workers`. A test can [pin](testing.md#pinning-process) the values it depends on.
+
 ### Values from files
 
 A page to serve, an agent's long instructions or a table of rates is easier to write and review in a file of its own than in a string in the script. Three values read a file of the project when the service starts:

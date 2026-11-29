@@ -1,4 +1,5 @@
 {
+  "autoInstallIdeExtension": false,
   "permissions": {
     "deny": [
       "Edit(.env)",

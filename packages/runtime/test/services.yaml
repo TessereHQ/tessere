@@ -27,6 +27,11 @@ services:
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+  # Two of the values of process, so that a test that pins one also reads one
+  # it doesn't (CORE-045).
+  Process:
+    class: '@tessere/config#ProcessValues'
+    args: [[pid, cpus]]
 
 expressions:
   default: js
@@ -35,3 +40,5 @@ expressions:
 
 events:
   subscribers: ['@Logger']
+
+process: '@Process'

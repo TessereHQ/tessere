@@ -12,4 +12,5 @@ export * from './Schema';
 export * from './Project';
 export * from './Resolver';
 export * from './Expression';
+export * from './ProcessValues';
 export * from './ServiceModel';

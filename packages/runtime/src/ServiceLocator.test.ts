@@ -542,7 +542,11 @@ describe('the formats of a distribution (SCH-021)', () => {
 describe('ServiceLocator.create', () => {
   // A distribution in a temporary folder: a services.yaml, and one component
   // package, installed next to it, that provides the root type and an engine.
-  async function distribution(subscribers = "['@Subscriber']", extra: string[] = []): Promise<string> {
+  async function distribution(
+    subscribers = "['@Subscriber']",
+    extra: string[] = [],
+    trailing: string[] = [],
+  ): Promise<string> {
     const folder = await mkdtemp(join(tmpdir(), 'tessere-locator-'));
     const component = join(folder, 'node_modules', 'test-component');
     await mkdir(component, { recursive: true });
@@ -579,6 +583,15 @@ describe('ServiceLocator.create', () => {
         ].join('\n'),
         'export class Subscriber {\n  receive() {}\n}',
         'export class Holder {\n  constructor(context) {\n    this.context = context;\n  }\n}',
+        // What a script's Config reads as process (CORE-045).
+        [
+          'export class Process {',
+          "  schema = { type: 'object', properties: [{ name: 'pid', schema: { type: 'integer' }, required: true }] };",
+          '  getValues() {',
+          '    return { pid: 7 };',
+          '  }',
+          '}',
+        ].join('\n'),
       ].join('\n'),
     );
     await writeFile(
@@ -591,11 +604,13 @@ describe('ServiceLocator.create', () => {
         "  Engine: { class: 'test-component#Engine' }",
         "  Subscriber: { class: 'test-component#Subscriber' }",
         "  Holder: { class: 'test-component#Holder', args: [$context] }",
+        "  Process: { class: 'test-component#Process' }",
         ...extra,
         'expressions:',
         '  default: js',
         "  engines: { js: '@Engine' }",
         `events: { subscribers: ${subscribers} }`,
+        ...trailing,
       ].join('\n'),
     );
     return folder;
@@ -659,6 +674,32 @@ describe('ServiceLocator.create', () => {
     try {
       const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
       expect((locator.getService('Holder') as { context: unknown }).context).toBe(locator.context);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives the wiring the shared service that gives process, and none without it (CORE-045)', async () => {
+    const folder = await distribution("['@Subscriber']", [], ["process: '@Process'"]);
+    const without = await distribution();
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+      expect(locator.wiring.process).toBe(locator.getService('Process'));
+      expect(await locator.wiring.process?.getValues()).toEqual({ pid: 7 });
+      expect((await ServiceLocator.create(join(without, 'services.yaml'), {})).wiring.process).toBeUndefined();
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+      await rm(without, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["'@Nope'", "The process values '@Nope' are not a shared service of the distribution"],
+    ["'@Holder'", "The process values '@Holder' do not implement IProcessValues: getValues(), and an object schema"],
+  ])('rejects the process values %s', async (named, message) => {
+    const folder = await distribution("['@Subscriber']", [], [`process: ${named}`]);
+    try {
+      await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
