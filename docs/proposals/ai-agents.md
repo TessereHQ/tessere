@@ -481,7 +481,7 @@ The predictable parts stay deterministic, testable and cheap. An agent is used o
 
 - **Handoffs**, in which one agent hands the conversation itself to another, as in the OpenAI Agents SDK. In a request–response service, calling a specialist and routing in a workflow cover the same needs.
 - **Evaluator loops**, which generate, critique and revise until an answer is good enough. In a workflow they need a loop step; within one agent, a reviewer agent as a tool comes close.
-- **Shared memory** between agents, which comes with conversation memory (section 15).
+- **Shared memory** between agents, which comes with conversation memory (section 15). [The draft proposal for memory](ai-agent-memory.md) keeps a conversation to one agent.
 - **Agents in other services.** The MCP listener offers a project's agents to them, and the MCP connector, added since, calls theirs ([the draft proposal](mcp-connector.md)).
 - **Long pipelines with human approval**, which need durable workflows (DUR-007).
 
@@ -666,7 +666,7 @@ The Processor, the expression engines and the DSL's type resolution do not chang
 
 - **Least privilege.** An agent can only call the workflows and agents its script lists. It cannot make other calls or run code. Bound parameters fix what the model must not choose, such as whose data it reads, and they stay fixed in a run in which they have no value: the tool then fails, rather than run with the model's choice, or without one (AGT-011). Until approvals exist (section 15), the tools of an agent should be read-only or safe to repeat, and the user guide says so. Nothing in a script says which tools those are, so nothing enforces it (section 15).
 - **Prompt injection.** What a tool returns, and what a user sends, can try to steer the model. The limits above bound what it can reach, the `Result` check bounds the shape of what it can answer, and the responders decide what the caller gets. A model's output is data: it is never evaluated as an expression (NFR-003). These limits do not hold between an agent's own tools. An agent that has a tool that returns what someone else wrote, such as a ticket or a web page, and a tool that acts outward with arguments the model chooses, such as sending a message, can be steered by the first into misusing the second, and bound parameters do not prevent that. Give an agent that reads untrusted text no tool that acts outward: let a workflow carry what the agent found, checked against its `Result`, to the step that acts.
-- **The caller's account of a conversation.** An agent's `messages` are what its caller says was said before. An `assistant` turn among them is not checked to be the model's. A client that keeps the history itself, as the chat page of `examples/hello-agent` does, can therefore put words in the assistant's mouth. That is harmless where the conversation is the client's own and the tools are bound to the caller, and it is not where instructions rely on what the assistant said earlier. Conversations kept by the service (section 15) would close it.
+- **The caller's account of a conversation.** An agent's `messages` are what its caller says was said before. An `assistant` turn among them is not checked to be the model's. A client that keeps the history itself, as the chat page of `examples/hello-agent` does, can therefore put words in the assistant's mouth. That is harmless where the conversation is the client's own and the tools are bound to the caller, and it is not where instructions rely on what the assistant said earlier. Conversations kept by the service (section 15), as [the draft proposal for memory](ai-agent-memory.md) describes them, would close it.
 - **Secrets.** API keys come from the project's `Config`, as placeholders (DSL-004, CONN-004), and never appear in events (LOG-025).
 - **Personal data.** In the log, prompts and answers appear only in `message.generated`, at `trace`. The rules an organization sets for log fields apply to them (OQ-20). What leaves the service is another matter: a provider receives the instructions, the prompt, the earlier turns and every tool's result in full. A value a schema marks `sensitive` stays out of events (SCH-009), not out of what the model reads (section 15).
 - **Determinism.** The templates of prompt steps follow DSL-102. A model's answer is recorded in the state, as a connector's response is, so that a durable workflow does not ask again (DUR-004, DUR-005).
@@ -706,17 +706,17 @@ Orchestration by scripts grows with the workflow component's steps: conditions a
 
 The questions the first text asked are in the specification now, with one exception:
 
-| Question                    | In the specification                                                                                                                     |
-| --------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| Conversations and memory    | [OQ-27](../../SPEC.md#oq-27-conversations-and-memory), open. An agent is stateless: earlier turns come in as `messages`, from the caller |
-| Approving actions           | OQ-28, open                                                                                                                              |
-| Prompts in files            | OQ-29, resolved: `%file("path")%` reads a text file beside the script when the service starts                                            |
-| Long runs over HTTP         | OQ-30, partly resolved: a run a client waits for is streamed. Replying early is still open                                               |
-| The providers' own features | OQ-31, open. It now also asks about refusal fallbacks, and about other platforms                                                         |
-| The Standard Distribution   | Not a question any more: it includes the agent component, the three model types and the MCP listener (AGT-043)                           |
-| Durable agents              | OQ-32, open                                                                                                                              |
-| Handoffs                    | OQ-33, open                                                                                                                              |
-| Evaluator loops             | OQ-34, open                                                                                                                              |
+| Question                    | In the specification                                                                                                                                                                                  |
+| --------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Conversations and memory    | [OQ-27](../../SPEC.md#oq-27-conversations-and-memory), open. An agent is stateless: earlier turns come in as `messages`, from the caller. A draft answer is in [its own proposal](ai-agent-memory.md) |
+| Approving actions           | OQ-28, open                                                                                                                                                                                           |
+| Prompts in files            | OQ-29, resolved: `%file("path")%` reads a text file beside the script when the service starts                                                                                                         |
+| Long runs over HTTP         | OQ-30, partly resolved: a run a client waits for is streamed. Replying early is still open                                                                                                            |
+| The providers' own features | OQ-31, open. It now also asks about refusal fallbacks, and about other platforms                                                                                                                      |
+| The Standard Distribution   | Not a question any more: it includes the agent component, the three model types and the MCP listener (AGT-043)                                                                                        |
+| Durable agents              | OQ-32, open                                                                                                                                                                                           |
+| Handoffs                    | OQ-33, open                                                                                                                                                                                           |
+| Evaluator loops             | OQ-34, open                                                                                                                                                                                           |
 
 The review (section 17) adds these. None is in the specification yet. Each has a recommendation.
 
