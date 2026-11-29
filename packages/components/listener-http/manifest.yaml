@@ -5,6 +5,9 @@ types:
     export: HttpListener
     description: Receives HTTP requests and routes them to workflows.
     id: required
+    # It runs in every worker of a service that runs on several: each
+    # connection reaches one of them, and nothing is kept between requests.
+    workers: all
     schema:
       type: object
       properties:

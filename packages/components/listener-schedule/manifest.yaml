@@ -5,6 +5,9 @@ types:
     export: ScheduleListener
     description: Starts workflows and agents on a timetable, written as cron expressions.
     id: required
+    # It runs in the first worker only of a service that runs on several,
+    # since every worker would run every schedule.
+    workers: one
     schema:
       type: object
       properties:

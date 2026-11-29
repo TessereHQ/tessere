@@ -29,11 +29,12 @@ tessere <command> [arguments] [options]
 | `bundle`   | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                        | 0 if it was written, 1 if the script has errors               |
 | `test`     | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests) | 0 if every test passes, 1 otherwise                           |
 
-| Command option            | Commands                            | What it does                                                                                                                                                  |
-| ------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--root`, `-r` `<dir>`    | `validate`, `run`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
-| `--script`, `-s` `<file>` | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
-| `--only` `<ids>`          | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
+| Command option              | Commands                            | What it does                                                                                                                                                  |
+| --------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root`, `-r` `<dir>`      | `validate`, `run`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
+| `--script`, `-s` `<file>`   | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
+| `--only` `<ids>`            | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
+| `--workers`, `-w` `<count>` | `run`                               | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
 
 | Option            | What it does                                       |
 | ----------------- | -------------------------------------------------- |
@@ -45,6 +46,25 @@ tessere <command> [arguments] [options]
 Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 
 When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
+
+### Running on several workers
+
+A service runs in one process, whose JavaScript runs on one CPU. `tessere run` can run it on several **workers** instead: processes on the same machine, each of which runs the whole service, while the process `tessere run` started, their **primary**, shares each listener's port between them. `TESSERE_WORKERS`, or `--workers` in its place, says how many:
+
+| Value                                           | Workers                                                                     |
+| ----------------------------------------------- | --------------------------------------------------------------------------- |
+| Not set, empty, or `1`                          | One: the service runs in the process `tessere run` started, and in no other |
+| A whole number above 0, such as `4`             | That many, even more than the CPUs, which the system log warns about        |
+| `0`                                             | One for each CPU, as `process.cpus` counts them                             |
+| A percentage from `1%` to `100%`, such as `50%` | That share of the CPUs, rounded down, and at least one                      |
+
+Any other value, such as `-1`, `1.5`, `150%` or `auto`, stops `tessere run` before it starts anything.
+
+With more than one, the primary checks the script once, and reports its problems; a script with errors starts no worker. It then starts the workers, each of which builds the script and starts its listeners, and writes `The service started` to the system log once all have. A listener whose type serves connections, `HttpListener`, `OpenApiListener` and `McpListener`, runs in every worker, and each new connection goes to the next worker. Any other listener, such as `ScheduleListener` and `FilesystemListener`, runs in the first worker only, since every worker would otherwise run each schedule and handle each file. A script with no listener that runs in every worker runs one worker, and the system log says why.
+
+If a worker can't start, the primary stops the others and `tessere run` exits with 1, naming the worker and why. On `SIGINT` or `SIGTERM`, the primary stops every worker, each as `tessere run` stops a service of one, and exits with 0 once all have stopped. A worker that exits while the service runs has crashed: the primary writes an error to the system log and starts a new worker with its number. When workers crash five times within 60 seconds, the primary stops the others, and `tessere run` exits with 1.
+
+Each worker has its own connections, such as a connector's `poolSize`, and its own memory; a script divides them with `process.workers` ([process](#process)). The system log's records of the service starting and stopping name the `worker`.
 
 ### Bundling a script
 
@@ -83,11 +103,12 @@ The report goes to stdout: each file, by its suite's `description`, if it gives 
 
 ### Environment
 
-| Name           | What it is                                                                                                                                                                                                 |
-| -------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `LOG_LEVEL`    | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                |
-| `LOG_FORMAT`   | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto` |
-| Any other name | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                |
+| Name              | What it is                                                                                                                                                                                                         |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LOG_LEVEL`       | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
+| `LOG_FORMAT`      | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
+| `TESSERE_WORKERS` | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
+| Any other name    | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
@@ -1031,22 +1052,25 @@ A key is named like an attribute: a letter or `_`, then letters, digits or `_`, 
 
 An expression in `Config` also reads `process`: facts about the process that runs the service, which the distribution chooses. They are read once, when the service starts, before the first key. The Standard Distribution gives these:
 
-| Name               | Type    | What it is                                                                                                        |
-| ------------------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
-| `process.pid`      | integer | The id of the process                                                                                             |
-| `process.arch`     | string  | The CPU architecture Node.js was built for, such as `x64` or `arm64`                                              |
-| `process.platform` | string  | The operating system, such as `linux` or `darwin`                                                                 |
-| `process.cpus`     | integer | How many CPUs the process may use                                                                                 |
-| `process.memory`   | integer | The bytes of memory the process may use: its container's limit, if it has one, and otherwise the machine's memory |
-| `process.hostname` | string  | The machine's host name: by default, the pod's name in Kubernetes, and the container's short id in Docker         |
+| Name               | Type    | What it is                                                                                                            |
+| ------------------ | ------- | --------------------------------------------------------------------------------------------------------------------- |
+| `process.pid`      | integer | The id of the process                                                                                                 |
+| `process.arch`     | string  | The CPU architecture Node.js was built for, such as `x64` or `arm64`                                                  |
+| `process.platform` | string  | The operating system, such as `linux` or `darwin`                                                                     |
+| `process.cpus`     | integer | How many CPUs the process may use                                                                                     |
+| `process.memory`   | integer | The bytes of memory the process may use: its container's limit, if it has one, and otherwise the machine's memory     |
+| `process.hostname` | string  | The machine's host name: by default, the pod's name in Kubernetes, and the container's short id in Docker             |
+| `process.worker`   | integer | The number of the worker that runs the service, from 1: see [Running on several workers](#running-on-several-workers) |
+| `process.workers`  | integer | How many workers run the service, 1 unless `TESSERE_WORKERS` says more                                                |
 
 ```text
 Config
-  workers = {{ process.cpus * 2 }}
+  // 40 connections for the service, however many workers it runs.
+  pool_size = {{ Math.max(1, Math.floor(40 / process.workers)) }}
   client_id = {{ `shop-${process.hostname}-${process.pid}` }}
 ```
 
-Only `Config` reads `process`. A block that needs one of its values reads what `Config` makes of it, as `config.workers`, so that what a script takes from the machine is in one place, as what it takes from the environment is. A name the distribution doesn't give is `DSL_UNKNOWN_PROPERTY` when you validate, and lists the names it gives: `process.cpu` is reported, with `cpus` among them. A [test](testing.md#pinning-process) can pin the values, so that it gives the same result on every machine. A custom distribution may give other values, or none; [Building a distribution](distro.md#process) says how.
+Only `Config` reads `process`. A block that needs one of its values reads what `Config` makes of it, as `config.pool_size`, so that what a script takes from the machine is in one place, as what it takes from the environment is. A name the distribution doesn't give is `DSL_UNKNOWN_PROPERTY` when you validate, and lists the names it gives: `process.cpu` is reported, with `cpus` among them. A [test](testing.md#pinning-process) can pin the values, so that it gives the same result on every machine. A custom distribution may give other values, or none; [Building a distribution](distro.md#process) says how.
 
 ### Logger
 
@@ -3825,7 +3849,7 @@ Each time a schedule is due is handled in an execution of its own, as a request 
 
 In that execution the listener runs the schedule's workflow or agent, and keeps its result as `workflow` or `agent`. Nothing waits for the answer, so each time ends with an event: `run.completed`, `run.rejected`, `run.failed` or `run.skipped` ([ScheduleListener events](#schedulelistener-events)).
 
-A run never starts before its time. A run that starts late, such as after the host was suspended, runs once, and the times missed meanwhile, or while the service wasn't running, aren't run. Every instance of a service runs every schedule: turn the schedules off with `enabled` on all instances but one.
+A run never starts before its time. A run that starts late, such as after the host was suspended, runs once, and the times missed meanwhile, or while the service wasn't running, aren't run. Every instance of a service runs every schedule: turn the schedules off with `enabled` on all instances but one. A service on [several workers](#running-on-several-workers) runs them in its first worker only.
 
 When the service stops, the listener stops waiting for new times, and lets the runs in flight finish for up to `drainTimeout` milliseconds.
 
@@ -3929,7 +3953,7 @@ The listener does nothing to a file after its run, whatever the outcome: it does
 - **`poll`** replaces the system's notifications with a look at the files every `poll` milliseconds. With notifications, the listener also looks once more a second after it starts and after a directory appears, for what the notifications missed.
 - **Links** aren't reported, and linked directories aren't looked into, so nothing outside the root is seen. A directory a watcher watches that is a link stops the service from starting.
 - **While the service is stopped**, nothing is seen. A watcher with `existing = true` handles the files there when the listener starts.
-- **Every instance** that watches a shared directory sees every change: turn the listener off with `enabled` on all instances but one.
+- **Every instance** that watches a shared directory sees every change: turn the listener off with `enabled` on all instances but one. A service on [several workers](#running-on-several-workers) watches in its first worker only.
 
 What is checked when:
 

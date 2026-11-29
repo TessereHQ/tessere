@@ -112,6 +112,8 @@ FilesystemListener(orders)
   …
 ```
 
+Workers are not instances: a service that runs on several workers, with `TESSERE_WORKERS`, watches in its first worker only, by itself, so that each file is handled once on each instance.
+
 ## Events
 
 | Event              | Level | When                                                                      |

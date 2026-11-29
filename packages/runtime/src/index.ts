@@ -11,11 +11,14 @@ export { Runtime, TEST_FILES } from './Runtime';
 export type {
   BundleOptions,
   BundleResult,
+  ListenerWorkers,
   RuntimeOptions,
   ScriptOptions,
+  StartOptions,
   StartResult,
   TestOptions,
   TestRunResult,
+  Worker,
 } from './Runtime';
 export { ServiceLocator } from './ServiceLocator';
 export { ExecutionContextStore } from './ExecutionContextStore';

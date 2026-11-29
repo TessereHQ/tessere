@@ -20,8 +20,8 @@ types:
 # The shared services this package can provide to a distribution (CORE-044).
 services:
   # What a script's Config reads as process: pid, arch, platform, cpus,
-  # memory and hostname (CORE-045). A distribution gives a subset by naming
-  # them in its args, as [[pid, cpus]].
+  # memory, hostname, worker and workers (CORE-045). A distribution gives a
+  # subset by naming them in its args, as [[pid, cpus]].
   Process:
     export: ProcessValues
     process: true

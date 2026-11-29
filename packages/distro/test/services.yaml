@@ -12,6 +12,7 @@ components:
   - '@tessere/config'
   - '@tessere/workflow'
   - '@tessere/listener-http'
+  - '@tessere/listener-schedule'
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/test'
@@ -25,6 +26,10 @@ services:
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+  # What a script's Config reads as process, such as the worker that runs
+  # it, of a service on several.
+  Process:
+    class: '@tessere/config#ProcessValues'
 
 expressions:
   default: js
@@ -33,3 +38,5 @@ expressions:
 
 events:
   subscribers: ['@Logger']
+
+process: '@Process'

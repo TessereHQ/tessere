@@ -175,7 +175,7 @@ When the definition is loaded, the service locator checks that each manifest's t
 
 ### process
 
-A script's `Config` reads `process`: facts about the process that runs the service, such as `process.cpus`, with which a script sizes a pool of workers ([Config](reference.md#process) in the reference). Which facts are there is yours to choose. `@tessere/config`, which every distribution has, declares `Process`, a `ProcessValues` that gives `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`, and `update` names it in `process`. To give only some of them, list them in its arguments:
+A script's `Config` reads `process`: facts about the process that runs the service, such as `process.cpus` and `process.workers`, with which a script sizes what it runs to the machine, such as a pool of connections ([Config](reference.md#process) in the reference). Which facts are there is yours to choose. `@tessere/config`, which every distribution has, declares `Process`, a `ProcessValues` that gives `pid`, `arch`, `platform`, `cpus`, `memory`, `hostname`, `worker` and `workers`, and `update` names it in `process`. To give only some of them, list them in its arguments:
 
 ```yaml
 services:
@@ -206,6 +206,8 @@ export class AcmeProcess implements IProcessValues {
   }
 }
 ```
+
+`worker` and `workers` come from the variables that `tessere run` sets for each worker of a service that runs on [several](reference.md#running-on-several-workers): `TESSERE_WORKER`, the worker's number, from 1, and `TESSERE_WORKERS`, the count. A class of your own can read them too; a process that `tessere run` didn't start as a worker is worker 1 of 1.
 
 `schema` says which names there are and what each holds; it is read when a script is validated, without the service being started. `getValues()` gives the values, as plain data, or a promise of them. The runtime reads them once each time it builds a script, before it evaluates the `Config`, and checks them against the schema: a value that is missing, or of another type, fails the start. Scripts receive a copy of the data, never Node.js's own `process`, so that an expression can't reach the environment or anything else through it. Without `process` in the definition, `process` has no values.
 

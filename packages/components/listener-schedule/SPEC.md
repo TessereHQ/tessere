@@ -17,6 +17,8 @@ The types this component provides to scripts, and how each is constructed, are d
 
 The listener's `enabled` and `Config`, with `timezone` (`UTC`) and `drainTimeout` (10000 milliseconds), and a schedule's `cron`, `timezone` and `enabled` are expressions evaluated at instantiation. `Session` and `params` are run-time values, each one `IResolver` (CORE-037). `Session` has `schedule` in scope, and a schedule's call `schedule` and `session`, with `config` in both (DSL-092).
 
+Its type declares `workers: one` ([the draft proposal for workers](../../../docs/proposals/workers.md)): in a service that runs on several workers, it runs in the first only, since each would otherwise run every schedule.
+
 ## 2. Behavior
 
 - **Expressions** are read by `Timetable`, with [croner](https://github.com/Hexagon/croner), which only computes the next time an expression is due after a given time. An expression has five fields, minute, hour, day of month, month and day of week, or six with seconds first; or is one of `@yearly`, `@annually`, `@monthly`, `@weekly`, `@daily`, `@midnight` and `@hourly`. Each field takes values, `*`, lists, ranges and steps; months and days of the week also take their names; day of month takes `L` and `W`, and day of week `L` and `#`. A day of month and a day of week that are both given combine with OR.

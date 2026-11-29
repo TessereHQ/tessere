@@ -15,6 +15,21 @@ function memory(): number {
   return limit > 0 && limit < total ? limit : total;
 }
 
+// A whole number above 0, written as JSON writes it.
+function positive(value: string | undefined): number | undefined {
+  return value !== undefined && /^[1-9]\d*$/.test(value) ? Number(value) : undefined;
+}
+
+// Which worker of how many runs the service: what the primary of `tessere
+// run` gives each worker in TESSERE_WORKER and TESSERE_WORKERS, and worker 1
+// of 1 for a process it didn't start, such as a service that runs on one, or
+// one wired up in TypeScript.
+function worker(): { number: number; count: number } {
+  const number = positive(process.env.TESSERE_WORKER);
+  const count = positive(process.env.TESSERE_WORKERS);
+  return number !== undefined && count !== undefined && number <= count ? { number, count } : { number: 1, count: 1 };
+}
+
 const SOURCES: Readonly<Record<string, Source>> = {
   pid: {
     schema: { type: 'integer', description: 'The id of the process.' },
@@ -43,6 +58,17 @@ const SOURCES: Readonly<Record<string, Source>> = {
     schema: { type: 'string', description: "The machine's host name, which is the pod's name in Kubernetes." },
     read: () => hostname(),
   },
+  worker: {
+    schema: {
+      type: 'integer',
+      description: 'The number of the worker that runs the service, from 1, of a service that runs on several.',
+    },
+    read: () => worker().number,
+  },
+  workers: {
+    schema: { type: 'integer', description: 'How many workers run the service: 1 unless TESSERE_WORKERS says more.' },
+    read: () => worker().count,
+  },
 };
 
 /** The names of the values `ProcessValues` can give, in the order it gives them. */
@@ -51,8 +77,8 @@ export const PROCESS_VALUE_NAMES: readonly string[] = Object.keys(SOURCES);
 /**
  * The values a script's `Config` reads as `process` in the Standard
  * Distribution (CORE-045, RT-018): `pid`, `arch`, `platform`, `cpus`,
- * `memory` and `hostname`. A distribution can give a subset of them, by
- * naming them.
+ * `memory`, `hostname`, `worker` and `workers`. A distribution can give a
+ * subset of them, by naming them.
  */
 export class ProcessValues implements IProcessValues {
   readonly schema: Schema;

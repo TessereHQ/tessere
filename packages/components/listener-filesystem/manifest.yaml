@@ -5,6 +5,9 @@ types:
     export: FilesystemListener
     description: Starts workflows and agents when files are created, changed or deleted in a directory.
     id: required
+    # It runs in the first worker only of a service that runs on several,
+    # since every worker would see every change.
+    workers: one
     schema:
       type: object
       properties:

@@ -40,6 +40,8 @@ curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name
 
 The service logs to stdout: the system log, about the service itself, and the app log, about what your script does, such as each request it answers. In a terminal, it writes lines for reading, in color; in a file, a pipe or a container's log, JSON lines. Set `LOG_FORMAT` to `json` or `pretty` to have one of them wherever the log goes, or `auto` (the default) to choose by where it goes. Set `LOG_LEVEL` to `trace`, `debug`, `info` (the default), `warn`, `error` or `fatal` to choose how much. A script can give its app log its own sinks and level with a `Logger` block; see [`@tessere/logger`](../components/logger).
 
+A service runs on one CPU. Set `TESSERE_WORKERS`, or give `tessere run` `--workers`, to run it on several workers, processes that share its listeners' ports: a number, such as `4`; `0`, for one for each CPU; or a share of the CPUs, such as `50%`. The [User Guide](../../docs/user-guide.md#running-on-several-workers) says what changes on several.
+
 ### With Docker
 
 The Standard Distribution is also a Docker image, `ghcr.io/tesserehq/tessere`, built from this package. Each change to the repository's `main` branch publishes it to GitHub's container registry, as `latest` and as `sha-<commit>`. [docker/tessere](docker/tessere) is a script that runs it as the `tessere` command, for those who would rather use Docker than install Node.js. Download it into a folder on your `PATH`, or a project's folder, and it pulls the image before its first run:
