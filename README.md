@@ -5,21 +5,33 @@
 <p align="center">A runtime for microservices</p>
 <p align="center">Business-driven API development for analysts and domain experts.</p>
 
-Tessere runs microservices that are described in scripts rather than written as code. A script says what a service listens for, which workflow each request starts, which systems the workflow calls, and what the service answers. Tessere checks the whole script before anything runs, with clear errors that name the line, and then runs it.
+Most enterprise software is delivered through a chain of handoffs. Business analysts, enterprise architects and subject matter experts articulate what is needed through designs, documents and conversations. Software engineers then translate that intent into code. Every handoff introduces opportunities for misinterpretation, friction, delays and defects, distancing the eventual solution from the people who understand the business best.
 
-The scripts are written by the people who know what a service should do: business analysts, architects and domain experts. Software engineers build the components scripts are made of, such as a connector to a database, and the distributions that bundle those components.
+At the same time, a significant portion of enterprise software is not inherently complex. APIs, backend services, scheduled jobs, integrations, business rules and operational workflows are often straightforward expressions of how a business needs to operate. Yet enterprises continue to treat much of this work as a traditional software engineering problem, consuming scarce engineering capacity in the process.
+
+Tessere challenges this model by making business intent executable.
+
+Rather than producing documents that describe what software should do, Tessere enables business and technology specialists to express how a solution should work in a structured, human-readable and directly executable form. The specification becomes the implementation, rather than an intermediary artefact that requires translation.
+
+Software engineers remain an integral part of the equation, providing the technical foundations, reusable capabilities, guardrails and specialist expertise that enable others to build reliable, enterprise-grade solutions.
+
+Tessere is not about replacing software engineers or democratising coding. It is about removing the need to write bespoke code where bespoke code adds little value.
+
+The result is a more direct relationship between business intent and operational software, fewer handoffs, faster delivery and better utilisation of an organisation's collective expertise.
 
 ## What it offers
 
-The Tessere you install is the **Standard Distribution**, which comes with:
+Out of the box Tessere comes as the **Standard Distribution**, which includes:
 
-- **Listeners**, which start workflows: HTTP routes, the operations of an OpenAPI document, MCP tools for other agents, cron schedules, and files arriving in a folder.
-- **Workflows** of steps that compute data, call connectors and other workflows, run one after another or at once, and wait.
-- **Connectors**, which workflows call: HTTP APIs, also by their OpenAPI document, MCP servers, files, PostgreSQL, MySQL and MongoDB.
-- **Agents**, on models from Anthropic, OpenAI or Amazon Bedrock, whose tools are workflows and MCP servers.
-- **Expressions** in JavaScript, Mustache or CoffeeScript, **schemas** that check what each workflow receives and returns, **logs** for both the service and the application, and **tests** of scripts.
+- **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a Kafka message posted on a topic, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
+- **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
+- **Connectors**, Connect to HTTP APIs or PostgreSQL, MySQL and MongoDB databases or post a message on a Kafka topic. Connectors allow for powerful integrations with external systems.
+- **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agent allows you build sophisticated agentic workflows.
+- **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
+- **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
+- **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
 
-An organization that needs other components, such as a connector to a system of its own, or fewer, builds a distribution of its own: see [Building a distribution](docs/distro.md).
+Tessere doesn't have a plugin system but works on a model distributions instead. An organization that needs other components, such as a connector to a system of its own, or fewer components, builds a distribution of its own: see [Building a distribution](docs/distro.md).
 
 ## Installing
 
