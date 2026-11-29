@@ -61,6 +61,11 @@ services:
   CoffeeScriptExpressions:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
 
+  # What a script's Config reads as process (RT-018): pid, arch, platform,
+  # cpus, memory and hostname.
+  Process:
+    class: '@tessere/config#ProcessValues'
+
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.
 expressions:
@@ -76,3 +81,7 @@ expressions:
 # script configures its own (LOG-026, LOG-027).
 events:
   subscribers: ['@Logger']
+
+# The shared service that gives what a script's Config reads as process
+# (CORE-045).
+process: '@Process'

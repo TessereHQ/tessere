@@ -28,6 +28,7 @@ const SCRIPT = `Project
     log_level = %env(APP_LOG_LEVEL, "info")%
     files_root = %env(FILES_ROOT, "/var/spool/my-service")%
     anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
+    workers = {{ process.cpus * 2 }}
 
     pg
       host = %env(PG_HOST, "localhost")%
@@ -401,6 +402,10 @@ describe('a script on the QA distribution', () => {
     ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
     ['resolver = {{ state.resource_data.data.key }}', 'resolver = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
+    // Config reads what the distribution gives as process (DSL-130), and
+    // nothing else does.
+    ['{{ process.cpus * 2 }}', '{{ process.cores * 2 }}', 'DSL_UNKNOWN_PROPERTY'],
+    ['{{ config.key_b }}', '{{ process.pid }}', 'DSL_UNKNOWN_NAME'],
     // A step's options are checked against its connector's request (CONN-008).
     ['operation = "stat"', 'operation = "stats"', 'DSL_INVALID_VALUE'],
     ['path = "/test"', 'paht = "/test"', 'DSL_INVALID_VALUE'],

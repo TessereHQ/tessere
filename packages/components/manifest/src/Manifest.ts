@@ -294,6 +294,8 @@ export type ManifestService = {
   expressions?: string;
   /** Whether it receives every event (CORE-041). */
   subscriber?: boolean;
+  /** Whether it gives the values a script's `Config` reads as `process` (CORE-045). */
+  process?: boolean;
 };
 
 /** A component's `manifest.yaml`, as data (CORE-016). */

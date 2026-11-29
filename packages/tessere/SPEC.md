@@ -12,6 +12,10 @@ Someone who runs `tessere run` in a terminal, with a script that does not config
 
 - **RT-016** (MUST) The Standard Distribution's system log MUST go to stdout through a `ConsoleSink` in the format that the environment variable `LOG_FORMAT` names, `json`, `pretty` or `auto`, and in `auto` when it is not set (SCON-005, SCON-006). Until a script configures its app log, the app log MUST go there too (LOG-027). An operator who runs the service in a container with a terminal attached sets `LOG_FORMAT=json`.
 
+A script sizes what it runs to the machine it runs on, such as a pool of workers to its CPUs, and names its instance, such as a client id that a broker sees, from the machine's host name. Its `Config` reads both from `process` (CORE-045, DSL-130).
+
+- **RT-018** (MUST) The Standard Distribution MUST give a script's `Config`, as `process`, `pid`, `arch`, `platform`, `cpus`, `memory` and `hostname`, through `@tessere/config`'s `ProcessValues`, as [its specification](../components/config/SPEC.md#21-process) defines them.
+
 ## 2. The package
 
 The package depends on `@tessere/distro` and on exactly the component packages its service definition names, as components or as the classes of shared services (DIST-001), as `tessere-distro init` sets up every distribution (DIST-008). Its tests use `@tessere/runtime`, a devDependency. Its `services.yaml` is kept in step with its dependencies with `tessere-distro update`, and the `distributions` step of `npm run lint` checks it with `tessere-distro check` (DIST-010). It imports only the public exports of its dependencies, as a distribution outside this repository would (RT-012).
@@ -53,6 +57,6 @@ The image is built from the package as npm installs it, by [Dockerfile](Dockerfi
 
 ## Status
 
-The Standard Distribution holds only its wiring: `services.yaml`, its dependencies, and a bin that runs the `tessere` command of `@tessere/distro`, which names it and its version (DIST-004). Its tests cover only what it adds (NFR-019): `StandardDistribution.test.ts` its name, version and service definition, and that `LOG_FORMAT` reaches its console sink, `bin.test.ts` its bin, and `DockerWrapper.test.ts` the `docker/tessere` script. What its components do is tested in their packages, and end to end in [packages/qa](../qa). The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016).
+The Standard Distribution holds only its wiring: `services.yaml`, its dependencies, and a bin that runs the `tessere` command of `@tessere/distro`, which names it and its version (DIST-004). Its tests cover only what it adds (NFR-019): `StandardDistribution.test.ts` its name, version and service definition, and that `LOG_FORMAT` reaches its console sink, `bin.test.ts` its bin, and `DockerWrapper.test.ts` the `docker/tessere` script. What its components do is tested in their packages, and end to end in [packages/qa](../qa). The system log is written in the format `LOG_FORMAT` names, by default for reading on a terminal and as JSON lines elsewhere (RT-016). A script's `Config` reads `process` from `ProcessValues`, and `StandardDistribution.test.ts` checks the names it gives (RT-018).
 
 The Docker image is built from the package, and `npm run test:image` checks RT-001 to RT-004, RT-013 and the `tessere` script (RT-017) in CI. The `publish-image` job of CI publishes it from each push to `main` whose checks pass, for `linux/amd64` and `linux/arm64` (RT-005), to GitHub's container registry, as `ghcr.io/tesserehq/tessere:latest` and `:sha-<commit>`. Images of released versions aren't published yet. Not yet done: liveness and readiness endpoints (RT-006) and a configurable grace period on `SIGTERM` (RT-007).

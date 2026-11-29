@@ -341,7 +341,7 @@ Every expression is checked when you validate, and compiled when the service sta
 
 | Where                                                                                    | Names                                                                         |
 | ---------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
-| The project's `Config`                                                                   | `config`, with the keys above                                                 |
+| The project's `Config`                                                                   | `config`, with the keys above, `process`                                      |
 | Other values evaluated at start, such as a block's `Config` or an agent's `instructions` | `config`                                                                      |
 | An `HttpListener`'s or an `OpenApiListener`'s `Session`                                  | `config`, `request`                                                           |
 | An `HttpListener`'s `Handlers`, `Validators`, `Responders` and `Routes`                  | `config`, `request`, `session`, `workflow`, `agent`, `vars`                   |
@@ -369,6 +369,7 @@ Every expression is checked when you validate, and compiled when the service sta
 | Name                                           | What it is                                                                                                                                        |
 | ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `config`                                       | The project's `Config`: every key, by name                                                                                                        |
+| `process`                                      | What the distribution gives about the process that runs the service, such as `process.cpus` ([Config](#process))                                  |
 | `request`                                      | The incoming request ([Route](#route) describes an HTTP request); in a mock, the request it is called with                                        |
 | `schedule`                                     | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                                                                        |
 | `file`                                         | The file that changed, and how ([FilesystemListener](#filesystemlistener))                                                                        |
@@ -396,6 +397,7 @@ Where a schema says what a name holds, the properties an expression reads of it 
 | ------------------- | ------------------------------------------------- | -------------------------- |
 | `params`            | The `Params` of the workflow or the agent         | Everywhere inside it       |
 | `workflow`, `agent` | The `Result` of what the handler's call refers to | The handler's `Responders` |
+| `process`           | What the distribution gives                       | The project's `Config`     |
 
 What an expression reads of `state` is not checked. A step id that doesn't exist, a step that hasn't run yet, a step of a bundle read from outside it, and a property its value doesn't have all pass `tessere validate`, and give `undefined` when the workflow runs. A [test](testing.md#testing-a-step) of the step finds them. Reading is checked through objects only: it stops at a map, at an object with `additionalProperties = true`, and at any other value, whose own properties, such as `length`, are not the schema's. A key that is computed, as in `params[key]`, isn't checked, nor is `config[key]`; `config["port"]` is. In a workflow without `Params`, `params` is an empty object, and nothing it reads is checked.
 
@@ -1023,7 +1025,28 @@ Config
 
 Each attribute is a key, named like any attribute. Its value can be plain data, a placeholder, a [file](#files), or an expression or template evaluated at start, which reads `config` with the keys above it. The keys are evaluated once, from top to bottom. Every expression in the script can read them as `config.<key>`.
 
-A key is named like an attribute: a letter or `_`, then letters, digits or `_`, without `-` and without quotes, starting in lower case. Inside an object below a key, keys follow the rules of any object. An expression in `Config` can read only `config`, and only the keys above it: a later key is `DSL_UNKNOWN_CONFIG_KEY`, with the advice to move it up. Only the key itself is checked, not what is read inside it: `config.limits.typo` validates. A reference is not allowed. `Config` is optional; a script without one has an empty `config`.
+A key is named like an attribute: a letter or `_`, then letters, digits or `_`, without `-` and without quotes, starting in lower case. Inside an object below a key, keys follow the rules of any object. An expression in `Config` can read only `config` and `process`, and only the keys of `config` above it: a later key is `DSL_UNKNOWN_CONFIG_KEY`, with the advice to move it up. Only the key itself is checked, not what is read inside it: `config.limits.typo` validates. A reference is not allowed. `Config` is optional; a script without one has an empty `config`.
+
+#### process
+
+An expression in `Config` also reads `process`: facts about the process that runs the service, which the distribution chooses. They are read once, when the service starts, before the first key. The Standard Distribution gives these:
+
+| Name               | Type    | What it is                                                                                                        |
+| ------------------ | ------- | ----------------------------------------------------------------------------------------------------------------- |
+| `process.pid`      | integer | The id of the process                                                                                             |
+| `process.arch`     | string  | The CPU architecture Node.js was built for, such as `x64` or `arm64`                                              |
+| `process.platform` | string  | The operating system, such as `linux` or `darwin`                                                                 |
+| `process.cpus`     | integer | How many CPUs the process may use                                                                                 |
+| `process.memory`   | integer | The bytes of memory the process may use: its container's limit, if it has one, and otherwise the machine's memory |
+| `process.hostname` | string  | The machine's host name: by default, the pod's name in Kubernetes, and the container's short id in Docker         |
+
+```text
+Config
+  workers = {{ process.cpus * 2 }}
+  client_id = {{ `shop-${process.hostname}-${process.pid}` }}
+```
+
+Only `Config` reads `process`. A block that needs one of its values reads what `Config` makes of it, as `config.workers`, so that what a script takes from the machine is in one place, as what it takes from the environment is. A name the distribution doesn't give is `DSL_UNKNOWN_PROPERTY` when you validate, and lists the names it gives: `process.cpu` is reported, with `cpus` among them. A [test](testing.md#pinning-process) can pin the values, so that it gives the same result on every machine. A custom distribution may give other values, or none; [Building a distribution](distro.md#process) says how.
 
 ### Logger
 

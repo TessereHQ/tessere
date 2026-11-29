@@ -41,9 +41,7 @@ const MINIMUM = 80;
 // Packages below the minimum for now, by folder, with the floor that each metric below it must not
 // drop under. Raise a floor as tests are added, and remove the entry once the package reaches the
 // minimum; `test:cov` says when.
-const EXEMPTIONS = {
-  config: { statements: 0, functions: 0, lines: 0 },
-};
+const EXEMPTIONS = {};
 const reportDir = join(root, 'reports', 'coverage');
 
 const { selected, rest } = parseArgs();

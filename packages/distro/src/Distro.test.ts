@@ -294,6 +294,38 @@ describe('update and check', () => {
     });
   });
 
+  it('name what gives process, unless another service does, and remove it with its package', async () => {
+    const dir = await distribution();
+    expect(parse(await services(dir))).toMatchObject({
+      services: { Process: { class: '@tessere/config#ProcessValues' } },
+      process: '@Process',
+    });
+    await install(
+      dir,
+      '@acme/process',
+      'types: {}\nservices:\n  AcmeProcess:\n    export: AcmeProcess\n    process: true\n',
+      "export class AcmeProcess {\n  schema = { type: 'object', properties: [] };\n  getValues() {\n    return {};\n  }\n}\n",
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/process'] = '^1.0.0';
+    });
+    expect(await update(dir)).toEqual({
+      changes: ['+ service AcmeProcess (@acme/process#AcmeProcess)'],
+      warnings: [
+        "process is @Process already, so the shared service AcmeProcess doesn't give it: name one of them in process",
+      ],
+    });
+
+    // The maintainer chooses it, and later drops its package.
+    await writeFile(join(dir, 'services.yaml'), (await services(dir)).replace("'@Process'", "'@AcmeProcess'"));
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    await dependencies(dir, (all) => {
+      delete all['@acme/process'];
+    });
+    expect((await update(dir)).changes).toEqual(['- service AcmeProcess', '- process @AcmeProcess']);
+    expect((parse(await services(dir)) as Record<string, unknown>).process).toBeUndefined();
+  });
+
   it('warn about an engine whose indicator is taken, and a component that is a devDependency', async () => {
     const dir = await distribution();
     await install(

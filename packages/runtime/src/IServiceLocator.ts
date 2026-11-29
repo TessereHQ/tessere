@@ -1,4 +1,4 @@
-import type { ExpressionEngines, SourceLocation } from '@tessere/core';
+import type { ExpressionEngines, IProcessValues, SourceLocation } from '@tessere/core';
 import type { Manifest, ManifestType } from '@tessere/manifest';
 
 /** A class that implements a type, or a shared service. */
@@ -23,6 +23,11 @@ export type ServiceWiring = {
   readonly manifests: readonly Manifest[];
   /** The expression engines, by the indicator that selects them (DSL-098). */
   readonly engines: ExpressionEngines;
+  /**
+   * What a script's `Config` reads as `process` (CORE-045). Undefined for a
+   * distribution that gives none, whose `process` has no values.
+   */
+  readonly process?: IProcessValues;
 };
 
 /** The values an instance is built from. */

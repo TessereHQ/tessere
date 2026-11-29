@@ -65,6 +65,11 @@ Project
       port = %env(PG_PORT, "5432")%
       user = %env(PG_USER, "postgres")%
       pass = %env(PG_PASS)%
+      // process holds what the distribution gives about the process that
+      // runs the service, read when it starts, such as how many CPUs it may
+      // use. Only Config reads it, as it alone reads the environment: other
+      // blocks read what Config makes of it, as config.pg.pool_size.
+      pool_size = {{ process.cpus * 2 }}
     mysql
       host = %env(MYSQL_HOST, "localhost")%
       user = %env(MYSQL_USER, "loyalty")%
@@ -251,6 +256,8 @@ Project
       database = "my_database"
       user = {{ config.pg.user }}
       password = {{ config.pg.pass }}
+      // Connections it keeps at most: two for each CPU the process may use.
+      poolSize = {{ config.pg.pool_size }}
       // Milliseconds an attempt may take: waiting for a connection, and
       // running its statements, which Postgres stops when they run longer.
       timeout = 5000

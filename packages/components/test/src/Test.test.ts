@@ -55,17 +55,19 @@ describe('Test', () => {
 });
 
 describe('TestSuite', () => {
-  it('holds its id, description, environment, mocks, and tests and suites', () => {
-    const inner = new TestSuite('inner', undefined, undefined, undefined);
-    const suite = new TestSuite(undefined, 'Smoke', { MODE: 'TEST' }, 'mocks', [inner]);
+  it('holds its id, description, environment, pinned process values, mocks, and tests and suites', () => {
+    const inner = new TestSuite('inner', undefined, undefined, undefined, undefined);
+    const suite = new TestSuite(undefined, 'Smoke', { MODE: 'TEST' }, { cpus: 2 }, 'mocks', [inner]);
     expect(suite.getId()).toBeUndefined();
     expect(inner.getId()).toBe('inner');
     expect(suite.getDescription()).toBe('Smoke');
     expect(suite.getEnv()).toEqual({ MODE: 'TEST' });
+    expect(suite.getProcess()).toEqual({ cpus: 2 });
     expect(suite.getMocks()).toBe('mocks');
     expect(suite.getTests()).toEqual([inner]);
     expect(inner.getTests()).toEqual([]);
-    expect(new TestSuite(undefined, undefined, undefined, undefined).getEnv()).toEqual({});
+    expect(inner.getProcess()).toEqual({});
+    expect(new TestSuite(undefined, undefined, undefined, undefined, undefined).getEnv()).toEqual({});
     expect(new TestLog()).toBeInstanceOf(TestLog);
   });
 });

@@ -256,7 +256,7 @@ export class Runtime {
     if (this.processor !== undefined) {
       throw new Error('The runtime is already running a service');
     }
-    const { manifests, engines, rootType, testRootType } = this.serviceLocator.wiring;
+    const { manifests, engines, rootType, testRootType, process: processValues } = this.serviceLocator.wiring;
     if (testRootType === undefined) {
       throw new Error('The distribution has no tests: its service definition names no testRoot');
     }
@@ -274,7 +274,14 @@ export class Runtime {
       scripts: each.scripts.map(named),
     }));
 
-    const dsl = new Dsl({ read: this.read, manifests, engines, rootType, attachType: testRootType });
+    const dsl = new Dsl({
+      read: this.read,
+      manifests,
+      engines,
+      rootType,
+      attachType: testRootType,
+      ...(processValues === undefined ? {} : { process: processValues.schema }),
+    });
     const checked = new Map<string, DslResult>();
     const diagnostics: DslResult['diagnostics'] = [];
     const files: FileResult[] = [];
@@ -377,6 +384,7 @@ export class Runtime {
         session = await new Builder(this.serviceLocator, test.env, this.read, root).session(plan.project, {
           substitutes: test.substitutes,
           given: { fixtures: test.fixtures },
+          process: test.process,
         });
         instance = await session.instance(test.node);
         for (const node of test.mocks) {
@@ -425,8 +433,14 @@ export class Runtime {
   }
 
   private dsl(): Dsl {
-    const { manifests, engines, rootType } = this.serviceLocator.wiring;
-    return new Dsl({ read: this.read, manifests, engines, rootType });
+    const { manifests, engines, rootType, process: processValues } = this.serviceLocator.wiring;
+    return new Dsl({
+      read: this.read,
+      manifests,
+      engines,
+      rootType,
+      ...(processValues === undefined ? {} : { process: processValues.schema }),
+    });
   }
 
   private logger(): ILogger {

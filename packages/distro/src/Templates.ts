@@ -71,6 +71,11 @@ export const SERVICES =
     '  JavaScriptExpressions:',
     "    class: '@tessere/expression-javascript#ExpressionEngine'",
     '',
+    "  # What a script's Config reads as process: pid, arch, platform, cpus,",
+    '  # memory and hostname. Give a subset by naming them, as args: [[pid, cpus]].',
+    '  Process:',
+    "    class: '@tessere/config#ProcessValues'",
+    '',
     '# The indicator that selects each expression engine, as in (js){{ ... }}, and',
     '# the engine of an expression that names none.',
     'expressions:',
@@ -82,6 +87,9 @@ export const SERVICES =
     '# writes them to the app log.',
     'events:',
     "  subscribers: ['@Logger']",
+    '',
+    "# The shared service that gives what a script's Config reads as process.",
+    "process: '@Process'",
   ].join('\n') + '\n';
 
 // The image of the distribution, built from its npm package (RT-001).

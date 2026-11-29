@@ -83,6 +83,7 @@ export class TestSuite {
     private readonly id: string | undefined,
     private readonly description: string | undefined,
     private readonly env: Readonly<Record<string, string>> = {},
+    private readonly process: Readonly<Record<string, unknown>> = {},
     private readonly mocks: unknown,
     private readonly tests: readonly (Test | TestSuite)[] = [],
   ) {}
@@ -97,6 +98,11 @@ export class TestSuite {
 
   getEnv(): Readonly<Record<string, string>> {
     return this.env;
+  }
+
+  /** The values of `process` it pins, in place of the machine's (CORE-045). */
+  getProcess(): Readonly<Record<string, unknown>> {
+    return this.process;
   }
 
   getMocks(): unknown {

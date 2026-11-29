@@ -136,6 +136,14 @@ services:
   CoffeeScriptExpressions:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
 
+  # What a script's Config reads as process (CORE-045): facts about the
+  # process that runs the service. This distribution gives four of those that
+  # @tessere/config's ProcessValues can give, named in its argument; without
+  # it, ProcessValues gives them all.
+  Process:
+    class: '@tessere/config#ProcessValues'
+    args: [[pid, cpus, memory, hostname]]
+
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.
 expressions:
@@ -150,3 +158,6 @@ expressions:
 # logger writes them to the app log (LOG-026).
 events:
   subscribers: ['@Logger']
+
+# The shared service that gives what a script's Config reads as process.
+process: '@Process'

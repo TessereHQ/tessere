@@ -323,7 +323,8 @@ function updateRoots(document: Document, found: readonly TesserePackage[], chang
 
 // The shared services: those whose package is no longer a dependency go, with
 // their entries among the expression engines and the event subscribers, and
-// those the packages declare that aren't there yet come (CORE-044).
+// as what gives `process`, and those the packages declare that aren't there
+// yet come (CORE-044).
 function updateServices(
   document: Document,
   found: readonly TesserePackage[],
@@ -377,6 +378,11 @@ function updateServices(
       return false;
     });
   }
+  const named = document.get('process', true);
+  if (named !== undefined && removedRef(named) !== undefined) {
+    document.delete('process');
+    changes.push(`- process ${String(valueOf(named))}`);
+  }
   const data = document.toJS() as ServiceDefinitionData;
   for (const [name, service] of Object.entries(data.services ?? {})) {
     for (const value of stringsIn(service.args)) {
@@ -414,6 +420,9 @@ function updateServices(
           changes.push(`+ event subscriber @${name}`);
         }
       }
+      if (declared.process === true) {
+        addProcess(document, name, changes, warnings);
+      }
     }
   }
 
@@ -448,6 +457,20 @@ function addEngine(
     expressions.set('default', indicator);
     changes.push(`+ default expression engine ${indicator}`);
   }
+}
+
+// Names a new shared service as what gives the values a script's Config
+// reads as `process` (CORE-045), unless another service does.
+function addProcess(document: Document, service: string, changes: string[], warnings: string[]): void {
+  const taken = document.get('process');
+  if (taken !== undefined) {
+    warnings.push(
+      `process is ${textOf(taken)} already, so the shared service ${service} doesn't give it: name one of them in process`,
+    );
+    return;
+  }
+  document.set('process', `@${service}`);
+  changes.push(`+ process @${service}`);
 }
 
 // What update would make of a distribution's service definition, and the

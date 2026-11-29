@@ -1,5 +1,5 @@
 import { dirname, join } from 'node:path';
-import type { ExpressionEngines, ServiceModelNode } from '@tessere/core';
+import type { ExpressionEngines, Schema, ServiceModelNode } from '@tessere/core';
 import type { Manifest } from '@tessere/manifest';
 import { Bundler } from './Bundler';
 import type { Bundle } from './Bundler';
@@ -29,6 +29,13 @@ export type DslOptions = {
    * when it is attached, never written in the script itself.
    */
   attachType?: string;
+  /**
+   * The shape of what the distribution gives as `process`, an object schema
+   * (CORE-045), against which what expressions read of it is checked
+   * (DSL-130). Undefined for a distribution that gives none, whose `process`
+   * has no properties.
+   */
+  process?: Schema | undefined;
 };
 
 export type DslResult = {
@@ -140,14 +147,14 @@ export class Dsl {
   private readonly validator: Validator;
   private readonly builder: ServiceModelBuilder;
 
-  constructor({ read, manifests, engines, rootType, attachType }: DslOptions) {
+  constructor({ read, manifests, engines, rootType, attachType, process }: DslOptions) {
     this.read = read;
     this.engines = engines;
     this.rootType = rootType;
     this.attachType = attachType;
     const types = attachType === undefined ? manifests : attaching(manifests, rootType, attachType);
     this.loader = new ParserLoader(read, engines);
-    this.validator = new Validator(types, engines, rootType);
+    this.validator = new Validator(types, engines, rootType, process);
     this.builder = new ServiceModelBuilder(types, engines.default);
   }
 

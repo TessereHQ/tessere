@@ -533,6 +533,73 @@ describe('Runtime.test', () => {
     expect(failuresOf(result.files)).toEqual({ 'from-the-file': [], 'from-the-suite': [] });
   });
 
+  it("reads the values of process each level pins, in place of the machine's, and the machine's others", async () => {
+    const dir = await writeProject({
+      'index.tess': `Project
+  title = "Workers"
+
+  Config
+    workers = {{ process.cpus * 2 }}
+    pid = {{ process.pid }}
+
+  HttpListener(web)
+    Config
+      port = 8080
+    Routes
+      Route(count)
+        method = "GET"
+        path = "/count"
+        Handlers
+          Handler
+            Workflow(@count)
+
+  Workflow(count)
+    Result
+      workers: integer
+      pid: integer
+      resolver = {{ ({ workers: config.workers, pid: config.pid }) }}
+    Steps
+      DataStep(nothing)
+        resolver = {{ null }}
+`,
+      'index.test.tess': `TestSuite
+  process
+    cpus = 3
+
+  Test(three)
+    Workflow(@count)
+    Expect
+      result
+        workers = 6
+        pid = ${process.pid}
+
+  TestSuite(more)
+    process
+      cpus = 4
+
+    Test(four)
+      Workflow(@count)
+      Expect
+        that = {{ result.workers === 8 }}
+
+  Test(unknown)
+    process
+      cpu = 2
+    Workflow(@count)
+`,
+    });
+    const result = await (await runtime()).test(join(dir, 'index.test.tess'));
+    expect(result.diagnostics.map(({ message }) => message)).toEqual([]);
+    expect(result.files[0]?.problems).toEqual([]);
+    expect(failuresOf(result.files)).toEqual({
+      three: [],
+      four: [],
+      unknown: [
+        "The service can't be built for the test: Cannot pin process.cpu, which the distribution doesn't give. It gives: pid, cpus",
+      ],
+    });
+  });
+
   it('refuses to run while it runs a service', async () => {
     const port = await freePort();
     const dir = await writeProject({
