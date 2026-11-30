@@ -28,6 +28,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Working with files](#working-with-files)
 - [Working with a database](#working-with-a-database)
 - [Working with Kafka](#working-with-kafka)
+- [Working with AMQP brokers](#working-with-amqp-brokers)
 - [Agents](#agents)
 - [Testing scripts](#testing-scripts)
 
@@ -842,14 +843,15 @@ A workflow can't catch a failure or try a step again, and has no time limit of i
 
 A **listener** receives requests from outside and starts workflows. This section is about HTTP, with `HttpListener`. Tessere has other listeners, which start workflows in other ways:
 
-| Listener             | Starts a workflow or agent when                       | Described in                                                                      |
-| -------------------- | ----------------------------------------------------- | --------------------------------------------------------------------------------- |
-| `HttpListener`       | An HTTP request arrives                               | This section                                                                      |
-| `OpenApiListener`    | A request of an OpenAPI document's operations arrives | [Serving an OpenAPI document](#serving-an-openapi-document)                       |
-| `ScheduleListener`   | A schedule is due                                     | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
-| `FilesystemListener` | A file is created, changed or deleted                 | [Working with files](#working-with-files)                                         |
-| `KafkaListener`      | A message arrives on a Kafka topic                    | [Working with Kafka](#working-with-kafka)                                         |
-| `McpListener`        | An agent elsewhere calls a tool                       | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
+| Listener             | Starts a workflow or agent when                                  | Described in                                                                      |
+| -------------------- | ---------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `HttpListener`       | An HTTP request arrives                                          | This section                                                                      |
+| `OpenApiListener`    | A request of an OpenAPI document's operations arrives            | [Serving an OpenAPI document](#serving-an-openapi-document)                       |
+| `ScheduleListener`   | A schedule is due                                                | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
+| `FilesystemListener` | A file is created, changed or deleted                            | [Working with files](#working-with-files)                                         |
+| `KafkaListener`      | A message arrives on a Kafka topic                               | [Working with Kafka](#working-with-kafka)                                         |
+| `AmqpListener`       | A message arrives on a queue of an AMQP broker, such as RabbitMQ | [Working with AMQP brokers](#working-with-amqp-brokers)                           |
+| `McpListener`        | An agent elsewhere calls a tool                                  | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
 > **Not available yet.** Listeners for other protocols, such as gRPC and GraphQL, are planned. Their packages exist, but don't work yet.
 
@@ -1272,10 +1274,11 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
 - `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
 - `KafkaConnector` sends messages to Kafka topics ([Working with Kafka](#working-with-kafka)).
+- `AmqpConnector` sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ ([Working with AMQP brokers](#working-with-amqp-brokers)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
-> **Not available yet.** Connectors for other systems, such as AMQP brokers and Redis, are planned.
+> **Not available yet.** Connectors for other systems, such as Redis, are planned.
 
 ### Calling an HTTP API
 
@@ -2044,6 +2047,163 @@ To test a workflow that sends messages, mock its connector. To test a route, sen
 ### Reading topics on several instances
 
 Every instance of a service runs its `KafkaListener`, and so does every one of its [workers](#running-on-several-workers). Each is a member of the same group, so Kafka shares the partitions between them: unlike a schedule or a watched directory, nothing needs turning off. A topic with fewer partitions than its group has members leaves the members beyond them idle. Give each `KafkaListener` a `groupId` of its own: two listeners in one group share the messages of their topics, rather than each reading all of them.
+
+## Working with AMQP brokers
+
+A message broker, such as [RabbitMQ](https://www.rabbitmq.com) or [Apache ActiveMQ](https://activemq.apache.org), takes the messages that services send, and keeps them in **queues** until a service that reads the queue has handled them. Unlike a Kafka topic, a queue gives each message to one of its **consumers**, and deletes it once that consumer has handled it: what a queue holds is the work still to do. A broker routes a message on its way: RabbitMQ has it sent to an **exchange**, which puts it in the queues bound to the exchange, by its **routing key**; ActiveMQ has it sent to a queue, or to a topic, which puts it in a queue of each of its subscribers.
+
+Two blocks work with brokers that speak AMQP 1.0, the protocol that RabbitMQ 4, ActiveMQ Classic and ActiveMQ Artemis all speak: an `AmqpConnector` sends messages for workflows, and an `AmqpListener` runs a workflow for each message of the queues it reads. Both take the same settings to connect:
+
+```text
+Config
+  amqp
+    brokers = %env(AMQP_BROKERS, "localhost:5672")%
+    user = %env(AMQP_USER, "shop")%
+    password = %secret(AMQP_PASSWORD)%
+
+AmqpConnector(shop-events)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+
+AmqpListener(fulfilment)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+
+  Routes
+    Route(placed)
+      address = "/queues/shop.orders"
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+```
+
+To try them, run [examples/hello-amqp](../examples/hello-amqp/index.tess). Its Compose file starts a RabbitMQ with the example's user, exchanges and queues, and the service takes orders over HTTP, sends each to an exchange, and fulfils it as it reads it back from a queue. Its second Compose file starts an ActiveMQ Classic, on which the same script runs.
+
+> The AMQP listener and connector are drafts, described in [the proposal](proposals/amqp.md). AMQP 0-9-1, the older protocol that most of RabbitMQ's clients speak, isn't available: RabbitMQ 4 speaks AMQP 1.0 as well, and a message sent with one protocol can be read with the other.
+
+### Connecting to a broker
+
+`brokers` names one broker or more, as `host:port`: a list, or a text with commas between them, as an environment variable holds them. The connection goes to the first it can reach, and to the next when it loses one, as for the nodes of a cluster. `user` and `password` sign in. RabbitMQ lets its `guest` user connect only from the broker's own machine, so a service signs in as a user of its own, as the example's does. A broker that encrypts its connections takes `ssl`:
+
+```text
+AmqpConnector(shop-events)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    ssl = "verify"
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+    vhost = "shop"
+```
+
+`ssl = "verify"` encrypts, and checks the broker's certificate against the authorities Node.js trusts, or the one `sslCa` gives; `require` encrypts without checking it, as a test broker with a certificate of its own may need. A broker without a port is at 5672, or 5671 with `ssl`. `vhost` names RabbitMQ's virtual host. A broker that knows its clients by certificate takes `sslCert` and `sslKey`, and `sasl = "external"`. [Connecting to an AMQP broker](reference.md#connecting-to-an-amqp-broker) in the Reference lists the settings, and the mistakes that stop the service from starting. The client, [rhea](https://github.com/amqp/rhea), is written in JavaScript, so it needs no install script.
+
+### Addresses
+
+A message is sent to an **address**, and a queue is read from one. What an address means is the broker's, so a script names addresses as its broker does:
+
+| Broker           | A listener reads      | A connector sends to                                                                                               |
+| ---------------- | --------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| RabbitMQ 4       | `/queues/shop.orders` | `/exchanges/shop/order.placed`: the exchange `shop`, with the routing key `order.placed`; or `/queues/shop.orders` |
+| ActiveMQ Classic | `queue://shop.orders` | `queue://shop.orders`, or `topic://shop.events`                                                                    |
+| ActiveMQ Artemis | `shop.orders`         | `shop.orders`                                                                                                      |
+
+On RabbitMQ, the exchanges and queues, and the bindings between them, must exist: create them with RabbitMQ's tools, or in its definitions, as the example does. ActiveMQ creates queues as they are used. Give the addresses in `Config`, as the example does, and one script runs on more than one broker ([Addresses of AMQP brokers](reference.md#addresses-of-amqp-brokers)).
+
+### Sending messages
+
+A `ConnectorStep` gives the address and the message in its `options`:
+
+```text
+ConnectorStep(placed)
+  connector = @shop-events
+  options
+    address = "/exchanges/shop/order.placed"
+    subject = "OrderPlaced"
+    correlationId = {{ params.correlationId }}
+    value
+      orderId = {{ params.orderId }}
+      items = {{ params.items }}
+```
+
+The value is sent as its JSON, unless `format` says `text`, for a text sent as it is, or `base64`, for bytes given in Base64. A message has the properties AMQP names, such as `messageId`, a new UUID unless you give one, `correlationId`, `subject` and `replyTo`, and `properties` of your own: texts, numbers and booleans, which a consumer can choose messages by. `durable`, `priority` and `ttl`, in milliseconds, say how the broker keeps it. With `messages`, a list of messages, each with its own `value`, `messageId`, `correlationId`, `subject` and `properties`, one step sends several to its address at once.
+
+The step stores the message's `messageId`. When it completes, the broker has the message: on RabbitMQ, every queue it was routed to has it. A step that fails didn't send its message, except one that fails with `AMQP_TIMEOUT`, or with `AMQP_CONNECTION` when the connection was lost: whether the broker has its message isn't known, so the connector doesn't send it again for you. A message that RabbitMQ routes to no queue fails its step with `AMQP_RELEASED`, since nobody would get it, and one sent to an exchange or a queue that doesn't exist fails it with `AMQP_NOT_FOUND`.
+
+### Reading messages
+
+An `AmqpListener` is a consumer of the queues its routes read. The broker sends it a queue's messages ahead, up to `Config.prefetch` of them, 10 by default, until it **settles** them: says what became of each. So every instance of a service shares the work, and a message that a consumer took, but never settled, because it crashed, goes to another.
+
+Each `Route` reads an address. The first route of a message's address whose `condition` holds takes the message, and runs its workflow or agent, with `params` from the message:
+
+```text
+AmqpListener(fulfilment)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+
+  Session
+    correlationId = {{ message.correlationId }}
+
+  Routes
+    Route(placed)
+      address = "/queues/shop.orders"
+      condition = {{ message.subject === "OrderPlaced" }}
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+          items = {{ message.value.items }}
+
+    Route(cancelled)
+      address = "/queues/shop.orders"
+      condition = {{ message.subject === "OrderCancelled" }}
+
+      Workflow(@stop-fulfilment)
+        params
+          orderId = {{ message.value.orderId }}
+```
+
+A run reads the message as `message`: its `address`, `value`, `messageId`, `correlationId`, `subject`, `properties`, `annotations`, `deliveryCount` and more ([AmqpListener](reference.md#amqplistener)). Its body is read as JSON, unless its route's `format` says `text` or `base64`. A message that no route takes is rejected, so that the broker dead-letters it. Nobody waits for a run, so each message ends with an event in the app log: `message.completed`, `message.unmatched`, `message.requeued`, `message.rejected` or `message.failed`.
+
+How messages are handled:
+
+- **Up to `Config.concurrency` at once**, 10 by default, of all the listener's addresses, started in the order they came, and finished in any order. [The Reference](reference.md#amqplistener) says how to handle the messages of a queue one after another.
+- **At least once.** The listener settles a message only once it has handled it, so no message is lost, but one can be handled twice: after a crash, or after a connection lost before the broker had the outcome. Make the workflow safe to run twice for the same message, by keying what it does on an id the message holds, such as the order's, or on `message.messageId`.
+- **When the service stops**, the listener gives back the messages it hasn't started, which the broker gives to another consumer, and lets the runs in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default.
+
+### When a message can't be handled
+
+A message can go wrong in two ways. Its run can fail, as when a database is down, and running it again may work. Or it can be **rejected**: its body isn't JSON, its parameters don't fit the workflow's `Params`, and so on, so running it again would only fail again. A message that is rejected goes back to the broker as rejected, and the broker **dead-letters** it: RabbitMQ sends it to the dead-letter exchange of its queue, and ActiveMQ to its dead-letter queue, where someone can look into it. A queue without one drops it.
+
+A route's `onFailure` says what happens to a message whose run fails:
+
+- **`retry`**, the default, loses nothing. A run that fails runs again after a second, then two, four and so on, up to a minute (`retryDelay`, `maxRetryDelay`), until it completes, while the listener holds the message, so that the broker gives it to no one else.
+- **`requeue`** hands the message back to the broker at once, counting the failed delivery, and lets the broker's own redelivery decide what comes next: a RabbitMQ quorum queue dead-letters a message after its delivery limit, 20 failed deliveries by default.
+- **`reject`** runs a message that failed again, up to `retryCount` times, 3 by default, and then rejects it, for the broker to dead-letter.
+- **`skip`** does the same, but then accepts the message, which is lost, as it accepts a rejected message at once.
+
+```text
+Route(placed)
+  address = "/queues/shop.orders"
+  condition = {{ message.subject === "OrderPlaced" }}
+  onFailure = "reject"
+  retryCount = 2
+  …
+```
+
+On RabbitMQ, give each queue a dead-letter exchange, with its `x-dead-letter-exchange` argument or a policy, and a queue bound to that exchange, as the example's `definitions.json` does for `shop.orders`. A message RabbitMQ dead-letters has the annotation `x-opt-deaths`, which says where it came from, and why. The app log says what happens to each message: a `message.retried` at `warn` for each run that runs again, and a `message.rejected` or `message.failed` at `error` for a message given up ([AmqpListener events](reference.md#amqplistener-events)).
+
+To test a workflow that sends messages, mock its connector. To test a route, send its listener a message, which runs the route once and says what the listener would do next, without a broker ([Testing a listener](testing.md#testing-a-listener)).
+
+### Reading queues on several instances
+
+Every instance of a service runs its `AmqpListener`, and so does every one of its [workers](#running-on-several-workers). Each is a consumer of the same queues, so the broker shares their messages between them: unlike a schedule or a watched directory, nothing needs turning off.
 
 ## Agents
 

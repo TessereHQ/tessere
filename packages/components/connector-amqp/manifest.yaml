@@ -1,27 +1,198 @@
 # Manifest of @tessere/connector-amqp: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/amqp.md, a draft; SPEC.md says what is
+# implemented.
 types:
   AmqpConnector:
     kind: connector
     export: AmqpConnector
-    description: Publishes messages to an AMQP broker, such as RabbitMQ.
+    description: Sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ.
     id: required
     schema:
       type: object
       properties:
         description: { type: string }
+        # Each value may be an expression evaluated when the service starts,
+        # such as brokers = {{ config.amqp.brokers }}. The settings from
+        # brokers to vhost are those of an AmqpListener too.
         Config:
           type: object
           properties:
-            url: { type: string, format: uri, x-tessere: { expression: instantiation } }
-            exchange: { type: string, default: '' }
+            # The brokers, as host:port: a list, or one text with commas
+            # between them. The connection goes to the first it can reach, in
+            # turn, and to the next when it loses one. A broker without a port
+            # is at 5672, or 5671 with ssl.
+            brokers:
+              type: [array, string]
+              minItems: 1
+              minLength: 1
+              items: { type: string, minLength: 1 }
+              x-tessere: { expression: instantiation }
+            ssl:
+              enum: [disable, require, verify]
+              description: >-
+                disable, the default; require, encrypted without checking the broker's certificate; or verify, which
+                checks it and its host name.
+              x-tessere: { expression: instantiation }
+            sslCa:
+              type: string
+              description: The certificate of the authority to trust for verify, in PEM. Without it, those Node.js trusts.
+              x-tessere: { expression: instantiation }
+            sslCert:
+              type: string
+              description: The client's certificate, in PEM, for brokers that know their clients by certificate.
+              x-tessere: { expression: instantiation }
+            sslKey:
+              type: string
+              description: The key of sslCert, in PEM.
+              x-tessere: { expression: instantiation }
+            sasl:
+              enum: [plain, anonymous, external]
+              description: >-
+                How it signs in: with user and password; as nobody; or by the client's certificate. plain if user is
+                given, anonymous otherwise.
+              x-tessere: { expression: instantiation }
+            user: { type: string, x-tessere: { expression: instantiation } }
+            password: { type: string, x-tessere: { expression: instantiation } }
+            vhost:
+              type: string
+              minLength: 1
+              description: "RabbitMQ's virtual host. Without it, the broker's default."
+              x-tessere: { expression: instantiation }
             timeout:
-              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
-          required: [url]
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds that connecting, and each send until the broker settles each message, may take.
+              x-tessere: { expression: instantiation }
+            verify:
+              type: boolean
+              default: true
+              description: Whether it connects and signs in when the service starts, so that a mistake stops the start.
+              x-tessere: { expression: instantiation }
+          required: [brokers]
           additionalProperties: false
       required: [Config]
       additionalProperties: false
-    # What a ConnectorStep gives the connector, in its options (CONN-008):
-    # nothing yet, until the connector is designed.
-    request: { type: object, additionalProperties: false }
+    # What a ConnectorStep gives the connector, in its options (CONN-008): the
+    # address, and one message or several. Each value may be an expression,
+    # evaluated for each step.
+    request:
+      type: object
+      properties:
+        # Where to send it, as the broker names it: on RabbitMQ an exchange,
+        # with a routing key, as /exchanges/shop/order.placed, or a queue, as
+        # /queues/orders; on ActiveMQ a queue, or a topic.
+        address: { type: string, minLength: 1, x-tessere: { expression: runtime } }
+        value:
+          description: The message's body, written as format says.
+          x-tessere: { expression: runtime }
+        format:
+          enum: [json, text, base64]
+          default: json
+          description: >-
+            How the body is written: as its JSON; as a text, in UTF-8; or from a text in Base64, whose bytes are
+            sent.
+          x-tessere: { expression: runtime }
+        contentType:
+          type: string
+          minLength: 1
+          description: The content type it gives, in place of its format's.
+          x-tessere: { expression: runtime }
+        messageId:
+          type: string
+          minLength: 1
+          description: Its message id. A new UUID if not given.
+          x-tessere: { expression: runtime }
+        correlationId: { type: string, x-tessere: { expression: runtime } }
+        subject: { type: string, x-tessere: { expression: runtime } }
+        replyTo: { type: string, x-tessere: { expression: runtime } }
+        properties:
+          type: object
+          description: Its application properties, by name, each a text, a number or a boolean.
+          x-tessere: { expression: runtime }
+        annotations:
+          type: object
+          description: Its message annotations, each named x-..., such as x-opt-delivery-time.
+          x-tessere: { expression: runtime }
+        durable:
+          type: boolean
+          default: true
+          description: Whether the broker keeps it on disk.
+          x-tessere: { expression: runtime }
+        priority:
+          type: integer
+          minimum: 0
+          maximum: 255
+          x-tessere: { expression: runtime }
+        ttl:
+          type: integer
+          minimum: 1
+          description: Milliseconds it lives.
+          x-tessere: { expression: runtime }
+        # Several messages to the same address, each with its own body, id
+        # and properties, sent at once.
+        messages:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              value: {}
+              messageId: { type: string, minLength: 1 }
+              correlationId: { type: string }
+              subject: { type: string }
+              properties: { type: object }
+            required: [value]
+            additionalProperties: false
+          x-tessere: { expression: runtime }
+      required: [address]
+      additionalProperties: false
+      x-tessere: { exactlyOne: [value, messages] }
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. The same for one message and several.
+    response:
+      type: object
+      properties:
+        address: { type: string }
+        messageId: { type: string, description: The message id of the first message, or the only one }
+        messages:
+          type: array
+          description: The message id of each message, in order.
+          items:
+            type: object
+            properties:
+              messageId: { type: string }
+            required: [messageId]
+            additionalProperties: false
+          default: []
+      required: [address, messageId]
+      additionalProperties: false
+    # One event for each step that sends. None holds a body or a property.
+    events:
+      call.completed:
+        level: debug
+        message: The AMQP broker has the messages
+        data:
+          type: object
+          properties:
+            address: { type: string }
+            messageId: { type: string, description: The message id of the first message }
+            count: { type: integer, description: How many messages the step sent }
+            duration: { type: number, description: Milliseconds }
+      call.failed:
+        level: warn
+        message: A send to an AMQP broker failed
+        description: A step's send failed, or the broker didn't settle it in time.
+        data:
+          type: object
+          properties:
+            address: { type: string }
+            code: { type: string, description: "The connector's code, such as AMQP_NOT_FOUND" }
+            condition: { type: string, description: "AMQP's name for the error, such as amqp:not-found" }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry }]
+      calls:
+        - method: connect

@@ -1,0 +1,66 @@
+{
+  "users": [
+    {
+      "name": "shop",
+      "password_hash": "XqHA3o8W4AUTZuCNEYIUbUJ2Zr1hAW7Gd8rtmtpSFN8YgDL6",
+      "hashing_algorithm": "rabbit_password_hashing_sha256",
+      "tags": ["administrator"]
+    }
+  ],
+  "vhosts": [{ "name": "/" }],
+  "permissions": [{ "user": "shop", "vhost": "/", "configure": ".*", "write": ".*", "read": ".*" }],
+  "exchanges": [
+    {
+      "name": "shop",
+      "vhost": "/",
+      "type": "topic",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    },
+    {
+      "name": "shop.dead",
+      "vhost": "/",
+      "type": "fanout",
+      "durable": true,
+      "auto_delete": false,
+      "internal": false,
+      "arguments": {}
+    }
+  ],
+  "queues": [
+    {
+      "name": "shop.orders",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum", "x-dead-letter-exchange": "shop.dead" }
+    },
+    {
+      "name": "shop.orders.dead",
+      "vhost": "/",
+      "durable": true,
+      "auto_delete": false,
+      "arguments": { "x-queue-type": "quorum" }
+    }
+  ],
+  "bindings": [
+    {
+      "source": "shop",
+      "vhost": "/",
+      "destination": "shop.orders",
+      "destination_type": "queue",
+      "routing_key": "order.*",
+      "arguments": {}
+    },
+    {
+      "source": "shop.dead",
+      "vhost": "/",
+      "destination": "shop.orders.dead",
+      "destination_type": "queue",
+      "routing_key": "",
+      "arguments": {}
+    }
+  ]
+}

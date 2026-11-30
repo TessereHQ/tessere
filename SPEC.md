@@ -124,6 +124,8 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
 | `@tessere/kafka`                   | `packages/components/kafka`                   | Components        |
 | `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
+| `@tessere/amqp`                    | `packages/components/amqp`                    | Components        |
+| `@tessere/listener-amqp`           | `packages/components/listener-amqp`           | Components        |
 | `@tessere/listener-postgres`       | `packages/components/listener-postgres`       | Components        |
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
 | `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
@@ -392,6 +394,8 @@ A draft of the MongoDB connector, `MongodbConnector`, whose documents of each op
 
 A draft of the Kafka connector, `KafkaConnector`, whose steps send messages to topics, each written in a step's `options` with its topic, and which writes each message once, in order, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka listener, and the [connector-kafka SPEC](packages/components/connector-kafka/SPEC.md) says what is implemented.
 
+A draft of the AMQP connector, `AmqpConnector`, whose steps send messages to the addresses of brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, each written in a step's `options` with its address, and which completes a step once the broker has accepted each message, is in [the AMQP proposal](docs/proposals/amqp.md), with the AMQP listener, and the [connector-amqp SPEC](packages/components/connector-amqp/SPEC.md) says what is implemented.
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.
@@ -438,6 +442,8 @@ A draft of the OpenAPI listener, `OpenApiListener`, which serves the operations 
 A draft of the filesystem listener, `FilesystemListener`, which starts workflows and agents when files are created, changed or deleted in a directory, is in [the proposal](docs/proposals/filesystem.md) and the [listener-filesystem SPEC](packages/components/listener-filesystem/SPEC.md).
 
 A draft of the Kafka listener, `KafkaListener`, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka connector and `@tessere/kafka`, which both build on. The listener is a member of a consumer group, whose routes run a workflow or agent for each message of their topics. It commits a message only once its handling has ended, and retries one that fails until it completes, unless its route skips it or moves it to a dead-letter topic. The [listener-kafka SPEC](packages/components/listener-kafka/SPEC.md) says what is implemented, and the [kafka SPEC](packages/components/kafka/SPEC.md) what the two share.
+
+A draft of the AMQP listener, `AmqpListener`, is in [the AMQP proposal](docs/proposals/amqp.md), with the AMQP connector and `@tessere/amqp`, which both build on. The listener is a consumer of queues on brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, whose routes run a workflow or agent for each message of their addresses. It settles a message only once its handling has ended, and retries one that fails until it completes, unless its route hands it back to the broker, rejects it for the broker to dead-letter, or skips it. The [listener-amqp SPEC](packages/components/listener-amqp/SPEC.md) says what is implemented, and the [amqp SPEC](packages/components/amqp/SPEC.md) what the two share.
 
 ### 3.5 DSL and CLI
 

@@ -1,0 +1,336 @@
+/*
+The smallest service on an AMQP broker: an HTTP API whose requests send
+messages to RabbitMQ, through an AmqpConnector, and an AmqpListener that reads
+them from a queue and fulfils each order.
+
+  POST /orders              announces an order, as a message whose subject is
+                            OrderPlaced
+  POST /orders/{id}/cancel  announces that it was cancelled, as OrderCancelled
+  POST /orders/raw          sends its body as it is, as text: a message the
+                            listener can't read as JSON, which it rejects, so
+                            that RabbitMQ dead-letters it
+
+On RabbitMQ, a message goes to the exchange shop with a routing key, such as
+order.placed, which routes it to the queue shop.orders. The request's
+x-correlation-id header, or else a new id, goes with the message as its
+correlation id, so that the app log's records of the request and of the
+message's handling share it.
+
+Start RabbitMQ with Docker Compose: one node, with the user shop, the
+exchanges, the queues and their bindings of definitions.json:
+  docker compose -f examples/hello-amqp/compose.yaml up -d --wait
+
+Then run the service:
+  tessere run --script examples/hello-amqp/index.tess
+
+And try it, or use the REST Client script in this directory:
+  curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"orderId": "o-1", "customer": "ada", "items": [{"sku": "tea", "quantity": 2}]}'
+  curl -X POST localhost:8080/orders/o-1/cancel
+  curl -X POST localhost:8080/orders/raw -H 'content-type: text/plain' -d 'not an order'
+
+The terminal shows what happens to each message: the workflows' own records,
+such as "Picking an order", and the listener's, such as "A message was
+handled". RabbitMQ's management pages, at http://localhost:15672, show the
+queues: the raw order ends up in shop.orders.dead.
+
+The same script runs on ActiveMQ, whose addresses are its own: see
+compose.activemq.yaml.
+
+To stop RabbitMQ use:
+  docker compose -f examples/hello-amqp/compose.yaml down
+*/
+Project
+  title = "Hello, AMQP"
+
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // Where the broker is, by default the RabbitMQ compose.yaml starts: one
+    // host:port, or several with commas between them. And the addresses, as
+    // the broker names them: RabbitMQ's by default, an exchange with a
+    // routing key to send to, and a queue to read.
+    amqp
+      brokers = %env(AMQP_BROKERS, "localhost:5672")%
+      user = %env(AMQP_USER, "shop")%
+      password = %env(AMQP_PASSWORD, "hello")%
+      placed = %env(AMQP_PLACED, "/exchanges/shop/order.placed")%
+      cancelled = %env(AMQP_CANCELLED, "/exchanges/shop/order.cancelled")%
+      orders = %env(AMQP_ORDERS, "/queues/shop.orders")%
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listeners, the workflows and the connector do. At debug, also each send
+  // of the connector, and each message a route of the listener takes, never
+  // with its body or properties.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Sends messages to the broker. A step names the address, and gives the
+  // message's body and properties, in its options. A step completes once
+  // the broker has accepted the message, and stores its message id. A
+  // message that RabbitMQ routes to no queue fails the step: nobody would
+  // get it.
+  AmqpConnector(shop-events)
+    description = "The shop's events"
+
+    Config
+      brokers = {{ config.amqp.brokers }}
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    // The id that ties together what a request does, in the app log and on
+    // the broker: the client's own, or a new one.
+    Session
+      correlationId = {{ request.headers["x-correlation-id"] ?? util.uuid() }}
+
+    Routes
+      Route(place-order)
+        method = "POST"
+        path = "/orders"
+
+        Handlers
+          Handler
+            Workflow(@place-order)
+              params
+                orderId = {{ request.body?.orderId }}
+                customer = {{ request.body?.customer }}
+                items = {{ request.body?.items }}
+                correlationId = {{ session.correlationId }}
+
+            // The broker has the message, which will be handled: 202
+            // Accepted, with its message id.
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+      Route(cancel-order)
+        method = "POST"
+        path = "/orders/{orderId}/cancel"
+
+        Handlers
+          Handler
+            Workflow(@cancel-order)
+              params
+                orderId = {{ request.params.orderId }}
+                correlationId = {{ session.correlationId }}
+
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+      Route(raw-order)
+        method = "POST"
+        path = "/orders/raw"
+
+        Handlers
+          Handler
+            Workflow(@post-raw-order)
+              params
+                text = {{ request.body }}
+
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+  // Reads the orders back, from the queue shop.orders. The broker gives each
+  // message of a queue to one of its consumers, so several instances of the
+  // service share them. Each message is handled in an execution of its own,
+  // as message: its address, value, messageId, correlationId, subject,
+  // properties and annotations. It is settled once it has been handled, so
+  // a message is never lost, but can be handled twice after a crash: the
+  // workflows it runs should be safe to repeat.
+  AmqpListener(fulfilment)
+    description = "Fulfils the orders the shop announces"
+
+    Config
+      brokers = {{ config.amqp.brokers }}
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+      // How many messages the broker may send ahead of their settlement, and
+      // how many the listener handles at once.
+      prefetch = 10
+      concurrency = 4
+
+    // The order the message is about, and the correlation id that the HTTP
+    // request gave it, so that the app log's records of the request and of
+    // the handling share it.
+    Session
+      orderId = {{ message.value?.orderId }}
+      correlationId = {{ message.correlationId }}
+
+    Routes
+      // The messages of a queue are told apart here by their subject: the
+      // first route of the address whose condition holds takes a message. A
+      // message that no route takes is rejected, so that RabbitMQ
+      // dead-letters it.
+      Route(placed)
+        address = {{ config.amqp.orders }}
+        condition = {{ message.subject === "OrderPlaced" }}
+        // A message whose workflow fails runs twice more, after 1 and 2
+        // seconds, and is then rejected; one that can't be read as JSON, or
+        // isn't an order, is rejected at once. RabbitMQ dead-letters what is
+        // rejected to shop.orders.dead.
+        onFailure = "reject"
+        retryCount = 2
+
+        Workflow(@fulfil-order)
+          params
+            orderId = {{ message.value?.orderId }}
+            customer = {{ message.value?.customer }}
+            items = {{ message.value?.items }}
+
+      // Without onFailure, a message whose workflow fails runs again, with a
+      // delay that doubles up to a minute, until it is handled. The listener
+      // holds the message meanwhile, as one of the four it handles at once.
+      Route(cancelled)
+        address = {{ config.amqp.orders }}
+        condition = {{ message.subject === "OrderCancelled" }}
+
+        Workflow(@stop-fulfilment)
+          params
+            orderId = {{ message.value?.orderId }}
+
+  // Announces an order: one message to the exchange, with the routing key
+  // order.placed.
+  Workflow(place-order)
+    description = "Announces an order on the shop's exchange"
+
+    Params
+      orderId: string
+        minLength = 1
+      customer: string
+      items:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+      correlationId: string
+
+    Result
+      orderId: string
+      messageId: string
+
+      resolver = {{ ({ orderId: params.orderId, messageId: state.placed.messageId }) }}
+
+    Steps
+      // The value is written as data, and sent as its JSON. The subject tells
+      // the messages of the queue apart, and the correlation id takes the
+      // request's id to whoever reads the message.
+      ConnectorStep(placed)
+        connector = @shop-events
+        options
+          address = {{ config.amqp.placed }}
+          subject = "OrderPlaced"
+          correlationId = {{ params.correlationId }}
+          value
+            orderId = {{ params.orderId }}
+            customer = {{ params.customer }}
+            items = {{ params.items }}
+
+  Workflow(cancel-order)
+    description = "Announces that an order was cancelled"
+
+    Params
+      orderId: string
+        minLength = 1
+      correlationId: string
+
+    Result
+      orderId: string
+      messageId: string
+
+      resolver = {{ ({ orderId: params.orderId, messageId: state.cancelled.messageId }) }}
+
+    Steps
+      ConnectorStep(cancelled)
+        connector = @shop-events
+        options
+          address = {{ config.amqp.cancelled }}
+          subject = "OrderCancelled"
+          correlationId = {{ params.correlationId }}
+          value
+            orderId = {{ params.orderId }}
+
+  Workflow(post-raw-order)
+    description = "Sends a text, as it is, as an order"
+
+    Params
+      text: string
+
+    Result
+      messageId: string
+
+      resolver = {{ ({ messageId: state.raw.messageId }) }}
+
+    Steps
+      // format = "text" sends the text as it is, rather than as JSON. The
+      // listener reads shop.orders as JSON, so it can't read this message,
+      // and rejects it.
+      ConnectorStep(raw)
+        connector = @shop-events
+        options
+          address = {{ config.amqp.placed }}
+          subject = "OrderPlaced"
+          format = "text"
+          value = {{ params.text }}
+
+  // What the listener runs for each order placed. A real one would reserve
+  // the stock and book a courier; this one writes what it would pick. A
+  // workflow knows nothing of AMQP, so an HTTP route or a schedule could
+  // run it just as well.
+  Workflow(fulfil-order)
+    description = "Fulfils an order"
+
+    Params
+      orderId: string
+      customer: string
+      items:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      orderId: string
+      lines: integer
+
+      resolver = {{ ({ orderId: params.orderId, lines: params.items.length }) }}
+
+    Steps
+      LogStep(picking)
+        level = "info"
+        message = "Picking an order"
+        data
+          orderId = {{ params.orderId }}
+          customer = {{ params.customer }}
+          items = {{ params.items.map((item) => `${item.quantity} x ${item.sku}`) }}
+
+  Workflow(stop-fulfilment)
+    description = "Stops fulfilling an order that was cancelled"
+
+    Params
+      orderId: string
+
+    Result
+      orderId: string
+
+      resolver = {{ ({ orderId: params.orderId }) }}
+
+    Steps
+      LogStep(stopping)
+        level = "info"
+        message = "Stopping an order"
+        data
+          orderId = {{ params.orderId }}

@@ -13,6 +13,9 @@
       "path": "../components/config"
     },
     {
+      "path": "../components/connector-amqp"
+    },
+    {
       "path": "../components/connector-filesystem"
     },
     {
@@ -44,6 +47,9 @@
     },
     {
       "path": "../components/expression-mustache"
+    },
+    {
+      "path": "../components/listener-amqp"
     },
     {
       "path": "../components/listener-filesystem"

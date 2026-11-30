@@ -279,6 +279,13 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `call.completed` | debug | Kafka has the step's messages                        | `topic`, `partition` and `offset` of the first message, `count`, `duration` |
 | `call.failed`    | warn  | A step's send failed, or Kafka didn't answer in time | `topic`, `code`, `kafkaError`, `error`, `duration`                          |
 
+**`AmqpConnector`** (`@tessere/connector-amqp`), a draft of [the AMQP proposal](../../../docs/proposals/amqp.md). One for each step that sends. Each names the `address`. None holds a body, a property or an annotation.
+
+| Event            | Level | When                                                         | Data                                                             |
+| ---------------- | ----- | ------------------------------------------------------------ | ---------------------------------------------------------------- |
+| `call.completed` | debug | The broker has the step's messages                           | `address`, `messageId` of the first message, `count`, `duration` |
+| `call.failed`    | warn  | A step's send failed, or the broker didn't settle it in time | `address`, `code`, `condition`, `error`, `duration`              |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                                                   | Data                                                             |
@@ -343,11 +350,24 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `message.rejected`  | error | It can't be handled as it is: a mistake in the script, or a message it can't take      | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `stop`, `skip` or `dead-letter`; `deadLetter` |
 | `message.failed`    | error | Its workflow or agent failed for the last time, under `skip` or `dead-letter`          | `reason`: `workflow` or `agent`; `attempts`; `action`; `deadLetter`; `duration`                                                 |
 
+**`AmqpListener`** (`@tessere/listener-amqp`), a draft of [the AMQP proposal](../../../docs/proposals/amqp.md). Each message ends in exactly one of `message.unmatched`, `message.completed`, `message.requeued`, `message.rejected` and `message.failed`, but for one still waiting to run again when the service stops, which is released, so at `info` it gives at most one record, and one at `warn` for each run that runs again. All of them carry `address`, and `messageId` for a message that has one, and those of a message a route took `route`, and `workflow` or `agent`. None holds a body, a property or an annotation, and none of their fields is public: no client follows the run.
+
+| Event               | Level | When                                                                                   | Further data                                                                                         |
+| ------------------- | ----- | -------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004)             | `error`. Emitted first                                                                               |
+| `message.received`  | debug | A route took the message, before its parameters are mapped                             | `deliveryCount`                                                                                      |
+| `message.unmatched` | warn  | No route took it, and it is rejected, for the broker to dead-letter                    |                                                                                                      |
+| `message.completed` | info  | Its workflow or agent finished, and it is accepted                                     | `attempts`, `duration`                                                                               |
+| `message.retried`   | warn  | Its workflow or agent failed, or something the script did not cause, and it runs again | `reason`: `workflow`, `agent` or `internal`; `attempt`; `delay`                                      |
+| `message.requeued`  | warn  | Its workflow or agent failed, under `requeue`, and it went back to the broker          | `reason`: `workflow` or `agent`; `duration`                                                          |
+| `message.rejected`  | error | It can't be handled as it is: a mistake in the script, or a message it can't take      | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `reject` or `skip` |
+| `message.failed`    | error | Its workflow or agent failed for the last time, under `reject` or `skip`               | `reason`: `workflow` or `agent`; `attempts`; `action`; `duration`                                    |
+
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
 `Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
-What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`.
+What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`. The AMQP listener and connector add their connection, lost and restored, the links the broker detached and attached again, and, for the listener, the error behind a `message.retried` with reason `internal`.
 
 ## 7. App log
 

@@ -61,7 +61,7 @@ A service runs in one process, whose JavaScript runs on one CPU. `tessere run` c
 
 Any other value, such as `-1`, `1.5`, `150%` or `auto`, stops `tessere run` before it starts anything.
 
-With more than one, the primary checks the script once, and reports its problems; a script with errors starts no worker. It then starts the workers, each of which builds the script and starts its listeners, and writes `The service started` to the system log once all have. A listener whose type serves connections, `HttpListener`, `OpenApiListener` and `McpListener`, runs in every worker, and each new connection goes to the next worker. A `KafkaListener` runs in every worker too: each is a member of its consumer group, and Kafka shares the topics' partitions between them. Any other listener, such as `ScheduleListener` and `FilesystemListener`, runs in the first worker only, since every worker would otherwise run each schedule and handle each file. A script with no listener that runs in every worker runs one worker, and the system log says why.
+With more than one, the primary checks the script once, and reports its problems; a script with errors starts no worker. It then starts the workers, each of which builds the script and starts its listeners, and writes `The service started` to the system log once all have. A listener whose type serves connections, `HttpListener`, `OpenApiListener` and `McpListener`, runs in every worker, and each new connection goes to the next worker. A `KafkaListener` runs in every worker too: each is a member of its consumer group, and Kafka shares the topics' partitions between them. So does an `AmqpListener`: each is a consumer of its queues, and the broker shares their messages between them. Any other listener, such as `ScheduleListener` and `FilesystemListener`, runs in the first worker only, since every worker would otherwise run each schedule and handle each file. A script with no listener that runs in every worker runs one worker, and the system log says why.
 
 If a worker can't start, the primary stops the others and `tessere run` exits with 1, naming the worker and why. On `SIGINT` or `SIGTERM`, the primary stops every worker, each as `tessere run` stops a service of one, and exits with 0 once all have stopped. A worker that exits while the service runs has crashed: the primary writes an error to the system log and starts a new worker with its number. When workers crash five times within 60 seconds, the primary stops the others, and `tessere run` exits with 1.
 
@@ -305,14 +305,14 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 | `options.query` of a step whose connector is a [PostgresConnector](#postgresconnector), a [MysqlConnector](#mysqlconnector) or a [MongodbConnector](#mongodbconnector) | A [Query](#query) of that connector, or [a MongodbConnector's](#queries-of-a-mongodbconnector) |
 | A schema's type, as in `to: @address`                                                                                                                                  | A [named schema](#named-schemas), `Schema(address)`                                            |
 
-| Block                                                                                                            | Its id points to                                                                                                                                                         |
-| ---------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `Workflow(@id)` in a handler, a schedule, a watcher, an agent's or an `McpListener`'s `Tools`, a test or `Mocks` | A [Workflow](#workflow)                                                                                                                                                  |
-| `Agent(@id)` in the same places                                                                                  | An [Agent](#agent)                                                                                                                                                       |
-| `Connector(@id)` in an agent's `Tools` or in `Mocks`                                                             | A connector                                                                                                                                                              |
-| `Model(@id)` in `Mocks`                                                                                          | A model                                                                                                                                                                  |
-| `Listener(@id)` in a test                                                                                        | A listener                                                                                                                                                               |
-| `Handler(@id)`, `Validator(@id)`, `Responder(@id)` in an HTTP or OpenAPI listener                                | The listener's own handler, validator or responder with that id: not a definition of the project, but a block of the listener's `Handlers`, `Validators` or `Responders` |
+| Block                                                                                                                                   | Its id points to                                                                                                                                                         |
+| --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `Workflow(@id)` in a handler, a schedule, a watcher, a Kafka or AMQP route, an agent's or an `McpListener`'s `Tools`, a test or `Mocks` | A [Workflow](#workflow)                                                                                                                                                  |
+| `Agent(@id)` in the same places                                                                                                         | An [Agent](#agent)                                                                                                                                                       |
+| `Connector(@id)` in an agent's `Tools` or in `Mocks`                                                                                    | A connector                                                                                                                                                              |
+| `Model(@id)` in `Mocks`                                                                                                                 | A model                                                                                                                                                                  |
+| `Listener(@id)` in a test                                                                                                               | A listener                                                                                                                                                               |
+| `Handler(@id)`, `Validator(@id)`, `Responder(@id)` in an HTTP or OpenAPI listener                                                       | The listener's own handler, validator or responder with that id: not a definition of the project, but a block of the listener's `Handlers`, `Validators` or `Responders` |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance. A reference can point to a definition written further down, or in another file. It is a value of its own: it can't be written inside an expression or a string. A reference to nothing, or to a definition of another kind, is `DSL_UNRESOLVED_REFERENCE`, which lists the ids that fit; a plain value where a reference is expected is `DSL_INVALID_VALUE`; a reference where none is taken is `DSL_NOT_ALLOWED`.
 
@@ -933,6 +933,9 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [KafkaListener](#kafkalistener)                                                                                              | `@tessere/listener-kafka`                                 | `Project`                                                                             | Required                                                       |
 | [Route](#routes-of-a-kafkalistener)                                                                                          | `@tessere/listener-kafka`                                 | `KafkaListener.Routes`                                                                | Required                                                       |
 | `Workflow(@id)`, `Agent(@id)`: a Kafka route's [call](#routes-of-a-kafkalistener)                                            | `@tessere/listener-kafka`                                 | A `KafkaListener`'s `Route`                                                           | A reference: the workflow or agent it calls                    |
+| [AmqpListener](#amqplistener)                                                                                                | `@tessere/listener-amqp`                                  | `Project`                                                                             | Required                                                       |
+| [Route](#routes-of-an-amqplistener)                                                                                          | `@tessere/listener-amqp`                                  | `AmqpListener.Routes`                                                                 | Required                                                       |
+| `Workflow(@id)`, `Agent(@id)`: an AMQP route's [call](#routes-of-an-amqplistener)                                            | `@tessere/listener-amqp`                                  | An `AmqpListener`'s `Route`                                                           | A reference: the workflow or agent it calls                    |
 | [HttpConnector](#httpconnector)                                                                                              | `@tessere/connector-http`                                 | `Project`                                                                             | Required                                                       |
 | [OpenApiConnector](#openapiconnector)                                                                                        | `@tessere/connector-openapi`                              | `Project`                                                                             | Required                                                       |
 | [McpConnector](#mcpconnector)                                                                                                | `@tessere/connector-mcp`                                  | `Project`                                                                             | Required                                                       |
@@ -943,6 +946,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [MongodbConnector](#mongodbconnector)                                                                                        | `@tessere/connector-mongodb`                              | `Project`                                                                             | Required                                                       |
 | [Query](#queries-of-a-mongodbconnector)                                                                                      | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                                            | Required                                                       |
 | [KafkaConnector](#kafkaconnector)                                                                                            | `@tessere/connector-kafka`                                | `Project`                                                                             | Required                                                       |
+| [AmqpConnector](#amqpconnector)                                                                                              | `@tessere/connector-amqp`                                 | `Project`                                                                             | Required                                                       |
 | [Workflow](#workflow)                                                                                                        | `@tessere/workflow`                                       | `Project`                                                                             | Required                                                       |
 | [DataStep](#datastep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
 | [HaltStep](#haltstep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
@@ -968,7 +972,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | `Connector(@id)`, `Workflow(@id)`, `Agent(@id)`, `Model(@id)`: a [mock](#mocks)                                              | `@tessere/test`                                           | `Mocks`                                                                               | A reference: the definition it replaces                        |
 | `Call`, `Reply`: what a [mock](#mocks) answers                                                                               | `@tessere/test`                                           | `Call` in a mock of a connector, a workflow or an agent; `Reply` in a mock of a model | Optional                                                       |
 
-The same name can be a different block in different places: `Workflow(greet)` in `Project` is a workflow, and `Workflow(@greet)` in a handler, a schedule, a watcher, a Kafka route, an agent's or an `McpListener`'s `Tools`, a test or a test's `Mocks` is a block of that place, with its own entries. A block's name is looked up in the block that holds it first, then in the blocks around that one, and last among the project's types.
+The same name can be a different block in different places: `Workflow(greet)` in `Project` is a workflow, and `Workflow(@greet)` in a handler, a schedule, a watcher, a Kafka or AMQP route, an agent's or an `McpListener`'s `Tools`, a test or a test's `Mocks` is a block of that place, with its own entries. A block's name is looked up in the block that holds it first, then in the blocks around that one, and last among the project's types.
 
 Schema blocks, such as a workflow's `Params` and `Result` or a validator's `Body`, are entries of their block and are listed in its section. They are written in the notation of [Schemas](#schemas).
 
@@ -2972,6 +2976,151 @@ A [KafkaConnector](#kafkaconnector) and a [KafkaListener](#kafkalistener) take t
 
 The service doesn't start with a broker that isn't a host and a port; an `ssl` or `sasl` it doesn't know; `sslCa` without `ssl = "verify"`, or one that isn't a certificate in PEM; `sslCert` without `sslKey`, or the other way round, or without `ssl`, or a key that isn't a private key in PEM; `sasl` without `user` and `password`, or `user` or `password` without `sasl`. `sasl = "plain"` without `ssl` sends the password as it is, and the system log says so with a warning when the service starts. A managed cluster, such as Confluent Cloud or Amazon MSK with SCRAM, usually takes `ssl = "verify"`, whose authorities Node.js already trusts, and `sasl = "plain"` or `scram-sha-512` with the key or the user it gives. Signing in with OAUTHBEARER, with Kerberos (GSSAPI) or with IAM is **not available yet**.
 
+### AmqpConnector
+
+Sends messages to a broker that speaks [AMQP 1.0](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-overview-v1.0-os.html), such as RabbitMQ 4, ActiveMQ Classic or ActiveMQ Artemis, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/amqp.md). [Manifest](../packages/components/connector-amqp/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config` holds the settings of [Connecting to an AMQP broker](#connecting-to-an-amqp-broker), of which `brokers` is required, and these:
+
+| Attribute | Value                                                                                                                            | Required | Default | Expression |
+| --------- | -------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `timeout` | Milliseconds, 1 or more, that connecting, and each send until the broker settles each message, may take                          |          | `30000` | At start   |
+| `verify`  | Boolean: whether it connects and signs in when the service starts, so that a broker it can't reach or a user it refuses stops it |          | `true`  | At start   |
+
+A [ConnectorStep](#connectorstep)'s `options`, each of which may be an expression, evaluated each time the step runs:
+
+| Field                                 | Value                                                                                                                                                         | Required                              |
+| ------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `address`                             | String: where to send it, as the broker names it ([Addresses](#addresses-of-amqp-brokers))                                                                    | Yes                                   |
+| `value`                               | The message's body, written as `format` says                                                                                                                  | Exactly one of `value` and `messages` |
+| `format`                              | `json`, `text` or `base64`: how the body is written. Default `json`                                                                                           |                                       |
+| `contentType`                         | String: the content type to give, in place of the format's                                                                                                    |                                       |
+| `messageId`                           | String: its message id. A new UUID if not given                                                                                                               |                                       |
+| `correlationId`, `subject`, `replyTo` | Strings: its properties of these names                                                                                                                        |                                       |
+| `properties`                          | An object of its application properties: names and texts, numbers or booleans; `null` leaves one out                                                          |                                       |
+| `annotations`                         | An object of its message annotations, each named `x-…`, of texts, numbers or booleans, such as Artemis's `x-opt-delivery-delay`                               |                                       |
+| `durable`                             | Boolean: whether the broker keeps it on disk. Default `true`                                                                                                  |                                       |
+| `priority`                            | Integer, 0 to 255: its priority                                                                                                                               |                                       |
+| `ttl`                                 | Integer, milliseconds, 1 or more: how long it lives                                                                                                           |                                       |
+| `messages`                            | A list of messages, each an object with a `value`, which is required, and its own `messageId`, `correlationId`, `subject` and `properties`, sent to `address` | Exactly one of `value` and `messages` |
+
+With `messages`, the step gives no `messageId`, `correlationId`, `subject` or `properties` of its own; its `format`, `contentType`, `replyTo`, `annotations`, `durable`, `priority` and `ttl` are each message's. It stores the same for one message and for several:
+
+| Field       | Value                                                        |
+| ----------- | ------------------------------------------------------------ |
+| `address`   | The address                                                  |
+| `messageId` | String: the message id of the first message, or the only one |
+| `messages`  | A list of `{ messageId }`: the message id of each, in order  |
+
+```text
+AmqpConnector(shop-events)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+
+Workflow(place-order)
+  …
+  Steps
+    ConnectorStep(placed)
+      connector = @shop-events
+      options
+        address = "/exchanges/shop/order.placed"
+        subject = "OrderPlaced"
+        correlationId = {{ params.correlationId }}
+        value
+          orderId = {{ params.orderId }}
+          items = {{ params.items }}
+```
+
+- **Bodies.** A body is written as one data section, which every broker hands on as it is, and RabbitMQ gives to consumers of AMQP 0-9-1 and MQTT as the message's bytes. `json` writes the JSON of the value, with the content type `application/json`: an object, a list, a text, a number, a boolean or `null`, with no `undefined` in a list and no number that isn't finite. `text` writes a text in UTF-8, as `text/plain; charset=utf-8`, and `base64` the bytes that a text in Base64 holds, as `application/octet-stream`; both refuse anything but a text. A value, a property or an annotation that can't be written fails the step with `AMQP_INVALID_REQUEST` before anything is sent, saying where it is, such as `messages.2.value`, and never what it holds.
+- **Properties** are sent as AMQP types: a text as a string, a boolean as a boolean, a whole number as a long, and any other number as a double. A JMS consumer reads them as `String`, `Boolean`, `Long` and `Double`.
+- **Delivery.** A step completes once the broker has accepted each message: on RabbitMQ, once every queue it was routed to has it. The connector never sends a message again (CONN-003): after `AMQP_TIMEOUT`, or a connection lost before the broker settled a message, whether the broker has it isn't known, so a consumer that must not handle it twice tells it by its `messageId`.
+- **Outcomes.** A message the broker rejects, as RabbitMQ rejects one for a full queue, fails the step with `AMQP_REJECTED`, and the broker's reason. One it releases, as RabbitMQ releases a message that no queue is bound for, fails it with `AMQP_RELEASED`: nobody would get it.
+- **Links.** The connector sends to each address on a link of its own, attached when a step first sends there, and keeps the links of up to 100 addresses: the one used longest ago is closed when another is needed. An address the broker refuses to attach, such as RabbitMQ's exchange that doesn't exist, fails the step with `AMQP_NOT_FOUND`.
+- **Several messages** are sent on the link at once. They aren't a transaction: if the broker refuses one, the step fails with its error, whose message says how many of the others the broker accepted, and those stay sent.
+- **The trace.** With [telemetry](#telemetry) on, each message carries the trace of its step on, in its application properties `traceparent` and `tracestate`, which take the place of a step's own properties of those names. An [AmqpListener](#amqplistener) that reads the message continues the trace.
+- **The connection** is kept, and made again when it is lost, as for a listener ([Connecting to an AMQP broker](#connecting-to-an-amqp-broker)). When the service stops, the connector waits for the outcomes of what it is sending, for up to `timeout`, and closes it.
+
+The error a step fails with has one of these codes, and, in its `condition`, AMQP's name for what went wrong when the broker gave one, such as `amqp:not-found`. Its message names the connector and the address, never a body, a property or a setting such as a password.
+
+| Code                   | When                                                                                                                     |
+| ---------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `AMQP_INVALID_REQUEST` | The `options` aren't a request it can send, such as a `value` that isn't a text with `format = "text"`. Nothing was sent |
+| `AMQP_NOT_FOUND`       | The address doesn't exist, as RabbitMQ's exchange or queue that doesn't                                                  |
+| `AMQP_NOT_AUTHORIZED`  | The broker doesn't let the connector's user send there                                                                   |
+| `AMQP_AUTHENTICATION`  | The broker refused the user and password                                                                                 |
+| `AMQP_REJECTED`        | The broker rejected the message, such as for a full queue                                                                |
+| `AMQP_RELEASED`        | The broker didn't take the message: it routed it to no queue                                                             |
+| `AMQP_TOO_LARGE`       | The message is larger than the link takes                                                                                |
+| `AMQP_CONNECTION`      | No broker could be reached, TLS failed, or the connection was lost before the outcome came                               |
+| `AMQP_TIMEOUT`         | The broker didn't settle the message within `timeout`: whether it has it isn't known                                     |
+| `AMQP_ERROR`           | Anything else                                                                                                            |
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                            | How it shows                                                                                                                   |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------ |
+| `tessere validate`      | A missing id or `brokers`; an unknown entry or field of `options`; a literal of the wrong type or out of range, such as `priority = 300`; `options` without `address`, or with both or neither of `value` and `messages` | `DSL_` diagnostics                                                                                                             |
+| When the service starts | Settings that don't go together, or that hold what they can't ([Connecting to an AMQP broker](#connecting-to-an-amqp-broker))                                                                                            | `Cannot build AmqpConnector 'events' at index.tess:4:3: AmqpConnector 'events': sslCa is used only with ssl = "verify"`        |
+|                         | With `verify`, no broker it can reach within `timeout`, or a user the broker refuses                                                                                                                                     | `Cannot build AmqpConnector 'events' at index.tess:4:3: AmqpConnector 'events' could not connect to the broker rabbit:5672: …` |
+| When a step runs        | `options` that can't be written, an address the broker refuses, and every message it doesn't accept                                                                                                                      | The step fails with one of the codes above                                                                                     |
+
+Its events are in [AmqpConnector events](#amqpconnector-events).
+
+#### Connecting to an AMQP broker
+
+An [AmqpConnector](#amqpconnector) and an [AmqpListener](#amqplistener) take the same settings in their `Config` to find the broker and sign in. Each may be an expression evaluated when the service starts.
+
+| Attribute  | Value                                                                                                                                                                                                                             | Required | Default                                  |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ---------------------------------------- |
+| `brokers`  | The brokers, each as `host:port`: a list, or one text with commas between them. A broker without a port is at 5672, or 5671 with `ssl`. The connection goes to the first it can reach, in turn, and to the next when it loses one | Yes      |                                          |
+| `ssl`      | `disable`; `require`, encrypted, without checking the broker's certificate; or `verify`, which checks it, and that it names the host it was reached at                                                                            |          | `disable`                                |
+| `sslCa`    | The certificate of the authority to trust for `verify`, in PEM, such as `%file("ca.pem")%`. Without it, the authorities Node.js trusts                                                                                            |          |                                          |
+| `sslCert`  | The client's certificate, in PEM, for brokers that know their clients by certificate, with `ssl` set                                                                                                                              |          |                                          |
+| `sslKey`   | The private key of `sslCert`, in PEM, without a passphrase: from a secret, `%secret(NAME)%`                                                                                                                                       |          |                                          |
+| `sasl`     | `plain`, with `user` and `password`; `anonymous`; or `external`, which signs in by the client's certificate                                                                                                                       |          | `plain` with `user`, `anonymous` without |
+| `user`     | The user it signs in as                                                                                                                                                                                                           |          |                                          |
+| `password` | The user's password, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                                                                                                                            |          |                                          |
+| `vhost`    | RabbitMQ's virtual host, which the connection names in its open frame as `vhost:<name>`. Without it, the broker's default                                                                                                         |          |                                          |
+
+The service doesn't start with a broker that isn't a host, with a port if it has one; an `ssl` or `sasl` it doesn't know; `sslCa` without `ssl = "verify"`, or one that isn't a certificate in PEM; `sslCert` without `sslKey`, or the other way round, or without `ssl`, or a key that isn't a private key in PEM; `plain` without `user` and `password`; `user` or `password` with `anonymous` or `external`; or `external` without `sslCert` and `sslKey`. `sasl = "plain"` without `ssl` sends the password as it is, and the system log says so with a warning when the service starts.
+
+- **SASL is always used**, since RabbitMQ refuses a connection without it: `anonymous` is SASL's `ANONYMOUS`. RabbitMQ refuses its `guest` user from anywhere but its own host, so a service connects as a user of its own.
+- **OAuth 2.0** tokens, which RabbitMQ takes as the password of `plain`, work as passwords. SCRAM and Kerberos (GSSAPI) are **not available yet**.
+- **A lost connection** is made again, after a delay that grows to a minute. The system log says when it is lost and when it is back, each problem at most once a minute.
+- **The container id** of each connection is `tessere-<id>-<random>`, with the component's id, which the brokers' management pages show.
+
+A listener's or a connector's connection writes these records to the system log, with `listener` or `connector`, its id, and `broker`, the broker it is connected to, as `host:port`. Each warning is written at most once a minute for one error.
+
+| Level  | Message                                                           | When                                                           |
+| ------ | ----------------------------------------------------------------- | -------------------------------------------------------------- |
+| `warn` | `The connection to the AMQP broker was lost, and is opened again` | The connection was lost. `error` says why, if the client knows |
+| `warn` | `The AMQP broker closed the connection, which is opened again`    | The broker closed the connection with an error, in `error`     |
+| `warn` | `The AMQP broker broke the protocol`                              | The broker sent what AMQP doesn't allow, in `error`            |
+| `warn` | `The AMQP connection failed`                                      | The client failed in another way, in `error`                   |
+| `info` | `The connection to the AMQP broker was restored`                  | The connection is back, to the same broker or another          |
+
+#### Addresses of AMQP brokers
+
+What an address means is the broker's, so a script names addresses as its broker does, and the components send them as they are given:
+
+| Broker           | A listener reads                       | A connector sends to                                                                                                   |
+| ---------------- | -------------------------------------- | ---------------------------------------------------------------------------------------------------------------------- |
+| RabbitMQ 4       | `/queues/<queue>`, which must exist    | `/exchanges/<exchange>/<routing key>`, `/exchanges/<exchange>`, or `/queues/<queue>`. The exchange or queue must exist |
+| ActiveMQ Classic | `queue://<queue>`, or the queue's name | `queue://<queue>` or `topic://<topic>`. Destinations are created as they are used                                      |
+| ActiveMQ Artemis | The address's name, such as `orders`   | The address's name. Addresses and queues are created as they are used, where its address settings allow                |
+
+RabbitMQ needs its names percent-encoded in an address: the routing key `order/123` is `/exchanges/shop/order%2F123`. An address can come from [Config](#config), as `address = {{ config.amqp.orders }}`, so that one script runs on more than one broker.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers, steps, schedules, watchers, tools and tests refer to. [A workflow at a glance](#a-workflow-at-a-glance) shows every entry of a workflow and of each step in its place. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -3505,18 +3654,19 @@ A step gives its connector's request in `options`, and only there. Each connecto
 
 `options` itself is never an expression: its fields are written below it, and `options = {{ ... }}` is an error. A field's value can be one, and so can a field that holds an object, as a whole: `query = {{ params.filters }}`. What an expression gives is not checked again when the step runs, so a value of the wrong kind reaches the connector as it is: an `HttpConnector` sends a `method` it doesn't know to the other system, and treats one that isn't written in capitals as not safe to repeat.
 
-| Connector                                   | `options` hold                                                                         | The step stores                                                                         |
-| ------------------------------------------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| [HttpConnector](#httpconnector)             | `method`, `path`, `query`, `headers`, `body`                                           | `status`, `statusText`, `headers`, `data`                                               |
-| [OpenApiConnector](#openapiconnector)       | `operationId`, or `method` and `path`; `params`, `query`, `headers`, `cookies`, `body` | `status`, `statusText`, `headers`, `data`                                               |
-| [McpConnector](#mcpconnector)               | `tool`, `arguments`                                                                    | `content`, `structuredContent`, `text`, `isError`                                       |
-| [FilesystemConnector](#filesystemconnector) | `operation`, and its arguments, such as `path` and `format`                            | What the operation gives, such as `path`, `content`, `size` and `modified` for a `read` |
-| [PostgresConnector](#postgresconnector)     | `query` or `sql`; `params`                                                             | `rows`, `rowCount`, `row`                                                               |
-| [MysqlConnector](#mysqlconnector)           | `query` or `sql`; `params`                                                             | `rows`, `rowCount`, `row`, `insertId`                                                   |
-| [MongodbConnector](#mongodbconnector)       | `query`, or `collection`, `operation` and its documents; `params`                      | `documents`, `document`, `count`, `insertedIds`, `insertedId`                           |
-| [KafkaConnector](#kafkaconnector)           | `topic`; `value`, or `messages`; `key`, `headers`, `partition`, `format`, `keyFormat`  | `topic`, `partition`, `offset`, `messages`                                              |
+| Connector                                   | `options` hold                                                                                                                                                            | The step stores                                                                         |
+| ------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| [HttpConnector](#httpconnector)             | `method`, `path`, `query`, `headers`, `body`                                                                                                                              | `status`, `statusText`, `headers`, `data`                                               |
+| [OpenApiConnector](#openapiconnector)       | `operationId`, or `method` and `path`; `params`, `query`, `headers`, `cookies`, `body`                                                                                    | `status`, `statusText`, `headers`, `data`                                               |
+| [McpConnector](#mcpconnector)               | `tool`, `arguments`                                                                                                                                                       | `content`, `structuredContent`, `text`, `isError`                                       |
+| [FilesystemConnector](#filesystemconnector) | `operation`, and its arguments, such as `path` and `format`                                                                                                               | What the operation gives, such as `path`, `content`, `size` and `modified` for a `read` |
+| [PostgresConnector](#postgresconnector)     | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`                                                               |
+| [MysqlConnector](#mysqlconnector)           | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`, `insertId`                                                   |
+| [MongodbConnector](#mongodbconnector)       | `query`, or `collection`, `operation` and its documents; `params`                                                                                                         | `documents`, `document`, `count`, `insertedIds`, `insertedId`                           |
+| [KafkaConnector](#kafkaconnector)           | `topic`; `value`, or `messages`; `key`, `headers`, `partition`, `format`, `keyFormat`                                                                                     | `topic`, `partition`, `offset`, `messages`                                              |
+| [AmqpConnector](#amqpconnector)             | `address`; `value`, or `messages`; `format`, `contentType`, `messageId`, `correlationId`, `subject`, `replyTo`, `properties`, `annotations`, `durable`, `priority`, `ttl` | `address`, `messageId`, `messages`                                                      |
 
-Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's and a KafkaConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
+Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a KafkaConnector's and an AmqpConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
 
 ### LogStep
 
@@ -4468,7 +4618,6 @@ These packages declare blocks, but don't work yet, and the Standard Distribution
 | `@tessere/listener-mongodb`  | `MongodbListener`               |
 | `@tessere/connector-grpc`    | `GrpcConnector`                 |
 | `@tessere/connector-graphql` | `GraphqlConnector`              |
-| `@tessere/connector-amqp`    | `AmqpConnector`                 |
 | `@tessere/connector-redis`   | `RedisConnector`                |
 | `@tessere/sink-splunk`       | `SplunkSink`                    |
 
@@ -4588,6 +4737,147 @@ The workflow emits its own events and those of its steps. Each record has the wo
 
 Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
 
+### AmqpListener
+
+Consumes the messages of queues on a broker that speaks [AMQP 1.0](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-overview-v1.0-os.html), such as RabbitMQ 4, ActiveMQ Classic or ActiveMQ Artemis, and runs a workflow or agent for each. It takes an id. A draft, described in [the proposal](proposals/amqp.md). [Manifest](../packages/components/listener-amqp/manifest.yaml)
+
+| Entry                 | Value                                                                                                                          | Required | Default | Expression  |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ----------- |
+| `description`         | String                                                                                                                         |          |         | —           |
+| `enabled`             | Boolean: whether it consumes anything. While it is off, its messages wait in their queues                                      |          | `true`  | At start    |
+| `Session`             | Attributes of each message's session, from `message`                                                                           |          |         | Per message |
+| `Config`              | The settings of [Connecting to an AMQP broker](#connecting-to-an-amqp-broker), of which `brokers` is required, and those below | Yes      |         | At start    |
+| `Config.prefetch`     | Integer, 1 or more: how many messages of each address the broker may send it ahead of their settlement                         |          | `10`    | At start    |
+| `Config.concurrency`  | Integer, 1 or more: how many messages it handles at the same time, of all its addresses                                        |          | `10`    | At start    |
+| `Config.drainTimeout` | Integer, milliseconds, 0 or more: how long runs in progress get to finish when the service stops                               |          | `10000` | At start    |
+| `Routes`              | [Route](#routes-of-an-amqplistener) blocks: the addresses it reads, and what it runs for their messages                        | Yes      |         | Per message |
+
+Each message a route takes is handled in an execution of its own, as a request is, with `message` in scope:
+
+| `message.`                                | Value                                                                                                                                                |
+| ----------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `address`                                 | The address it came from, as its routes name it                                                                                                      |
+| `value`                                   | Its body, read as its routes' `format` says; `null` for none                                                                                         |
+| `messageId`, `correlationId`              | Its message id and correlation id, as texts: a number as its digits, a UUID in its usual form, and bytes in Base64; `null` for none                  |
+| `subject`, `replyTo`, `to`, `contentType` | Its properties of these names, as texts; `null` for none                                                                                             |
+| `properties`                              | An object: its application properties, by name                                                                                                       |
+| `annotations`                             | An object: its message annotations, by name, such as RabbitMQ's `x-exchange` and `x-routing-key`, the exchange and routing key it was published with |
+| `durable`                                 | Boolean: whether its publisher had the broker keep it on disk                                                                                        |
+| `priority`                                | Integer: its priority; 4, AMQP's default, for none                                                                                                   |
+| `deliveryCount`                           | Integer: how many of its deliveries failed before, as the broker counts them: 0 the first time                                                       |
+| `creationTime`                            | String: when its publisher made it, ISO 8601 in UTC; `null` for none                                                                                 |
+
+How bodies are read, by format. A body is the bytes of one data section or several, as the [AmqpConnector](#amqpconnector) sends it and RabbitMQ gives messages from AMQP 0-9-1 and MQTT, or an AMQP value, as a JMS `TextMessage` or `MapMessage` sends it:
+
+| Format   | Reads                                                                                                                                                                                                                                                                                              |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `json`   | The JSON of its bytes, in UTF-8, or of a text value. An empty body is `null`. Any other value, such as a map or a list, is read as it is: a time as ISO 8601, bytes in Base64. A number is read as JavaScript reads one, so an integer beyond 2<sup>53</sup> is rounded: read such ids with `text` |
+| `text`   | Its bytes as a text in UTF-8, or a text value                                                                                                                                                                                                                                                      |
+| `base64` | Its bytes, or a text value's in UTF-8, as a text in Base64, for bodies that aren't text: a workflow can hand them on, such as to a FilesystemConnector that writes them with `format = "base64"`                                                                                                   |
+
+A body that its format can't read, such as one that isn't JSON, gets the message rejected, with the reason `format`, rather than its run started. A property or an annotation is read as a value of the script, as a `json` body's value is.
+
+`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`.
+
+In that execution the listener runs the route's workflow or agent. Nothing reads its result: it shows in the `workflow.completed` or `agent.completed` event, and in a test as `reply.result`. Nothing waits for the answer either, so each message ends with an event: `message.unmatched`, `message.completed`, `message.requeued`, `message.rejected` or `message.failed`, but for one still waiting to run again when the service stops ([AmqpListener events](#amqplistener-events)).
+
+- **Settled once handled.** A message is settled only once its handling has ended, as the [route](#routes-of-an-amqplistener) says: accepted, which has the broker delete it; rejected, which has it dead-letter the message, or drop it where its queue has no dead-letter target; or, under `requeue`, given back, with its failed delivery counted. So a message is never lost while it is handled, but can be handled twice: after a crash, or a connection lost before the broker had the outcome, the broker delivers it again, to this consumer or another. Make the workflows idempotent, by keying what they do on the message's `messageId`, or on an id the message holds.
+- **Reading ahead.** The broker sends each address's messages ahead, until `prefetch` of them aren't settled, and the listener starts them in the order they came, `concurrency` at most at once. A message waiting to run again keeps its place among both until it is settled, so messages that all wait hold up the others: as they should, when what fails is a database that every run needs.
+- **Order.** With `concurrency` above 1, messages run side by side, and finish in any order. For the messages of a queue to be handled one after another, in order, give the listener `concurrency = 1` and `prefetch = 1`, keep the route's `onFailure` at `retry`, so that a message that fails is run again before the next one, and have the queue let one consumer at a time read it, as RabbitMQ's `x-single-active-consumer` does, since every worker and instance of the service is a consumer.
+- **Consumers.** Every `AmqpListener`, on every instance of a service and in every one of its [workers](#running-on-several-workers), is a consumer of its addresses, and the broker gives each message of a queue to one of them.
+- **Lost deliveries.** When the connection is lost, the messages in flight can't be settled any more, and the broker delivers them again: a run of one that is in progress goes on, but its outcome is dropped, and one waiting to run again stops waiting. So does a message the broker takes back itself, as RabbitMQ's quorum queues do with a message a consumer holds longer than their consumer timeout, from RabbitMQ 4.3. Once the connection is back, the listener reads again; an address the broker detaches, as when its queue is deleted, is attached again, after a delay that grows to a minute.
+- **Turned off.** A listener whose `enabled` is false reads nothing, and its messages wait in their queues.
+- **Stopping.** When the service stops, the listener stops reading, releases the messages it holds that haven't started, which the broker delivers again without counting them as failed, ends every wait, releasing its message too, lets the runs in progress finish for up to `drainTimeout`, settling each, and closes its connection. A run still going after `drainTimeout` isn't cancelled: it goes on for as long as the process lives, and the broker, which never had its outcome, delivers its message again.
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                                                                                                                                                               | How it shows                                                                                                                                                                                            |
+| ----------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tessere validate`      | A missing id, `brokers` or `Routes`; an unknown entry; a literal of the wrong type, out of range, or not among the values an entry takes; two routes with one id; a route without an `address`, without a call or with two; `params` that aren't the `Params` of what is called; an expression where none is allowed, or one that reads a name not in scope | `DSL_` diagnostics. A route that can never take a message, after one of its address without a `condition`, is a `DSL_NO_EFFECT` warning                                                                 |
+| When the service starts | Connection settings that don't go together ([Connecting to an AMQP broker](#connecting-to-an-amqp-broker)); two routes of an address with different formats; a route whose failure settings don't go together                                                                                                                                               | `Cannot build AmqpListener/Route 'placed' at index.tess:10:7: The route 'placed': retryCount is used only with onFailure = "reject" or "skip": with "retry", a message is run again until it completes` |
+|                         | No broker it can reach within 30 seconds, or a user the broker refuses                                                                                                                                                                                                                                                                                      | `AmqpListener 'fulfilment' could not connect to the broker rabbit:5672: the broker refused to let it sign in (SASL outcome 1)`                                                                          |
+|                         | An address the broker refuses, as RabbitMQ refuses a queue that doesn't exist                                                                                                                                                                                                                                                                               | `AmqpListener 'fulfilment' could not read '/queues/shop.ordrs': no queue 'shop.ordrs' in vhost '/'`                                                                                                     |
+
+The listener writes these records to the system log, and those of its connection ([Connecting to an AMQP broker](#connecting-to-an-amqp-broker)):
+
+| Level   | Message                                                                                | Data                                                                              |
+| ------- | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------- |
+| `info`  | `The AMQP listener started`                                                            | `listener`, `addresses`                                                           |
+| `info`  | `The AMQP listener is disabled, so it consumes nothing`                                | `listener`                                                                        |
+| `warn`  | `The AMQP broker detached a receiver, which is attached again`                         | `listener`, `address`, `error`, `delay`: milliseconds before it is attached again |
+| `info`  | `The AMQP broker attached a receiver again`                                            | `listener`, `address`                                                             |
+| `warn`  | `Runs were still going after the drain timeout`                                        | `listener`, `drainTimeout`, `running`: how many                                   |
+| `warn`  | `AmqpListener 'fulfilment': sasl = "plain" without ssl sends the password unencrypted` | `listener`. When the service starts                                               |
+| `error` | `An AMQP message failed unexpectedly`                                                  | `listener`, `address`, `messageId`, `error`, `stack`                              |
+| `info`  | `The AMQP listener stopped`                                                            | `listener`, `released`: the messages it held that hadn't started                  |
+
+#### Routes of an AmqpListener
+
+An address an [AmqpListener](#amqplistener) reads, which of its messages to take, and the workflow or agent to run for each. It takes an id.
+
+| Entry                           | Value                                                                                                               | Required         | Default | Expression  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------- | ------- | ----------- |
+| `description`                   | String                                                                                                              |                  |         | —           |
+| `address`                       | String: the address it reads, as the broker names it ([Addresses](#addresses-of-amqp-brokers))                      | Yes              |         | At start    |
+| `condition`                     | `true` or `false`: whether it takes a message. Without it, it takes every message that no route before it took      |                  |         | Per message |
+| `format`                        | `json`, `text` or `base64`: how its address's bodies are read                                                       |                  | `json`  | —           |
+| `onFailure`                     | `retry`, `requeue`, `reject` or `skip`: what happens to a message whose run fails, or that is rejected (below)      |                  | `retry` | —           |
+| `retryDelay`                    | Integer, milliseconds, 0 or more, before the first retry; each retry after it waits twice as long as the one before |                  | `1000`  | —           |
+| `maxRetryDelay`                 | Integer, milliseconds, 0 or more: the longest wait between two attempts                                             |                  | `60000` | —           |
+| `retryCount`                    | Integer, 0 or more: retries before `reject` or `skip` give a message up. Only with those                            |                  | `3`     | —           |
+| `Workflow(@id)` or `Agent(@id)` | What it runs, with `params` from `config`, `message` and `session`                                                  | Yes, exactly one |         | Per message |
+
+```text
+AmqpListener(fulfilment)
+  Config
+    brokers = {{ config.amqp.brokers }}
+    user = {{ config.amqp.user }}
+    password = {{ config.amqp.password }}
+
+  Routes
+    Route(placed)
+      address = "/queues/shop.orders"
+      condition = {{ message.subject === "OrderPlaced" }}
+      onFailure = "reject"
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+          items = {{ message.value.items }}
+
+    Route(cancelled)
+      address = "/queues/shop.orders"
+      condition = {{ message.subject === "OrderCancelled" }}
+
+      Workflow(@stop-fulfilment)
+        params
+          orderId = {{ message.value.orderId }}
+```
+
+The routes of a message's address are tried in the order the script gives them, and the first whose `condition` holds takes the message. A message no route takes is rejected, with a `message.unmatched` at `warn`, so that the broker dead-letters it. The routes of one address read it alike, with the same `format`, since each message is read once, before a route takes it, so a message that can't be read is rejected by the first route of its address.
+
+A message a route takes ends in one of these outcomes:
+
+- **`completed`**: its workflow or agent finished.
+- **`rejected`**: it can't be handled as it is, so running it again would only fail again: its body can't be read in its format (`format`), the route's `condition` threw (`condition`), its `params` can't be mapped (`mapping`), or its workflow or agent refused them (`parameters`).
+- **`failed`**: its workflow or agent failed.
+
+What happens next is the route's `onFailure`:
+
+| `onFailure`         | A run that failed                                                                                                                                  | A message that was rejected       |
+| ------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------- |
+| `retry`, by default | Runs again after `retryDelay`, then after twice as long each time, up to `maxRetryDelay`, until it completes, while the listener holds the message | Is rejected                       |
+| `requeue`           | Goes back to the broker, which counts the failed delivery, and delivers it again, to this consumer or another                                      | Is rejected                       |
+| `reject`            | Runs again up to `retryCount` times, then is rejected                                                                                              | Is rejected at once               |
+| `skip`              | Runs again up to `retryCount` times, then is given up, and accepted                                                                                | Is given up at once, and accepted |
+
+- **A rejected message is the broker's to dead-letter.** RabbitMQ sends it to its queue's dead-letter exchange, `x-dead-letter-exchange`, with the annotation `x-opt-deaths`, saying where it came from; ActiveMQ to its dead-letter queue or address. A queue without one drops it. The rejection says why, as AMQP's error `amqp:internal-error`, whose description is the reason and its problems, such as `format: its body is not JSON, as json reads it`.
+- **`retry` holds the message.** While it waits, it isn't settled, so the broker gives it to no one else, and the messages after it are handled, as long as `concurrency` leaves room. A message keeps its order only as **Order** above says.
+- **`requeue` leaves it to the broker**, whose settings decide what comes next: a RabbitMQ quorum queue dead-letters a message after its delivery limit, 20 failed deliveries by default, and, from RabbitMQ 4.3, with its delayed retry turned on, waits longer before each delivery after a failed one; ActiveMQ follows its redelivery policy. Where the broker sets no limit, a message that always fails goes round for ever.
+- **`skip` loses the message.** `message.failed` or `message.rejected` says so, at `error`.
+- **A fault the script didn't cause**, such as an execution that can't be started, is written to the system log with its error, and reported as a `message.retried` with the reason `internal`. Whatever the route's `onFailure`, the message is handled again from the start after the route's delays, while the listener holds it.
+- **A rejection is an error** here, where the HTTP listener's `request.rejected` is `info`: a message's parameters come from its publisher, as a request's come from its client, but no publisher learns that its message was rejected, while a client gets its `400`.
+
 ### McpListener events
 
 A call of a tool ends in exactly one of `tool.completed`, `tool.rejected` and `tool.failed`. The other requests, such as `initialize` and `tools/list`, emit no event. None of the fields is public.
@@ -4646,6 +4936,23 @@ Each message ends in exactly one of `message.skipped`, `message.completed`, `mes
 | `message.failed`    | `error` | Its workflow or agent failed for the last time, under `skip` or `dead-letter`                      | `reason`: `workflow` or `agent`; `attempts`; `action`: `skip` or `dead-letter`; `deadLetter`; `duration`                                                      |
 
 A workflow or agent that fails reports its own error, in `workflow.failed` or `agent.failed`: the listener's events say which message it was, and what happens to it. With the reason `internal`, the error is in the system log. `problems` is a list: for `format`, `condition` and `mapping`, one string, what went wrong; for `parameters`, what the workflow found wrong, each with a `path` and a `message`. A message's events come in this order: `session.unmapped`, if the mapping failed; `message.received`, once a route took it, so not for a message rejected for its format or its condition; the events of each run of its workflow or agent, with a `message.retried` after each that runs again; and one of the events that end it. A message handled again after a fault the script didn't cause starts again from the first.
+
+### AmqpListener events
+
+Each message ends in exactly one of `message.unmatched`, `message.completed`, `message.requeued`, `message.rejected` and `message.failed`, but for one still waiting to run again when the service stops, which is released, and ends in none. All of them have `address`, and `messageId` for a message that has one; those of a message a route took have `route`, and `workflow` or `agent`. None holds a body, a property or an annotation.
+
+| Event               | Level   | When                                                                                                 | Further data                                                                                                                      |
+| ------------------- | ------- | ---------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                                 | `error`. Comes first                                                                                                              |
+| `message.received`  | `debug` | A route took the message, before its parameters are mapped                                           | `deliveryCount`: how many of its deliveries failed before                                                                         |
+| `message.unmatched` | `warn`  | No route took it, and it is rejected                                                                 |                                                                                                                                   |
+| `message.completed` | `info`  | Its workflow or agent finished, and it is accepted                                                   | `attempts`: how many times it ran; `duration`, in milliseconds                                                                    |
+| `message.retried`   | `warn`  | Its workflow or agent failed, and runs again after `delay` milliseconds, while the listener holds it | `reason`: `workflow`, `agent`, or `internal` for a fault the script didn't cause; `attempt`: the one that failed, from 1; `delay` |
+| `message.requeued`  | `warn`  | Its workflow or agent failed, under `requeue`, and it went back to the broker                        | `reason`: `workflow` or `agent`; `duration`                                                                                       |
+| `message.rejected`  | `error` | It can't be handled as it is                                                                         | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `reject` or `skip`                              |
+| `message.failed`    | `error` | Its workflow or agent failed for the last time, under `reject` or `skip`                             | `reason`: `workflow` or `agent`; `attempts`; `action`: `reject` or `skip`; `duration`                                             |
+
+A workflow or agent that fails reports its own error, in `workflow.failed` or `agent.failed`: the listener's events say which message it was, and what happens to it. With the reason `internal`, the error is in the system log. `problems` is a list: for `format`, `condition` and `mapping`, one string, the error; for `parameters`, what the workflow found wrong, each with a `path` and a `message`.
 
 ### AssertStep events
 
@@ -4780,6 +5087,15 @@ One for each step that sends. None holds a key, a value or a header.
 | `call.completed` | `debug` | Kafka has the step's messages                        | `topic`; `partition` and `offset`, of the first message; `count`, how many the step sent; `duration`                |
 | `call.failed`    | `warn`  | A step's send failed, or Kafka didn't answer in time | `topic`, `code`, `kafkaError`: Kafka's name for what went wrong, such as `NOT_ENOUGH_REPLICAS`; `error`; `duration` |
 
+### AmqpConnector events
+
+One for each step that sends. None holds a body, a property or an annotation.
+
+| Event            | Level   | When                                                         | Data                                                                                                                          |
+| ---------------- | ------- | ------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `call.completed` | `debug` | The broker has the step's messages                           | `address`; `messageId`, of the first message; `count`, how many the step sent; `duration`                                     |
+| `call.failed`    | `warn`  | A step's send failed, or the broker didn't settle it in time | `address`, `code`, `condition`: AMQP's name for what went wrong, such as `amqp:not-found`, if it has one; `error`; `duration` |
+
 The other blocks of the Standard Distribution emit no events of their own.
 
 ## Telemetry
@@ -4815,6 +5131,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [ScheduleListener](#schedulelistener)                                                         | A run, `schedule <id>`, which starts a trace of its own                                                                  | Internal |
 | [FilesystemListener](#filesystemlistener)                                                     | A run, `watch <id>` for its watcher, which starts a trace of its own                                                     | Internal |
 | [KafkaListener](#kafkalistener)                                                               | A message a route took, `process <topic>`, which continues the trace its producer sent                                   | Consumer |
+| [AmqpListener](#amqplistener)                                                                 | A message a route took, `process <address>`, which continues the trace its publisher sent                                | Consumer |
 | [Workflow](#workflow)                                                                         | A run, `workflow <id>`, and each step that runs, `step <id>`, with `code.file.path` and `code.line.number`               | Internal |
 | [Agent](#agent)                                                                               | A run, `invoke_agent <id>`, and each tool it calls, `execute_tool <tool>`                                                | Internal |
 | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel), [BedrockModel](#bedrockmodel) | A call, `chat <model>`, with the tokens it used                                                                          | Client   |
@@ -4824,6 +5141,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [MongodbConnector](#mongodbconnector)                                                         | Each attempt of an operation, with its collection, `find orders`                                                         | Client   |
 | [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
 | [KafkaConnector](#kafkaconnector)                                                             | Each step's send, `send <topic>`                                                                                         | Producer |
+| [AmqpConnector](#amqpconnector)                                                               | Each step's send, `send <address>`                                                                                       | Producer |
 
 Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, and a Kafka message that of its `traceparent` header. The HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call, and the KafkaConnector in the headers of each message it sends. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
 
@@ -4842,11 +5160,11 @@ Every span carries `tessere.component.type` and, for a block with an id, `tesser
 | `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                          | `s`                         |
 | `tessere.agent.duration`                                                | Runs of an agent                                                                                | `s`                         |
 | `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
-| `messaging.process.duration`                                            | Messages a KafkaListener's routes took, with their outcome                                      | `s`                         |
-| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's sends, and the messages they sent                                            | `s`, `{message}`            |
+| `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                 | `s`                         |
+| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                      | `s`, `{message}`            |
 | `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
 
-Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, status codes and outcomes, never a session or a value of a request.
+Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, addresses, status codes and outcomes, never a session or a value of a request.
 
 ## Diagnostics
 

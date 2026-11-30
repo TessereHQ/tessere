@@ -1,0 +1,157 @@
+import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { AmqpFormat } from '@tessere/amqp';
+import { AMQP_FORMATS } from '@tessere/amqp';
+import type { AgentCall, WorkflowCall } from './WorkflowCall';
+
+/** What happens to a message whose run fails. */
+export type OnFailure = 'retry' | 'requeue' | 'reject' | 'skip';
+
+/**
+ * What the listener does next with a message: `accept` it, handled; `retry`
+ * its run; `requeue` it, back to the broker, counting a failed delivery;
+ * `reject` it, for the broker to dead-letter; or `skip` it: accept it
+ * without having handled it.
+ */
+export type MessageAction = 'accept' | 'retry' | 'requeue' | 'reject' | 'skip';
+
+/** What an `AmqpRoute` may be made without. */
+export type AmqpRouteOptions = {
+  readonly description?: string | undefined;
+  /** Which of its address's messages it takes: every one, without it. */
+  readonly condition?: IResolver | undefined;
+  /** How the address's bodies are read: `json` if not given. */
+  readonly format?: AmqpFormat | undefined;
+  /** `retry` if not given. */
+  readonly onFailure?: OnFailure | undefined;
+  /** Milliseconds before the first retry, doubled for each after it: 1000 if not given. */
+  readonly retryDelay?: number | undefined;
+  /** The most milliseconds between two attempts: 60000 if not given. */
+  readonly maxRetryDelay?: number | undefined;
+  /** Retries before `reject` or `skip` give a message up: 3 if not given. Only with those. */
+  readonly retryCount?: number | undefined;
+  /** The call of a workflow: exactly one of `workflow` and `agent`. */
+  readonly workflow?: WorkflowCall | undefined;
+  readonly agent?: AgentCall | undefined;
+};
+
+const ON_FAILURE: readonly string[] = ['retry', 'requeue', 'reject', 'skip'];
+const DEFAULT_RETRY_DELAY = 1_000;
+const DEFAULT_MAX_RETRY_DELAY = 60_000;
+const DEFAULT_RETRY_COUNT = 3;
+
+/**
+ * An address an AMQP listener reads, such as a queue, and the workflow or
+ * agent it runs for each of its messages that it takes: the script type
+ * `AmqpListener/Route`. It says what happens to a message whose run fails.
+ */
+export class AmqpRoute {
+  readonly format: AmqpFormat;
+  readonly onFailure: OnFailure;
+  private readonly retryDelay: number;
+  private readonly maxRetryDelay: number;
+  private readonly retryCount: number;
+  private readonly call: WorkflowCall;
+
+  /**
+   * @throws Error if the route makes no call or two, or its failure handling
+   *   doesn't hold together, naming the route.
+   */
+  constructor(
+    private readonly id: string,
+    readonly address: string,
+    private readonly options: AmqpRouteOptions = {},
+  ) {
+    const what = `The route '${id}'`;
+    if (typeof address !== 'string' || address === '') {
+      throw new Error(`${what} has no address`);
+    }
+    const call = options.workflow ?? options.agent;
+    if (call === undefined || (options.workflow !== undefined && options.agent !== undefined)) {
+      throw new Error(`${what} must call exactly one workflow or agent`);
+    }
+    this.call = call;
+    this.format = options.format ?? 'json';
+    if (!AMQP_FORMATS.includes(this.format)) {
+      throw new Error(`${what}: format must be one of ${AMQP_FORMATS.join(', ')}`);
+    }
+    this.onFailure = options.onFailure ?? 'retry';
+    if (!ON_FAILURE.includes(this.onFailure)) {
+      throw new Error(`${what}: onFailure must be one of ${ON_FAILURE.join(', ')}`);
+    }
+    if ((this.onFailure === 'retry' || this.onFailure === 'requeue') && options.retryCount !== undefined) {
+      throw new Error(
+        `${what}: retryCount is used only with onFailure = "reject" or "skip": with "${this.onFailure}", ` +
+          (this.onFailure === 'retry'
+            ? 'a message is run again until it completes'
+            : "the broker's redelivery decides what comes next"),
+      );
+    }
+    this.retryDelay = options.retryDelay ?? DEFAULT_RETRY_DELAY;
+    this.maxRetryDelay = options.maxRetryDelay ?? DEFAULT_MAX_RETRY_DELAY;
+    this.retryCount = options.retryCount ?? DEFAULT_RETRY_COUNT;
+    for (const [name, value] of [
+      ['retryDelay', this.retryDelay],
+      ['maxRetryDelay', this.maxRetryDelay],
+      ['retryCount', this.retryCount],
+    ] as const) {
+      if (!Number.isInteger(value) || value < 0) {
+        throw new Error(`${what}: ${name} must be a whole number, 0 or more`);
+      }
+    }
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.options.description;
+  }
+
+  getCall(): WorkflowCall {
+    return this.call;
+  }
+
+  /**
+   * Whether it takes a message, from the execution's values.
+   *
+   * @throws What the condition throws.
+   */
+  async takes(context: ExpressionContext): Promise<boolean> {
+    return this.options.condition === undefined ? true : Boolean(await this.options.condition.resolve(context));
+  }
+
+  /**
+   * What happens after an attempt of a message's run failed: it runs again,
+   * after a delay; it is handed back to the broker; or it is given up, as
+   * `onFailure` says.
+   *
+   * @param attempt The attempt that failed, from 1.
+   */
+  afterFailure(attempt: number): { action: 'retry'; delay: number } | { action: 'requeue' | 'reject' | 'skip' } {
+    if (this.onFailure === 'requeue') {
+      return { action: 'requeue' };
+    }
+    if (this.onFailure === 'retry' || attempt <= this.retryCount) {
+      return { action: 'retry', delay: this.delay(attempt) };
+    }
+    return { action: this.onFailure === 'skip' ? 'skip' : 'reject' };
+  }
+
+  /**
+   * What happens to a message that can't be handled as it is, which would
+   * fail the same way again: it is rejected, for the broker to dead-letter,
+   * or skipped, with `skip`.
+   */
+  afterRejection(): 'reject' | 'skip' {
+    return this.onFailure === 'skip' ? 'skip' : 'reject';
+  }
+
+  /**
+   * Milliseconds to wait after an attempt that failed: `retryDelay`, doubled
+   * for each attempt after the first, up to `maxRetryDelay`.
+   */
+  delay(attempt: number): number {
+    return Math.min(this.retryDelay * 2 ** Math.max(0, attempt - 1), this.maxRetryDelay);
+  }
+}

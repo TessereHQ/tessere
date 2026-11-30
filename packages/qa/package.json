@@ -29,6 +29,7 @@
   "dependencies": {
     "@tessere/agent": "^0",
     "@tessere/config": "^0",
+    "@tessere/connector-amqp": "^0",
     "@tessere/connector-filesystem": "^0",
     "@tessere/connector-http": "^0",
     "@tessere/connector-kafka": "^0",
@@ -40,6 +41,7 @@
     "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/expression-mustache": "^0",
+    "@tessere/listener-amqp": "^0",
     "@tessere/listener-filesystem": "^0",
     "@tessere/listener-http": "^0",
     "@tessere/listener-kafka": "^0",
@@ -60,6 +62,7 @@
   },
   "devDependencies": {
     "@confluentinc/kafka-javascript": "^1.11.0",
-    "@tessere/core": "^0"
+    "@tessere/core": "^0",
+    "rhea": "^3.0.5"
   }
 }

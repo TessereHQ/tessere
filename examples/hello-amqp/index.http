@@ -1,0 +1,27 @@
+### An order for Ada: 202, with its message id
+POST http://localhost:8080/orders
+content-type: application/json
+x-correlation-id: hello-1
+
+{ "orderId": "o-1", "customer": "ada", "items": [{ "sku": "tea", "quantity": 2 }, { "sku": "mug", "quantity": 1 }] }
+
+### An order for Bob
+POST http://localhost:8080/orders
+content-type: application/json
+
+{ "orderId": "o-2", "customer": "bob", "items": [{ "sku": "biscuits", "quantity": 3 }] }
+
+### Cancels order o-1
+POST http://localhost:8080/orders/o-1/cancel
+
+### An order without items: 400, and nothing is sent
+POST http://localhost:8080/orders
+content-type: application/json
+
+{ "orderId": "o-3", "customer": "ada", "items": [] }
+
+### A message the listener can't read as JSON, which it rejects, and RabbitMQ dead-letters to shop.orders.dead
+POST http://localhost:8080/orders/raw
+content-type: text/plain
+
+not an order

@@ -1,0 +1,394 @@
+# Manifest of @tessere/listener-amqp: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/amqp.md, a draft; SPEC.md says what is
+# implemented.
+types:
+  AmqpListener:
+    kind: listener
+    export: AmqpListener
+    description: >-
+      Consumes the messages of queues on brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, and runs a
+      workflow or agent for each.
+    id: required
+    # It runs in every worker of a service that runs on several: the listener
+    # of each worker is a consumer of its queues, which share their messages
+    # between their consumers.
+    workers: all
+    schema:
+      type: object
+      properties:
+        description: { type: string }
+        # Whether it consumes anything. While it is off, its messages wait in
+        # their queues.
+        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
+        # The session mapping (EXC-004): the attributes of the session each
+        # message is handled in, from the message, such as
+        # correlationId = {{ message.correlationId }} below Session.
+        Session:
+          type: object
+          x-tessere: { expression: runtime, scope: [message] }
+        # Each value may be an expression evaluated when the service starts,
+        # such as brokers = {{ config.amqp.brokers }}. The settings from
+        # brokers to vhost are those of an AmqpConnector too.
+        Config:
+          type: object
+          properties:
+            # The brokers, as host:port: a list, or one text with commas
+            # between them. The connection goes to the first it can reach, in
+            # turn, and to the next when it loses one. A broker without a port
+            # is at 5672, or 5671 with ssl.
+            brokers:
+              type: [array, string]
+              minItems: 1
+              minLength: 1
+              items: { type: string, minLength: 1 }
+              x-tessere: { expression: instantiation }
+            ssl:
+              enum: [disable, require, verify]
+              description: >-
+                disable, the default; require, encrypted without checking the broker's certificate; or verify, which
+                checks it and its host name.
+              x-tessere: { expression: instantiation }
+            sslCa:
+              type: string
+              description: The certificate of the authority to trust for verify, in PEM. Without it, those Node.js trusts.
+              x-tessere: { expression: instantiation }
+            sslCert:
+              type: string
+              description: The client's certificate, in PEM, for brokers that know their clients by certificate.
+              x-tessere: { expression: instantiation }
+            sslKey:
+              type: string
+              description: The key of sslCert, in PEM.
+              x-tessere: { expression: instantiation }
+            sasl:
+              enum: [plain, anonymous, external]
+              description: >-
+                How it signs in: with user and password; as nobody; or by the client's certificate. plain if user is
+                given, anonymous otherwise.
+              x-tessere: { expression: instantiation }
+            user: { type: string, x-tessere: { expression: instantiation } }
+            password: { type: string, x-tessere: { expression: instantiation } }
+            vhost:
+              type: string
+              minLength: 1
+              description: "RabbitMQ's virtual host. Without it, the broker's default."
+              x-tessere: { expression: instantiation }
+            prefetch:
+              type: integer
+              minimum: 1
+              default: 10
+              description: How many messages of each address the broker may send ahead of their settlement.
+              x-tessere: { expression: instantiation }
+            concurrency:
+              type: integer
+              minimum: 1
+              default: 10
+              description: How many messages it handles at the same time.
+              x-tessere: { expression: instantiation }
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: Milliseconds the runs in progress get to finish when the service stops.
+              x-tessere: { expression: instantiation }
+          required: [brokers]
+          additionalProperties: false
+        # The addresses it reads, and what it does with their messages. The
+        # first route of a message's address whose condition holds takes it,
+        # so a route after one of the same address without a condition never
+        # does (DSL-127). A message no route takes is rejected.
+        Routes:
+          type: array
+          minItems: 1
+          items: { x-tessere: { component: { type: Route } } }
+          x-tessere:
+            scope: [message, session]
+            firstMatch: { attribute: condition, per: address }
+      required: [Config, Routes]
+      additionalProperties: false
+    # Each message ends in exactly one of message.unmatched,
+    # message.completed, message.requeued, message.rejected and
+    # message.failed, except one still waiting to run again when the service
+    # stops, which is released. None holds a body or a property, which are
+    # the message's data, and none of their fields is public: no client
+    # follows a run.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a message
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the runtime sets. The message is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            address: { type: string }
+            messageId: { type: string }
+            error: { type: string }
+      message.received:
+        level: debug
+        message: A route took a message
+        description: A route of the message's address took it, before its parameters are mapped.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            deliveryCount: { type: integer, description: How many of its deliveries failed before }
+            workflow: { type: string, description: The workflow it runs, if it runs one }
+            agent: { type: string, description: The agent it runs, if it runs one }
+      message.unmatched:
+        level: warn
+        message: No route took a message, which was rejected
+        description: >-
+          No route of the message's address took it. It is rejected, so that the broker dead-letters it, where its
+          queue has a dead-letter target, and drops it otherwise.
+        data:
+          type: object
+          properties:
+            address: { type: string }
+            messageId: { type: string }
+      message.completed:
+        level: info
+        message: A message was handled
+        description: Its workflow or agent finished, and the message was accepted.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            attempts: { type: integer, description: How many times its workflow or agent ran }
+            duration: { type: number, description: Milliseconds }
+      message.retried:
+        level: warn
+        message: The run of a message failed, and runs again
+        description: >-
+          Its workflow or agent failed, and runs again after delay milliseconds, while the listener holds the
+          message. With the reason internal, something failed that the script did not cause, whose error is in the
+          system log, and the message is handled again from the start, whatever its route's onFailure.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            reason: { enum: [workflow, agent, internal] }
+            attempt:
+              type: integer
+              description: The attempt that failed, from 1, of its workflow or agent, or, for internal, of handling it
+            delay: { type: integer, description: Milliseconds before the next attempt }
+      message.requeued:
+        level: warn
+        message: The run of a message failed, and the message went back to the broker
+        description: >-
+          Its workflow or agent failed, under its route's onFailure requeue: the message is handed back to the broker,
+          counting the failed delivery, so that the broker's redelivery decides what comes next.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            reason: { enum: [workflow, agent] }
+            duration: { type: number, description: Milliseconds }
+      message.rejected:
+        level: error
+        message: A message was rejected
+        description: >-
+          The message can't be handled as it is: its body can't be read in its format, its route's condition failed,
+          its parameters can't be mapped, or its workflow or agent rejected them. It is never run again: it is
+          rejected, so that the broker dead-letters it, or, with its route's onFailure skip, accepted.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            reason: { enum: [format, condition, mapping, parameters] }
+            problems: { type: array, description: "What can't be read or mapped, or what the workflow found wrong" }
+            action: { enum: [reject, skip] }
+      message.failed:
+        level: error
+        message: The run of a message failed for the last time
+        description: >-
+          Its workflow or agent failed on its last attempt, under its route's onFailure reject or skip, which reject
+          the message, so that the broker dead-letters it, or accept it. The workflow or agent reports the error
+          itself, in workflow.failed or agent.failed.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            address: { type: string }
+            messageId: { type: string }
+            workflow: { type: string }
+            agent: { type: string }
+            reason: { enum: [workflow, agent] }
+            attempts: { type: integer, description: How many times its workflow or agent ran }
+            action: { enum: [reject, skip] }
+            duration: { type: number, description: Milliseconds }
+    # What a test sends the listener: one message, which it handles as one it
+    # reads, without being started (IInjectable), running its workflow or
+    # agent once; and what it did with the message, and would do next.
+    # Nothing is settled.
+    inject:
+      event:
+        type: object
+        properties:
+          # One of its routes' addresses.
+          address: { type: string, minLength: 1 }
+          # The body: a text is sent as its UTF-8 bytes, and anything else as
+          # its JSON; or bytes, its bytes in Base64.
+          value: {}
+          bytes: { type: string }
+          contentType: { type: string }
+          messageId: { type: string }
+          correlationId: { type: string }
+          subject: { type: string }
+          replyTo: { type: string }
+          to: { type: string }
+          properties: { type: object }
+          annotations: { type: object }
+          durable: { type: boolean }
+          priority: { type: integer, minimum: 0 }
+          # How many of its deliveries failed before, as the broker counts them.
+          deliveryCount: { type: integer, minimum: 0 }
+          # In ISO 8601. Now if not given.
+          creationTime: { type: string }
+          # Which attempt of the message this is, from 1, so that a test can
+          # check what happens after the last retry.
+          attempt: { type: integer, minimum: 1 }
+        required: [address]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          # The route that took it. None for a message no route took.
+          route: { type: string }
+          outcome: { enum: [completed, unmatched, rejected, failed] }
+          # What the listener does next with the message.
+          action: { enum: [accept, retry, requeue, reject, skip] }
+          # For retry, milliseconds before the next attempt.
+          delay: { type: integer }
+          # For completed, the result of its workflow or agent.
+          result: {}
+        additionalProperties: false
+    construct:
+      args: [$id, Config, '@Logger', $events, { description, enabled, session: Session, telemetry: $telemetry }]
+      calls:
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside an AmqpListener, "Route" means this type: an address it reads,
+      # and the workflow or agent it runs for each of the address's messages
+      # it takes.
+      Route:
+        kind: route
+        export: AmqpRoute
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string }
+            # The address it reads, as the broker names it: on RabbitMQ a
+            # queue, as /queues/orders; on ActiveMQ Classic queue://orders; on
+            # ActiveMQ Artemis the address's name. Evaluated when the service
+            # starts.
+            address: { type: string, minLength: 1, x-tessere: { expression: instantiation } }
+            # Which messages of its address it takes. Without it, every one
+            # that no route before it took.
+            condition: { x-tessere: { expression: runtime } }
+            # How the address's bodies are read. The routes of an address read
+            # it alike.
+            format: { enum: [json, text, base64], default: json }
+            # What happens to a message whose run fails: run it again until it
+            # completes, while the listener holds it; hand it back to the
+            # broker, counting the failure; or, after retryCount retries,
+            # reject it, for the broker to dead-letter, or skip it.
+            onFailure: { enum: [retry, requeue, reject, skip], default: retry }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 1000
+              description: Milliseconds before the first retry, doubled for each retry after it.
+            maxRetryDelay:
+              type: integer
+              minimum: 0
+              default: 60000
+              description: The most milliseconds between two attempts.
+            retryCount:
+              type: integer
+              minimum: 0
+              description: Retries before reject or skip give a message up, 3 if not given. Only with those.
+            # The call it makes: of a workflow, or of an agent.
+            Workflow: { x-tessere: { component: { type: Workflow } } }
+            Agent: { x-tessere: { component: { type: Agent } } }
+          required: [address]
+          additionalProperties: false
+          x-tessere: { exactlyOne: [Workflow, Agent] }
+        construct:
+          args:
+            - $id
+            - address
+            - {
+                description,
+                condition,
+                format,
+                onFailure,
+                retryDelay,
+                maxRetryDelay,
+                retryCount,
+                workflow: Workflow,
+                agent: Agent,
+              }
+        types:
+          # The call of a workflow, by a reference id: Workflow(@my-workflow).
+          # It is not the workflow itself. Its result is kept as workflow.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                # The parameters of what it calls, from the message and the
+                # session. As an object, its keys are checked against the Params
+                # schema of what the call runs; it can also be one expression,
+                # for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+          # The call of an agent, by a reference id: Agent(@my-agent). Its
+          # result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                # The parameters of what it calls, from the message and the
+                # session. As an object, its keys are checked against the Params
+                # schema of what the call runs; it can also be one expression,
+                # for parameters that are not an object.
+                params:
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
