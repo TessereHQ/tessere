@@ -61,7 +61,7 @@ A service runs in one process, whose JavaScript runs on one CPU. `tessere run` c
 
 Any other value, such as `-1`, `1.5`, `150%` or `auto`, stops `tessere run` before it starts anything.
 
-With more than one, the primary checks the script once, and reports its problems; a script with errors starts no worker. It then starts the workers, each of which builds the script and starts its listeners, and writes `The service started` to the system log once all have. A listener whose type serves connections, `HttpListener`, `OpenApiListener` and `McpListener`, runs in every worker, and each new connection goes to the next worker. Any other listener, such as `ScheduleListener` and `FilesystemListener`, runs in the first worker only, since every worker would otherwise run each schedule and handle each file. A script with no listener that runs in every worker runs one worker, and the system log says why.
+With more than one, the primary checks the script once, and reports its problems; a script with errors starts no worker. It then starts the workers, each of which builds the script and starts its listeners, and writes `The service started` to the system log once all have. A listener whose type serves connections, `HttpListener`, `OpenApiListener` and `McpListener`, runs in every worker, and each new connection goes to the next worker. A `KafkaListener` runs in every worker too: each is a member of its consumer group, and Kafka shares the topics' partitions between them. Any other listener, such as `ScheduleListener` and `FilesystemListener`, runs in the first worker only, since every worker would otherwise run each schedule and handle each file. A script with no listener that runs in every worker runs one worker, and the system log says why.
 
 If a worker can't start, the primary stops the others and `tessere run` exits with 1, naming the worker and why. On `SIGINT` or `SIGTERM`, the primary stops every worker, each as `tessere run` stops a service of one, and exits with 0 once all have stopped. A worker that exits while the service runs has crashed: the primary writes an error to the system log and starts a new worker with its number. When workers crash five times within 60 seconds, the primary stops the others, and `tessere run` exits with 1.
 
@@ -930,6 +930,9 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [FilesystemListener](#filesystemlistener)                                                                                    | `@tessere/listener-filesystem`                            | `Project`                                                                             | Required                                                       |
 | [Watcher](#watcher)                                                                                                          | `@tessere/listener-filesystem`                            | `FilesystemListener.Watchers`                                                         | Required                                                       |
 | `Workflow(@id)`, `Agent(@id)`: a watcher's [call](#watcher)                                                                  | `@tessere/listener-filesystem`                            | `Watcher`                                                                             | A reference: the workflow or agent it calls                    |
+| [KafkaListener](#kafkalistener)                                                                                              | `@tessere/listener-kafka`                                 | `Project`                                                                             | Required                                                       |
+| [Route](#routes-of-a-kafkalistener)                                                                                          | `@tessere/listener-kafka`                                 | `KafkaListener.Routes`                                                                | Required                                                       |
+| `Workflow(@id)`, `Agent(@id)`: a Kafka route's [call](#routes-of-a-kafkalistener)                                            | `@tessere/listener-kafka`                                 | A `KafkaListener`'s `Route`                                                           | A reference: the workflow or agent it calls                    |
 | [HttpConnector](#httpconnector)                                                                                              | `@tessere/connector-http`                                 | `Project`                                                                             | Required                                                       |
 | [OpenApiConnector](#openapiconnector)                                                                                        | `@tessere/connector-openapi`                              | `Project`                                                                             | Required                                                       |
 | [McpConnector](#mcpconnector)                                                                                                | `@tessere/connector-mcp`                                  | `Project`                                                                             | Required                                                       |
@@ -939,6 +942,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Query](#query)                                                                                                              | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries`                                 | Required                                                       |
 | [MongodbConnector](#mongodbconnector)                                                                                        | `@tessere/connector-mongodb`                              | `Project`                                                                             | Required                                                       |
 | [Query](#queries-of-a-mongodbconnector)                                                                                      | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                                            | Required                                                       |
+| [KafkaConnector](#kafkaconnector)                                                                                            | `@tessere/connector-kafka`                                | `Project`                                                                             | Required                                                       |
 | [Workflow](#workflow)                                                                                                        | `@tessere/workflow`                                       | `Project`                                                                             | Required                                                       |
 | [DataStep](#datastep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
 | [HaltStep](#haltstep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
@@ -964,7 +968,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | `Connector(@id)`, `Workflow(@id)`, `Agent(@id)`, `Model(@id)`: a [mock](#mocks)                                              | `@tessere/test`                                           | `Mocks`                                                                               | A reference: the definition it replaces                        |
 | `Call`, `Reply`: what a [mock](#mocks) answers                                                                               | `@tessere/test`                                           | `Call` in a mock of a connector, a workflow or an agent; `Reply` in a mock of a model | Optional                                                       |
 
-The same name can be a different block in different places: `Workflow(greet)` in `Project` is a workflow, and `Workflow(@greet)` in a handler, a schedule, a watcher, an agent's or an `McpListener`'s `Tools`, a test or a test's `Mocks` is a block of that place, with its own entries. A block's name is looked up in the block that holds it first, then in the blocks around that one, and last among the project's types.
+The same name can be a different block in different places: `Workflow(greet)` in `Project` is a workflow, and `Workflow(@greet)` in a handler, a schedule, a watcher, a Kafka route, an agent's or an `McpListener`'s `Tools`, a test or a test's `Mocks` is a block of that place, with its own entries. A block's name is looked up in the block that holds it first, then in the blocks around that one, and last among the project's types.
 
 Schema blocks, such as a workflow's `Params` and `Result` or a validator's `Body`, are entries of their block and are listed in its section. They are written in the notation of [Schemas](#schemas).
 
@@ -2856,6 +2860,118 @@ An operation that the [ConnectorSteps](#connectorstep) of its [MongodbConnector]
 
 A query that can't be read, such as one that gives a document its operation doesn't take, or a parameter where a name must be, stops the service from starting, naming the query and the place in it.
 
+### KafkaConnector
+
+Sends messages to the topics of an [Apache Kafka](https://kafka.apache.org) cluster, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/kafka.md). [Manifest](../packages/components/connector-kafka/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config` holds the settings of [Connecting to Kafka](#connecting-to-kafka), of which `brokers` is required, and these:
+
+| Attribute     | Value                                                                                                                                   | Required | Default            | Expression |
+| ------------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------------------ | ---------- |
+| `clientId`    | The name it gives Kafka, which the brokers' logs and quotas use                                                                         |          | The connector's id | At start   |
+| `compression` | `none`, `gzip`, `snappy`, `lz4` or `zstd`: how it compresses what it sends                                                              |          | `none`             | At start   |
+| `timeout`     | Milliseconds, 1 or more, that connecting, asking Kafka about a topic, and each send may take, the client's own retries included         |          | `30000`            | At start   |
+| `verify`      | Boolean: whether it connects and signs in when the service starts, so that a broker it can't reach or a password Kafka refuses stops it |          | `true`             | At start   |
+
+A [ConnectorStep](#connectorstep)'s `options`, each of which may be an expression, evaluated each time the step runs:
+
+| Field       | Value                                                                                                                                                                       | Required                              |
+| ----------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------- |
+| `topic`     | String: the topic it sends to, by its exact name                                                                                                                            | Yes                                   |
+| `value`     | The message's value, written as `format` says. `null` is a message without a value, a tombstone, in every format                                                            | Exactly one of `value` and `messages` |
+| `key`       | The message's key, written as `keyFormat` says. Without it, or with `null`, the message has none                                                                            |                                       |
+| `headers`   | An object of names and values. A value is a text, a number or a boolean, written as its text, or a list of them, which gives the name once for each; `null` leaves it out   |                                       |
+| `partition` | Integer, 0 or more: the partition to send it to, rather than the one its key gives                                                                                          |                                       |
+| `format`    | `json`, `text` or `base64`: how `value` is written. Default `json`                                                                                                          |                                       |
+| `keyFormat` | `json`, `text` or `base64`: how `key` is written. Default `text`                                                                                                            |                                       |
+| `messages`  | A list of messages, each an object with a `value`, which is required, and its own `key`, `headers` and `partition`, written in `format` and `keyFormat` and sent to `topic` | Exactly one of `value` and `messages` |
+
+With `messages`, the step gives no `key`, `headers` or `partition` of its own. It stores the same for one message and for several:
+
+| Field       | Value                                                                    |
+| ----------- | ------------------------------------------------------------------------ |
+| `topic`     | The topic                                                                |
+| `partition` | Integer: the partition Kafka wrote the first message to, or the only one |
+| `offset`    | Integer: that message's offset in its partition                          |
+| `messages`  | A list of `{ partition, offset }`: where each message is, in order       |
+
+```text
+KafkaConnector(shop-events)
+  Config
+    brokers = {{ config.kafka.brokers }}
+
+Workflow(place-order)
+  …
+  Steps
+    ConnectorStep(published)
+      connector = @shop-events
+      options
+        topic = "shop.orders"
+        key = {{ params.orderId }}
+        value
+          orderId = {{ params.orderId }}
+          items = {{ params.items }}
+        headers
+          type = "OrderPlaced"
+```
+
+- **Formats.** `json` writes the JSON of the value: an object, a list, a text, a number or a boolean, with no `undefined` in a list and no number that isn't finite; an object's property that is `undefined` is left out, as JSON leaves it. `text` writes a text in UTF-8, and `base64` the bytes that a text in Base64 holds, for values that aren't text; both refuse anything but a text. A key, a value or a header that its format can't write fails the step with `KAFKA_INVALID_REQUEST` before anything is sent, saying where it is, such as `messages.2.key`, and never what it holds.
+- **Delivery.** Kafka writes each message once, in order: the connector's producer is idempotent, and Kafka answers it once every replica that must have a message has it (`acks=all`). Within `timeout`, the client tries again by itself, which can't write a message twice. The connector never tries a step again: after `KAFKA_TIMEOUT`, whether Kafka has the message isn't known, so sending it again could write it twice (CONN-003).
+- **Partitions.** A message with a key goes to the partition its key gives, as Kafka's Java client chooses it, with murmur2, so that the messages of a key stay in one partition, in order, whichever program sends them. A message without a key or a `partition` goes to any partition.
+- **Topics.** The connector never has Kafka create a topic. The first send to a topic asks Kafka whether it exists, and fails at once with `KAFKA_UNKNOWN_TOPIC` when it doesn't, rather than when `timeout` runs out. A topic found isn't asked about again.
+- **Several messages** are sent at once, each as a message of its own, with its own partition and offset. They aren't a transaction: if one fails, the step fails with its error, whose message says how many of the others Kafka has, and those stay written.
+- **The trace.** With [telemetry](#telemetry) on, each message carries the trace of its step on, in the headers `traceparent` and `tracestate`, which take the place of a step's own headers with those names. A [KafkaListener](#kafkalistener) that reads the message continues the trace.
+- **Closing.** When the service stops, the connector waits for the messages being sent, for up to `timeout`, and disconnects.
+
+The error a step fails with has one of these codes, and, in its `kafkaError`, Kafka's name for what went wrong, such as `MSG_SIZE_TOO_LARGE`, or `_MSG_TIMED_OUT` for one that the client raised itself. Its message names the connector and the topic, never a key, a value, a header or a setting such as a password.
+
+| Code                    | When                                                                                                                     |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------ |
+| `KAFKA_INVALID_REQUEST` | The `options` aren't a request it can send, such as a `value` that isn't a text with `format = "text"`. Nothing was sent |
+| `KAFKA_UNKNOWN_TOPIC`   | The topic doesn't exist, or the partition doesn't                                                                        |
+| `KAFKA_NOT_AUTHORIZED`  | Kafka doesn't let the connector's user write to the topic                                                                |
+| `KAFKA_AUTHENTICATION`  | Kafka refused the user and password                                                                                      |
+| `KAFKA_TOO_LARGE`       | A message is larger than the topic or the brokers take                                                                   |
+| `KAFKA_CONNECTION`      | No broker could be reached, or TLS failed                                                                                |
+| `KAFKA_TIMEOUT`         | Kafka didn't answer within `timeout`: whether it has the message isn't known                                             |
+| `KAFKA_ERROR`           | Anything else                                                                                                            |
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                          | How it shows                                                                                                                           |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
+| `tessere validate`      | A missing id or `brokers`; an unknown entry or field of `options`; a literal of the wrong type or out of range, such as `partition = -1`; `options` without `topic`, or with both or neither of `value` and `messages` | `DSL_` diagnostics                                                                                                                     |
+| When the service starts | Settings that don't go together, or that hold what they can't, such as a broker without a port (see [Connecting to Kafka](#connecting-to-kafka))                                                                       | `Cannot build KafkaConnector 'events' at index.tess:4:3: KafkaConnector 'events': sslCa is used only with ssl = "verify"`              |
+|                         | With `verify`, a broker it can't reach within `timeout`, or credentials Kafka refuses                                                                                                                                  | `Cannot build KafkaConnector 'events' at index.tess:4:3: KafkaConnector 'events' could not connect to Kafka: broker transport failure` |
+| When a step runs        | `options` that its formats can't write, a topic that doesn't exist, and everything Kafka refuses                                                                                                                       | The step fails with one of the codes above                                                                                             |
+
+Its events are in [KafkaConnector events](#kafkaconnector-events).
+
+#### Connecting to Kafka
+
+A [KafkaConnector](#kafkaconnector) and a [KafkaListener](#kafkalistener) take the same settings in their `Config` to find the cluster and sign in. Each may be an expression evaluated when the service starts.
+
+| Attribute  | Value                                                                                                                                                                                              | Required | Default   |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- |
+| `brokers`  | The brokers to start from, each as `host:port`: a list, or one text with commas between them, as an environment variable such as `KAFKA_BROKERS` holds them. The client finds the others from them | Yes      |           |
+| `ssl`      | `disable`; `require`, encrypted, without checking the brokers' certificates; or `verify`, which checks them, and that each names the host it was reached at                                        |          | `disable` |
+| `sslCa`    | The certificate of the authority to trust for `verify`, in PEM, such as `%file("ca.pem")%`. Without it, the authorities Node.js trusts                                                             |          |           |
+| `sslCert`  | The client's certificate, in PEM, for brokers that know their clients by certificate, with `ssl` set                                                                                               |          |           |
+| `sslKey`   | The private key of `sslCert`, in PEM, without a passphrase: from a secret, `%secret(NAME)%`                                                                                                        |          |           |
+| `sasl`     | `plain`, `scram-sha-256` or `scram-sha-512`: how it signs in, with `user` and `password`. Without it, it doesn't sign in                                                                           |          |           |
+| `user`     | The user it signs in as                                                                                                                                                                            |          |           |
+| `password` | The user's password, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                                                                                             |          |           |
+
+The service doesn't start with a broker that isn't a host and a port; an `ssl` or `sasl` it doesn't know; `sslCa` without `ssl = "verify"`, or one that isn't a certificate in PEM; `sslCert` without `sslKey`, or the other way round, or without `ssl`, or a key that isn't a private key in PEM; `sasl` without `user` and `password`, or `user` or `password` without `sasl`. `sasl = "plain"` without `ssl` sends the password as it is, and the system log says so with a warning when the service starts. A managed cluster, such as Confluent Cloud or Amazon MSK with SCRAM, usually takes `ssl = "verify"`, whose authorities Node.js already trusts, and `sasl = "plain"` or `scram-sha-512` with the key or the user it gives. Signing in with OAUTHBEARER, with Kerberos (GSSAPI) or with IAM is **not available yet**.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers, steps, schedules, watchers, tools and tests refer to. [A workflow at a glance](#a-workflow-at-a-glance) shows every entry of a workflow and of each step in its place. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -3398,8 +3514,9 @@ A step gives its connector's request in `options`, and only there. Each connecto
 | [PostgresConnector](#postgresconnector)     | `query` or `sql`; `params`                                                             | `rows`, `rowCount`, `row`                                                               |
 | [MysqlConnector](#mysqlconnector)           | `query` or `sql`; `params`                                                             | `rows`, `rowCount`, `row`, `insertId`                                                   |
 | [MongodbConnector](#mongodbconnector)       | `query`, or `collection`, `operation` and its documents; `params`                      | `documents`, `document`, `count`, `insertedIds`, `insertedId`                           |
+| [KafkaConnector](#kafkaconnector)           | `topic`; `value`, or `messages`; `key`, `headers`, `partition`, `format`, `keyFormat`  | `topic`, `partition`, `offset`, `messages`                                              |
 
-Every field of an HttpConnector's, an McpConnector's and a FilesystemConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
+Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's and a KafkaConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
 
 ### LogStep
 
@@ -4066,6 +4183,167 @@ FilesystemListener(inbox)
           event = {{ file.event }}
 ```
 
+### KafkaListener
+
+Consumes the messages of [Apache Kafka](https://kafka.apache.org) topics, as a member of a consumer group, and runs a workflow or agent for each. It takes an id. A draft, described in [the proposal](proposals/kafka.md). [Manifest](../packages/components/listener-kafka/manifest.yaml)
+
+| Entry                   | Value                                                                                                                                                                                                | Required | Default           | Expression  |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ----------------- | ----------- |
+| `description`           | String                                                                                                                                                                                               |          |                   | —           |
+| `enabled`               | Boolean: whether it consumes anything                                                                                                                                                                |          | `true`            | At start    |
+| `Session`               | Attributes of each message's session, from `message`                                                                                                                                                 |          |                   | Per message |
+| `Config`                | The settings of [Connecting to Kafka](#connecting-to-kafka), of which `brokers` is required, and those below                                                                                         | Yes      |                   | At start    |
+| `Config.groupId`        | String: the consumer group it is a member of. Each listener should have one of its own                                                                                                               | Yes      |                   | At start    |
+| `Config.clientId`       | The name it gives Kafka, which the brokers' logs and quotas use                                                                                                                                      |          | The listener's id | At start    |
+| `Config.startFrom`      | `latest` or `earliest`: where it starts in a partition for which its group has no offset, or one Kafka no longer keeps: with the messages that come next, or with the oldest Kafka holds             |          | `latest`          | At start    |
+| `Config.groupProtocol`  | `classic`, or `consumer`, the group protocol of KIP-848, for clusters of Kafka 4.0 or later                                                                                                          |          | `classic`         | At start    |
+| `Config.sessionTimeout` | Integer, milliseconds, 1 or more: how long the group waits for a member that stopped sending heartbeats before it gives the member's partitions to others. Not with `consumer`, whose brokers set it |          | `45000`           | At start    |
+| `Config.concurrency`    | Integer, 1 or more: how many messages it handles at the same time, each of a partition of its own                                                                                                    |          | `10`              | At start    |
+| `Config.drainTimeout`   | Integer, milliseconds, 0 or more: how long runs in progress get to finish when the service stops, or when the group takes their partitions away                                                      |          | `10000`           | At start    |
+| `Config.verify`         | Boolean: whether it checks, when the service starts, that its topics and dead-letter topics exist                                                                                                    |          | `true`            | At start    |
+| `Routes`                | [Route](#routes-of-a-kafkalistener) blocks: the topics it reads, and what it runs for their messages                                                                                                 | Yes      |                   | Per message |
+
+Each message a route takes is handled in an execution of its own, as a request is, with `message` in scope:
+
+| `message.`  | Value                                                                                                                                                                                                                                        |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `topic`     | The topic it came from                                                                                                                                                                                                                       |
+| `partition` | Integer: its partition                                                                                                                                                                                                                       |
+| `offset`    | Integer: its offset in the partition                                                                                                                                                                                                         |
+| `key`       | Its key, read as its routes' `keyFormat` says; `null` for none                                                                                                                                                                               |
+| `value`     | Its value, read as its routes' `format` says; `null` for none, as a tombstone has none                                                                                                                                                       |
+| `headers`   | An object: each header's value by its name, as a text, or, for a name that comes more than once, a list of its texts, in order. Names keep their case, as Kafka keeps it, so read them as they are sent: `message.headers["correlation-id"]` |
+| `timestamp` | String: when its producer made it, or when Kafka appended it, as its topic says, ISO 8601 in UTC                                                                                                                                             |
+
+How keys and values are read, by format:
+
+| Format   | Reads                                                                                                                                                                |
+| -------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `json`   | Its JSON, in UTF-8. An empty value is `null`. A number is read as JavaScript reads one, so an integer beyond 2<sup>53</sup> is rounded: read such ids with `text`    |
+| `text`   | A text in UTF-8                                                                                                                                                      |
+| `base64` | Any bytes, as a text in Base64, for values that aren't text: a workflow can hand them on, such as to a FilesystemConnector that writes them with `format = "base64"` |
+
+A key or a value that its format can't read, such as one that isn't JSON, gets the message rejected, with the reason `format`, rather than its run started. A header's bytes that aren't UTF-8 are read as U+FFFD, so that a header no workflow reads never stops a message.
+
+`Session` adds attributes to the session of each message, as an [HttpListener](#httplistener)'s does for a request, from `config` and `message`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the message is still handled. Every record of the run holds the session. A route's `condition` and its call's `params` read `config`, `message` and `session`.
+
+In that execution the listener runs the route's workflow or agent. Nothing reads its result: it shows in the `workflow.completed` or `agent.completed` event, and in a test as `reply.result`. Nothing waits for the answer either, so each message ends with an event: `message.skipped`, `message.completed`, `message.rejected` or `message.failed`, but for one still waiting to run again when the service stops ([KafkaListener events](#kafkalistener-events)).
+
+- **Order.** The messages of a partition are handled one after another, in the order of their offsets, and at most `concurrency` at once, each of a partition of its own. A message waiting to run again holds up its partition, and only its partition. The listener reads ahead: when 50 messages of a partition are waiting, it stops reading the partition until half of them have been handled.
+- **At least once.** A message's offset is committed once its handling has ended: completed, skipped, given up or sent to its dead-letter topic. Commits go to Kafka once a second, when the group takes a partition away, unless it was lost, and when the service stops. So a message can be handled twice: after a crash, after a commit Kafka refused, or when the group took its partition away while its run went on past `drainTimeout`. Make the workflows idempotent, by keying what they do on the message's `topic`, `partition` and `offset`, or on an id the message holds.
+- **Groups.** Every `KafkaListener` with the same `groupId`, on every instance of a service and in every one of its [workers](#running-on-several-workers), is a member of the group, and Kafka gives each partition of the topics to one member. A member beyond the topics' partitions gets none, and waits.
+- **Rebalances.** When the group takes partitions away, as when a member joins or leaves, the listener drops the messages of those partitions that haven't started, ends their waits, lets their runs in progress finish for up to `drainTimeout`, commits what has finished, and then lets the partitions go. Only the partitions that move to another member are taken away, with `classic`, whose assignor is cooperative-sticky, as with `consumer`, so the others go on being handled meanwhile.
+- **Turned off.** A listener whose `enabled` is false joins no group. Its messages wait in Kafka, and are handled from where its group left off once it is on.
+- **Stopping.** When the service stops, the listener stops reading, drops the messages it read ahead, which its group reads again, ends every wait, lets the runs in progress finish for up to `drainTimeout`, commits what has finished, and leaves its group. A run still going after `drainTimeout` isn't cancelled: it goes on for as long as the process lives, and its message is handled again.
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                                                                                                                                                                       | How it shows                                                                                                                                                                                                         |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tessere validate`      | A missing id, `brokers`, `groupId` or `Routes`; an unknown entry; a literal of the wrong type, out of range, or not among the values an entry takes; two routes with one id; a route without a `topic`, without a call or with two; `params` that aren't the `Params` of what is called; an expression where none is allowed, or one that reads a name not in scope | `DSL_` diagnostics. A route that can never take a message, after one of its topic without a `condition`, is a `DSL_NO_EFFECT` warning                                                                                |
+| When the service starts | Connection settings that don't go together ([Connecting to Kafka](#connecting-to-kafka)); `sessionTimeout` with `groupProtocol = "consumer"`; two routes of a topic with different formats; a route whose failure settings don't go together                                                                                                                        | `Cannot build KafkaListener/Route 'placed' at index.tess:10:7: The route 'placed': retryCount is used only with onFailure = "skip" or "dead-letter": with "retry", a message is tried again until its run completes` |
+|                         | With `verify`, a topic or a dead-letter topic that doesn't exist                                                                                                                                                                                                                                                                                                    | `Cannot start KafkaListener 'fulfilment': the topic 'shop.ordrs' of the route 'placed' doesn't exist`                                                                                                                |
+|                         | Brokers it can't reach, within about 30 seconds, or credentials Kafka refuses                                                                                                                                                                                                                                                                                       | `KafkaListener 'fulfilment' could not connect to Kafka: broker transport failure`                                                                                                                                    |
+
+The listener writes these records to the system log:
+
+| Level           | Message                                                                                 | Data                                                                                                                |
+| --------------- | --------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `info`          | `The Kafka listener started`                                                            | `listener`, `group`, `topics`, `partitions`: those the group gave it, as `topic/partition`                          |
+| `info`          | `The Kafka listener is disabled, so it consumes nothing`                                | `listener`                                                                                                          |
+| `info`          | `Partitions were assigned`                                                              | `listener`, `partitions`                                                                                            |
+| `info`          | `Partitions were revoked`                                                               | `listener`, `partitions`, `lost`: whether the group took them without waiting, as from a member it couldn't reach   |
+| `warn`          | `The Kafka listener has no partitions yet, and goes on waiting for them`                | `listener`, `group`: after a minute without any, when the service starts anyway                                     |
+| `warn`          | `Runs were still going after the drain timeout`                                         | `listener`, `drainTimeout`, `partitions`                                                                            |
+| `warn`          | `The Kafka listener could not commit its offsets`                                       | `listener`, `partitions`, `error`. Their messages are handled again by whoever reads them next                      |
+| `warn`          | `The Kafka listener could not leave its group cleanly`                                  | `listener`, `error`                                                                                                 |
+| `warn`          | `KafkaListener 'fulfilment': sasl = "plain" without ssl sends the password unencrypted` | `listener`. When the service starts                                                                                 |
+| `warn`, `error` | `The Kafka client reported a problem`                                                   | `listener`, `message`: what the client that reads reports, at its level, such as a broker it lost and reconnects to |
+| `warn`          | `The Kafka client reported an error`                                                    | `listener`, `error`: what the client that sends dead letters reports, at most once a minute for one error           |
+| `error`         | `The Kafka listener could not send a message to its dead-letter topic, and tries again` | `listener`, `route`, `topic`, `message`: where it came from, as `topic/partition/offset`, `error`                   |
+| `error`         | `A Kafka message failed unexpectedly`                                                   | `listener`, `topic`, `partition`, `offset`, `error`, `stack`                                                        |
+| `info`          | `The Kafka listener stopped`                                                            | `listener`, `dropped`: the messages read ahead that hadn't started                                                  |
+
+#### Routes of a KafkaListener
+
+A topic a [KafkaListener](#kafkalistener) reads, which of its messages to take, and the workflow or agent to run for each. It takes an id.
+
+| Entry                           | Value                                                                                                               | Required         | Default | Expression  |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------- | ---------------- | ------- | ----------- |
+| `description`                   | String                                                                                                              |                  |         | —           |
+| `topic`                         | String: the topic it reads, by its exact name                                                                       | Yes              |         | At start    |
+| `condition`                     | `true` or `false`: whether it takes a message. Without it, it takes every message that no route before it took      |                  |         | Per message |
+| `format`                        | `json`, `text` or `base64`: how its topic's values are read                                                         |                  | `json`  | —           |
+| `keyFormat`                     | `json`, `text` or `base64`: how its topic's keys are read                                                           |                  | `text`  | —           |
+| `onFailure`                     | `retry`, `skip` or `dead-letter`: what happens to a message whose run fails, or that is rejected (below)            |                  | `retry` | —           |
+| `retryDelay`                    | Integer, milliseconds, 0 or more, before the first retry; each retry after it waits twice as long as the one before |                  | `1000`  | —           |
+| `maxRetryDelay`                 | Integer, milliseconds, 0 or more: the longest wait between two attempts                                             |                  | `60000` | —           |
+| `retryCount`                    | Integer, 0 or more: retries before `skip` or `dead-letter` give a message up. Not with `retry`                      |                  | `3`     | —           |
+| `deadLetter`                    | String: the topic to which `dead-letter` sends a message it gives up. Required with `dead-letter`, and only with it |                  |         | At start    |
+| `Workflow(@id)` or `Agent(@id)` | What it runs, with `params` from `config`, `message` and `session`                                                  | Yes, exactly one |         | Per message |
+
+```text
+KafkaListener(fulfilment)
+  Config
+    brokers = {{ config.kafka.brokers }}
+    groupId = "fulfilment"
+
+  Routes
+    Route(placed)
+      topic = "shop.orders"
+      condition = {{ message.headers.type === "OrderPlaced" }}
+      onFailure = "dead-letter"
+      deadLetter = "shop.orders.dead"
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+          items = {{ message.value.items }}
+
+    Route(cancelled)
+      topic = "shop.orders"
+      condition = {{ message.headers.type === "OrderCancelled" }}
+
+      Workflow(@stop-fulfilment)
+        params
+          orderId = {{ message.key }}
+```
+
+The routes of a message's topic are tried in the order the script gives them, and the first whose `condition` holds takes the message. A message no route takes is skipped: committed, with a `message.skipped` at `debug`. The routes of one topic read it alike, with the same `format` and `keyFormat`, since each message is read once, before a route takes it, so a message that can't be read is rejected by the first route of its topic.
+
+A message a route takes ends in one of these outcomes:
+
+- **`completed`**: its workflow or agent finished.
+- **`rejected`**: it can't be handled as it is, so running it again would only fail again: its key or value can't be read in its format (`format`), the route's `condition` threw (`condition`), its `params` can't be mapped (`mapping`), or its workflow or agent refused them (`parameters`).
+- **`failed`**: its workflow or agent failed.
+
+What happens next is the route's `onFailure`:
+
+| `onFailure`         | A run that failed                                                                                                                       | A message that was rejected                                                                                        |
+| ------------------- | --------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------ |
+| `retry`, by default | Runs again after `retryDelay`, then after twice as long each time, up to `maxRetryDelay`, until it completes, while its partition waits | Stops its partition: nothing after it is handled until a script handles it, or the group's offset is moved past it |
+| `skip`              | Runs again up to `retryCount` times, then is given up, and committed                                                                    | Is given up at once, and committed                                                                                 |
+| `dead-letter`       | Runs again up to `retryCount` times, then is sent to the topic `deadLetter` names, and committed                                        | Is sent to the topic `deadLetter` names at once, and committed                                                     |
+
+- **`retry` loses nothing.** A message is either handled or still in its topic, and the order of its partition holds, since the messages after it wait. A partition that waits shows as the group's lag, and in the app log, which has a `message.retried` for each attempt, and a `message.rejected` for a partition that stops.
+- **A partition that stopped** at a rejected message waits for the script to change, since a restart would reject the message again. A script that maps it, or gives the route an `onFailure` of `skip` or `dead-letter`, frees it. So does moving the group's offset past the message with Kafka's own tools, such as `kafka-consumer-groups.sh --reset-offsets`, while the service is stopped.
+- **`skip` loses the message**, unless someone sends it again from its topic, which keeps it until its retention ends. `message.failed` or `message.rejected` says so, at `error`.
+- **`dead-letter` parks the message.** It is sent to the dead-letter topic as it came, with its key, value and headers, and with these headers added, so that it can be looked into, and sent back once its cause is fixed:
+
+  | Header                                                                                                          | Value                                                                                                                               |
+  | --------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------- |
+  | `tessere.original.topic`, `tessere.original.partition`, `tessere.original.offset`, `tessere.original.timestamp` | Where it came from, and its timestamp, ISO 8601 in UTC                                                                              |
+  | `tessere.consumer.group`                                                                                        | The listener's group                                                                                                                |
+  | `tessere.route`                                                                                                 | The route that gave it up                                                                                                           |
+  | `tessere.reason`                                                                                                | `format`, `condition`, `mapping`, `parameters`, `workflow` or `agent`                                                               |
+  | `tessere.error`                                                                                                 | The error's code, if it has one, and its message, as `CODE: message`, or, for a rejected message, its problems: never a stack trace |
+  | `tessere.attempts`                                                                                              | How many times its workflow or agent ran: 0 for a rejected message                                                                  |
+
+  The message is committed only once the dead-letter topic has it. If the send fails, its partition waits, and the listener tries again, with the route's delays, writing each failure to the system log. A message sent to a dead-letter topic leaves the order of its key: the messages with the same key after it are handled while it waits there.
+
+- **A fault the script didn't cause**, such as an execution that can't be started, is written to the system log with its error, and reported as a `message.retried` with the reason `internal`. Whatever the route's `onFailure`, the message is handled again from the start after the route's delays, and its partition waits, so that no commit passes it.
+- **A rejection is an error** here, where the HTTP listener's `request.rejected` is `info`: a message's parameters come from its producer, as a request's come from its client, but no producer learns that its message was rejected, while a client gets its `400`.
+
 ### TestSuite
 
 The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. A draft, described in [the proposal](proposals/testing.md). [Manifest](../packages/components/test/manifest.yaml)
@@ -4186,12 +4464,10 @@ These packages declare blocks, but don't work yet, and the Standard Distribution
 | ---------------------------- | ------------------------------- |
 | `@tessere/listener-grpc`     | `GrpcListener`, `GrpcResponder` |
 | `@tessere/listener-graphql`  | `GraphqlListener`               |
-| `@tessere/listener-kafka`    | `KafkaListener`                 |
 | `@tessere/listener-postgres` | `PostgresListener`              |
 | `@tessere/listener-mongodb`  | `MongodbListener`               |
 | `@tessere/connector-grpc`    | `GrpcConnector`                 |
 | `@tessere/connector-graphql` | `GraphqlConnector`              |
-| `@tessere/connector-kafka`   | `KafkaConnector`                |
 | `@tessere/connector-amqp`    | `AmqpConnector`                 |
 | `@tessere/connector-redis`   | `RedisConnector`                |
 | `@tessere/sink-splunk`       | `SplunkSink`                    |
@@ -4355,6 +4631,22 @@ As for a schedule, a watcher's parameters come from the script and the change, n
 
 `problems` is a list: for `mapping`, one string, the error; for `parameters`, what the workflow found wrong, each with a `path` and a `message`. A run's events come in this order: `session.unmapped`, if the mapping failed; `run.started`; the events of the workflow or agent; and one of the three that end it. A change that no watcher handles has no event at all.
 
+### KafkaListener events
+
+Each message ends in exactly one of `message.skipped`, `message.completed`, `message.rejected` and `message.failed`, but for one still waiting to run again when the service stops, which ends in none. All of them have `topic`, `partition` and `offset`, and those of a message a route took have `route`, and `workflow` or `agent`, what it runs. None holds a key, a value or a header, which are the message's data, and none is public: no client follows the run.
+
+| Event               | Level   | When                                                                                               | Further data                                                                                                                                                  |
+| ------------------- | ------- | -------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                               | `error`. Comes first                                                                                                                                          |
+| `message.received`  | `debug` | A route took the message, before its parameters are mapped                                         |                                                                                                                                                               |
+| `message.skipped`   | `debug` | No route took it, and it is committed                                                              |                                                                                                                                                               |
+| `message.completed` | `info`  | Its workflow or agent finished, and it is committed                                                | `attempts`: how many times it ran; `duration`, in milliseconds                                                                                                |
+| `message.retried`   | `warn`  | Its workflow or agent failed, and runs again after `delay` milliseconds, while its partition waits | `reason`: `workflow`, `agent`, or `internal` for a fault the script didn't cause; `attempt`: the one that failed, from 1; `delay`                             |
+| `message.rejected`  | `error` | It can't be handled as it is                                                                       | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `stop`, `skip` or `dead-letter`; `deadLetter`: the topic, for `dead-letter` |
+| `message.failed`    | `error` | Its workflow or agent failed for the last time, under `skip` or `dead-letter`                      | `reason`: `workflow` or `agent`; `attempts`; `action`: `skip` or `dead-letter`; `deadLetter`; `duration`                                                      |
+
+A workflow or agent that fails reports its own error, in `workflow.failed` or `agent.failed`: the listener's events say which message it was, and what happens to it. With the reason `internal`, the error is in the system log. `problems` is a list: for `format`, `condition` and `mapping`, one string, what went wrong; for `parameters`, what the workflow found wrong, each with a `path` and a `message`. A message's events come in this order: `session.unmapped`, if the mapping failed; `message.received`, once a route took it, so not for a message rejected for its format or its condition; the events of each run of its workflow or agent, with a `message.retried` after each that runs again; and one of the events that end it. A message handled again after a fault the script didn't cause starts again from the first.
+
 ### AssertStep events
 
 | Event              | Level   | When                                    | Data                                                                                                                                                                                                  |
@@ -4479,6 +4771,15 @@ One for each operation and retry. None holds the value of a parameter or a docum
 | `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | `warn`  | An operation failed                                                     | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+### KafkaConnector events
+
+One for each step that sends. None holds a key, a value or a header.
+
+| Event            | Level   | When                                                 | Data                                                                                                                |
+| ---------------- | ------- | ---------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| `call.completed` | `debug` | Kafka has the step's messages                        | `topic`; `partition` and `offset`, of the first message; `count`, how many the step sent; `duration`                |
+| `call.failed`    | `warn`  | A step's send failed, or Kafka didn't answer in time | `topic`, `code`, `kafkaError`: Kafka's name for what went wrong, such as `NOT_ENOUGH_REPLICAS`; `error`; `duration` |
+
 The other blocks of the Standard Distribution emit no events of their own.
 
 ## Telemetry
@@ -4513,6 +4814,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [McpListener](#mcplistener)                                                                   | A request, `tools/call <tool>` or `tools/list`                                                                           | Server   |
 | [ScheduleListener](#schedulelistener)                                                         | A run, `schedule <id>`, which starts a trace of its own                                                                  | Internal |
 | [FilesystemListener](#filesystemlistener)                                                     | A run, `watch <id>` for its watcher, which starts a trace of its own                                                     | Internal |
+| [KafkaListener](#kafkalistener)                                                               | A message a route took, `process <topic>`, which continues the trace its producer sent                                   | Consumer |
 | [Workflow](#workflow)                                                                         | A run, `workflow <id>`, and each step that runs, `step <id>`, with `code.file.path` and `code.line.number`               | Internal |
 | [Agent](#agent)                                                                               | A run, `invoke_agent <id>`, and each tool it calls, `execute_tool <tool>`                                                | Internal |
 | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel), [BedrockModel](#bedrockmodel) | A call, `chat <model>`, with the tokens it used                                                                          | Client   |
@@ -4521,27 +4823,30 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector)                    | Each attempt of a statement, its operation and the query's id, `SELECT order-by-id`                                      | Client   |
 | [MongodbConnector](#mongodbconnector)                                                         | Each attempt of an operation, with its collection, `find orders`                                                         | Client   |
 | [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
+| [KafkaConnector](#kafkaconnector)                                                             | Each step's send, `send <topic>`                                                                                         | Producer |
 
-Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, and the HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
+Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, and a Kafka message that of its `traceparent` header. The HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call, and the KafkaConnector in the headers of each message it sends. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
 
 ### Metrics
 
-| Metric                                                                | What it measures                                                                                | Unit                        |
-| --------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------- |
-| `http.server.request.duration`                                        | Requests to an HTTP or OpenAPI listener                                                         | `s`                         |
-| `http.server.active_requests`                                         | Requests in progress                                                                            | `{request}`                 |
-| `http.client.request.duration`                                        | Attempts of an HttpConnector's or an OpenApiConnector's calls                                   | `s`                         |
-| `mcp.server.operation.duration`, `mcp.client.operation.duration`      | Requests to an McpListener, and an McpConnector's attempts                                      | `s`                         |
-| `db.client.operation.duration`                                        | Attempts of a PostgresConnector's, a MysqlConnector's or a MongodbConnector's operations        | `s`                         |
-| `db.client.connection.wait_time`                                      | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool | `s`                         |
-| `db.client.connection.count`, `db.client.connection.pending_requests` | A PostgresConnector's connections, idle or used, and the requests waiting for one               | `{connection}`, `{request}` |
-| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`       | Calls to a model, and the tokens they used, as input and output                                 | `s`, `{token}`              |
-| `tessere.workflow.duration`                                           | Runs of a workflow, with their outcome                                                          | `s`                         |
-| `tessere.agent.duration`                                              | Runs of an agent                                                                                | `s`                         |
-| `tessere.listener.run.duration`                                       | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
-| `tessere.schedule.runs.skipped`                                       | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
+| Metric                                                                  | What it measures                                                                                | Unit                        |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------- |
+| `http.server.request.duration`                                          | Requests to an HTTP or OpenAPI listener                                                         | `s`                         |
+| `http.server.active_requests`                                           | Requests in progress                                                                            | `{request}`                 |
+| `http.client.request.duration`                                          | Attempts of an HttpConnector's or an OpenApiConnector's calls                                   | `s`                         |
+| `mcp.server.operation.duration`, `mcp.client.operation.duration`        | Requests to an McpListener, and an McpConnector's attempts                                      | `s`                         |
+| `db.client.operation.duration`                                          | Attempts of a PostgresConnector's, a MysqlConnector's or a MongodbConnector's operations        | `s`                         |
+| `db.client.connection.wait_time`                                        | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool | `s`                         |
+| `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one               | `{connection}`, `{request}` |
+| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                 | `s`, `{token}`              |
+| `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                          | `s`                         |
+| `tessere.agent.duration`                                                | Runs of an agent                                                                                | `s`                         |
+| `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
+| `messaging.process.duration`                                            | Messages a KafkaListener's routes took, with their outcome                                      | `s`                         |
+| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's sends, and the messages they sent                                            | `s`, `{message}`            |
+| `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
 
-Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, status codes and outcomes, never a session or a value of a request.
+Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, status codes and outcomes, never a session or a value of a request.
 
 ## Diagnostics
 

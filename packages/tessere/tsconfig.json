@@ -19,6 +19,9 @@
       "path": "../components/connector-http"
     },
     {
+      "path": "../components/connector-kafka"
+    },
+    {
       "path": "../components/connector-mcp"
     },
     {
@@ -47,6 +50,9 @@
     },
     {
       "path": "../components/listener-http"
+    },
+    {
+      "path": "../components/listener-kafka"
     },
     {
       "path": "../components/listener-mcp"
@@ -79,10 +85,10 @@
       "path": "../components/sink-otel"
     },
     {
-      "path": "../components/test"
+      "path": "../components/telemetry-otel"
     },
     {
-      "path": "../components/telemetry-otel"
+      "path": "../components/test"
     },
     {
       "path": "../components/workflow"

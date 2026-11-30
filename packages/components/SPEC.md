@@ -44,6 +44,10 @@ const handler = new Handler({ workflow: call, responders: [new HttpResponder({ i
 
 So that a call site never passes `undefined` for a value it doesn't give, and arguments of the same type, such as the resolvers of a responder's `condition`, `headers` and `body`, can't be swapped without the compiler noticing. `project`, `workflow` and `listener-http` follow this, with the types the OpenAPI listener takes from the HTTP listener; other components move to it when they are next changed.
 
+## Install scripts
+
+A component's dependencies are installed without running their install scripts where a distribution's image installs them, as its Dockerfile does ([packages/tessere/SPEC.md](../tessere/SPEC.md#4-docker-image)), and wherever npm 12 or later hasn't been told to allow them. A component that needs a dependency's install script, such as one that downloads a native binary, names the dependency in its `package.json`, as `"tessere": { "installScripts": ["<package>"] }`, so that the image runs that script, and no other. It makes the dependency optional (`optionalDependencies`), so that a platform where the script fails still installs the distribution, and loads it when it is first used, never when the component is imported, so that a script that doesn't use the component runs without it. When it can't be loaded, the component fails with an error that says how to run the script. `@tessere/kafka` does so for Kafka's client.
+
 ## Unit tests
 
 Each module of a component has its own unit tests, beside it in `src/` (NFR-015). For components this means:

@@ -2,7 +2,7 @@
 
 Status: draft, 2026-11-28.
 
-This proposal describes how Tessere's npm packages, and the Standard Distribution's image, are versioned and released. It covers four things: which registry the packages are published to; how version numbers move across the 47 packages of the monorepo; when a change bumps the major, minor or patch number; and how a pull request that changes several packages becomes a release. It resolves [OQ-15, versioning minor versions](../../SPEC.md#oq-15-versioning-minor-versions).
+This proposal describes how Tessere's npm packages, and the Standard Distribution's image, are versioned and released. It covers four things: which registry the packages are published to; how version numbers move across the 50 packages of the monorepo; when a change bumps the major, minor or patch number; and how a pull request that changes several packages becomes a release. It resolves [OQ-15, versioning minor versions](../../SPEC.md#oq-15-versioning-minor-versions).
 
 It is written for the people who review changes to the [specification](../../SPEC.md), and for the maintainers who will run releases. Nothing here is a requirement yet. Section 16 says what would change in the specification if the proposal is accepted.
 
@@ -33,7 +33,7 @@ It is written for the people who review changes to the [specification](../../SPE
 - **Changesets.** A pull request that changes what a package publishes adds a changeset: a small file that names each package it changes, the level of the change, and the line for the changelog. A bot collects the pending changesets into one "Version Packages" pull request. Merging that pull request releases.
 - **Fix forward.** A published version can never be changed or reused. A faulty release is followed by a fixed one and deprecated, never unpublished.
 - **The image's `:latest` becomes the latest release.** Builds of `main` are tagged `:main` and `:sha-<commit>`, and releases are tagged with their version.
-- **Two fixes before the first publish.** The packages' ranges on each other, `^0`, admit incompatible versions and must be corrected. The 11 placeholder components stay unpublished until they have an implementation.
+- **Two fixes before the first publish.** The packages' ranges on each other, `^0`, admit incompatible versions and must be corrected. The 9 placeholder components stay unpublished until they have an implementation.
 
 ## 2. Where things stand
 
@@ -72,7 +72,7 @@ OQ-15 offers two ways to version within a major:
 - **Major only**, the rule today: a package releases when it changes, so numbers differ from package to package.
 - **Fully in step**: every release bumps every package to one number.
 
-The proposal is fully in step. Every release publishes all 47 packages, or 36 while the placeholders of section 10 stay private, at one version.
+The proposal is fully in step. Every release publishes all 50 packages, or 41 while the placeholders of section 10 stay private, at one version.
 
 Here is why:
 
@@ -208,10 +208,10 @@ The fix is `^0.1.0` throughout, as VER-004 and CONTRIBUTING already say. From th
 
 ## 10. Packages that aren't ready
 
-11 components contain only placeholder classes for the types in their manifests:
+9 components contain only placeholder classes for the types in their manifests:
 
-- `connector-amqp`, `connector-graphql`, `connector-grpc`, `connector-kafka` and `connector-redis`;
-- `listener-graphql`, `listener-grpc`, `listener-kafka`, `listener-mongodb` and `listener-postgres`;
+- `connector-amqp`, `connector-graphql`, `connector-grpc` and `connector-redis`;
+- `listener-graphql`, `listener-grpc`, `listener-mongodb` and `listener-postgres`;
 - `sink-splunk`.
 
 Publishing them would put packages on npm whose classes do nothing, and in step every release would publish them again.
@@ -229,7 +229,7 @@ A component becomes public in the release that first implements it.
 | Area                   | Change                                                                                                                                                                                                                   | Files                                                                                                     |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------- |
 | Ranges                 | `^0` becomes `^0.1.0` (section 9)                                                                                                                                                                                        | 35 `package.json`, `package-lock.json`                                                                    |
-| Placeholder components | `"private": true` (section 10)                                                                                                                                                                                           | 11 `package.json`, [packages/components/SPEC.md](../../packages/components/SPEC.md)                       |
+| Placeholder components | `"private": true` (section 10)                                                                                                                                                                                           | 9 `package.json`, [packages/components/SPEC.md](../../packages/components/SPEC.md)                        |
 | Changesets             | `@changesets/cli` and `@changesets/changelog-github` as root devDependencies; one fixed group of all `@tessere/*` packages; internal ranges updated on each release; private packages versioned but not tagged           | `.changeset/config.json`, `.changeset/README.md`, `package.json`                                          |
 | Versioning             | `npm run version:packages`: `changeset version`, then the lockfile with the pinned npm, then Prettier on what changed                                                                                                    | `scripts/version.mjs`                                                                                     |
 | Checks                 | The `changesets` lint step, and the CI check on pull requests (section 6)                                                                                                                                                | `scripts/check-changesets.mjs`, `scripts/lint.mjs`                                                        |

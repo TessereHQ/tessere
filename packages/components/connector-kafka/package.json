@@ -1,7 +1,7 @@
 {
   "name": "@tessere/connector-kafka",
   "version": "0.1.0",
-  "description": "Kafka connector component for Tessere.",
+  "description": "Kafka connector for Tessere: sends messages to Kafka topics.",
   "keywords": [
     "tessere",
     "microservices",
@@ -43,5 +43,9 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/kafka": "^0"
   }
 }

@@ -78,6 +78,13 @@ Project
     // it is a secret as a whole.
     mongodb
       uri = %secret(MONGODB_URI)%
+    // Where Kafka is, and who the service signs in as. brokers is one
+    // host:port, or several with commas between them, as KAFKA_BROKERS
+    // holds them.
+    kafka
+      brokers = %env(KAFKA_BROKERS, "localhost:9092")%
+      user = %env(KAFKA_USER, "my-service")%
+      password = %secret(KAFKA_PASSWORD)%
 
   // This is where an end-user can configure the application logger: from which
   // level it is written, how each record is written, and where to. Without this
@@ -362,6 +369,39 @@ Project
     Config
       root = {{ `${config.files_root}/reference` }}
       readOnly = true
+
+    /*
+    KafkaConnector sends messages to the topics of a Kafka cluster. A
+    ConnectorStep's options name the topic, and give the message: its key,
+    its value and its headers, which the connector writes as format and
+    keyFormat say, JSON and text by default. Kafka writes each message once,
+    in order, and the step stores where: its partition and offset. A topic
+    that doesn't exist fails the step, as KAFKA_UNKNOWN_TOPIC: the connector
+    never has Kafka create one. No key, value or header is in its events.
+    */
+  KafkaConnector(my-events)
+    description = "The shop's events, for the services that follow them"
+
+    Config
+      brokers = {{ config.kafka.brokers }}
+      // Encrypted, with the brokers' certificates checked against the
+      // authorities Node.js trusts, since sslCa doesn't name one, and signed
+      // in with SCRAM: plain, scram-sha-256 or scram-sha-512.
+      ssl = "verify"
+      sasl = "scram-sha-512"
+      user = {{ config.kafka.user }}
+      password = {{ config.kafka.password }}
+      // The name it gives Kafka, its id if not given.
+      clientId = "my-service"
+      // none, gzip, snappy, lz4 or zstd.
+      compression = "zstd"
+      // Milliseconds a send may take, the client's own retries included,
+      // 30000 if not given. A step that fails with KAFKA_TIMEOUT may have
+      // sent its message, so nothing sends it again.
+      timeout = 10_000
+      // Whether it connects and signs in when the service starts, so that a
+      // broker it can't reach stops the start. true if not given.
+      verify = true
 
   // Everything that applies to connectors also applies to listeners.
   /*
@@ -1141,6 +1181,104 @@ Project
           params
             name = {{ file.name }}
 
+  // The KafkaListener consumes the messages of Kafka topics, as a member of
+  // a consumer group: Kafka gives each partition of the group's topics to
+  // one member, so the instances of the service, and its workers, share
+  // them, and none needs turning off. Each Route reads a topic, and the
+  // first route of a message's topic whose condition holds takes it, and
+  // runs its one workflow or agent, in an execution of its own, with the
+  // message as `message`: its `topic`, `partition`, `offset`, `key`,
+  // `value`, `headers` and `timestamp`. A message no route takes is
+  // skipped. The messages of a partition are handled one after another,
+  // and each is committed once it has been handled, so none is lost; after
+  // a crash one can be handled twice, so the workflows it runs should be
+  // safe to repeat. Nobody waits for a run: how each message ended is in
+  // the app log, as message.completed, message.rejected or message.failed.
+  KafkaListener(storefront)
+    description = "What the storefront announces"
+
+    Config
+      brokers = {{ config.kafka.brokers }}
+      ssl = "verify"
+      sasl = "scram-sha-512"
+      user = {{ config.kafka.user }}
+      password = {{ config.kafka.password }}
+      // The group the instances share. Each listener has one of its own.
+      groupId = "my-service-storefront"
+      // Where a group that has read nothing yet starts: latest, the
+      // default, with the messages that come next, or earliest, with the
+      // oldest Kafka holds.
+      startFrom = "earliest"
+      // classic, the default, or consumer, the protocol of Kafka 4.0 and
+      // later, whose brokers set the session timeout. With classic, a
+      // member that sends no heartbeat for sessionTimeout milliseconds,
+      // 45000 if not given, loses its partitions to the others.
+      groupProtocol = "classic"
+      sessionTimeout = 30_000
+      // Messages handled at the same time, each of a partition of its own,
+      // 10 if not given.
+      concurrency = 4
+      // Milliseconds the runs in progress get to finish when the service
+      // stops, or when the group gives their partitions to another member.
+      drainTimeout = 30_000
+
+    // The session of each message, from the message.
+    Session
+      correlationId = {{ message.headers["correlation-id"] ?? util.uuid() }}
+
+    Routes
+      Route(order-placed)
+        description = "Reserves the stock of an order the storefront took"
+        topic = "storefront.orders"
+        // The messages of a topic are told apart here by a header.
+        condition = {{ message.headers.type === "OrderPlaced" }}
+        // How the topic's values and keys are read: json, text or base64.
+        // The routes of one topic read it alike.
+        format = "json"
+        keyFormat = "text"
+        // A run that fails runs again after retryDelay milliseconds, then
+        // twice as long each time, up to maxRetryDelay. With dead-letter,
+        // after retryCount retries, the message is sent to the deadLetter
+        // topic as it came, with headers that say where it came from and
+        // why, and the messages after it go on. A message that can't be
+        // handled as it is, such as one that isn't JSON, goes there at once.
+        onFailure = "dead-letter"
+        retryDelay = 500
+        maxRetryDelay = 10_000
+        retryCount = 5
+        deadLetter = "storefront.orders.dead"
+
+        Workflow(@reserve-stock)
+          params
+            item = {{ message.value.item }}
+            quantity = {{ message.value.quantity }}
+
+      // Without onFailure, a run that fails runs again until it completes,
+      // while the messages after it in its partition wait, so that nothing
+      // is lost and the order holds; the listener's other partitions go on.
+      // A message that can't be handled as it is stops its partition, until
+      // the script handles it.
+      Route(order-cancelled)
+        topic = "storefront.orders"
+        condition = {{ message.headers.type === "OrderCancelled" }}
+
+        Workflow(@cancel-order)
+          params
+            id = {{ message.value.order }}
+
+      // A route can run an agent, whose result is kept as agent. This
+      // topic's values are texts, the names of what customers asked about.
+      // skip gives a message up after its retries, and commits it.
+      Route(packing-question)
+        topic = "storefront.questions"
+        format = "text"
+        onFailure = "skip"
+        retryCount = 1
+
+        Agent(@packaging-advisor)
+          params
+            item = {{ message.value }}
+
   // Agents: workflows whose steps a model chooses at run time, rather than
   // the author. The same rules that apply to connectors and listeners apply
   // to agents, which are blocks of any type of kind "agent" in the
@@ -1513,6 +1651,55 @@ Project
           params
             order = {{ params.id }}
             type = "cancelled"
+
+      // The cancellation, announced to the services that follow the shop's
+      // orders. The order's id is the key, so that its messages go to one
+      // partition, and are read in the order they were sent. The value is
+      // written as data, and sent as its JSON.
+      ConnectorStep(announced)
+        condition = {{ state.cancel.row !== null }}
+        connector = @my-events
+        options
+          topic = "shop.orders"
+          key = {{ String(params.id) }}
+          value
+            order = {{ params.id }}
+            status = "cancelled"
+          headers
+            type = "OrderCancelled"
+
+  // A workflow that sends several messages in one step: messages, a list,
+  // in place of the step's own key, value, headers and partition. Each is
+  // sent as a message of its own, all at once, and the step stores where
+  // each was written, in order, as messages. They are not one transaction:
+  // if one fails, the step fails, and its error says how many were written.
+  Workflow(announce-prices)
+    description = "Announces new prices, one message for each item"
+
+    Params
+      prices:
+        minItems = 1
+        - item: string
+          price: number
+            minimum = 0
+
+    Result
+      announced: integer
+
+      resolver = {{ ({ announced: state.prices.messages.length }) }}
+
+    Steps
+      ConnectorStep(prices)
+        connector = @my-events
+        options
+          topic = "shop.prices"
+          // How values and keys are written: json, the default for values;
+          // text, the default for keys; or base64, for bytes given in
+          // Base64. A message can also give a partition, to go there rather
+          // than where its key sends it.
+          format = "json"
+          keyFormat = "text"
+          messages = {{ params.prices.map((price) => ({ key: price.item, value: price, headers: { type: 'PriceChanged' } })) }}
 
   // A workflow that a schedule runs. It is given the day it is about,
   // rather than reading the current time, so that running it again for a

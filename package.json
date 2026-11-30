@@ -67,6 +67,7 @@
     "@parcel/watcher": false,
     "esbuild@0.28.2": true,
     "unrs-resolver": false,
-    "fsevents": false
+    "fsevents": false,
+    "@confluentinc/kafka-javascript": true
   }
 }

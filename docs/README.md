@@ -22,6 +22,7 @@ The [examples](../examples):
 - [hello-schedule](../examples/hello-schedule/index.tess), the smallest scheduled service, whose workflows run on a timetable of cron expressions;
 - [hello-postgres](../examples/hello-postgres/index.tess), [hello-mysql](../examples/hello-mysql/index.tess) and [hello-mongodb](../examples/hello-mongodb/index.tess), the smallest services that read and write a database, each with a `compose.yaml` that starts one;
 - [hello-files](../examples/hello-files/index.tess), the smallest service that handles files, whose workflow turns each order dropped into an inbox into a receipt, and whose routes show that no path can leave its root;
+- [hello-kafka](../examples/hello-kafka/index.tess), the smallest service on Kafka, whose HTTP routes send orders to a topic and whose listener reads them back and fulfils them, sending what it can't handle to a dead-letter topic, with a `compose.yaml` that starts a Kafka of one broker;
 - [logging](../examples/logging), which shows what a service logs, and how a script shapes its app log;
 - [tea-shop](../examples/tea-shop), a small shop whose workflows run steps at once and one after another in bundles, call other workflows, and wait, laid out in several files and bundled into one;
 - [extended](../examples/extended/index.tess), which shows every feature of the language with a distribution of its own, [services.yaml](../examples/extended/services.yaml). It validates, but uses parts that don't run yet.

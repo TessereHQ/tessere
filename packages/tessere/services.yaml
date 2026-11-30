@@ -33,6 +33,8 @@ components:
   - '@tessere/test'
   - '@tessere/connector-openapi'
   - '@tessere/sink-otel'
+  - '@tessere/connector-kafka'
+  - '@tessere/listener-kafka'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

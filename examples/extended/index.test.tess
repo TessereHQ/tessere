@@ -26,6 +26,7 @@ TestSuite
     PG_PASS = "unused"
     MYSQL_PASS = "unused"
     MONGODB_URI = "mongodb://unused"
+    KAFKA_PASSWORD = "unused"
     // A directory that doesn't exist: the filesystem listener is never
     // started, so it never looks.
     FILES_ROOT = "/tmp/tessere-tests-never-read"
@@ -432,6 +433,98 @@ TestSuite
     Expect
       result
         reserved = true
+
+  // A workflow that sends messages to Kafka: the mock's call is an example
+  // of what the step sends, and its response what Kafka gives back, which
+  // is checked against what the KafkaConnector declares.
+  Test(announces-prices)
+    Mocks
+      Connector(@my-events)
+        Call
+          times = 1
+          request
+            topic = "shop.prices"
+          response
+            topic = "shop.prices"
+            partition = 0
+            offset = 41
+            messages
+              - partition = 0
+                offset = 41
+              - partition = 2
+                offset = 17
+
+    Workflow(@announce-prices)
+      params
+        prices
+          - item = "green-tea"
+            price = 4.5
+          - item = "black-tea"
+            price = 3.75
+
+    Expect
+      result
+        announced = 2
+
+  // A Kafka listener: the test sends it one message, as it would read it,
+  // and the reply says which route took it, how its run ended, and what the
+  // listener would do next: commit, retry, stop, skip or dead-letter.
+  // Nothing is committed, run again or sent, so no Kafka is needed.
+  Test(a-placed-order-reserves-its-stock)
+    Mocks
+      Workflow(@reserve-stock)
+        Call
+          times = 1
+          params
+            item = "green-tea"
+            quantity = 2
+          result
+            reserved = true
+
+    Listener(@storefront)
+      event
+        topic = "storefront.orders"
+        key = "o-1"
+        headers
+          type = "OrderPlaced"
+        value
+          item = "green-tea"
+          quantity = 2
+
+    Expect
+      reply
+        route = "order-placed"
+        outcome = "completed"
+        action = "commit"
+        result
+          reserved = true
+
+  // attempt says which attempt of the message this is: the route runs a
+  // failed run again five times, and its sixth attempt is its last, after
+  // which the message goes to the dead-letter topic.
+  Test(an-order-that-keeps-failing-is-parked)
+    Mocks
+      Workflow(@reserve-stock)
+        Call
+          error
+            message = "The warehouse is down"
+
+    Listener(@storefront)
+      event
+        topic = "storefront.orders"
+        headers
+          type = "OrderPlaced"
+        value
+          item = "green-tea"
+          quantity = 2
+        attempt = 6
+
+    Expect
+      reply
+        route = "order-placed"
+        outcome = "failed"
+        action = "dead-letter"
+        deadLetter = "storefront.orders.dead"
 
   // A schedule: the params it gives the workflow it runs, from the day it
   // was due.

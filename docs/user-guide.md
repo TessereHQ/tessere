@@ -27,6 +27,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Working with files](#working-with-files)
 - [Working with a database](#working-with-a-database)
+- [Working with Kafka](#working-with-kafka)
 - [Agents](#agents)
 - [Testing scripts](#testing-scripts)
 
@@ -111,8 +112,10 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 Tessere needs Node.js 24 or later. Install the `@tessere/tessere` npm package globally to get the `tessere` command:
 
 ```bash
-npm install -g @tessere/tessere
+npm install -g @tessere/tessere --allow-scripts=@confluentinc/kafka-javascript
 ```
+
+`--allow-scripts` lets one package run its install script: the client of the [Kafka listener and connector](#working-with-kafka), whose script downloads its native binary for your platform from GitHub. npm 12 runs a package's install script only when it is allowed; npm 11, which Node.js 24 comes with, runs it all the same, and warns. Without the binary, Tessere installs and runs, and only a script with a Kafka block fails to start, saying how to run the client's script later: `npm rebuild -g --allow-scripts=@confluentinc/kafka-javascript @confluentinc/kafka-javascript`. The [image](#with-docker) has the binary.
 
 Running `tessere` without arguments lists its commands, and `tessere --version` names the distribution and its version. To work from a checkout of the Tessere repository instead, follow [Set up](tutorial.md#1-set-up) in the tutorial.
 
@@ -845,9 +848,10 @@ A **listener** receives requests from outside and starts workflows. This section
 | `OpenApiListener`    | A request of an OpenAPI document's operations arrives | [Serving an OpenAPI document](#serving-an-openapi-document)                       |
 | `ScheduleListener`   | A schedule is due                                     | [Running workflows on a schedule](#running-workflows-on-a-schedule)               |
 | `FilesystemListener` | A file is created, changed or deleted                 | [Working with files](#working-with-files)                                         |
+| `KafkaListener`      | A message arrives on a Kafka topic                    | [Working with Kafka](#working-with-kafka)                                         |
 | `McpListener`        | An agent elsewhere calls a tool                       | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
-> **Not available yet.** Listeners for other protocols, such as gRPC, GraphQL and Kafka, are planned. Their packages exist, but don't work yet.
+> **Not available yet.** Listeners for other protocols, such as gRPC and GraphQL, are planned. Their packages exist, but don't work yet.
 
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
@@ -1258,7 +1262,7 @@ The [Reference](reference.md#openapilistener) says which parts of a document the
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has seven:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has eight:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
@@ -1267,10 +1271,11 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
 - `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
 - `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
+- `KafkaConnector` sends messages to Kafka topics ([Working with Kafka](#working-with-kafka)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
-> **Not available yet.** Connectors for other systems, such as message queues, are planned.
+> **Not available yet.** Connectors for other systems, such as AMQP brokers and Redis, are planned.
 
 ### Calling an HTTP API
 
@@ -1892,6 +1897,153 @@ Where MongoDB differs from the SQL connectors:
 To try it, start the database of [examples/hello-mongodb](../examples/hello-mongodb/index.tess) with its [compose.yaml](../examples/hello-mongodb/compose.yaml), and run the example. The [Reference](reference.md#mongodbconnector) lists every operation, setting and code.
 
 > The MongoDB connector is a draft, described in [its proposal](proposals/mongodb.md).
+
+## Working with Kafka
+
+[Apache Kafka](https://kafka.apache.org) keeps streams of messages, in **topics**, for any number of services to read. A topic is split into **partitions**, each an ordered log: Kafka appends a message to one partition, at its next **offset**, and keeps it until the topic's retention ends, whether anyone has read it or not. A message has a **key**, a **value** and **headers**. Its key decides its partition, so the messages with one key, such as those of one order, stay in the order they were sent.
+
+Two blocks work with Kafka: a `KafkaConnector` sends messages for workflows, and a `KafkaListener` runs a workflow for each message of the topics it reads. Both take the same settings to connect:
+
+```text
+Config
+  kafka
+    brokers = %env(KAFKA_BROKERS, "localhost:9092")%
+
+KafkaConnector(shop-events)
+  Config
+    brokers = {{ config.kafka.brokers }}
+
+KafkaListener(fulfilment)
+  Config
+    brokers = {{ config.kafka.brokers }}
+    groupId = "fulfilment"
+
+  Routes
+    Route(placed)
+      topic = "shop.orders"
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+```
+
+To try them, run [examples/hello-kafka](../examples/hello-kafka/index.tess). Its Compose file starts a Kafka of one broker, with the example's topics, and the service takes orders over HTTP, sends each to a topic, and fulfils it as it reads it back.
+
+> The Kafka listener and connector are drafts, described in [the proposal](proposals/kafka.md).
+
+### Connecting to Kafka
+
+`brokers` names one broker or more, as `host:port`, from which the client finds the rest of the cluster: a list, or a text with commas between them, as an environment variable holds them. A Kafka on your machine, such as the example's, needs nothing else. A cluster that encrypts its connections, or asks who you are, takes more:
+
+```text
+Config
+  kafka
+    brokers = %env(KAFKA_BROKERS)%
+    user = %env(KAFKA_USER)%
+    password = %secret(KAFKA_PASSWORD)%
+
+KafkaConnector(shop-events)
+  Config
+    brokers = {{ config.kafka.brokers }}
+    ssl = "verify"
+    sasl = "scram-sha-512"
+    user = {{ config.kafka.user }}
+    password = {{ config.kafka.password }}
+```
+
+`ssl = "verify"` encrypts, and checks the brokers' certificates against the authorities Node.js trusts, or the one `sslCa` gives; `require` encrypts without checking them, as a test cluster with a certificate of its own may need. `sasl` signs in with `user` and `password`, as the cluster asks: `plain`, `scram-sha-256` or `scram-sha-512`. Brokers that know their clients by certificate take `sslCert` and `sslKey`. [Connecting to Kafka](reference.md#connecting-to-kafka) in the Reference lists the settings, and the mistakes that stop the service from starting.
+
+Kafka's client is native code, which npm installs with a script of the client's own; [Installing Tessere](#installing-tessere) says how to let it run.
+
+### Sending messages
+
+A `ConnectorStep` gives the topic and the message in its `options`:
+
+```text
+ConnectorStep(placed)
+  connector = @shop-events
+  options
+    topic = "shop.orders"
+    key = {{ params.orderId }}
+    value
+      orderId = {{ params.orderId }}
+      items = {{ params.items }}
+    headers
+      type = "OrderPlaced"
+      correlation-id = {{ params.correlationId }}
+```
+
+The value is sent as its JSON, unless `format` says `text`, for a text sent as it is, or `base64`, for bytes given in Base64. The key is sent as text, unless `keyFormat` says otherwise. The key keeps messages in order: Kafka puts the messages with one key in one partition, the one Kafka's Java client would choose, so a service written in another language reads them in the order they were sent. A message without a key goes to any partition. With `messages`, a list of messages, each with its own `value`, `key` and `headers`, one step sends several to its topic at once.
+
+The step stores where Kafka wrote the message: its `partition` and `offset`. When it completes, Kafka has the message: every replica that must have it has it, and it was written once, even if the client had to send it again. A step that fails didn't send its message, except one that fails with `KAFKA_TIMEOUT`: whether Kafka has its message isn't known, so the connector doesn't try it again for you. The connector never creates a topic, so a step that sends to one that doesn't exist fails with `KAFKA_UNKNOWN_TOPIC`. Create topics with Kafka's own tools, as the example's Compose file does.
+
+### Reading messages
+
+A `KafkaListener` is a member of a **consumer group**, which its `groupId` names. Kafka gives each partition of the group's topics to one member of the group, and keeps, for each partition, the offset up to which the group has handled it: its **committed offset**. So every instance of a service shares the work, and a service that restarts goes on where it left off. A group that has handled nothing starts with the messages that come next, or, with `startFrom = "earliest"`, with the oldest Kafka holds.
+
+Each `Route` reads a topic. The first route of a message's topic whose `condition` holds takes the message, and runs its workflow or agent, with `params` from the message:
+
+```text
+KafkaListener(fulfilment)
+  Config
+    brokers = {{ config.kafka.brokers }}
+    groupId = "fulfilment"
+
+  Session
+    correlationId = {{ message.headers["correlation-id"] }}
+
+  Routes
+    Route(placed)
+      topic = "shop.orders"
+      condition = {{ message.headers.type === "OrderPlaced" }}
+
+      Workflow(@fulfil-order)
+        params
+          orderId = {{ message.value.orderId }}
+          items = {{ message.value.items }}
+
+    Route(cancelled)
+      topic = "shop.orders"
+      condition = {{ message.headers.type === "OrderCancelled" }}
+
+      Workflow(@stop-fulfilment)
+        params
+          orderId = {{ message.key }}
+```
+
+A run reads the message as `message`: its `topic`, `partition`, `offset`, `key`, `value`, `headers` and `timestamp`. Its value is read as JSON, unless its route's `format` says `text` or `base64`, and its key as text. A message that no route takes is skipped. Nobody waits for a run, so each message ends with an event in the app log: `message.completed`, `message.rejected` or `message.failed`, or `message.skipped`, at `debug`.
+
+How messages are handled:
+
+- **In order, partition by partition.** The messages of a partition are handled one after another, and up to `Config.concurrency` at once, 10 by default, each of a different partition. A topic with more partitions spreads its messages over more runs, and more instances.
+- **At least once.** The listener commits a message's offset only once it has handled the message, so no message is lost, but one can be handled twice: after a crash, or when the group gave its partition to another member while it was still running. Make the workflow safe to run twice for the same message, by keying what it does on an id the message holds, such as the order's, or on `message.topic`, `message.partition` and `message.offset`.
+- **When partitions move** to another member, as when an instance starts or stops, the listener lets the runs of the partitions it gives up finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, and commits them before they go.
+
+### When a message can't be handled
+
+A message can go wrong in two ways. Its run can fail, as when a database is down, and running it again may work. Or it can be **rejected**: its value isn't JSON, its parameters don't fit the workflow's `Params`, and so on, so running it again would only fail again. A route's `onFailure` says what happens then:
+
+- **`retry`**, the default, loses nothing. A run that fails runs again after a second, then two, four and so on, up to a minute (`retryDelay`, `maxRetryDelay`), until it completes, while the messages after it in its partition wait. A rejected message stops its partition: the listener's other partitions go on, but this one waits until the script handles the message, or someone moves the group's offset past it with Kafka's tools.
+- **`skip`** runs a message that failed again, up to `retryCount` times, 3 by default, and then gives it up, as it gives up a rejected message at once.
+- **`dead-letter`** does the same, but first sends the message to the topic `deadLetter` names, as it came, with headers that say where it came from and why, such as `tessere.original.topic`, `tessere.reason` and `tessere.error`. Someone can then look into it, and send it back once its cause is fixed.
+
+```text
+Route(placed)
+  topic = "shop.orders"
+  condition = {{ message.headers.type === "OrderPlaced" }}
+  onFailure = "dead-letter"
+  retryCount = 2
+  deadLetter = "shop.orders.dead"
+  …
+```
+
+`retry` suits messages that must be handled in order, and whose failures pass, such as a database that restarts. `dead-letter` suits messages that can be handled one by one, so that one bad message doesn't hold up the rest. The app log says what happens to each message: a `message.retried` at `warn` for each run that runs again, and a `message.rejected` or `message.failed` at `error` for a message that stops its partition or is given up ([KafkaListener events](reference.md#kafkalistener-events)).
+
+To test a workflow that sends messages, mock its connector. To test a route, send its listener a message, which runs the route once and says what the listener would do next, without a Kafka ([Testing a listener](testing.md#testing-a-listener)).
+
+### Reading topics on several instances
+
+Every instance of a service runs its `KafkaListener`, and so does every one of its [workers](#running-on-several-workers). Each is a member of the same group, so Kafka shares the partitions between them: unlike a schedule or a watched directory, nothing needs turning off. A topic with fewer partitions than its group has members leaves the members beyond them idle. Give each `KafkaListener` a `groupId` of its own: two listeners in one group share the messages of their topics, rather than each reading all of them.
 
 ## Agents
 

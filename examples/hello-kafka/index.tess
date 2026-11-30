@@ -1,0 +1,341 @@
+/*
+The smallest service on Kafka: an HTTP API whose requests post messages to a
+topic, through a KafkaConnector, and a KafkaListener that reads the messages
+back and fulfils each order.
+
+  POST /orders              announces an order, as a message of type OrderPlaced
+  POST /orders/{id}/cancel  announces that it was cancelled, as OrderCancelled
+  POST /orders/raw          posts its body as it is, as text: a message the
+                            listener can't read as JSON, which it moves to
+                            the dead-letter topic
+
+Each message is keyed by its order's id, so the messages of one order go to one
+partition, and are read in the order they were sent. The request's
+x-correlation-id header, or else a new id, goes with the message as its
+correlation-id header, so that the app log's records of the request and of
+the message's handling share it.
+
+Start Kafka with Docker Compose: one broker, with the topics shop.orders and
+shop.orders.dead:
+  docker compose -f examples/hello-kafka/compose.yaml up -d --wait
+
+Then run the service:
+  tessere run --script examples/hello-kafka/index.tess
+
+And try it, or use the RESTClient script in this directory:
+  curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"orderId": "o-1", "customer": "ada", "items": [{"sku": "tea", "quantity": 2}]}'
+  curl -X POST localhost:8080/orders/o-1/cancel
+  curl -X POST localhost:8080/orders/raw -H 'content-type: text/plain' -d 'not an order'
+
+The terminal shows what happens to each message: the workflows' own records,
+such as "Picking an order", and the listener's, such as "A message was
+handled". To watch the messages on the topics themselves, see compose.yaml.
+
+To stop Kafka use:
+  docker compose -f examples/hello-kafka/compose.yaml down
+*/
+Project
+  title = "Hello, Kafka"
+
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // Where Kafka is, by default the broker compose.yaml starts: one
+    // host:port, or several with commas between them.
+    kafka
+      brokers = %env(KAFKA_BROKERS, "localhost:9092")%
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listeners, the workflows and the connector do. At debug, also each send
+  // of the connector, and each message a route of the listener takes, never
+  // with its key or value.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Sends messages to the shop's topics. A step names the topic, and gives
+  // the message's key, value and headers, in its options. Kafka writes each
+  // message once, in order, and the step stores where: its partition and
+  // offset. A topic that doesn't exist fails the step: the connector never
+  // has Kafka create one.
+  KafkaConnector(shop-events)
+    description = "The shop's topics"
+
+    Config
+      brokers = {{ config.kafka.brokers }}
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    // The id that ties together what a request does, in the app log and on
+    // Kafka: the client's own, or a new one.
+    Session
+      correlationId = {{ request.headers["x-correlation-id"] ?? util.uuid() }}
+
+    Routes
+      Route(place-order)
+        method = "POST"
+        path = "/orders"
+
+        Handlers
+          Handler
+            Workflow(@place-order)
+              params
+                orderId = {{ request.body?.orderId }}
+                customer = {{ request.body?.customer }}
+                items = {{ request.body?.items }}
+                correlationId = {{ session.correlationId }}
+
+            // The message is on its topic, and will be handled: 202
+            // Accepted, with where it was written.
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+      Route(cancel-order)
+        method = "POST"
+        path = "/orders/{orderId}/cancel"
+
+        Handlers
+          Handler
+            Workflow(@cancel-order)
+              params
+                orderId = {{ request.params.orderId }}
+                correlationId = {{ session.correlationId }}
+
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+      Route(raw-order)
+        method = "POST"
+        path = "/orders/raw"
+
+        Handlers
+          Handler
+            Workflow(@post-raw-order)
+              params
+                text = {{ request.body }}
+
+            Responders
+              Responder(accepted)
+                statusCode = 202
+                body = {{ workflow }}
+
+  // Reads the orders back, as a member of the consumer group
+  // hello-kafka-fulfilment. Kafka gives each partition of a topic to one
+  // member of a group, so several instances of the service share them, and
+  // each message is handled once. Each message is handled in an execution of
+  // its own, as message: its topic, partition, offset, key,
+  // value, headers and timestamp. Its offset is committed once it has been
+  // handled, so a message is never lost, but can be handled twice after a
+  // crash: the workflows it runs should be safe to repeat.
+  KafkaListener(fulfilment)
+    description = "Fulfils the orders the shop announces"
+
+    Config
+      brokers = {{ config.kafka.brokers }}
+      groupId = "hello-kafka-fulfilment"
+      // A group that has read nothing yet starts with the oldest messages,
+      // so that the orders posted before the service first ran are handled
+      // too.
+      startFrom = "earliest"
+
+    // The order the message is about, and the correlation id that the HTTP
+    // request gave it, so that the app log's records of the request and of
+    // the handling share it.
+    Session
+      orderId = {{ message.key }}
+      correlationId = {{ message.headers["correlation-id"] }}
+
+    Routes
+      // The messages of a topic are told apart by their type header: the
+      // first route of the topic whose condition holds takes a message. A
+      // message that no route takes, such as one of a type another service
+      // sends, is skipped.
+      Route(placed)
+        topic = "shop.orders"
+        condition = {{ message.headers.type === "OrderPlaced" }}
+        // A message whose workflow fails is tried twice more, after 1 and 2
+        // seconds; one that can't be read as JSON, or isn't an order, isn't
+        // tried again. Then it is moved to shop.orders.dead, with headers
+        // that say where it came from and why, and the messages after it go
+        // on.
+        onFailure = "dead-letter"
+        retryCount = 2
+        deadLetter = "shop.orders.dead"
+
+        Workflow(@fulfil-order)
+          params
+            orderId = {{ message.value?.orderId }}
+            customer = {{ message.value?.customer }}
+            items = {{ message.value?.items }}
+
+      // Without onFailure, a message whose workflow fails is tried again,
+      // with a delay that doubles up to a minute, until it is handled. The
+      // messages after it in its partition wait, so nothing is lost and the
+      // order holds; the listener's other partitions go on.
+      Route(cancelled)
+        topic = "shop.orders"
+        condition = {{ message.headers.type === "OrderCancelled" }}
+
+        Workflow(@stop-fulfilment)
+          params
+            orderId = {{ message.key }}
+
+  // Announces an order: one message on shop.orders, keyed by the order's id.
+  Workflow(place-order)
+    description = "Announces an order on the shop's topic"
+
+    Params
+      orderId: string
+        minLength = 1
+      customer: string
+      items:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+      correlationId: string
+
+    Result
+      orderId: string
+      topic: string
+      partition: integer
+      offset: integer
+
+      resolver = {{
+        return {
+          orderId: params.orderId, topic: state.placed.topic, partition: state.placed.partition, offset: state.placed.offset
+        }
+      }}
+
+    Steps
+      // The value is written as data, and sent as its JSON. The type header
+      // tells the messages of the topic apart, and correlation-id takes the
+      // request's id to whoever reads the message.
+      ConnectorStep(placed)
+        connector = @shop-events
+        options
+          topic = "shop.orders"
+          key = {{ params.orderId }}
+          value
+            orderId = {{ params.orderId }}
+            customer = {{ params.customer }}
+            items = {{ params.items }}
+          headers
+            type = "OrderPlaced"
+            correlation-id = {{ params.correlationId }}
+
+  Workflow(cancel-order)
+    description = "Announces that an order was cancelled"
+
+    Params
+      orderId: string
+        minLength = 1
+      correlationId: string
+
+    Result
+      orderId: string
+      topic: string
+      partition: integer
+      offset: integer
+
+      resolver = {{ ({ orderId: params.orderId, topic: state.cancelled.topic, partition: state.cancelled.partition, offset: state.cancelled.offset }) }}
+
+    Steps
+      // The same key as the order's message, so the same partition: the
+      // cancellation is read after the order.
+      ConnectorStep(cancelled)
+        connector = @shop-events
+        options
+          topic = "shop.orders"
+          key = {{ params.orderId }}
+          value
+            orderId = {{ params.orderId }}
+          headers
+            type = "OrderCancelled"
+            correlation-id = {{ params.correlationId }}
+
+  Workflow(post-raw-order)
+    description = "Posts a text, as it is, as an order"
+
+    Params
+      text: string
+
+    Result
+      topic: string
+      partition: integer
+      offset: integer
+
+      resolver = {{ ({ topic: state.raw.topic, partition: state.raw.partition, offset: state.raw.offset }) }}
+
+    Steps
+      // format = "text" sends the text as it is, rather than as JSON. The
+      // listener reads shop.orders as JSON, so it can't read this message,
+      // and moves it to shop.orders.dead.
+      ConnectorStep(raw)
+        connector = @shop-events
+        options
+          topic = "shop.orders"
+          format = "text"
+          value = {{ params.text }}
+          headers
+            type = "OrderPlaced"
+
+  // What the listener runs for each order placed. A real one would reserve
+  // the stock and book a courier; this one writes what it would pick. A
+  // workflow knows nothing of Kafka, so an HTTP route or a schedule could
+  // run it just as well.
+  Workflow(fulfil-order)
+    description = "Fulfils an order"
+
+    Params
+      orderId: string
+      customer: string
+      items:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      orderId: string
+      lines: integer
+
+      resolver = {{ ({ orderId: params.orderId, lines: params.items.length }) }}
+
+    Steps
+      LogStep(picking)
+        level = "info"
+        message = "Picking an order"
+        data
+          orderId = {{ params.orderId }}
+          customer = {{ params.customer }}
+          items = {{ params.items.map((item) => `${item.quantity} x ${item.sku}`) }}
+
+  Workflow(stop-fulfilment)
+    description = "Stops fulfilling an order that was cancelled"
+
+    Params
+      orderId: string
+
+    Result
+      orderId: string
+
+      resolver = {{ ({ orderId: params.orderId }) }}
+
+    Steps
+      LogStep(stopping)
+        level = "info"
+        message = "Stopping an order"
+        data
+          orderId = {{ params.orderId }}
