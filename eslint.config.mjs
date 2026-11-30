@@ -13,7 +13,7 @@ export default defineConfig(
   {
     languageOptions: {
       parserOptions: {
-        // Finds each source file's nearest package tsconfig.json.
+        // Finds each file's nearest tsconfig.json: that of an example.
         projectService: true,
         tsconfigRootDir: import.meta.dirname,
       },
@@ -58,12 +58,15 @@ export default defineConfig(
     },
   },
 
+  // The packages' sources and tests, in one program. A program for each
+  // package would load the types of Node and of its dependencies again, and
+  // ESLint keeps every program until it ends: it needed twice the memory.
   {
-    files: ['packages/**/src/**/*.test.ts'],
+    files: ['packages/**/*.ts'],
     languageOptions: {
       parserOptions: {
         projectService: false,
-        project: './tsconfig.tests.json',
+        project: './tsconfig.lint.json',
       },
     },
   },
