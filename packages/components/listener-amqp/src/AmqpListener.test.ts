@@ -1,0 +1,868 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  ListenerContext,
+  LogInput,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import type {
+  AmqpConsumerOptions,
+  AmqpDelivery,
+  ConsumedMessage,
+  ConsumerHandlers,
+  Settlement,
+  Subscription,
+} from '@tessere/amqp';
+
+// The listener around a stand-in for @tessere/amqp's consumer: the test
+// delivers the messages, as the broker would, and sees how the listener
+// settles each. @tessere/amqp's own tests run the consumer against a broker
+// that runs in the test.
+
+type FakeConsumer = {
+  options: AmqpConsumerOptions | undefined;
+  subscriptions: readonly Subscription[];
+  handlers: ConsumerHandlers | undefined;
+  startError: Error | undefined;
+  paused: number;
+  stopped: number;
+};
+
+let consumer: FakeConsumer;
+
+jest.unstable_mockModule('./Client', () => ({
+  createConsumer: (options: AmqpConsumerOptions) => {
+    consumer.options = options;
+    return {
+      start: (subscriptions: readonly Subscription[], handlers: ConsumerHandlers) => {
+        consumer.subscriptions = subscriptions;
+        consumer.handlers = handlers;
+        return consumer.startError === undefined ? Promise.resolve() : Promise.reject(consumer.startError);
+      },
+      pause: () => {
+        consumer.paused += 1;
+      },
+      stop: () => {
+        consumer.stopped += 1;
+        return Promise.resolve();
+      },
+    };
+  },
+}));
+
+const { AmqpListener } = await import('./AmqpListener');
+const { AmqpRoute } = await import('./AmqpRoute');
+const { AgentCall, WorkflowCall } = await import('./WorkflowCall');
+type Config = ConstructorParameters<typeof AmqpListener>[1];
+type RouteOptions = NonNullable<ConstructorParameters<typeof AmqpRoute>[2]>;
+
+class Logs implements ILogger {
+  readonly entries: { level: string; message: string; details: unknown }[] = [];
+  private log(level: string, message: string, details?: unknown): void {
+    this.entries.push({ level, message, details });
+  }
+  trace = (message: string, details?: LogInput) => {
+    this.log('trace', message, details);
+  };
+  debug = (message: string, details?: LogInput) => {
+    this.log('debug', message, details);
+  };
+  info = (message: string, details?: LogInput) => {
+    this.log('info', message, details);
+  };
+  warn = (message: string, details?: LogInput) => {
+    this.log('warn', message, details);
+  };
+  error = (message: string, details?: LogInput) => {
+    this.log('error', message, details);
+  };
+  fatal = (message: string, details?: LogInput) => {
+    this.log('fatal', message, details);
+  };
+  messages(): string[] {
+    return this.entries.map(({ message }) => message);
+  }
+}
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  emit(name: string, data?: LogInput): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+type Run = { values: ExecutionValues; set: Record<string, unknown> };
+
+// Executions as the runtime starts them: with the message, and the session
+// the mapping gives. The first `failures` can't keep a result: a fault the
+// script did not cause.
+function contextOf(resolve: WorkflowResolver, failures = 0): ListenerContext & { runs: Run[] } {
+  let left = failures;
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${String(runs.length + 1)}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session }, set: {} };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => run.values,
+      set: (name, value) => {
+        if (left > 0) {
+          left -= 1;
+          throw new Error('The store is gone');
+        }
+        run.set[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+function resolverOf(answer: (id: string, params: WorkflowRequest) => Promise<unknown> = () => Promise.resolve('done')) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+async function until(condition: () => boolean, timeout = 5_000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeout) {
+      throw new Error('The condition never held');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+function message(
+  id: string,
+  value: unknown,
+  fields: Partial<ConsumedMessage> = {},
+  address = '/queues/orders',
+): ConsumedMessage {
+  const body = bytes(typeof value === 'string' ? value : JSON.stringify(value));
+  return {
+    address,
+    body: { kind: 'data', bytes: body },
+    messageId: id,
+    correlationId: null,
+    subject: 'OrderPlaced',
+    replyTo: null,
+    to: null,
+    contentType: 'application/json',
+    creationTime: Date.UTC(2026, 10, 30, 9, 30),
+    properties: {},
+    annotations: {},
+    durable: true,
+    priority: 4,
+    deliveryCount: 0,
+    size: body.byteLength,
+    ...fields,
+  };
+}
+
+// The deliveries given to the listener, and how each was settled.
+type Given = AmqpDelivery & { controller: AbortController; settled: [Settlement, string | undefined][] };
+
+let given: Given[];
+
+function deliver(delivered: ConsumedMessage): Given {
+  const controller = new AbortController();
+  const settled: [Settlement, string | undefined][] = [];
+  const delivery: Given = {
+    message: delivered,
+    signal: controller.signal,
+    controller,
+    settled,
+    settle: (settlement, reason) => {
+      if (settled.length > 0 || controller.signal.aborted) {
+        return false;
+      }
+      settled.push([settlement, reason]);
+      return true;
+    },
+  };
+  given.push(delivery);
+  handlers().message(delivery);
+  return delivery;
+}
+
+// The condition of a route of the subject a message gives.
+const ofSubject = (subject: string): IResolver => ({
+  resolve: (context) => Promise.resolve((context.message as { subject: string }).subject === subject),
+});
+
+// The parameters of an order, from the message's value.
+const order: IResolver = {
+  resolve: (context) => {
+    const { value } = context.message as { value: { orderId: string } };
+    return Promise.resolve({ orderId: value.orderId });
+  },
+};
+
+let logs: Logs;
+let events: Events;
+let telemetry: RecordingTelemetry;
+
+function route(id: string, options: Partial<RouteOptions> = {}, address = '/queues/orders') {
+  return new AmqpRoute(id, address, { workflow: new WorkflowCall(`${id}-workflow`, order), retryDelay: 1, ...options });
+}
+
+function listener(
+  config: Partial<Config> = {},
+  routes = [route('placed', { condition: ofSubject('OrderPlaced') })],
+  session?: IResolver,
+) {
+  const made = new AmqpListener('shop', { brokers: 'rabbit:5672', ...config }, logs, events, {
+    description: "The shop's orders",
+    session,
+    telemetry: telemetry.handle('AmqpListener', 'shop'),
+  });
+  made.setRoutes(routes);
+  return made;
+}
+
+beforeEach(() => {
+  logs = new Logs();
+  events = new Events();
+  telemetry = new RecordingTelemetry();
+  given = [];
+  consumer = {
+    options: undefined,
+    subscriptions: [],
+    handlers: undefined,
+    startError: undefined,
+    paused: 0,
+    stopped: 0,
+  };
+});
+
+function handlers(): ConsumerHandlers {
+  if (consumer.handlers === undefined) {
+    throw new Error('The listener has not started its consumer');
+  }
+  return consumer.handlers;
+}
+
+describe('AmqpListener', () => {
+  it('names itself and keeps its settings', () => {
+    const shop = listener();
+    expect([shop.getId(), shop.getType(), shop.getDescription()]).toEqual([
+      'shop',
+      'AmqpListener',
+      "The shop's orders",
+    ]);
+    expect(shop.getConfig()).toEqual({ brokers: 'rabbit:5672' });
+  });
+
+  it.each([
+    [{ prefetch: 0 }, 'prefetch must be a whole number, 1 or more'],
+    [{ concurrency: 1.5 }, 'concurrency must be a whole number, 1 or more'],
+    [{ drainTimeout: -1 }, 'drainTimeout must be a whole number, 0 or more'],
+    [{ ssl: 'sometimes' }, 'ssl must be one of disable, require, verify'],
+  ])('refuses %j', (config, error) => {
+    expect(() => listener(config as never)).toThrow(`AmqpListener 'shop': ${error}`);
+  });
+
+  it('warns of a password sent unencrypted', () => {
+    listener({ user: 'shop', password: 'secret' });
+    expect(logs.entries).toEqual([
+      {
+        level: 'warn',
+        message: `AmqpListener 'shop': sasl = "plain" without ssl sends the password unencrypted`,
+        details: { listener: 'shop' },
+      },
+    ]);
+  });
+
+  it('refuses routes of one address that read it in different formats', () => {
+    expect(() => listener({}, [route('placed'), route('raw', { format: 'text' })])).toThrow(
+      "AmqpListener 'shop': the routes 'placed' and 'raw' read the address '/queues/orders' in different formats",
+    );
+  });
+
+  it("reads its routes' addresses, each once, with the credit it gives", async () => {
+    const shop = listener({ prefetch: 3 }, [
+      route('placed', { condition: ofSubject('OrderPlaced') }),
+      route('cancelled'),
+      route('returns', {}, '/queues/returns'),
+    ]);
+    await shop.start(contextOf(resolverOf().resolve));
+    expect(consumer.options).toMatchObject({
+      name: 'shop',
+      what: "AmqpListener 'shop'",
+      logFields: { listener: 'shop' },
+      connection: { brokers: [{ host: 'rabbit', port: 5672 }], sasl: 'anonymous' },
+    });
+    expect(consumer.subscriptions).toEqual([
+      { address: '/queues/orders', prefetch: 3 },
+      { address: '/queues/returns', prefetch: 3 },
+    ]);
+    expect(logs.entries).toEqual([
+      {
+        level: 'info',
+        message: 'The AMQP listener started',
+        details: { listener: 'shop', addresses: ['/queues/orders', '/queues/returns'] },
+      },
+    ]);
+    await expect(shop.start(contextOf(resolverOf().resolve))).rejects.toThrow("AmqpListener 'shop' is already started");
+    await shop.stop();
+    expect(consumer.stopped).toBe(1);
+  });
+
+  it('refuses two routes with one id, and fails as its consumer does, and can then start again', async () => {
+    await expect(
+      listener({}, [route('placed'), route('placed')]).start(contextOf(resolverOf().resolve)),
+    ).rejects.toThrow("AmqpListener 'shop' has two routes with the id 'placed'");
+    const shop = listener();
+    consumer.startError = new Error('no queue');
+    await expect(shop.start(contextOf(resolverOf().resolve))).rejects.toThrow('no queue');
+    consumer.startError = undefined;
+    await shop.start(contextOf(resolverOf().resolve));
+    await shop.stop();
+  });
+
+  it('consumes nothing when it is turned off', async () => {
+    const shop = new AmqpListener('shop', { brokers: 'rabbit' }, logs, events, { enabled: false });
+    shop.setRoutes([route('placed')]);
+    await shop.start(contextOf(resolverOf().resolve));
+    expect(consumer.options).toBeUndefined();
+    expect(logs.messages()).toEqual(['The AMQP listener is disabled, so it consumes nothing']);
+    await shop.stop();
+  });
+
+  it('handles a message in an execution of its own, with the workflow its route calls, and accepts it', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ status: 'fulfilled' }));
+    const context = contextOf(resolve);
+    const session: IResolver = {
+      resolve: (values) =>
+        Promise.resolve({ correlationId: (values.message as { correlationId: string }).correlationId }),
+    };
+    const shop = listener({}, undefined, session);
+    await shop.start(context);
+    const delivery = deliver(
+      message(
+        'm-41',
+        { orderId: 'o-41' },
+        {
+          correlationId: 'c-1',
+          properties: { type: 'order' },
+          annotations: { 'x-routing-key': 'order.placed' },
+          deliveryCount: 1,
+        },
+      ),
+    );
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled).toEqual([['accept', undefined]]);
+    expect(calls).toEqual([['placed-workflow', { orderId: 'o-41' }]]);
+    expect(context.runs[0]?.values).toMatchObject({
+      message: {
+        address: '/queues/orders',
+        value: { orderId: 'o-41' },
+        messageId: 'm-41',
+        correlationId: 'c-1',
+        subject: 'OrderPlaced',
+        contentType: 'application/json',
+        properties: { type: 'order' },
+        annotations: { 'x-routing-key': 'order.placed' },
+        durable: true,
+        priority: 4,
+        deliveryCount: 1,
+        creationTime: '2026-11-30T09:30:00.000Z',
+      },
+      session: { id: 's1', correlationId: 'c-1' },
+    });
+    expect(context.runs[0]?.set).toEqual({ workflow: { status: 'fulfilled' } });
+    const fields = { route: 'placed', address: '/queues/orders', messageId: 'm-41', workflow: 'placed-workflow' };
+    expect(events.emitted).toEqual([
+      { name: 'message.received', data: { ...fields, deliveryCount: 1 } },
+      { name: 'message.completed', data: { ...fields, attempts: 1, duration: expect.any(Number) as unknown } },
+    ]);
+    await shop.stop();
+  });
+
+  it("goes on with the publisher's trace, in a consumer span of its own, and records how long it took", async () => {
+    const shop = listener();
+    await shop.start(contextOf(resolverOf().resolve));
+    const delivery = deliver(
+      message(
+        'm-7',
+        { orderId: 'o-7' },
+        {
+          correlationId: 'c-7',
+          properties: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+        },
+      ),
+    );
+    await until(() => delivery.settled.length === 1);
+    const [span] = telemetry.named('process /queues/orders');
+    expect(span).toMatchObject({
+      kind: 'consumer',
+      traceId: '0af7651916cd43dd8448eb211c80319c',
+      parentSpanId: 'b7ad6b7169203331',
+      remoteParent: true,
+      attributes: {
+        'messaging.system': 'amqp',
+        'messaging.operation.name': 'process',
+        'messaging.destination.name': '/queues/orders',
+        'messaging.message.id': 'm-7',
+        'messaging.message.conversation_id': 'c-7',
+        'messaging.message.body.size': 17,
+        'tessere.route.id': 'placed',
+        'tessere.session.id': 's1',
+        'tessere.outcome': 'completed',
+      },
+      failure: undefined,
+    });
+    expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({
+      'tessere.outcome': 'completed',
+      'tessere.route.id': 'placed',
+    });
+    await shop.stop();
+  });
+
+  it("reads a trace from a message's annotations before its properties", async () => {
+    const shop = listener();
+    await shop.start(contextOf(resolverOf().resolve));
+    const delivery = deliver(
+      message(
+        'm-8',
+        { orderId: 'o-8' },
+        {
+          annotations: { traceparent: '00-11111111111111111111111111111111-2222222222222222-01' },
+          properties: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+        },
+      ),
+    );
+    await until(() => delivery.settled.length === 1);
+    expect(telemetry.spans[0]?.traceId).toBe('11111111111111111111111111111111');
+    await shop.stop();
+  });
+
+  it('rejects a message no route takes, for the broker to dead-letter, with neither a span nor a run', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener();
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(message('m-3', { orderId: 'o-3' }, { subject: 'OrderShipped' }));
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled).toEqual([['reject', 'no route of the listener takes it']]);
+    expect(events.emitted).toEqual([
+      { name: 'message.unmatched', data: { address: '/queues/orders', messageId: 'm-3' } },
+    ]);
+    expect(calls).toEqual([]);
+    expect(telemetry.spans).toEqual([]);
+    await shop.stop();
+  });
+
+  it('takes a message by the first route of its address whose condition holds, and calls an agent', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ answer: 'ok' }));
+    const context = contextOf(resolve);
+    const shop = listener({}, [
+      route('placed', { condition: ofSubject('OrderPlaced') }),
+      new AmqpRoute('rest', '/queues/orders', { agent: new AgentCall('clerk', undefined) }),
+    ]);
+    await shop.start(context);
+    const delivery = deliver(message('m-1', { orderId: 'o-1' }, { subject: 'Other', messageId: null }));
+    await until(() => delivery.settled.length === 1);
+    expect(calls).toEqual([['clerk', undefined]]);
+    expect(context.runs[0]?.set).toEqual({ agent: { answer: 'ok' } });
+    expect(events.data('message.received')[0]).toEqual({
+      route: 'rest',
+      address: '/queues/orders',
+      agent: 'clerk',
+      deliveryCount: 0,
+    });
+    await shop.stop();
+  });
+
+  it('reports a session mapping that failed first, and handles the message all the same', async () => {
+    const session: IResolver = { resolve: () => Promise.reject(new Error('no correlation id')) };
+    const shop = listener({}, undefined, session);
+    await shop.start(contextOf(resolverOf().resolve));
+    const delivery = deliver(message('m-1', { orderId: 'o-1' }));
+    await until(() => delivery.settled.length === 1);
+    expect(events.emitted[0]).toEqual({
+      name: 'session.unmapped',
+      data: { address: '/queues/orders', messageId: 'm-1', error: 'no correlation id' },
+    });
+    expect(delivery.settled).toEqual([['accept', undefined]]);
+    await shop.stop();
+  });
+
+  it('runs a failed run again, with retry, until it completes, while it holds the message', async () => {
+    let failures = 2;
+    const { calls, resolve } = resolverOf(() =>
+      failures-- > 0 ? Promise.reject(new Error('down')) : Promise.resolve('done'),
+    );
+    const shop = listener({}, [route('placed', { retryDelay: 1, maxRetryDelay: 2 })]);
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(message('m-5', { orderId: 'o-5' }));
+    await until(() => delivery.settled.length === 1);
+    expect(calls).toHaveLength(3);
+    expect(events.data('message.retried')).toEqual([
+      expect.objectContaining({ messageId: 'm-5', reason: 'workflow', attempt: 1, delay: 1 }) as unknown,
+      expect.objectContaining({ messageId: 'm-5', reason: 'workflow', attempt: 2, delay: 2 }) as unknown,
+    ]);
+    expect(events.data('message.completed')[0]).toMatchObject({ attempts: 3 });
+    expect(delivery.settled).toEqual([['accept', undefined]]);
+    await shop.stop();
+  });
+
+  it('hands a failed message back to the broker, counting the failure, with requeue', async () => {
+    const { resolve } = resolverOf(() => Promise.reject(new Error('down')));
+    const shop = listener({}, [route('placed', { onFailure: 'requeue' })]);
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(message('m-6', { orderId: 'o-6' }));
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled).toEqual([['requeue', undefined]]);
+    expect(events.data('message.requeued')).toEqual([
+      {
+        route: 'placed',
+        address: '/queues/orders',
+        messageId: 'm-6',
+        workflow: 'placed-workflow',
+        reason: 'workflow',
+        duration: expect.any(Number) as unknown,
+      },
+    ]);
+    expect(telemetry.spans[0]?.failure).toMatchObject({ message: 'down' });
+    await shop.stop();
+  });
+
+  it.each([
+    ['reject', 'reject'],
+    ['skip', 'accept'],
+  ] as const)(
+    'gives a message whose run keeps failing up after its retries, with %s',
+    async (onFailure, settlement) => {
+      const { calls, resolve } = resolverOf(() =>
+        Promise.reject(Object.assign(new Error('PG down'), { code: 'PG_CONNECTION' })),
+      );
+      const shop = listener({}, [route('placed', { onFailure, retryCount: 1 })]);
+      await shop.start(contextOf(resolve));
+      const delivery = deliver(message('m-9', { orderId: 'o-9' }));
+      await until(() => delivery.settled.length === 1);
+      expect(calls).toHaveLength(2);
+      expect(delivery.settled).toEqual([[settlement, 'its workflow failed: PG down']]);
+      expect(events.data('message.failed')).toEqual([
+        expect.objectContaining({ reason: 'workflow', attempts: 2, action: onFailure }) as unknown,
+      ]);
+      await shop.stop();
+    },
+  );
+
+  it.each([
+    [
+      'its body can not be read in its format',
+      message('m-1', 'not json'),
+      route('placed'),
+      resolverOf().resolve,
+      'format',
+      ['its body is not JSON, as json reads it'],
+    ],
+    [
+      'its condition fails',
+      message('m-1', { orderId: 'o-1' }),
+      route('placed', { condition: { resolve: () => Promise.reject(new Error('no subject')) } }),
+      resolverOf().resolve,
+      'condition',
+      ['no subject'],
+    ],
+    [
+      'its parameters can not be mapped',
+      message('m-1', { orderId: 'o-1' }),
+      new AmqpRoute('placed', '/queues/orders', {
+        workflow: new WorkflowCall('placed-workflow', { resolve: () => Promise.reject(new Error('no order')) }),
+      }),
+      resolverOf().resolve,
+      'mapping',
+      ['no order'],
+    ],
+    [
+      'its workflow refuses its parameters',
+      message('m-1', { orderId: 'o-1' }),
+      route('placed'),
+      resolverOf(() =>
+        Promise.reject(new WorkflowParamsError('placed-workflow', [{ path: 'orderId', message: 'is short' }])),
+      ).resolve,
+      'parameters',
+      [{ path: 'orderId', message: 'is short' }],
+    ],
+  ])('rejects a message at once when %s', async (_case, delivered, taking, resolve, reason, problems) => {
+    const shop = listener({}, [taking]);
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(delivered);
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled[0]?.[0]).toBe('reject');
+    expect(delivery.settled[0]?.[1]).toMatch(new RegExp(`^${reason}: `));
+    expect(events.data('message.rejected')).toEqual([
+      expect.objectContaining({ route: 'placed', reason, problems, action: 'reject' }) as unknown,
+    ]);
+    await shop.stop();
+  });
+
+  it('skips a message it rejects, with skip', async () => {
+    const shop = listener({}, [route('placed', { onFailure: 'skip' })]);
+    await shop.start(contextOf(resolverOf().resolve));
+    const delivery = deliver(message('m-1', 'not json'));
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled[0]?.[0]).toBe('accept');
+    expect(events.data('message.rejected')[0]).toMatchObject({ action: 'skip' });
+    await shop.stop();
+  });
+
+  it('handles at most concurrency messages at once', async () => {
+    const waiting: (() => void)[] = [];
+    let running = 0;
+    let most = 0;
+    const { resolve } = resolverOf(
+      () =>
+        new Promise((done) => {
+          running += 1;
+          most = Math.max(most, running);
+          waiting.push(() => {
+            running -= 1;
+            done('done');
+          });
+        }),
+    );
+    const shop = listener({ concurrency: 2 }, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    const deliveries = [1, 2, 3].map((n) => deliver(message(`m-${String(n)}`, { orderId: `o-${String(n)}` })));
+    await until(() => waiting.length === 2);
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(waiting).toHaveLength(2);
+    waiting.shift()?.();
+    await until(() => waiting.length === 2);
+    for (const done of waiting.splice(0)) {
+      done();
+    }
+    await until(() => deliveries.every(({ settled }) => settled.length === 1));
+    expect(most).toBe(2);
+    await shop.stop();
+  });
+
+  it('stops retrying a message whose delivery can no longer be settled, as after its connection was lost', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.reject(new Error('down')));
+    const shop = listener({}, [route('placed', { retryDelay: 60_000 })]);
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(message('m-1', { orderId: 'o-1' }));
+    await until(() => events.names().includes('message.retried'));
+    delivery.controller.abort();
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    expect(calls).toHaveLength(1);
+    expect(delivery.settled).toEqual([]);
+    await shop.stop();
+  });
+
+  it('gives back what it holds when it stops: what waits, and what waits to run again; and lets runs finish', async () => {
+    const release: (() => void)[] = [];
+    const { resolve } = resolverOf((id) =>
+      id === 'slow-workflow'
+        ? new Promise((done) => {
+            release.push(() => {
+              done('done');
+            });
+          })
+        : Promise.reject(new Error('down')),
+    );
+    const shop = listener({ concurrency: 2 }, [
+      route('retried', { condition: ofSubject('Retried'), retryDelay: 60_000 }),
+      new AmqpRoute('slow', '/queues/orders', { workflow: new WorkflowCall('slow-workflow', order) }),
+    ]);
+    await shop.start(contextOf(resolve));
+    const retried = deliver(message('m-1', { orderId: 'o-1' }, { subject: 'Retried' }));
+    const slow = deliver(message('m-2', { orderId: 'o-2' }, { subject: 'Slow' }));
+    const waiting = deliver(message('m-3', { orderId: 'o-3' }, { subject: 'Slow' }));
+    await until(() => release.length === 1 && events.names().includes('message.retried'));
+    const stopping = shop.stop();
+    await until(() => retried.settled.length === 1);
+    expect(consumer.paused).toBe(1);
+    expect(waiting.settled).toEqual([['release', undefined]]);
+    expect(retried.settled).toEqual([['release', undefined]]);
+    expect(slow.settled).toEqual([]);
+    release.shift()?.();
+    await stopping;
+    expect(slow.settled).toEqual([['accept', undefined]]);
+    expect(consumer.stopped).toBe(1);
+    expect(logs.entries.at(-1)).toEqual({
+      level: 'info',
+      message: 'The AMQP listener stopped',
+      details: { listener: 'shop', released: 1 },
+    });
+    // What comes after it stopped goes back too.
+    const late = { ...retried, settled: [] as [Settlement, string | undefined][] };
+    handlers().message({
+      ...late,
+      settle: (settlement, reason) => {
+        late.settled.push([settlement, reason]);
+        return true;
+      },
+    });
+    expect(late.settled).toEqual([['release', undefined]]);
+  });
+
+  it('warns of runs still going after the drain timeout, and stops', async () => {
+    const { resolve } = resolverOf(() => new Promise(() => undefined));
+    const shop = listener({ drainTimeout: 20 }, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    deliver(message('m-1', { orderId: 'o-1' }));
+    await until(() => events.names().includes('message.received'));
+    await shop.stop();
+    expect(logs.entries.find(({ message: text }) => text === 'Runs were still going after the drain timeout')).toEqual({
+      level: 'warn',
+      message: 'Runs were still going after the drain timeout',
+      details: { listener: 'shop', drainTimeout: 20, running: 1 },
+    });
+    expect(consumer.stopped).toBe(1);
+  });
+
+  it('handles a message again after a fault the script did not cause', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolve, 2));
+    const delivery = deliver(message('m-1', { orderId: 'o-1' }));
+    await until(() => delivery.settled.length === 1);
+    const fault = { route: 'placed', address: '/queues/orders', messageId: 'm-1', reason: 'internal' };
+    expect(events.data('message.retried')).toEqual([
+      { ...fault, attempt: 1, delay: 1 },
+      { ...fault, attempt: 2, delay: 2 },
+    ]);
+    expect(calls).toHaveLength(3);
+    expect(delivery.settled).toEqual([['accept', undefined]]);
+    expect(logs.entries.find(({ level }) => level === 'error')).toMatchObject({
+      message: 'An AMQP message failed unexpectedly',
+      details: { listener: 'shop', address: '/queues/orders', messageId: 'm-1', error: 'The store is gone' },
+    });
+    expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({ 'error.type': 'internal' });
+    await shop.stop();
+  });
+
+  it('handles a message again when no execution could be started for it, and gives it back when it stops', async () => {
+    const { resolve } = resolverOf();
+    const context = contextOf(resolve);
+    let refusals = 1;
+    const shop = listener({}, [route('placed', { retryDelay: 60_000 })]);
+    await shop.start({
+      ...context,
+      execute: (input, fn) => {
+        if (refusals > 0) {
+          refusals -= 1;
+          return Promise.reject(new Error('No room for another execution'));
+        }
+        return context.execute(input, fn);
+      },
+    });
+    const delivery = deliver(message('m-1', { orderId: 'o-1' }));
+    await until(() => events.names().includes('message.retried'));
+    expect(events.data('message.retried')[0]).toMatchObject({ reason: 'internal', delay: 60_000 });
+    await shop.stop();
+    expect(delivery.settled).toEqual([['release', undefined]]);
+  });
+
+  describe('inject', () => {
+    it('handles a message as one it reads, once, and gives the result', async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ status: 'fulfilled' }));
+      const shop = listener();
+      const reply = await shop.inject(contextOf(resolve), {
+        address: '/queues/orders',
+        subject: 'OrderPlaced',
+        value: { orderId: 'o-7' },
+      });
+      expect(reply).toEqual({
+        route: 'placed',
+        outcome: 'completed',
+        action: 'accept',
+        result: { status: 'fulfilled' },
+      });
+      expect(calls).toEqual([['placed-workflow', { orderId: 'o-7' }]]);
+      expect(consumer.options).toBeUndefined();
+    });
+
+    it('says a message no route takes is rejected', async () => {
+      await expect(
+        listener().inject(contextOf(resolverOf().resolve), { address: '/queues/orders', subject: 'Other', value: {} }),
+      ).resolves.toEqual({ outcome: 'unmatched', action: 'reject' });
+    });
+
+    it('says when a failed run runs again, and what happens after the last retry', async () => {
+      const { resolve } = resolverOf(() => Promise.reject(new Error('down')));
+      const shop = listener({}, [route('placed', { onFailure: 'reject', retryCount: 2, retryDelay: 1_000 })]);
+      const event = { address: '/queues/orders', value: { orderId: 'o-1' } };
+      await expect(shop.inject(contextOf(resolve), event)).resolves.toEqual({
+        route: 'placed',
+        outcome: 'failed',
+        action: 'retry',
+        delay: 1_000,
+      });
+      await expect(shop.inject(contextOf(resolve), { ...event, attempt: 3 })).resolves.toEqual({
+        route: 'placed',
+        outcome: 'failed',
+        action: 'reject',
+      });
+    });
+
+    it('says a failed message goes back to the broker, with requeue', async () => {
+      const { resolve } = resolverOf(() => Promise.reject(new Error('down')));
+      await expect(
+        listener({}, [route('placed', { onFailure: 'requeue' })]).inject(contextOf(resolve), {
+          address: '/queues/orders',
+          value: { orderId: 'o-1' },
+        }),
+      ).resolves.toEqual({ route: 'placed', outcome: 'failed', action: 'requeue' });
+    });
+
+    it("says a message it can't read is rejected, or skipped, with skip", async () => {
+      const event = { address: '/queues/orders', value: 'not json' };
+      await expect(listener({}, [route('placed')]).inject(contextOf(resolverOf().resolve), event)).resolves.toEqual({
+        route: 'placed',
+        outcome: 'rejected',
+        action: 'reject',
+      });
+      await expect(
+        listener({}, [route('placed', { onFailure: 'skip' })]).inject(contextOf(resolverOf().resolve), event),
+      ).resolves.toEqual({ route: 'placed', outcome: 'rejected', action: 'skip' });
+    });
+
+    it('says a message that met a fault the script did not cause runs again', async () => {
+      await expect(
+        listener({}, [route('placed', { retryDelay: 500 })]).inject(contextOf(resolverOf().resolve, 1), {
+          address: '/queues/orders',
+          value: { orderId: 'o-1' },
+        }),
+      ).resolves.toEqual({ route: 'placed', outcome: 'failed', action: 'retry', delay: 500 });
+    });
+
+    it('refuses a message of an address no route reads', async () => {
+      await expect(listener().inject(contextOf(resolverOf().resolve), { address: '/queues/ordrs' })).rejects.toThrow(
+        "AmqpListener 'shop' has no route for the address '/queues/ordrs'. Its addresses: /queues/orders",
+      );
+    });
+  });
+});

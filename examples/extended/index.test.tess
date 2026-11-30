@@ -27,6 +27,7 @@ TestSuite
     MYSQL_PASS = "unused"
     MONGODB_URI = "mongodb://unused"
     KAFKA_PASSWORD = "unused"
+    AMQP_PASSWORD = "unused"
     // A directory that doesn't exist: the filesystem listener is never
     // started, so it never looks.
     FILES_ROOT = "/tmp/tessere-tests-never-read"
@@ -525,6 +526,98 @@ TestSuite
         outcome = "failed"
         action = "dead-letter"
         deadLetter = "storefront.orders.dead"
+
+  // A workflow that sends messages to an AMQP broker: the mock's calls are
+  // examples of what the steps send, and their responses what the broker
+  // gives back, the message ids.
+  Test(announces-a-shipment)
+    Mocks
+      Connector(@my-broker)
+        Call(announced)
+          times = 1
+          request
+            address = "/exchanges/shop/shipment.created"
+            subject = "ShipmentCreated"
+            correlationId = "s-1"
+          response
+            address = "/exchanges/shop/shipment.created"
+            messageId = "m-1"
+
+        Call(labels)
+          times = 1
+          request
+            address = "/queues/labels"
+          response
+            address = "/queues/labels"
+            messageId = "m-2"
+            messages
+              - messageId = "m-2"
+              - messageId = "m-3"
+
+    Workflow(@announce-shipment)
+      params
+        shipment = "s-1"
+        parcels
+          - parcel = "p-1"
+            weight = 1.5
+          - parcel = "p-2"
+            weight = 3
+
+    Expect
+      result
+        announced = "m-1"
+        labels = 2
+
+  // An AMQP listener: the test sends it one message, as it would read it,
+  // and the reply says which route took it, how its run ended, and what the
+  // listener would do next: accept, retry, requeue, reject or skip. Nothing
+  // is settled, so no broker is needed.
+  Test(stock-that-arrived-is-reserved)
+    Mocks
+      Workflow(@reserve-stock)
+        Call
+          times = 1
+          params
+            item = "green-tea"
+            quantity = 2
+          result
+            reserved = true
+
+    Listener(@warehouse)
+      event
+        address = "/queues/warehouse.stock"
+        subject = "StockArrived"
+        value
+          item = "green-tea"
+          quantity = 2
+
+    Expect
+      reply
+        route = "stock-arrived"
+        outcome = "completed"
+        action = "accept"
+        result
+          reserved = true
+
+  Test(a-returned-order-that-fails-goes-back-to-the-broker)
+    Mocks
+      Workflow(@cancel-order)
+        Call
+          error
+            message = "The database is down"
+
+    Listener(@warehouse)
+      event
+        address = "/queues/warehouse.stock"
+        subject = "OrderReturned"
+        value
+          order = 7
+
+    Expect
+      reply
+        route = "order-returned"
+        outcome = "failed"
+        action = "requeue"
 
   // A schedule: the params it gives the workflow it runs, from the day it
   // was due.

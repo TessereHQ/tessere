@@ -1,0 +1,30 @@
+# An ActiveMQ Classic, for examples/hello-amqp, with the example's user,
+# shop (password hello). It speaks AMQP 1.0 on port 5672, and creates the
+# queue shop.orders when it is first used. A message the listener rejects
+# goes to ActiveMQ's dead-letter queue, ActiveMQ.DLQ.
+#
+# ActiveMQ has no exchanges: the service sends to the queue itself, so its
+# addresses are ActiveMQ's. Start the broker, and run the service with them:
+#   docker compose -f examples/hello-amqp/compose.activemq.yaml up -d --wait
+#   AMQP_PLACED=queue://shop.orders AMQP_CANCELLED=queue://shop.orders \
+#     AMQP_ORDERS=queue://shop.orders tessere run --script examples/hello-amqp/index.tess
+#
+# Its web console is at http://localhost:8161, as admin, with the password
+# admin.
+#
+# Stop it:
+#   docker compose -f examples/hello-amqp/compose.activemq.yaml down
+services:
+  activemq:
+    image: apache/activemq-classic:latest
+    environment:
+      ACTIVEMQ_CONNECTION_USER: shop
+      ACTIVEMQ_CONNECTION_PASSWORD: hello
+    ports:
+      - '${AMQP_PORT:-5672}:5672'
+      - '8161:8161'
+    healthcheck:
+      test: ['CMD-SHELL', 'bash -c "exec 3<>/dev/tcp/127.0.0.1/5672"']
+      interval: 5s
+      timeout: 5s
+      retries: 30

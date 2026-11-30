@@ -85,6 +85,12 @@ Project
       brokers = %env(KAFKA_BROKERS, "localhost:9092")%
       user = %env(KAFKA_USER, "my-service")%
       password = %secret(KAFKA_PASSWORD)%
+    // Where the AMQP broker is, such as RabbitMQ or ActiveMQ, and who the
+    // service signs in as.
+    amqp
+      brokers = %env(AMQP_BROKERS, "localhost:5671")%
+      user = %env(AMQP_USER, "my-service")%
+      password = %secret(AMQP_PASSWORD)%
 
   // This is where an end-user can configure the application logger: from which
   // level it is written, how each record is written, and where to. Without this
@@ -402,6 +408,36 @@ Project
       // Whether it connects and signs in when the service starts, so that a
       // broker it can't reach stops the start. true if not given.
       verify = true
+
+    /*
+    AmqpConnector sends messages to a broker that speaks AMQP 1.0, such as
+    RabbitMQ or ActiveMQ. A ConnectorStep's options name the address, as the
+    broker names it: on RabbitMQ an exchange with a routing key, as
+    /exchanges/shop/order.placed, or a queue, as /queues/orders. They give
+    the message's body, which the connector writes as format says, JSON by
+    default, and its properties. A step completes once the broker has
+    accepted each message, and stores their message ids. A message the
+    broker routes to no queue fails the step, as AMQP_RELEASED.
+    */
+  AmqpConnector(my-broker)
+    description = "The shop's exchanges, on RabbitMQ"
+
+    Config
+      // One host:port or more, tried in turn; 5672, or 5671 with ssl, if a
+      // broker has no port.
+      brokers = {{ config.amqp.brokers }}
+      // Encrypted, with the broker's certificate checked against the
+      // authorities Node.js trusts, since sslCa doesn't name one. sasl:
+      // plain, with user and password, which it is when user is given;
+      // anonymous; or external, by the client's certificate.
+      ssl = "verify"
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+      // RabbitMQ's virtual host.
+      vhost = "shop"
+      // Milliseconds connecting, and each send until the broker settles it,
+      // may take, 30000 if not given.
+      timeout = 10_000
 
   // Everything that applies to connectors also applies to listeners.
   /*
@@ -1279,6 +1315,71 @@ Project
           params
             item = {{ message.value }}
 
+  // The AmqpListener consumes the messages of queues on a broker that
+  // speaks AMQP 1.0, such as RabbitMQ or ActiveMQ. The broker gives each
+  // message of a queue to one of its consumers, so the instances of the
+  // service, and its workers, share them. Each Route reads an address, as
+  // the broker names it, and the first route of a message's address whose
+  // condition holds takes it, and runs its one workflow or agent, with the
+  // message as `message`: its `address`, `value`, `messageId`,
+  // `correlationId`, `subject`, `properties`, `annotations` and
+  // `deliveryCount`. A message is settled once it has been handled; a
+  // message no route takes is rejected, so that the broker dead-letters it.
+  AmqpListener(warehouse)
+    description = "What the warehouse announces"
+
+    Config
+      brokers = {{ config.amqp.brokers }}
+      ssl = "verify"
+      user = {{ config.amqp.user }}
+      password = {{ config.amqp.password }}
+      vhost = "shop"
+      // How many messages of each address the broker may send ahead of
+      // their settlement, 10 if not given; how many are handled at once, 10
+      // if not given; and milliseconds the runs in progress get to finish
+      // when the service stops, 10000 if not given.
+      prefetch = 20
+      concurrency = 4
+      drainTimeout = 30_000
+
+    // The session of each message, from the message.
+    Session
+      correlationId = {{ message.correlationId ?? util.uuid() }}
+
+    Routes
+      Route(stock-arrived)
+        description = "Reserves stock that arrived for waiting orders"
+        address = "/queues/warehouse.stock"
+        condition = {{ message.subject === "StockArrived" }}
+        // How the address's bodies are read: json, text or base64.
+        format = "json"
+        // A run that fails runs again after retryDelay milliseconds, then
+        // twice as long each time, up to maxRetryDelay. With reject, after
+        // retryCount retries, the message is rejected, so that the broker
+        // dead-letters it. A message that can't be handled as it is, such as
+        // one that isn't JSON, is rejected at once.
+        onFailure = "reject"
+        retryDelay = 500
+        maxRetryDelay = 10_000
+        retryCount = 5
+
+        Workflow(@reserve-stock)
+          params
+            item = {{ message.value.item }}
+            quantity = {{ message.value.quantity }}
+
+      // requeue hands a message whose run failed back to the broker,
+      // counting the failure, so that the broker's redelivery, with its
+      // delays and its limit, decides what comes next.
+      Route(order-returned)
+        address = "/queues/warehouse.stock"
+        condition = {{ message.subject === "OrderReturned" }}
+        onFailure = "requeue"
+
+        Workflow(@cancel-order)
+          params
+            id = {{ message.value.order }}
+
   // Agents: workflows whose steps a model chooses at run time, rather than
   // the author. The same rules that apply to connectors and listeners apply
   // to agents, which are blocks of any type of kind "agent" in the
@@ -1667,6 +1768,62 @@ Project
             status = "cancelled"
           headers
             type = "OrderCancelled"
+
+  // A workflow that sends messages to an AMQP broker: one message, with its
+  // properties, to RabbitMQ's exchange shop, which routes it by its routing
+  // key, and several, at once, to a queue.
+  Workflow(announce-shipment)
+    description = "Announces a shipment, and asks for a label for each parcel"
+
+    Params
+      shipment: string
+      parcels:
+        minItems = 1
+        - parcel: string
+          weight: number
+
+    Result
+      announced: string
+      labels: integer
+
+      resolver = {{ ({ announced: state.announced.messageId, labels: state.labels.messages.length }) }}
+
+    Steps
+      ConnectorStep(announced)
+        connector = @my-broker
+        options
+          address = "/exchanges/shop/shipment.created"
+          // AMQP's properties of a message, which the listener reads as
+          // message.subject and message.correlationId; messageId is a new
+          // UUID if not given.
+          subject = "ShipmentCreated"
+          correlationId = {{ params.shipment }}
+          // Application properties: texts, numbers and booleans.
+          properties
+            parcels = {{ params.parcels.length }}
+            express = false
+          // Message annotations, named x-...: ActiveMQ Artemis delivers this
+          // message no sooner than a minute after it gets it.
+          annotations
+            x-opt-delivery-delay = 60_000
+          // How the body is written: json, the default; text; or base64,
+          // for bytes given in Base64. And whether the broker keeps it on
+          // disk, its priority, and how many milliseconds it lives.
+          format = "json"
+          durable = true
+          priority = 5
+          ttl = 86_400_000
+          value
+            shipment = {{ params.shipment }}
+
+      // Several messages to one address, at once, each with its own body
+      // and properties. They are not one transaction: if the broker refuses
+      // one, the step fails, saying how many it took.
+      ConnectorStep(labels)
+        connector = @my-broker
+        options
+          address = "/queues/labels"
+          messages = {{ params.parcels.map((parcel) => ({ value: parcel, subject: 'LabelWanted', properties: { shipment: params.shipment } })) }}
 
   // A workflow that sends several messages in one step: messages, a list,
   // in place of the step's own key, value, headers and partition. Each is

@@ -1,0 +1,225 @@
+// The tests of index.tess: tessere test --path examples/hello-amqp runs them.
+// They need no broker. The connector is replaced by a mock, whose calls say
+// what each step must send, and what the broker gives back: a step whose
+// request no call matches fails, and so does its test.
+TestSuite
+  description = "The shop's HTTP routes, which send messages to the broker, and its listener"
+
+  Mocks
+    Connector(@shop-events)
+      // A request is an example: an object checks only the keys it gives.
+      Call(placed)
+        request
+          address = "/exchanges/shop/order.placed"
+          subject = "OrderPlaced"
+          correlationId = "c-1"
+          value
+            orderId = "o-1"
+            customer = "ada"
+        response
+          address = "/exchanges/shop/order.placed"
+          messageId = "m-41"
+
+      Call(cancelled)
+        request
+          address = "/exchanges/shop/order.cancelled"
+          subject = "OrderCancelled"
+          value
+            orderId = "o-1"
+        response
+          address = "/exchanges/shop/order.cancelled"
+          messageId = "m-42"
+
+      Call(raw)
+        request
+          address = "/exchanges/shop/order.placed"
+          format = "text"
+          value = "not an order"
+        response
+          address = "/exchanges/shop/order.placed"
+          messageId = "m-7"
+
+  Test(an-order-is-sent)
+    description = "An order goes to the exchange shop with the routing key order.placed, and the request's correlation id"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders"
+        headers
+          x-correlation-id = "c-1"
+        body
+          orderId = "o-1"
+          customer = "ada"
+          items
+            - sku = "tea"
+              quantity = 2
+
+    Expect
+      reply
+        statusCode = 202
+        body
+          orderId = "o-1"
+          messageId = "m-41"
+
+  Test(a-cancellation-is-sent)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/o-1/cancel"
+
+    Expect
+      reply
+        statusCode = 202
+        body
+          orderId = "o-1"
+          messageId = "m-42"
+
+  Test(an-order-without-items-is-refused)
+    description = "Its parameters don't hold, so nothing is sent"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders"
+        body
+          orderId = "o-3"
+          customer = "ada"
+          items = []
+
+    Expect
+      reply
+        statusCode = 400
+
+  Test(a-raw-order-is-sent-as-text)
+    description = "The body is sent as it is, not as JSON"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/orders/raw"
+        headers
+          content-type = "text/plain"
+        body = "not an order"
+
+    Expect
+      reply
+        statusCode = 202
+        body
+          messageId = "m-7"
+
+  // The listener is sent one message, as it would read it, without a
+  // broker: its route runs its workflow once, and the reply says what the
+  // listener did with the message and would do next. Nothing is settled.
+  Test(a-placed-order-is-fulfilled)
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderPlaced"
+        correlationId = "c-1"
+        value
+          orderId = "o-1"
+          customer = "ada"
+          items
+            - sku = "tea"
+              quantity = 2
+
+    Expect
+      reply
+        route = "placed"
+        outcome = "completed"
+        action = "accept"
+        result
+          orderId = "o-1"
+          lines = 1
+
+  Test(a-cancellation-stops-fulfilment)
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderCancelled"
+        value
+          orderId = "o-1"
+
+    Expect
+      reply
+        route = "cancelled"
+        outcome = "completed"
+
+  Test(a-message-of-another-subject-is-rejected)
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderShipped"
+        value
+          orderId = "o-1"
+
+    Expect
+      reply
+        outcome = "unmatched"
+        action = "reject"
+
+  Test(a-message-that-isnt-json-is-rejected)
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderPlaced"
+        value = "not an order"
+
+    Expect
+      reply
+        route = "placed"
+        outcome = "rejected"
+        action = "reject"
+
+  // attempt says which attempt of the message this is: the route runs a
+  // failed run twice more, and then rejects the message.
+  Test(a-fulfilment-that-fails-runs-again)
+    Mocks
+      Workflow(@fulfil-order)
+        Call
+          error
+            message = "The warehouse is down"
+
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderPlaced"
+        value
+          orderId = "o-2"
+          customer = "bob"
+          items
+            - sku = "mug"
+              quantity = 1
+
+    Expect
+      reply
+        route = "placed"
+        outcome = "failed"
+        action = "retry"
+        delay = 1000
+
+  Test(a-fulfilment-that-keeps-failing-is-rejected)
+    Mocks
+      Workflow(@fulfil-order)
+        Call
+          error
+            message = "The warehouse is down"
+
+    Listener(@fulfilment)
+      event
+        address = "/queues/shop.orders"
+        subject = "OrderPlaced"
+        value
+          orderId = "o-2"
+          customer = "bob"
+          items
+            - sku = "mug"
+              quantity = 1
+        attempt = 3
+
+    Expect
+      reply
+        route = "placed"
+        outcome = "failed"
+        action = "reject"

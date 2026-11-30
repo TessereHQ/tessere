@@ -1,0 +1,53 @@
+{
+  "name": "@tessere/listener-amqp",
+  "version": "0.1.0",
+  "description": "AMQP listener component for Tessere: consumes the messages of queues on brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, and runs a workflow or agent for each.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "amqp",
+    "rabbitmq",
+    "activemq",
+    "listener"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/listener-amqp#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/listener-amqp"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/amqp": "^0",
+    "@tessere/core": "^0"
+  }
+}
