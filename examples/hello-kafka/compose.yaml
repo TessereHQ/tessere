@@ -1,0 +1,79 @@
+# Kafka for examples/hello-kafka: one broker of Apache Kafka 4.2, in KRaft mode,
+# which is its own controller, and the topics the service uses. From the
+# repository's root:
+#
+#   docker compose -f examples/hello-kafka/compose.yaml up -d --wait
+#   tessere run --script examples/hello-kafka/index.tess
+#
+# Watch what arrives on a topic, with each message's key and headers:
+#
+#   docker compose -f examples/hello-kafka/compose.yaml exec kafka \
+#     /opt/kafka/bin/kafka-console-consumer.sh --bootstrap-server kafka:29092 \
+#     --topic shop.orders --from-beginning --property print.key=true --property print.headers=true
+#
+# The messages are kept in the container, so each start after a stop begins
+# with empty topics. Stop it with:
+#
+#   docker compose -f examples/hello-kafka/compose.yaml down
+#
+# With KAFKA_PORT set, Kafka listens on that port of the host instead of
+# 9092; the service then needs KAFKA_BROKERS=localhost:<port> too.
+name: tessere-hello-kafka
+
+services:
+  kafka:
+    image: apache/kafka:4.2.0
+    ports:
+      - '${KAFKA_PORT:-9092}:9092'
+    environment:
+      KAFKA_NODE_ID: 1
+      KAFKA_PROCESS_ROLES: broker,controller
+      KAFKA_CONTROLLER_QUORUM_VOTERS: 1@localhost:9093
+      # Two listeners for clients: HOST for the service, which runs on the
+      # host, and DOCKER for the tools in the containers of this file.
+      KAFKA_LISTENERS: HOST://:9092,DOCKER://:29092,CONTROLLER://:9093
+      KAFKA_ADVERTISED_LISTENERS: HOST://localhost:${KAFKA_PORT:-9092},DOCKER://kafka:29092
+      KAFKA_LISTENER_SECURITY_PROTOCOL_MAP: HOST:PLAINTEXT,DOCKER:PLAINTEXT,CONTROLLER:PLAINTEXT
+      KAFKA_INTER_BROKER_LISTENER_NAME: DOCKER
+      KAFKA_CONTROLLER_LISTENER_NAMES: CONTROLLER
+      # One broker can hold one copy of Kafka's own topics.
+      KAFKA_OFFSETS_TOPIC_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_REPLICATION_FACTOR: 1
+      KAFKA_TRANSACTION_STATE_LOG_MIN_ISR: 1
+      # A group's first member gets its partitions at once.
+      KAFKA_GROUP_INITIAL_REBALANCE_DELAY_MS: 0
+      # Nothing makes a topic by writing to it, so a misspelt topic is an
+      # error rather than a new topic.
+      KAFKA_AUTO_CREATE_TOPICS_ENABLE: 'false'
+    # Ready once it answers a client.
+    healthcheck:
+      test: ['CMD-SHELL', '/opt/kafka/bin/kafka-broker-api-versions.sh --bootstrap-server kafka:29092 > /dev/null 2>&1']
+      interval: 5s
+      timeout: 20s
+      start_period: 10s
+      retries: 30
+
+  # Makes the service's topics, once Kafka is ready: the orders, in three
+  # partitions, so that orders with different ids spread over them, and the
+  # topic the listener moves an order to when it can't handle it. Ready once
+  # both exist, and then it waits, so that up --wait waits for them.
+  topics:
+    image: apache/kafka:4.2.0
+    depends_on:
+      kafka:
+        condition: service_healthy
+    init: true
+    entrypoint: ['/bin/sh', '-c']
+    command:
+      - >-
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic shop.orders
+        --partitions 3 --replication-factor 1 &&
+        /opt/kafka/bin/kafka-topics.sh --bootstrap-server kafka:29092 --create --if-not-exists --topic shop.orders.dead
+        --partitions 1 --replication-factor 1 &&
+        touch /tmp/created &&
+        exec tail -f /dev/null
+    healthcheck:
+      test: ['CMD', 'test', '-f', '/tmp/created']
+      interval: 2s
+      timeout: 5s
+      retries: 60

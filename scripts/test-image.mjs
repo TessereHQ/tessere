@@ -14,6 +14,8 @@
  * - the image doesn't run as root;
  * - it holds no type declarations or source maps, which Node doesn't load, but the licences of
  *   its packages;
+ * - the install scripts its components name ran, and only those: Kafka's client loads, with its
+ *   native binary;
  * - a service image that only copies a script to `/app/script` validates and starts it, answers
  *   on its port, and exits with 0 when `docker stop` sends SIGTERM;
  * - a service image whose script has errors exits with 1, naming them;
@@ -144,6 +146,13 @@ try {
     `The image holds files Node doesn't load, such as:\n${unused.split('\n').slice(0, 5).join('\n')}`,
   );
   assert.notEqual(files('-iname', 'license*'), '', 'The image holds no licence files');
+
+  step("The install scripts its components name ran: Kafka's client loads, with its native binary");
+  const client = '/opt/tessere/node_modules/@confluentinc/kafka-javascript';
+  assert.match(
+    dockerOk(['run', '--rm', '--entrypoint', 'node', image, '-p', `require('${client}').librdkafkaVersion`]),
+    /^2\./,
+  );
 
   step('A service image starts its script, and stops on SIGTERM (RT-002, RT-003)');
   dockerOk(['build', '--file', join(dir, 'service.Dockerfile'), '--tag', service, dir]);

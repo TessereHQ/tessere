@@ -24,12 +24,40 @@ FROM node:${NODE_VERSION}-slim AS install
 # What npm installs: by default every tarball in the context's packages/.
 ARG DISTRIBUTION=/context/packages/*.tgz
 WORKDIR /opt/tessere
-# Install scripts don't run. A distribution with a dependency that needs one
-# removes --ignore-scripts.
+# Install scripts don't run, but those of the packages that the installed
+# packages name, below.
 RUN --mount=type=bind,target=/context \
     --mount=type=cache,target=/root/.npm \
     echo '{ "private": true }' > package.json \
  && npm install --omit=dev --ignore-scripts --no-audit --no-fund ${DISTRIBUTION}
+# The install scripts of exactly the packages that a component names, as
+# "tessere": { "installScripts": [...] } in its package.json, such as the
+# script of Kafka's client that downloads its native binary, and of no other
+# package. npm runs them once they are allowed (allowScripts).
+RUN --mount=type=cache,target=/root/.npm <<'SCRIPTS'
+set -eu
+names="$(node --input-type=module -e "
+import { existsSync, readdirSync, readFileSync, writeFileSync } from 'node:fs';
+const names = new Set();
+const folders = existsSync('node_modules') ? readdirSync('node_modules') : [];
+for (const folder of folders.flatMap((name) => name.startsWith('@') ? readdirSync('node_modules/' + name).map((entry) => name + '/' + entry) : [name])) {
+  const file = 'node_modules/' + folder + '/package.json';
+  if (existsSync(file)) {
+    for (const name of JSON.parse(readFileSync(file, 'utf8')).tessere?.installScripts ?? []) {
+      names.add(name);
+    }
+  }
+}
+const project = JSON.parse(readFileSync('package.json', 'utf8'));
+project.allowScripts = Object.fromEntries([...names].map((name) => [name, true]));
+writeFileSync('package.json', JSON.stringify(project));
+console.log([...names].join(' '));
+")"
+if [ -n "$names" ]; then
+  # shellcheck disable=SC2086
+  npm rebuild --no-audit --no-fund $names
+fi
+SCRIPTS
 # Without what Node doesn't load when it runs the distribution, which is half
 # of what npm installs: type declarations, source maps, TypeScript sources,
 # which Node doesn't run from node_modules, and Markdown, except licences and

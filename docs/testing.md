@@ -522,7 +522,7 @@ Each request the connector gets is answered by the first `Call` whose `request` 
 
 - **`request`** is an example of a request: every value it gives must be equal to the request's, and an object checks only the keys it gives. A request is compared as the step's `options` give it, before the connector would do anything with it: for an `HttpConnector`, `path = "/orders"` and `path = "orders"` call the same URL when the service runs, but a mock's `path = "orders"` only answers a step that writes it that way. For an `McpConnector`, the request is the `tool` and its `arguments`. The orders step also sends `query.customer`, which `Call(orders)` doesn't check. A `request` is checked against what the connector takes, as a step's `options` are, so a request that no step could send is reported. It can refer to what a step's options can, such as a query of a database connector, `query = @order-by-id`. For an `OpenApiConnector`, it names the operation as a step does, with `operationId`, or `method` and `path`. The mock stands in for the connector, so a test's requests are not checked against the OpenAPI document: that happens when the service runs. To test what a workflow does when the connector fails, give the call an `error` with the connector's `code`, such as `code = "OPENAPI_CALL_FAILED"`.
 - **`condition`**, an expression with `request` in scope, makes a call answer only the requests it gives `true` for.
-- **`response`** is what the connector gives the step, never what the system sends on the wire. For an `HttpConnector`, that's its `status` and `data`, with `statusText`, `headers` and `data` given `""`, `{}` and `null` if you leave them out. An `OpenApiConnector` gives the same. For a `PostgresConnector`, it's `rows`, `rowCount` and `row`. For a `FilesystemConnector`, it's what the operation stores, such as `path`, `content`, `size` and `modified` for a `read` ([Reference](reference.md#filesystemconnector)); an entry of `entries` needs its `path`, `name`, `type` and `modified`. For an `McpConnector`, it's `content`, `structuredContent`, `isError` and `text`, with `content`, `isError` and `text` given `[]`, `false` and `""` if you leave them out; `text` isn't worked out from `content` here, so give what the workflow reads. It is checked against what the connector's type says it gives. A mock's response reaches the step as you write it: an `HttpConnector`'s real `headers` have lower-case names, and a value with a comma is a list ([HttpConnector](reference.md#httpconnector)), so write a mock's the same way, and the workflow reads in the test what it reads in production.
+- **`response`** is what the connector gives the step, never what the system sends on the wire. For an `HttpConnector`, that's its `status` and `data`, with `statusText`, `headers` and `data` given `""`, `{}` and `null` if you leave them out. An `OpenApiConnector` gives the same. For a `PostgresConnector`, it's `rows`, `rowCount` and `row`. For a `FilesystemConnector`, it's what the operation stores, such as `path`, `content`, `size` and `modified` for a `read` ([Reference](reference.md#filesystemconnector)); an entry of `entries` needs its `path`, `name`, `type` and `modified`. For an `McpConnector`, it's `content`, `structuredContent`, `isError` and `text`, with `content`, `isError` and `text` given `[]`, `false` and `""` if you leave them out; `text` isn't worked out from `content` here, so give what the workflow reads. For a `KafkaConnector`, it's the `topic`, and the `partition` and `offset` Kafka wrote the message at, with `messages` given `[]` if you leave it out. It is checked against what the connector's type says it gives. A mock's response reaches the step as you write it: an `HttpConnector`'s real `headers` have lower-case names, and a value with a comma is a list ([HttpConnector](reference.md#httpconnector)), so write a mock's the same way, and the workflow reads in the test what it reads in production.
 - **`error`**, in place of a `response`, makes the call fail as the connector would, with a `message`, and a `code` if you like.
 
 A `response` can be an expression of the `request`:
@@ -872,12 +872,13 @@ Its other test mocks the workflow its route calls, to show which responder answe
 
 Each type of listener takes an event and gives a reply of its own shape, which the test's `event` is checked against before it runs:
 
-| Listener                             | `event`                                                                                                                    | `reply`                                                                                                                      |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------- |
-| `HttpListener` and `OpenApiListener` | `method`, one of `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`, and `path`; and `query`, `headers` and `body` | `statusCode`; `headers`, by lower-case name; and `body`, parsed when the response is JSON, a text otherwise, `null` for none |
-| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due, which its cron expression must give                | `outcome`: `completed`, `rejected` or `failed`; and the `result`                                                             |
-| `FilesystemListener`                 | `event` (`created`, `changed` or `deleted`), `path`, and `size`, `modified` and `time`                                     | `watcher`, the one that handled it, if any; `outcome`; and the `result`                                                      |
-| `McpListener`                        | `tool`, its `arguments`, and `headers`                                                                                     | `content`, `structuredContent` and `isError`, as the calling agent would get them                                            |
+| Listener                             | `event`                                                                                                                             | `reply`                                                                                                                            |
+| ------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `HttpListener` and `OpenApiListener` | `method`, one of `GET`, `HEAD`, `POST`, `PUT`, `DELETE`, `OPTIONS`, `PATCH`, and `path`; and `query`, `headers` and `body`          | `statusCode`; `headers`, by lower-case name; and `body`, parsed when the response is JSON, a text otherwise, `null` for none       |
+| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due, which its cron expression must give                         | `outcome`: `completed`, `rejected` or `failed`; and the `result`                                                                   |
+| `FilesystemListener`                 | `event` (`created`, `changed` or `deleted`), `path`, and `size`, `modified` and `time`                                              | `watcher`, the one that handled it, if any; `outcome`; and the `result`                                                            |
+| `McpListener`                        | `tool`, its `arguments`, and `headers`                                                                                              | `content`, `structuredContent` and `isError`, as the calling agent would get them                                                  |
+| `KafkaListener`                      | `topic`, one its routes read; `key` or `keyBytes`; `value` or `bytes`; `headers`, `partition`, `offset`, `timestamp`; and `attempt` | `route`, the one that took it, if any; `outcome`; `action`, what the listener does next; `delay` or `deadLetter`; and the `result` |
 
 A request sent to an `HttpListener` goes through everything a real one does: routes, the reading of the body with its limits, validators, handlers and responders, so a test can also check a 404, a 405 with its `Allow` header, or a 415. In the `event`:
 
@@ -932,6 +933,39 @@ Test(listener-call-without-header)
 ```
 
 An `OpenApiListener` handles the event as it does a request: the `path` is the document's path after the listener's `basePath`, the event is checked against its operation, and an event that doesn't match gives the reply a client would get, with `statusCode` 400 and the problems in `body.errors`. With `checkResponses`, the response is checked too: if a mocked workflow gives a result that doesn't fit the documented response, the `reply` has `statusCode` 500. So a test of an `OpenApiListener` also tests the script against the document. A schedule's run gets the values it would have when it is due, such as `schedule.date`, so a test can check the parameters a schedule gives the workflow it runs, with a mock of the workflow. The extended example's `daily-report-is-about-yesterday` does that.
+
+A `KafkaListener` is sent one message, as it would read it from its topic, which must be one its routes read. `value` is sent as its JSON, or, for a text, as the text itself, which suits a route with `format = "text"`; `bytes` gives the value's bytes in Base64 instead, as `keyBytes` does the key's. `partition` and `offset` are 0 if you leave them out, and `timestamp` is now. The first route of the topic that takes the message runs its workflow or agent once, and the reply says how that ended, as `outcome`: `completed`, `skipped`, `rejected` or `failed`. It also says, as `action`, what the listener would do next: `commit`; `retry`, after `delay` milliseconds; `stop` its partition; `skip` the message; or send it to the `dead-letter` topic, `deadLetter`. The listener does none of it: nothing is committed, run again or sent, so a test needs no Kafka. `attempt`, 1 if you leave it out, says which attempt of the message this is, so that a test can show what happens after the last retry. [examples/hello-kafka](../examples/hello-kafka/index.test.tess) tests both:
+
+```text
+Test(a-fulfilment-that-keeps-failing-goes-to-the-dead-letter-topic)
+  Mocks
+    Workflow(@fulfil-order)
+      Call
+        error
+          message = "The warehouse is down"
+
+  Listener(@fulfilment)
+    event
+      topic = "shop.orders"
+      headers
+        type = "OrderPlaced"
+      value
+        orderId = "o-2"
+        customer = "bob"
+        items
+          - sku = "mug"
+            quantity = 1
+      attempt = 3
+
+  Expect
+    reply
+      route = "placed"
+      outcome = "failed"
+      action = "dead-letter"
+      deadLetter = "shop.orders.dead"
+```
+
+Its route gives `retryCount = 2`, so its third attempt is its last. With `attempt` left out, the reply is `action = "retry"` and `delay = 1000`. A mock of a `KafkaConnector` sends nothing: its `request` is compared with the step's `options`, so it checks what the step would send, and to show a step that fails, give the call an `error` with the code, such as `code = "KAFKA_UNKNOWN_TOPIC"`.
 
 ## Environment and determinism
 

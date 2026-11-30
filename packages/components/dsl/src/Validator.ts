@@ -272,6 +272,19 @@ function listOf(names: Iterable<string>): string {
   return [...names].join(', ') || 'none';
 }
 
+// Whether a block gives, in place of an entry it leaves out, another of the
+// entries of which it gives exactly one, or at most one, such as a mock
+// call's error in place of its result.
+function givenInstead(node: Node, schema: ManifestSchema, name: string): boolean {
+  const options = schema['x-tessere'];
+  const group = options?.exactlyOne ?? options?.atMostOne;
+  if (group?.includes(name) !== true) {
+    return false;
+  }
+  const present = new Set([...node.attributes, ...node.children].map((entry) => entry.name));
+  return group.some((other) => other !== name && present.has(other));
+}
+
 export type ValidateOptions = {
   /** The directory that the paths of files may not leave (DSL-123). */
   projectRoot?: string;
@@ -1267,6 +1280,11 @@ class Validation {
       const source = `${keysOf.schema} of @${reference.id}`;
       const partial = keysOf.partial === true;
       if (attribute === undefined) {
+        // An attribute left out for another of its group, such as a mock
+        // call's result for its error, has nothing to check.
+        if (givenInstead(node, schema, name)) {
+          continue;
+        }
         if (params.type === 'object') {
           this.checkMapping(new ObjectValue([]), params, { source, name, partial }, '', location);
         }

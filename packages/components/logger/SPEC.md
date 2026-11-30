@@ -272,6 +272,13 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)         | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | warn  | An operation failed                                                    | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+**`KafkaConnector`** (`@tessere/connector-kafka`), a draft of [the Kafka proposal](../../../docs/proposals/kafka.md). One for each step that sends. Each names the `topic`. None holds a key, a value or a header.
+
+| Event            | Level | When                                                 | Data                                                                        |
+| ---------------- | ----- | ---------------------------------------------------- | --------------------------------------------------------------------------- |
+| `call.completed` | debug | Kafka has the step's messages                        | `topic`, `partition` and `offset` of the first message, `count`, `duration` |
+| `call.failed`    | warn  | A step's send failed, or Kafka didn't answer in time | `topic`, `code`, `kafkaError`, `error`, `duration`                          |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                                                   | Data                                                             |
@@ -324,11 +331,23 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `run.rejected`     | error | Its parameters could not be mapped, or were rejected: a mistake in the script | `event`, `workflow` or `agent`; `reason`: `mapping` or `parameters`; `problems`                                 |
 | `run.failed`       | error | The workflow or agent failed, or something the script did not cause           | `event`, `workflow` or `agent`; `reason`: `workflow`, `agent` or `internal`; `duration`, but not for `internal` |
 
+**`KafkaListener`** (`@tessere/listener-kafka`), a draft of [the Kafka proposal](../../../docs/proposals/kafka.md). Each message ends in exactly one of `message.skipped`, `message.completed`, `message.rejected` and `message.failed`, but for one still waiting to run again when the service stops, so at `info` it gives at most one record, and one at `warn` for each run that runs again. All of them carry `topic`, `partition` and `offset`, and those of a message a route took `route`, and `workflow` or `agent`. None holds a key, a value or a header, and none of their fields is public: no client follows the run.
+
+| Event               | Level | When                                                                                   | Further data                                                                                                                    |
+| ------------------- | ----- | -------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004)             | `error`. Emitted first                                                                                                          |
+| `message.received`  | debug | A route took the message, before its parameters are mapped                             |                                                                                                                                 |
+| `message.skipped`   | debug | No route took it, and it is committed                                                  |                                                                                                                                 |
+| `message.completed` | info  | Its workflow or agent finished, and it is committed                                    | `attempts`, `duration`                                                                                                          |
+| `message.retried`   | warn  | Its workflow or agent failed, or something the script did not cause, and it runs again | `reason`: `workflow`, `agent` or `internal`; `attempt`; `delay`                                                                 |
+| `message.rejected`  | error | It can't be handled as it is: a mistake in the script, or a message it can't take      | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `stop`, `skip` or `dead-letter`; `deadLetter` |
+| `message.failed`    | error | Its workflow or agent failed for the last time, under `skip` or `dead-letter`          | `reason`: `workflow` or `agent`; `attempts`; `action`; `deadLetter`; `duration`                                                 |
+
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
 `Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
-What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`.
+What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`.
 
 ## 7. App log
 

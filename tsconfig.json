@@ -98,6 +98,9 @@
       "path": "packages/components/logger"
     },
     {
+      "path": "packages/components/kafka"
+    },
+    {
       "path": "packages/components/manifest"
     },
     {

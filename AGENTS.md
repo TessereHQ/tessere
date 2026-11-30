@@ -24,6 +24,8 @@ Change `package-lock.json` only with the npm version in `package.json`'s `packag
 
 Use `nvm use`, not `nvm install`, and use the installed matching version without changing the user's default Node version or shell configuration.
 
+Kafka's client, `@confluentinc/kafka-javascript`, is native code, whose install script downloads its binary from GitHub; the root `package.json` allows the script (`allowScripts`). An install that doesn't run scripts, such as `npm install --ignore-scripts`, keeps a binary that is there, but doesn't add one, and neither does an install that can't reach GitHub. Without it, the tests of `@tessere/kafka` and `packages/qa` that run the client fail, saying how to run its script. Don't skip them (NFR-017): report that the binary is missing, and that `npm rebuild @confluentinc/kafka-javascript` adds it where GitHub can be reached.
+
 `.nvmrc` holds the Node version in use and deliberately pins `major.minor`, because each Node minor release bundles its own npm and the lockfile depends on it. When changing `.nvmrc`, keep it in that form; never reduce it to a bare major version. See "Getting started" in `CONTRIBUTING.md`.
 
 ## Project commands

@@ -193,7 +193,9 @@ const manifest: Manifest = {
                     properties: {
                       params: { 'x-tessere': { keysOf: { reference: '$target', schema: 'Params', partial: true } } },
                       result: { 'x-tessere': { keysOf: { reference: '$target', schema: 'Result' } } },
+                      error: { type: 'object', properties: { message: { type: 'string' } } },
                     },
+                    'x-tessere': { exactlyOne: ['result', 'error'] },
                   },
                 },
               },
@@ -347,6 +349,22 @@ describe('a file attached to a script', () => {
       "DSL_INVALID_VALUE: 'done' is not one of the Result of @w. Available: ok",
       "DSL_MISSING_REQUIRED: 'ok' is required by the Result of @w",
     ]);
+  });
+
+  it("doesn't ask a workflow mock's call that fails for the Result of what it replaces", async () => {
+    expect(
+      await diagnostics(`Suite
+  Mocks
+    Flow(@w)
+      Call
+        error
+          message = "down"
+  Case(one)
+    Workflow(@w)
+      params
+        a = 1
+`),
+    ).toEqual([]);
   });
 
   it("checks a call's params, a listener's event, and the keys of Config an expression reads", async () => {

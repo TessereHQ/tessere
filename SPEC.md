@@ -122,6 +122,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-openapi`        | `packages/components/listener-openapi`        | Components        |
 | `@tessere/listener-graphql`        | `packages/components/listener-graphql`        | Components        |
 | `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
+| `@tessere/kafka`                   | `packages/components/kafka`                   | Components        |
 | `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
 | `@tessere/listener-postgres`       | `packages/components/listener-postgres`       | Components        |
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
@@ -389,6 +390,8 @@ A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL 
 
 A draft of the MongoDB connector, `MongodbConnector`, whose documents of each operation are fixed when a script is written, and whose values MongoDB can only read as values, is in [its proposal](docs/proposals/mongodb.md).
 
+A draft of the Kafka connector, `KafkaConnector`, whose steps send messages to topics, each written in a step's `options` with its topic, and which writes each message once, in order, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka listener, and the [connector-kafka SPEC](packages/components/connector-kafka/SPEC.md) says what is implemented.
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.
@@ -433,6 +436,8 @@ A draft of the schedule listener, `ScheduleListener`, which starts workflows and
 A draft of the OpenAPI listener, `OpenApiListener`, which serves the operations of an OpenAPI document, each implemented by a route by its operationId, and checks every request against the document before the route's handlers, and every response before it is sent, is in [the proposal](docs/proposals/openapi-listener.md) and the [listener-openapi SPEC](packages/components/listener-openapi/SPEC.md).
 
 A draft of the filesystem listener, `FilesystemListener`, which starts workflows and agents when files are created, changed or deleted in a directory, is in [the proposal](docs/proposals/filesystem.md) and the [listener-filesystem SPEC](packages/components/listener-filesystem/SPEC.md).
+
+A draft of the Kafka listener, `KafkaListener`, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka connector and `@tessere/kafka`, which both build on. The listener is a member of a consumer group, whose routes run a workflow or agent for each message of their topics. It commits a message only once its handling has ended, and retries one that fails until it completes, unless its route skips it or moves it to a dead-letter topic. The [listener-kafka SPEC](packages/components/listener-kafka/SPEC.md) says what is implemented, and the [kafka SPEC](packages/components/kafka/SPEC.md) what the two share.
 
 ### 3.5 DSL and CLI
 

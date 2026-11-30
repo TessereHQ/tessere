@@ -1,0 +1,1039 @@
+import { beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  ListenerContext,
+  LogInput,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import type {
+  CommitOffset,
+  ConsumedMessage,
+  ConsumerHandlers,
+  KafkaConsumerOptions,
+  KafkaProducerOptions,
+  ProducedRecord,
+  TopicPartition,
+} from '@tessere/kafka';
+
+// The listener around stand-ins for @tessere/kafka's consumer and producer:
+// the test gives the messages and the rebalances, as the group would, and
+// sees what the listener commits, pauses and sends. @tessere/kafka's own tests
+// run both against a Kafka that runs in the test.
+
+type FakeConsumer = {
+  options: KafkaConsumerOptions | undefined;
+  topics: readonly string[];
+  handlers: ConsumerHandlers | undefined;
+  // The partitions the group gives when the listener joins.
+  assignment: TopicPartition[];
+  startError: Error | undefined;
+  commits: CommitOffset[][];
+  paused: TopicPartition[];
+  resumed: TopicPartition[];
+  stopped: number;
+};
+
+type FakeProducer = {
+  options: KafkaProducerOptions | undefined;
+  topics: Set<string>;
+  sent: { topic: string; records: readonly ProducedRecord[] }[];
+  // How many sends fail before one succeeds.
+  failures: number;
+  closed: number;
+};
+
+let consumer: FakeConsumer;
+let producer: FakeProducer;
+
+jest.unstable_mockModule('./Client', () => ({
+  createConsumer: (options: KafkaConsumerOptions) => {
+    consumer.options = options;
+    let owned: TopicPartition[] = [];
+    return {
+      start: async (topics: readonly string[], handlers: ConsumerHandlers) => {
+        consumer.topics = topics;
+        consumer.handlers = handlers;
+        if (consumer.startError !== undefined) {
+          throw consumer.startError;
+        }
+        owned = [...consumer.assignment];
+        handlers.assigned(owned);
+        await Promise.resolve();
+      },
+      commit: (offsets: readonly CommitOffset[]) => {
+        consumer.commits.push([...offsets]);
+        return Promise.resolve();
+      },
+      pause: (partitions: readonly TopicPartition[]) => {
+        consumer.paused.push(...partitions);
+      },
+      resume: (partitions: readonly TopicPartition[]) => {
+        consumer.resumed.push(...partitions);
+      },
+      // As the client leaves its group: the listener is told it loses its partitions first.
+      stop: async () => {
+        consumer.stopped += 1;
+        const handlers = consumer.handlers;
+        if (handlers !== undefined && owned.length > 0) {
+          const lost = owned;
+          owned = [];
+          await handlers.revoked(lost, false);
+        }
+      },
+    };
+  },
+  createProducer: (options: KafkaProducerOptions) => {
+    producer.options = options;
+    return {
+      hasTopic: (topic: string) => Promise.resolve(producer.topics.has(topic)),
+      send: (topic: string, records: readonly ProducedRecord[]) => {
+        if (producer.failures > 0) {
+          producer.failures -= 1;
+          return Promise.reject(new Error('NOT_ENOUGH_REPLICAS'));
+        }
+        producer.sent.push({ topic, records });
+        return Promise.resolve(records.map(() => ({ partition: 0, offset: 0 })));
+      },
+      close: () => {
+        producer.closed += 1;
+        return Promise.resolve();
+      },
+    };
+  },
+}));
+
+const { KafkaListener } = await import('./KafkaListener');
+const { KafkaRoute } = await import('./KafkaRoute');
+const { AgentCall, WorkflowCall } = await import('./WorkflowCall');
+type Config = ConstructorParameters<typeof KafkaListener>[1];
+type RouteOptions = NonNullable<ConstructorParameters<typeof KafkaRoute>[2]>;
+
+class Logs implements ILogger {
+  readonly entries: { level: string; message: string; details: unknown }[] = [];
+  private log(level: string, message: string, details?: unknown): void {
+    this.entries.push({ level, message, details });
+  }
+  trace = (message: string, details?: LogInput) => {
+    this.log('trace', message, details);
+  };
+  debug = (message: string, details?: LogInput) => {
+    this.log('debug', message, details);
+  };
+  info = (message: string, details?: LogInput) => {
+    this.log('info', message, details);
+  };
+  warn = (message: string, details?: LogInput) => {
+    this.log('warn', message, details);
+  };
+  error = (message: string, details?: LogInput) => {
+    this.log('error', message, details);
+  };
+  fatal = (message: string, details?: LogInput) => {
+    this.log('fatal', message, details);
+  };
+  messages(): string[] {
+    return this.entries.map(({ message }) => message);
+  }
+}
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  emit(name: string, data?: LogInput): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+type Run = { values: ExecutionValues; set: Record<string, unknown> };
+
+// Executions as the runtime starts them: with the message, and the session
+// the mapping gives. `fail` makes setting a value throw, as a fault would.
+// A context whose executions keep results, but for the first `failures`,
+// which can't: a fault the script did not cause.
+function contextOf(resolve: WorkflowResolver, failures = 0): ListenerContext & { runs: Run[] } {
+  let left = failures;
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${String(runs.length + 1)}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session }, set: {} };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => run.values,
+      set: (name, value) => {
+        if (left > 0) {
+          left -= 1;
+          throw new Error('The store is gone');
+        }
+        run.set[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+function resolverOf(answer: (id: string, params: WorkflowRequest) => Promise<unknown> = () => Promise.resolve('done')) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+function deferred(): { promise: Promise<unknown>; resolve: (value: unknown) => void } {
+  let resolve: (value: unknown) => void = () => undefined;
+  const promise = new Promise<unknown>((done) => {
+    resolve = done;
+  });
+  return { promise, resolve };
+}
+
+async function until(condition: () => boolean, timeout = 5_000): Promise<void> {
+  const start = Date.now();
+  while (!condition()) {
+    if (Date.now() - start > timeout) {
+      throw new Error('The condition never held');
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2));
+  }
+}
+
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+
+function message(
+  partition: number,
+  offset: number,
+  value: unknown,
+  headers: Record<string, string> = {},
+  topic = 'shop.orders',
+): ConsumedMessage {
+  return {
+    topic,
+    partition,
+    offset,
+    key: bytes(`o-${String(offset)}`),
+    value: typeof value === 'string' ? bytes(value) : bytes(JSON.stringify(value)),
+    headers,
+    timestamp: Date.UTC(2026, 10, 30, 9, 30),
+  };
+}
+
+// The condition of a route of the type its message's header gives.
+const ofType = (type: string): IResolver => ({
+  resolve: (context) => Promise.resolve((context.message as { headers: Record<string, string> }).headers.type === type),
+});
+
+// The parameters of an order, from the message's value.
+const order: IResolver = {
+  resolve: (context) => {
+    const { value } = context.message as { value: { orderId: string } };
+    return Promise.resolve({ orderId: value.orderId });
+  },
+};
+
+let logs: Logs;
+let events: Events;
+let telemetry: RecordingTelemetry;
+
+function route(id: string, options: Partial<RouteOptions> = {}, topic = 'shop.orders') {
+  return new KafkaRoute(id, topic, { workflow: new WorkflowCall(`${id}-workflow`, order), retryDelay: 1, ...options });
+}
+
+function listener(
+  config: Partial<Config> = {},
+  routes = [route('placed', { condition: ofType('OrderPlaced') })],
+  session?: IResolver,
+) {
+  const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment', ...config }, logs, events, {
+    description: "The shop's orders",
+    session,
+    telemetry: telemetry.handle('KafkaListener', 'shop'),
+  });
+  made.setRoutes(routes);
+  return made;
+}
+
+beforeEach(() => {
+  logs = new Logs();
+  events = new Events();
+  telemetry = new RecordingTelemetry();
+  consumer = {
+    options: undefined,
+    topics: [],
+    handlers: undefined,
+    assignment: [
+      { topic: 'shop.orders', partition: 0 },
+      { topic: 'shop.orders', partition: 1 },
+    ],
+    startError: undefined,
+    commits: [],
+    paused: [],
+    resumed: [],
+    stopped: 0,
+  };
+  producer = {
+    options: undefined,
+    topics: new Set(['shop.orders', 'shop.returns', 'shop.orders.dead']),
+    sent: [],
+    failures: 0,
+    closed: 0,
+  };
+});
+
+const commits = () => consumer.commits.flat();
+function handlers(): ConsumerHandlers {
+  if (consumer.handlers === undefined) {
+    throw new Error('The listener has not started its consumer');
+  }
+  return consumer.handlers;
+}
+
+describe('KafkaListener', () => {
+  it('names itself and keeps its settings', () => {
+    const shop = listener();
+    expect(shop.getId()).toBe('shop');
+    expect(shop.getType()).toBe('KafkaListener');
+    expect(shop.getDescription()).toBe("The shop's orders");
+    expect(shop.getConfig()).toEqual({ brokers: 'kafka:9092', groupId: 'fulfilment' });
+  });
+
+  it.each<[string, Partial<Config>, string]>([
+    ['no groupId', { groupId: '' }, "KafkaListener 'shop' needs a groupId: the consumer group it is a member of"],
+    [
+      'a sessionTimeout with the protocol consumer',
+      { groupProtocol: 'consumer', sessionTimeout: 10_000 },
+      "KafkaListener 'shop': sessionTimeout is the brokers' with groupProtocol = \"consumer\"",
+    ],
+    ['a concurrency of 0', { concurrency: 0 }, "KafkaListener 'shop': concurrency must be a whole number, 1 or more"],
+    [
+      'a drainTimeout below 0',
+      { drainTimeout: -1 },
+      "KafkaListener 'shop': drainTimeout must be a whole number, 0 or more",
+    ],
+    [
+      'settings that do not hold together',
+      { user: 'shop' },
+      "KafkaListener 'shop': user and password are used only with sasl",
+    ],
+  ])('refuses %s', (_case, config, error) => {
+    expect(() => listener(config)).toThrow(error);
+  });
+
+  it('warns of a password sent unencrypted', () => {
+    listener({ sasl: 'plain', user: 'shop', password: 'secret' });
+    expect(logs.entries).toEqual([
+      {
+        level: 'warn',
+        message: 'KafkaListener \'shop\': sasl = "plain" without ssl sends the password unencrypted',
+        details: { listener: 'shop' },
+      },
+    ]);
+  });
+
+  it('refuses routes of one topic that read it in different formats', () => {
+    expect(() => listener({}, [route('a'), route('b', { format: 'text' })])).toThrow(
+      "KafkaListener 'shop': the routes 'a' and 'b' read the topic 'shop.orders' in different formats",
+    );
+  });
+
+  it("joins its group as a member that reads its routes' topics, after it checked that they exist", async () => {
+    const shop = listener({ clientId: 'shop-1', startFrom: 'earliest', sessionTimeout: 30_000 }, [
+      route('placed', { condition: ofType('OrderPlaced'), onFailure: 'dead-letter', deadLetter: 'shop.orders.dead' }),
+      route('returns', {}, 'shop.returns'),
+    ]);
+    await shop.start(contextOf(resolverOf().resolve));
+    expect(consumer.topics).toEqual(['shop.orders', 'shop.returns']);
+    expect(consumer.options).toMatchObject({
+      clientId: 'shop-1',
+      groupId: 'fulfilment',
+      startFrom: 'earliest',
+      sessionTimeout: 30_000,
+      what: "KafkaListener 'shop'",
+      logFields: { listener: 'shop' },
+    });
+    expect(logs.messages()).toEqual(['Partitions were assigned', 'The Kafka listener started']);
+    expect(logs.entries[1]?.details).toEqual({
+      listener: 'shop',
+      group: 'fulfilment',
+      topics: ['shop.orders', 'shop.returns'],
+      partitions: ['shop.orders/0', 'shop.orders/1'],
+    });
+    await shop.stop();
+  });
+
+  it.each<[string, () => ReturnType<typeof route>[], string]>([
+    [
+      'a topic',
+      () => [route('placed', {}, 'shop.ordrs')],
+      "Cannot start KafkaListener 'shop': the topic 'shop.ordrs' of the route 'placed' doesn't exist",
+    ],
+    [
+      'a dead-letter topic',
+      () => [route('placed', { onFailure: 'dead-letter', deadLetter: 'shop.dead' })],
+      "Cannot start KafkaListener 'shop': the dead-letter topic 'shop.dead' of the route 'placed' doesn't exist",
+    ],
+  ])("doesn't start when %s doesn't exist", async (_case, routes, error) => {
+    const shop = listener({}, routes());
+    await expect(shop.start(contextOf(resolverOf().resolve))).rejects.toThrow(error);
+    expect(consumer.options).toBeUndefined();
+    expect(producer.closed).toBe(1);
+  });
+
+  it("doesn't check its topics with verify = false, and fails as its consumer does", async () => {
+    consumer.startError = new Error("KafkaListener 'shop' could not connect to Kafka: broker transport failure");
+    const shop = listener({ verify: false }, [route('placed', {}, 'shop.ordrs')]);
+    await expect(shop.start(contextOf(resolverOf().resolve))).rejects.toThrow('could not connect to Kafka');
+    expect(producer.options).toBeUndefined();
+    expect(consumer.stopped).toBe(1);
+    // It can be started again.
+    consumer.startError = undefined;
+    await shop.start(contextOf(resolverOf().resolve));
+    await shop.stop();
+  });
+
+  it('refuses to start twice, or with two routes of one id', async () => {
+    const shop = listener();
+    await shop.start(contextOf(resolverOf().resolve));
+    await expect(shop.start(contextOf(resolverOf().resolve))).rejects.toThrow(
+      "KafkaListener 'shop' is already started",
+    );
+    await shop.stop();
+    await expect(
+      listener({}, [route('a'), route('a', {}, 'shop.returns')]).start(contextOf(resolverOf().resolve)),
+    ).rejects.toThrow("KafkaListener 'shop' has two routes with the id 'a'");
+  });
+
+  it('consumes nothing when it is turned off', async () => {
+    const shop = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'g' }, logs, events, { enabled: false });
+    shop.setRoutes([route('placed')]);
+    await shop.start(contextOf(resolverOf().resolve));
+    expect(consumer.options).toBeUndefined();
+    expect(logs.messages()).toEqual(['The Kafka listener is disabled, so it consumes nothing']);
+    await shop.stop();
+  });
+
+  it('handles a message in an execution of its own, with the workflow its route calls, and commits it', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ status: 'fulfilled' }));
+    const context = contextOf(resolve);
+    const session: IResolver = {
+      resolve: (values) => Promise.resolve({ orderId: (values.message as { key: string }).key }),
+    };
+    const shop = listener({}, [route('placed', { condition: ofType('OrderPlaced') })], session);
+    await shop.start(context);
+    handlers().message(
+      message(
+        1,
+        41,
+        { orderId: 'o-41' },
+        { type: 'OrderPlaced', traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+      ),
+    );
+    await until(() => events.names().includes('message.completed'));
+    expect(calls).toEqual([['placed-workflow', { orderId: 'o-41' }]]);
+    expect(context.runs[0]?.values).toMatchObject({
+      message: {
+        topic: 'shop.orders',
+        partition: 1,
+        offset: 41,
+        key: 'o-41',
+        value: { orderId: 'o-41' },
+        headers: { type: 'OrderPlaced' },
+        timestamp: '2026-11-30T09:30:00.000Z',
+      },
+      session: { id: 's1', orderId: 'o-41' },
+    });
+    expect(context.runs[0]?.set).toEqual({ workflow: { status: 'fulfilled' } });
+    expect(events.emitted).toEqual([
+      {
+        name: 'message.received',
+        data: { route: 'placed', topic: 'shop.orders', partition: 1, offset: 41, workflow: 'placed-workflow' },
+      },
+      {
+        name: 'message.completed',
+        data: {
+          route: 'placed',
+          topic: 'shop.orders',
+          partition: 1,
+          offset: 41,
+          workflow: 'placed-workflow',
+          attempts: 1,
+          duration: expect.any(Number) as unknown,
+        },
+      },
+    ]);
+    await shop.stop();
+    // The offset after the message: the next to read.
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 42 }]);
+  });
+
+  it("goes on with the producer's trace, in a consumer span of its own, and records how long it took", async () => {
+    const shop = listener();
+    await shop.start(contextOf(resolverOf().resolve));
+    handlers().message(
+      message(
+        0,
+        7,
+        { orderId: 'o-7' },
+        { type: 'OrderPlaced', traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+      ),
+    );
+    await until(() => events.names().includes('message.completed'));
+    const [span] = telemetry.named('process shop.orders');
+    expect(span).toMatchObject({
+      kind: 'consumer',
+      traceId: '0af7651916cd43dd8448eb211c80319c',
+      parentSpanId: 'b7ad6b7169203331',
+      remoteParent: true,
+      attributes: {
+        'messaging.system': 'kafka',
+        'messaging.operation.name': 'process',
+        'messaging.destination.name': 'shop.orders',
+        'messaging.destination.partition.id': '0',
+        'messaging.kafka.offset': 7,
+        'messaging.consumer.group.name': 'fulfilment',
+        'tessere.route.id': 'placed',
+        'tessere.session.id': 's1',
+        'tessere.outcome': 'completed',
+      },
+      failure: undefined,
+    });
+    expect(span?.endTime).toEqual(expect.any(Number));
+    expect(telemetry.values('messaging.process.duration')[0]?.attributes).toMatchObject({
+      'tessere.outcome': 'completed',
+      'tessere.route.id': 'placed',
+    });
+    await shop.stop();
+  });
+
+  it('skips a message no route takes, with neither a span nor a run, and commits it', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener();
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 3, { orderId: 'o-3' }, { type: 'OrderShipped' }));
+    await until(() => events.names().includes('message.skipped'));
+    expect(events.emitted).toEqual([
+      { name: 'message.skipped', data: { topic: 'shop.orders', partition: 0, offset: 3 } },
+    ]);
+    expect(calls).toEqual([]);
+    expect(telemetry.spans).toEqual([]);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 4 }]);
+  });
+
+  it('takes a message by the first route of its topic whose condition holds, and calls an agent', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ answer: 'ok' }));
+    const context = contextOf(resolve);
+    const shop = listener({}, [
+      route('placed', { condition: ofType('OrderPlaced') }),
+      new KafkaRoute('rest', 'shop.orders', { agent: new AgentCall('clerk', undefined) }),
+    ]);
+    await shop.start(context);
+    handlers().message(message(0, 1, { orderId: 'o-1' }, { type: 'Other' }));
+    await until(() => events.names().includes('message.completed'));
+    expect(calls).toEqual([['clerk', undefined]]);
+    expect(context.runs[0]?.set).toEqual({ agent: { answer: 'ok' } });
+    expect(events.data('message.received')[0]).toMatchObject({ route: 'rest', agent: 'clerk' });
+    await shop.stop();
+  });
+
+  it('reports a session mapping that failed first, and handles the message all the same', async () => {
+    const session: IResolver = { resolve: () => Promise.reject(new Error('no key')) };
+    const shop = listener({}, undefined, session);
+    await shop.start(contextOf(resolverOf().resolve));
+    handlers().message(message(0, 1, { orderId: 'o-1' }, { type: 'OrderPlaced' }));
+    await until(() => events.names().includes('message.completed'));
+    expect(events.emitted[0]).toEqual({
+      name: 'session.unmapped',
+      data: { topic: 'shop.orders', partition: 0, offset: 1, error: 'no key' },
+    });
+    await shop.stop();
+  });
+
+  it('retries a run that fails, with retry, until it completes, while its partition waits', async () => {
+    let failures = 2;
+    const { calls, resolve } = resolverOf(() =>
+      failures-- > 0 ? Promise.reject(new Error('down')) : Promise.resolve('done'),
+    );
+    const shop = listener({}, [route('placed', { condition: ofType('OrderPlaced'), retryDelay: 1, maxRetryDelay: 2 })]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 5, { orderId: 'o-5' }, { type: 'OrderPlaced' }));
+    handlers().message(message(0, 6, { orderId: 'o-6' }, { type: 'OrderPlaced' }));
+    await until(() => events.data('message.completed').length === 2);
+    expect(calls.map(([, params]) => params)).toEqual([
+      { orderId: 'o-5' },
+      { orderId: 'o-5' },
+      { orderId: 'o-5' },
+      { orderId: 'o-6' },
+    ]);
+    expect(events.data('message.retried')).toEqual([
+      expect.objectContaining({ offset: 5, attempt: 1, delay: 1 }) as unknown,
+      expect.objectContaining({ offset: 5, attempt: 2, delay: 2 }) as unknown,
+    ]);
+    expect(events.data('message.completed')[0]).toMatchObject({ offset: 5, attempts: 3 });
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 7 }]);
+  });
+
+  it('skips a message whose run keeps failing, with skip, after its retries', async () => {
+    const { calls, resolve } = resolverOf(() =>
+      Promise.reject(Object.assign(new Error('PG down'), { code: 'PG_CONNECTION' })),
+    );
+    const shop = listener({}, [route('placed', { onFailure: 'skip', retryCount: 1 })]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(1, 9, { orderId: 'o-9' }));
+    await until(() => events.names().includes('message.failed'));
+    expect(calls).toHaveLength(2);
+    expect(events.data('message.failed')).toEqual([
+      {
+        route: 'placed',
+        topic: 'shop.orders',
+        partition: 1,
+        offset: 9,
+        workflow: 'placed-workflow',
+        reason: 'workflow',
+        attempts: 2,
+        action: 'skip',
+        deadLetter: undefined,
+        duration: expect.any(Number) as unknown,
+      },
+    ]);
+    expect(telemetry.named('process shop.orders')[0]?.failure).toMatchObject({ type: 'PG_CONNECTION' });
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 10 }]);
+  });
+
+  it('sends a message whose run keeps failing to its dead-letter topic, as it came, with why, and then commits it', async () => {
+    const { resolve } = resolverOf(() =>
+      Promise.reject(Object.assign(new Error('PG down'), { code: 'PG_CONNECTION' })),
+    );
+    const shop = listener({}, [
+      route('placed', { onFailure: 'dead-letter', retryCount: 0, deadLetter: 'shop.orders.dead' }),
+    ]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(1, 9, { orderId: 'o-9' }, { type: 'OrderPlaced', tag: 'a' }));
+    await until(() => producer.sent.length === 1);
+    const [{ topic, records }] = producer.sent as [FakeProducer['sent'][number]];
+    expect(topic).toBe('shop.orders.dead');
+    expect(records).toEqual([
+      {
+        key: bytes('o-9'),
+        value: bytes('{"orderId":"o-9"}'),
+        headers: [
+          ['type', 'OrderPlaced'],
+          ['tag', 'a'],
+          ['tessere.original.topic', 'shop.orders'],
+          ['tessere.original.partition', '1'],
+          ['tessere.original.offset', '9'],
+          ['tessere.original.timestamp', '2026-11-30T09:30:00.000Z'],
+          ['tessere.consumer.group', 'fulfilment'],
+          ['tessere.route', 'placed'],
+          ['tessere.reason', 'workflow'],
+          ['tessere.error', 'PG_CONNECTION: PG down'],
+          ['tessere.attempts', '1'],
+        ],
+      },
+    ]);
+    expect(events.data('message.failed')[0]).toMatchObject({
+      action: 'dead-letter',
+      deadLetter: 'shop.orders.dead',
+      attempts: 1,
+    });
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 10 }]);
+  });
+
+  it('tries the dead-letter topic again until it has the message', async () => {
+    producer.failures = 2;
+    const shop = listener({}, [
+      route('placed', { onFailure: 'dead-letter', retryCount: 0, deadLetter: 'shop.orders.dead' }),
+    ]);
+    await shop.start(contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve));
+    handlers().message(message(0, 1, { orderId: 'o-1' }));
+    await until(() => producer.sent.length === 1);
+    expect(logs.messages().filter((text) => text.includes('dead-letter'))).toEqual([
+      'The Kafka listener could not send a message to its dead-letter topic, and tries again',
+      'The Kafka listener could not send a message to its dead-letter topic, and tries again',
+    ]);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 2 }]);
+  });
+
+  it("rejects a message it can't read by the first route of its topic, which sends it to its dead-letter topic at once", async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [
+      route('placed', { condition: ofType('OrderPlaced'), onFailure: 'dead-letter', deadLetter: 'shop.orders.dead' }),
+      route('cancelled', { condition: ofType('OrderCancelled') }),
+    ]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 3, 'not an order', { type: 'OrderCancelled' }));
+    await until(() => producer.sent.length === 1);
+    expect(calls).toEqual([]);
+    expect(events.data('message.rejected')).toEqual([
+      {
+        route: 'placed',
+        topic: 'shop.orders',
+        partition: 0,
+        offset: 3,
+        reason: 'format',
+        problems: ["its value can't be read as json: it is not JSON"],
+        action: 'dead-letter',
+        deadLetter: 'shop.orders.dead',
+      },
+    ]);
+    expect(producer.sent[0]?.records[0]?.headers).toEqual(
+      expect.arrayContaining([
+        ['tessere.reason', 'format'],
+        ['tessere.error', "its value can't be read as json: it is not JSON"],
+        ['tessere.attempts', '0'],
+      ]),
+    );
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 4 }]);
+  });
+
+  it.each<[string, Partial<RouteOptions>, () => Promise<unknown>, string, unknown[]]>([
+    [
+      'a condition that fails',
+      { condition: { resolve: () => Promise.reject(new Error("Cannot read properties of null (reading 'type')")) } },
+      () => Promise.resolve('done'),
+      'condition',
+      ["Cannot read properties of null (reading 'type')"],
+    ],
+    [
+      'parameters that can not be mapped',
+      { workflow: new WorkflowCall('w', { resolve: () => Promise.reject(new Error('no orderId')) }) },
+      () => Promise.resolve('done'),
+      'mapping',
+      ['no orderId'],
+    ],
+    [
+      'parameters the workflow rejects',
+      {},
+      () => Promise.reject(new WorkflowParamsError('w', [{ path: '/orderId', message: 'must be a string' }])),
+      'parameters',
+      [{ path: '/orderId', message: 'must be a string' }],
+    ],
+  ])('rejects a message for %s, and skips it with skip', async (_case, options, answer, reason, problems) => {
+    const shop = listener({}, [route('placed', { onFailure: 'skip', ...options })]);
+    await shop.start(contextOf(resolverOf(answer).resolve));
+    handlers().message(message(1, 2, { orderId: 'o-2' }));
+    await until(() => events.names().includes('message.rejected'));
+    expect(events.data('message.rejected')[0]).toMatchObject({ route: 'placed', reason, problems, action: 'skip' });
+    expect(telemetry.named('process shop.orders')[0]?.failure).toMatchObject({ type: reason });
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 3 }]);
+  });
+
+  it('stops a partition at a message it rejects, with retry, while its other partitions go on', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 1, 'not an order'));
+    handlers().message(message(0, 2, { orderId: 'o-2' }));
+    handlers().message(message(1, 1, { orderId: 'p-1' }));
+    await until(() => events.names().includes('message.rejected') && events.names().includes('message.completed'));
+    await new Promise((done) => setTimeout(done, 20));
+    expect(events.data('message.rejected')[0]).toMatchObject({
+      partition: 0,
+      offset: 1,
+      reason: 'format',
+      action: 'stop',
+    });
+    expect(calls).toEqual([['placed-workflow', { orderId: 'p-1' }]]);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 2 }]);
+    expect(logs.entries.find(({ message: text }) => text === 'The Kafka listener stopped')?.details).toEqual({
+      listener: 'shop',
+      dropped: 1,
+    });
+  });
+
+  it('runs at most concurrency messages at once, one for each partition', async () => {
+    const gates: ((value: unknown) => void)[] = [];
+    const { calls, resolve } = resolverOf(() => {
+      const gate = deferred();
+      gates.push(gate.resolve);
+      return gate.promise;
+    });
+    consumer.assignment = [0, 1, 2].map((partition) => ({ topic: 'shop.orders', partition }));
+    const shop = listener({ concurrency: 2 }, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 1, { orderId: 'a' }));
+    handlers().message(message(0, 2, { orderId: 'b' }));
+    handlers().message(message(1, 1, { orderId: 'c' }));
+    handlers().message(message(2, 1, { orderId: 'd' }));
+    await until(() => calls.length === 2);
+    await new Promise((done) => setTimeout(done, 10));
+    expect(calls.map(([, params]) => params)).toEqual([{ orderId: 'a' }, { orderId: 'c' }]);
+    gates[0]?.('done');
+    await until(() => calls.length === 3);
+    expect(calls[2]?.[1]).toEqual({ orderId: 'b' });
+    for (const gate of gates) {
+      gate('done');
+    }
+    await until(() => calls.length === 4);
+    gates[3]?.('done');
+    await shop.stop();
+  });
+
+  it('pauses a partition whose messages wait, and resumes it once they are handled', async () => {
+    const gate = deferred();
+    const { resolve } = resolverOf(() => gate.promise);
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    for (let offset = 0; offset <= 51; offset += 1) {
+      handlers().message(message(0, offset, { orderId: `o-${String(offset)}` }));
+    }
+    expect(consumer.paused).toEqual([{ topic: 'shop.orders', partition: 0 }]);
+    gate.resolve('done');
+    await until(() => consumer.resumed.length === 1);
+    expect(consumer.resumed).toEqual([{ topic: 'shop.orders', partition: 0 }]);
+    await until(() => events.data('message.completed').length === 52);
+    await shop.stop();
+  });
+
+  it('lets the runs of partitions the group takes away finish, commits them, and drops what waited', async () => {
+    const gate = deferred();
+    const { calls, resolve } = resolverOf(() => gate.promise);
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 1, { orderId: 'a' }));
+    handlers().message(message(0, 2, { orderId: 'b' }));
+    await until(() => calls.length === 1);
+    const revoked = handlers().revoked([{ topic: 'shop.orders', partition: 0 }], false);
+    gate.resolve('done');
+    await revoked;
+    expect(calls).toHaveLength(1);
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 2 }]);
+    expect(logs.entries.find(({ message: text }) => text === 'Partitions were revoked')?.details).toEqual({
+      listener: 'shop',
+      partitions: ['shop.orders/0'],
+      lost: false,
+    });
+    // A message of a partition it no longer owns is not handled.
+    handlers().message(message(0, 3, { orderId: 'c' }));
+    await new Promise((done) => setTimeout(done, 10));
+    expect(calls).toHaveLength(1);
+    await shop.stop();
+  });
+
+  it("commits nothing for partitions it lost, and gives up a retry's wait when it loses its partition", async () => {
+    const { calls, resolve } = resolverOf(() => Promise.reject(new Error('down')));
+    const shop = listener({}, [route('placed', { retryDelay: 60_000 })]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(0, 1, { orderId: 'a' }));
+    await until(() => events.names().includes('message.retried'));
+    await handlers().revoked([{ topic: 'shop.orders', partition: 0 }], true);
+    expect(calls).toHaveLength(1);
+    expect(commits()).toEqual([]);
+    expect(telemetry.named('process shop.orders')[0]?.failure).toBeDefined();
+    await shop.stop();
+  });
+
+  it('commits what is ready once a second', async () => {
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolverOf().resolve));
+    handlers().message(message(1, 5, { orderId: 'o-5' }));
+    await until(() => consumer.commits.length === 1, 3_000);
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 1, offset: 6 }]);
+    await shop.stop();
+  }, 10_000);
+
+  it('names the partitions whose runs are still going after the drain timeout, and stops', async () => {
+    const { calls, resolve } = resolverOf(() => new Promise(() => undefined));
+    const shop = listener({ drainTimeout: 20 }, [route('placed')]);
+    await shop.start(contextOf(resolve));
+    handlers().message(message(1, 5, { orderId: 'o-5' }));
+    await until(() => calls.length === 1);
+    await shop.stop();
+    expect(
+      logs.entries.find(({ message: text }) => text === 'Runs were still going after the drain timeout')?.details,
+    ).toEqual({
+      listener: 'shop',
+      drainTimeout: 20,
+      partitions: ['shop.orders/1'],
+    });
+    expect(consumer.stopped).toBe(1);
+    expect(producer.closed).toBe(1);
+  });
+
+  it('handles a message again after a fault the script did not cause, while its partition waits', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [route('placed')]);
+    await shop.start(contextOf(resolve, 2));
+    handlers().message(message(0, 1, { orderId: 'o-1' }));
+    handlers().message(message(0, 2, { orderId: 'o-2' }));
+    await until(() => events.names().filter((name) => name === 'message.completed').length === 2);
+    const fault = { route: 'placed', topic: 'shop.orders', partition: 0, offset: 1, reason: 'internal' };
+    expect(events.data('message.retried')).toEqual([
+      { ...fault, attempt: 1, delay: 1 },
+      { ...fault, attempt: 2, delay: 2 },
+    ]);
+    expect(calls.map(([, params]) => params)).toEqual([
+      { orderId: 'o-1' },
+      { orderId: 'o-1' },
+      { orderId: 'o-1' },
+      { orderId: 'o-2' },
+    ]);
+    expect(logs.entries.find(({ level }) => level === 'error')).toMatchObject({
+      message: 'A Kafka message failed unexpectedly',
+      details: { listener: 'shop', topic: 'shop.orders', partition: 0, offset: 1, error: 'The store is gone' },
+    });
+    expect(telemetry.spans.map(({ attributes }) => attributes['tessere.outcome'])).toEqual([
+      'failed',
+      'failed',
+      'completed',
+      'completed',
+    ]);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 3 }]);
+  });
+
+  it('handles a message again when no execution could be started for it', async () => {
+    const { calls, resolve } = resolverOf();
+    const shop = listener({}, [route('placed')]);
+    const context = contextOf(resolve);
+    let refusals = 1;
+    await shop.start({
+      ...context,
+      execute: (input, fn) => {
+        if (refusals > 0) {
+          refusals -= 1;
+          return Promise.reject(new Error('No room for another execution'));
+        }
+        return context.execute(input, fn);
+      },
+    });
+    handlers().message(message(0, 1, { orderId: 'o-1' }));
+    await until(() => events.names().includes('message.completed'));
+    expect(events.data('message.retried')).toEqual([
+      { route: 'placed', topic: 'shop.orders', partition: 0, offset: 1, reason: 'internal', attempt: 1, delay: 1 },
+    ]);
+    expect(calls).toHaveLength(1);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 2 }]);
+  });
+
+  it('stops waiting to handle a message again when it stops, and commits nothing for it', async () => {
+    const shop = listener({}, [route('placed', { retryDelay: 60_000 })]);
+    await shop.start(contextOf(resolverOf().resolve, 1));
+    handlers().message(message(0, 1, { orderId: 'o-1' }));
+    await until(() => events.names().includes('message.retried'));
+    await shop.stop();
+    expect(events.data('message.retried')[0]).toMatchObject({ reason: 'internal', delay: 60_000 });
+    expect(events.names()).not.toContain('message.completed');
+    expect(commits()).toEqual([]);
+  });
+
+  describe('inject', () => {
+    it('handles a message as one it reads, once, and gives the result', async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ status: 'fulfilled' }));
+      const shop = listener();
+      const reply = await shop.inject(contextOf(resolve), {
+        topic: 'shop.orders',
+        key: 'o-7',
+        value: { orderId: 'o-7' },
+        headers: { type: 'OrderPlaced' },
+      });
+      expect(reply).toEqual({
+        route: 'placed',
+        outcome: 'completed',
+        action: 'commit',
+        result: { status: 'fulfilled' },
+      });
+      expect(calls).toEqual([['placed-workflow', { orderId: 'o-7' }]]);
+      expect(consumer.options).toBeUndefined();
+    });
+
+    it('says a message no route takes is skipped', async () => {
+      await expect(
+        listener().inject(contextOf(resolverOf().resolve), { topic: 'shop.orders', value: {} }),
+      ).resolves.toEqual({
+        outcome: 'skipped',
+        action: 'commit',
+      });
+    });
+
+    it('says when a failed run runs again, and what happens after the last retry', async () => {
+      const { resolve } = resolverOf(() => Promise.reject(new Error('down')));
+      const shop = listener({}, [
+        route('placed', { onFailure: 'dead-letter', retryCount: 2, deadLetter: 'shop.orders.dead', retryDelay: 1_000 }),
+      ]);
+      await expect(
+        shop.inject(contextOf(resolve), { topic: 'shop.orders', value: { orderId: 'o-1' } }),
+      ).resolves.toEqual({
+        route: 'placed',
+        outcome: 'failed',
+        action: 'retry',
+        delay: 1_000,
+      });
+      await expect(
+        shop.inject(contextOf(resolve), { topic: 'shop.orders', value: { orderId: 'o-1' }, attempt: 3 }),
+      ).resolves.toEqual({
+        route: 'placed',
+        outcome: 'failed',
+        action: 'dead-letter',
+        deadLetter: 'shop.orders.dead',
+      });
+      expect(producer.sent).toEqual([]);
+    });
+
+    it("says a message it can't read stops its partition, with retry", async () => {
+      await expect(
+        listener({}, [route('placed')]).inject(contextOf(resolverOf().resolve), {
+          topic: 'shop.orders',
+          value: 'not json',
+        }),
+      ).resolves.toEqual({
+        route: 'placed',
+        outcome: 'rejected',
+        action: 'stop',
+      });
+    });
+
+    it('says a message it rejects is skipped, with skip', async () => {
+      await expect(
+        listener({}, [route('placed', { onFailure: 'skip' })]).inject(contextOf(resolverOf().resolve), {
+          topic: 'shop.orders',
+          value: 'not json',
+        }),
+      ).resolves.toEqual({ route: 'placed', outcome: 'rejected', action: 'skip' });
+    });
+
+    it('says a message that met a fault the script did not cause runs again', async () => {
+      await expect(
+        listener({}, [route('placed', { retryDelay: 500 })]).inject(contextOf(resolverOf().resolve, 1), {
+          topic: 'shop.orders',
+          value: { orderId: 'o-1' },
+        }),
+      ).resolves.toEqual({ route: 'placed', outcome: 'failed', action: 'retry', delay: 500 });
+    });
+
+    it('refuses a message of a topic no route reads', async () => {
+      await expect(listener().inject(contextOf(resolverOf().resolve), { topic: 'shop.ordrs' })).rejects.toThrow(
+        "KafkaListener 'shop' has no route for the topic 'shop.ordrs'. Its topics: shop.orders",
+      );
+    });
+  });
+});
