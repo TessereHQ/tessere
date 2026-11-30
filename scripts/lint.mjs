@@ -30,9 +30,11 @@ import { build, fail, parseArgs, root, run } from './workspace.mjs';
 const { selected, rest } = parseArgs();
 const paths = selected.map((pkg) => pkg.path);
 
-// ESLint's type-checked rules hold the program of every package at once, which for the whole
-// repository peaks at about 4.4 GB: at Node's default heap limit, where a run can fail at random.
-const ESLINT_HEAP = '--max-old-space-size=8192';
+// ESLint's type-checked rules hold a program of every package's sources and tests, which for the
+// whole repository needs a heap of about 3 GB: near Node's default limit on a small machine, where
+// a run could fail at random. A limit far above the need only lets the heap grow before it is
+// collected.
+const ESLINT_HEAP = '--max-old-space-size=4096';
 
 const steps = {
   eslint: () => run('eslint/bin/eslint.js', paths.length ? paths : ['.'], [ESLINT_HEAP]),

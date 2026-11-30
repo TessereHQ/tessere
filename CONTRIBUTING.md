@@ -209,7 +209,7 @@ The pre-commit hook runs the last three verification commands (`lint`, `test:cov
 ## TypeScript setup
 
 - **Shared options** live in [tsconfig.base.json](tsconfig.base.json): strict mode, `module: esnext` with `moduleResolution: bundler`, declaration files and source maps. Every package is a `composite` project, so `tsc -b` can build them separately and in order.
-- **Test files** are excluded from package builds. [tsconfig.tests.json](tsconfig.tests.json) supplies type information for ESLint and checks tests without emitting output during `npm test`.
+- **Test files** are excluded from package builds. [tsconfig.tests.json](tsconfig.tests.json) checks tests without emitting output during `npm test`. [tsconfig.lint.json](tsconfig.lint.json) extends it with the packages' sources, so that ESLint lints them all in one program rather than one per package, which took twice the memory.
 - **Build order** comes from `references`. The root [tsconfig.json](tsconfig.json) lists every package, and each package lists the packages it imports from.
 - **Packages are ES modules** (`"type": "module"`). Relative imports omit the extension: `import { x } from './x'`. After `tsc -b`, the build adds `.js` (or `/index.js`) to relative imports in `dist/`, so the output runs in Node and type-checks for consumers using `nodenext`.
 - **Type-only imports need the `type` keyword**, because `verbatimModuleSyntax` is on: `import type { Component } from '@tessere/core'`.
