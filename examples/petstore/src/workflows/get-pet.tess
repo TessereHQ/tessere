@@ -1,0 +1,25 @@
+Workflow(get-pet)
+  description = "One pet, by its id"
+
+  Params
+    id: integer
+
+  Result
+    found: boolean
+    pet?: @pet
+
+    // A lookup that finds nothing gives row = null.
+    resolver = {{
+      return {
+        found: state.pet.row !== null,
+        pet: state.pet.row ? { ...state.pet.row, tag: state.pet.row.tag ?? undefined } : undefined 
+      }
+    }}
+
+  Steps
+    ConnectorStep(pet)
+      connector = @petstore
+      options
+        query = @pet-by-id
+        params
+          id = {{ params.id }}

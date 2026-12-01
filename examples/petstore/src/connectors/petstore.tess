@@ -1,0 +1,27 @@
+PostgresConnector(petstore)
+  description = "The pets of the store"
+
+  Config
+    host = {{ config.pg.host }}
+    port = {{ config.pg.port }}
+    database = {{ config.pg.database }}
+    user = {{ config.pg.user }}
+    password = {{ config.pg.password }}
+
+  Queries
+    // A list is sent as an array. When no tags are given it is null, which
+    // is cast so that Postgres knows its type.
+    Query(find-pets)
+      description = "The pets, by id, of one of the tags if any are given"
+      sql = "SELECT id, name, tag FROM pets WHERE :tags::text[] IS NULL OR tag = ANY(:tags) ORDER BY id LIMIT :limit"
+
+    Query(pet-by-id)
+      sql = "SELECT id, name, tag FROM pets WHERE id = :id"
+
+    Query(add-pet)
+      sql = "INSERT INTO pets (name, tag) VALUES (:name, :tag) RETURNING id, name, tag"
+
+    // A pet that doesn't exist gives no row, an answer rather than a
+    // failure.
+    Query(delete-pet)
+      sql = "DELETE FROM pets WHERE id = :id RETURNING id"

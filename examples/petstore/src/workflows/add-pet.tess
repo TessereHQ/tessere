@@ -1,0 +1,25 @@
+Workflow(add-pet)
+  description = "Adds a pet to the store. Duplicates are allowed"
+
+  Params
+    name: string
+    tag?: string
+
+  Result
+    pet: @pet
+
+    // RETURNING gives back the id the database filled in.
+    resolver = {{
+      return {
+        pet: { ...state.pet.row, tag: state.pet.row.tag ?? undefined }
+      }
+    }}
+
+  Steps
+    ConnectorStep(pet)
+      connector = @petstore
+      options
+        query = @add-pet
+        params
+          name = {{ params.name }}
+          tag = {{ params.tag ?? null }}

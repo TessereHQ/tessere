@@ -1,32 +1,42 @@
 ### All pets, at most 100
 GET http://localhost:8080/pets
+x-request-id: {{$guid}}
+Authorization: Bearer 123
 
-### The dogs and the cats, at most 3
-GET http://localhost:8080/pets?tags=dog&tags=cat&limit=3
+### All the dogs but no cats, at most 3
+GET http://localhost:8080/pets?tags=dog&limit=3
+x-request-id: {{$guid}}
 
 ### One pet
 GET http://localhost:8080/pets/1
+x-request-id: {{$guid}}
 
 ### A pet without a tag: sent without one
 GET http://localhost:8080/pets/6
+x-request-id: {{$guid}}
 
 ### A pet that doesn't exist: 404
 GET http://localhost:8080/pets/404
+x-request-id: {{$guid}}
 
 ### An id that isn't an integer: 400, with what is wrong
 GET http://localhost:8080/pets/rex
+x-request-id: {{$guid}}
 
 ### A new pet
 POST http://localhost:8080/pets
+x-request-id: {{$guid}}
 content-type: application/json
 
 { "name": "Fluffy", "tag": "rabbit" }
 
 ### A pet without a name: 400, before the workflow runs
 POST http://localhost:8080/pets
+x-request-id: {{$guid}}
 content-type: application/json
 
 { "tag": "rabbit" }
 
 ### Deletes pet 3: 204; again: 404
 DELETE http://localhost:8080/pets/3
+x-request-id: {{$guid}}
