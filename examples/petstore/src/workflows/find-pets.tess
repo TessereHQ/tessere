@@ -1,0 +1,24 @@
+Workflow(find-pets)
+  description = "The pets, by id, of one of the tags if any are given"
+
+  Params
+    tags?: [string]
+    // The document sets no bounds. The connector gives a step at most 1000
+    // rows, so more can't be asked for.
+    limit: integer = 100
+      minimum = 0
+      maximum = 1000
+
+  Result
+    pets: [@pet]
+
+    resolver = {{ ({ pets: state.pets.rows.map(pet => ({ ...pet, tag: pet.tag ?? undefined })) }) }}
+
+  Steps
+    ConnectorStep(pets)
+      connector = @petstore
+      options
+        query = @find-pets
+        params
+          tags = {{ params.tags ?? null }}
+          limit = {{ params.limit }}

@@ -1,0 +1,7 @@
+// A pet as the document's Pet schema has it. tag is optional, not
+// nullable, so the workflows give a pet without one with tag undefined,
+// which leaves it out, rather than null, which the response check refuses.
+Schema(pet)
+  id: integer
+  name: string
+  tag?: string

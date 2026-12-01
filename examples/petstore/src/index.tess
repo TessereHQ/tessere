@@ -1,0 +1,70 @@
+/*
+The petstore of OpenAPI's examples: openapi.yaml, beside this script, is the
+contract, and the pets are kept in PostgreSQL through a PostgresConnector.
+The listener checks each request against the document before a workflow
+runs, and each response before it is sent.
+
+Start its database with Docker Compose: PostgreSQL with the table of
+db/schema.sql, the role the service connects as, from db/roles.sql, and the
+pets of db/seed.sql:
+  docker compose -f examples/petstore/compose.yaml up -d --wait
+
+Then run the service. When it starts, Postgres checks every query against
+the table, and the listener checks the routes against the document:
+  PG_PASSWORD=hello tessere run --script examples/petstore/src/index.tess
+
+To stop the database use:
+  docker compose -f examples/petstore/compose.yaml down
+
+And try it, or use the RESTClient script, index.http:
+  curl 'localhost:8080/pets?tags=dog&tags=cat&limit=3'
+  curl localhost:8080/pets/1
+  curl -X POST localhost:8080/pets -H 'content-type: application/json' -d '{"name": "Fluffy", "tag": "rabbit"}'
+  curl -X DELETE localhost:8080/pets/3
+
+The service connects as petstore_service, which may only read, add and
+delete pets: what its workflows need.
+*/
+Project
+  title = "Petstore"
+
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // Where the database is, by default the one compose.yaml starts. The
+    // password is a secret: it is read from the environment, and never
+    // logged.
+    pg
+      host = %env(PG_HOST, "localhost")%
+      port = %env(PG_PORT, "5432")%
+      database = %env(PG_DATABASE, "petstore")%
+      user = %env(PG_USER, "petstore_service")%
+      password = %secret(PG_PASSWORD)%
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listener, the workflows and the connector do.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Import the schemas here
+  import "schemas/pet.tess"
+
+  // Import the connectors here
+  import "connectors/petstore.tess"
+
+  // Import the listeners here
+  import "listeners/api.tess"
+
+  // Import the workflows here
+  import "workflows/security.tess"
+
+  import "workflows/find-pets.tess"
+  import "workflows/add-pet.tess"
+  import "workflows/get-pet.tess"
+  import "workflows/delete-pet.tess"

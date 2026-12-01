@@ -1,0 +1,137 @@
+OpenApiListener(api)
+  description = "The petstore's API, as openapi.yaml describes it"
+
+  Config
+    port = {{ config.port }}
+    // The document, read when the service starts.
+    spec = %yaml("openapi.yaml")%
+
+  /*
+  Every operation documents its errors as default, an Error: { code,
+  message }. The listener's own responses have only { message }, so these
+  replace them, keeping their status. A response to an operation is
+  checked against the document, these included.
+  */
+  Responders
+    // A request the document doesn't allow, with what is wrong with it,
+    // and parameters a workflow rejects, for which errors is undefined.
+    Responder(bad-request)
+      statusCode = 400
+      body
+        code = "INVALID_REQUEST"
+        message = "The request is not valid"
+        errors = {{ errors }}
+
+    Responder(not-found)
+      statusCode = 404
+      body
+        code = "NOT_FOUND"
+        message = "Not found"
+
+    Responder(internal-server-error)
+      statusCode = 500
+      body
+        code = "INTERNAL_SERVER_ERROR"
+        message = "Something went wrong"
+
+  Handlers
+    Handler(request-id)
+      Responders
+        Responder(missing)
+          condition = {{ !request.headers["x-request-id"] }}
+          statusCode = 400
+          body
+            code = "MISSING_REQUEST_ID"
+            message = "X-Request-Id header missing"
+
+    // Example security handler for missing authorization header
+    Handler(security)
+      Workflow(@security)
+        params
+          token = {{ request.headers.authorization?.replace(/^Bearer /i, '') }}
+
+      Responders
+        Responder(unauthorized)
+          condition = {{ !workflow.result }}
+          statusCode = 401
+          body
+            code = "UNAUTHORIZED"
+            message = "Authorization header missing"
+
+  Routes
+    Route(findPets)
+      Handlers
+        Handler(@request-id)
+        Handler(@security)
+        Handler
+          Workflow(@find-pets)
+            params
+              // Already a list of strings and an integer, or undefined:
+              // the listener decoded the query as the document says.
+              tags = {{ request.query.tags }}
+              limit = {{ request.query.limit }}
+
+          Responders
+            Responder
+              headers
+                x-request-id = {{ request.headers["x-request-id"] }}
+              body = {{ workflow.pets }}
+
+    Route(addPet)
+      Handlers
+        Handler(@request-id)
+        Handler
+          Workflow(@add-pet)
+            params
+              name = {{ request.body.name }}
+              tag = {{ request.body.tag }}
+
+          // The document gives 200 for a new pet, not 201.
+          Responders
+            Responder
+              body = {{ workflow.pet }}
+
+    // The operationId in the OpenAPI document is "find pet by id", which is valid
+    // from an OpenAPI spec point of view but we can't be used as a reference or ID
+    // in Tessere. When this happens, this is how we work around that scenario.
+    Route(find-pet-by-id)
+      operation = "find pet by id"
+
+      Handlers
+        Handler(@request-id)
+        Handler
+          Workflow(@get-pet)
+            params
+              // Already an integer: the listener checked it.
+              id = {{ request.params.id }}
+
+          // A status the document doesn't list falls under default, so
+          // 404 is an Error.
+          Responders
+            Responder(found)
+              condition = {{ workflow.found }}
+              body = {{ workflow.pet }}
+            Responder(missing)
+              statusCode = 404
+              body
+                code = 404
+                message = "No such pet"
+
+    Route(deletePet)
+      Handlers
+        Handler(@request-id)
+        Handler
+          Workflow(@delete-pet)
+            params
+              id = {{ request.params.id }}
+
+          Responders
+            // No body, as the document's 204 has none.
+            Responder(deleted)
+              condition = {{ workflow.deleted }}
+              statusCode = 204
+            Responder(missing)
+              statusCode = 404
+              body
+                code = 404
+                message = "No such pet"

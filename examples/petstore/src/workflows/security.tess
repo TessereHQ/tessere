@@ -1,0 +1,13 @@
+Workflow(security)
+  Params
+    token: uuid
+
+  Result: boolean
+
+  Steps
+    AssertStep(assert)
+      condition = {{ params.token != "" }}
+      message = "Token must not be empty"
+
+    DataStep(value)
+      resolver = true

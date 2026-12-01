@@ -1,0 +1,20 @@
+Workflow(delete-pet)
+  description = "Deletes a pet, if it exists"
+
+  Params
+    id: integer
+
+  Result
+    deleted: boolean
+
+    resolver = {{
+      return { deleted: state.pet.row !== null }
+    }}
+
+  Steps
+    ConnectorStep(pet)
+      connector = @petstore
+      options
+        query = @delete-pet
+        params
+          id = {{ params.id }}
