@@ -54,6 +54,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 async function runtime(): Promise<Runtime> {
   const created = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
   runtimes.push(created);
@@ -601,9 +623,9 @@ describe('Runtime.test', () => {
   });
 
   it('refuses to run while it runs a service', async () => {
-    const port = await freePort();
-    const dir = await writeProject({
-      'index.tess': `Project
+    const [, { created, dir }] = await onFreePort(async (port) => {
+      const dir = await writeProject({
+        'index.tess': `Project
   title = "Idle"
   HttpListener(web)
     Config
@@ -619,9 +641,11 @@ describe('Runtime.test', () => {
               Responder
                 body = "ok"
 `,
+      });
+      const created = await runtime();
+      await created.start(join(dir, 'index.tess'));
+      return { created, dir };
     });
-    const created = await runtime();
-    await created.start(join(dir, 'index.tess'));
     await expect(created.test(join(dir, 'index.test.tess'))).rejects.toThrow(
       'The runtime is already running a service',
     );

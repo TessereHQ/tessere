@@ -89,6 +89,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 // A route that answers with a greeting from a workflow, on the port PORT
 // gives.
 const HELLO = `Project
@@ -237,15 +259,20 @@ describe('the tessere command', () => {
 
   it('runs a service until it receives SIGTERM, then stops it', async () => {
     const dir = await writeProject({ 'index.tess': HELLO });
-    const port = await freePort();
-    process.env.PORT = String(port);
     const listeners = process.listenerCount('SIGTERM');
-    const running = main(distribution, ['run', '--script', join(dir, 'index.tess')]);
-
-    // Once it waits for a signal, the service answers.
-    while (process.listenerCount('SIGTERM') === listeners) {
-      await new Promise((resolve) => setTimeout(resolve, 10));
-    }
+    const [port, { running }] = await onFreePort(async (port) => {
+      process.env.PORT = String(port);
+      const started = { running: main(distribution, ['run', '--script', join(dir, 'index.tess')]), ended: false };
+      void started.running.finally(() => {
+        started.ended = true;
+      });
+      // Once it waits for a signal, the service answers.
+      await until(() => started.ended || process.listenerCount('SIGTERM') > listeners);
+      if (started.ended) {
+        throw new Error(`The service did not start: ${output.errors.join('\n')}`);
+      }
+      return started;
+    });
     const response = await fetch(`http://127.0.0.1:${String(port)}/hello`, {
       method: 'POST',
       headers: { 'content-type': 'application/json' },
@@ -441,9 +468,14 @@ describe('the tessere command on several workers', () => {
   // Runs WHO, on a port that is free, on as many workers as `args` and the
   // environment say.
   async function runWho(args: string[] = []): Promise<{ port: number; running: Promise<number> }> {
-    const port = await freePort();
-    process.env.PORT = String(port);
-    const { running } = await run(WHO, args);
+    const [port, { running }] = await onFreePort(async (port) => {
+      process.env.PORT = String(port);
+      const started = await run(WHO, args);
+      if (started.ended) {
+        throw new Error(`The service did not start: ${output.errors.join('\n')}`);
+      }
+      return started;
+    });
     return { port, running };
   }
 
@@ -488,10 +520,11 @@ describe('the tessere command on several workers', () => {
 
   it('stops with the reason when a worker cannot start', async () => {
     process.env.TESSERE_WORKERS = '2';
-    const port = await freePort();
-    process.env.PORT = String(port);
+    // A port that another server listens on.
     const taken = createServer();
-    await new Promise<void>((resolve) => taken.listen(port, resolve));
+    await new Promise<void>((resolve) => taken.listen(0, resolve));
+    const address = taken.address();
+    process.env.PORT = String(typeof address === 'object' && address !== null ? address.port : 0);
     try {
       const { running } = await run(WHO);
       expect(await running).toBe(1);

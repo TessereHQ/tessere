@@ -49,6 +49,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 // The lines written to a stream while `fn` runs, such as log records.
 async function linesOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Promise<string[]> {
   const written: string[] = [];
@@ -155,10 +177,11 @@ function helloOn(port: number): Promise<Runtime> {
 
 describe('a route that runs a workflow', () => {
   it('answers a request through its workflow and responder', async () => {
-    const port = await freePort();
-    const runtime = await helloOn(port);
-    running.push(runtime);
-    const { diagnostics, project } = await runtime.start(await writeScript(HELLO));
+    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+      const runtime = await helloOn(port);
+      running.push(runtime);
+      return runtime.start(await writeScript(HELLO));
+    });
     expect(diagnostics).toEqual([]);
     expect(project).not.toBeNull();
 
@@ -179,10 +202,11 @@ describe('a route that runs a workflow', () => {
   });
 
   it('builds the project the script describes', async () => {
-    const port = await freePort();
-    const runtime = await helloOn(port);
-    running.push(runtime);
-    const { project } = await runtime.start(await writeScript(HELLO));
+    const [port, { project }] = await onFreePort(async (port) => {
+      const runtime = await helloOn(port);
+      running.push(runtime);
+      return runtime.start(await writeScript(HELLO));
+    });
     if (project === null) {
       throw new Error('The service did not start');
     }
@@ -280,25 +304,26 @@ const LOGGING = `Project
 
 describe('a Logger block', () => {
   it("writes the app log to its sink, from its level, with a step's own level and the records of log steps", async () => {
-    const port = await freePort();
-    // LOG_LEVEL keeps the system log quiet. The app log has a level of its own.
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
     const file = await writeScript(LOGGING);
-    const order = (quantity: number) =>
-      fetch(`http://127.0.0.1:${port}/orders`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ item: 'tea', quantity }),
+    const [, lines] = await onFreePort(async (port) => {
+      // LOG_LEVEL keeps the system log quiet. The app log has a level of its own.
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      const order = (quantity: number) =>
+        fetch(`http://127.0.0.1:${port}/orders`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ item: 'tea', quantity }),
+        });
+      return linesOn(process.stderr, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          expect((await order(2)).status).toBe(201);
+          expect((await order(12)).status).toBe(409);
+        } finally {
+          await runtime.close();
+        }
       });
-    const lines = await linesOn(process.stderr, async () => {
-      try {
-        const { diagnostics } = await runtime.start(file);
-        expect(diagnostics).toEqual([]);
-        expect((await order(2)).status).toBe(201);
-        expect((await order(12)).status).toBe(409);
-      } finally {
-        await runtime.close();
-      }
     });
     // The level, the stream and the message of each line, in the pretty format.
     expect(lines.map((line) => /^\S+ (\S+) +(\S+) +(.+?) \(/.exec(line)?.slice(1).join(' '))).toEqual([
@@ -640,7 +665,6 @@ describe('Runtime.start', () => {
   });
 
   it("configures a listener from the project's config", async () => {
-    const port = await freePort();
     const script = `Project
   title = "Port"
   Config
@@ -663,12 +687,14 @@ describe('Runtime.start', () => {
     Steps
       DataStep(pong)
         resolver = {{ true }}`;
-    const runtime = await Runtime.create(distribution, {
-      env: { ...env, TESSERE_TEST_PORT: String(port) },
-      read: () => Promise.resolve(script),
+    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { ...env, TESSERE_TEST_PORT: String(port) },
+        read: () => Promise.resolve(script),
+      });
+      running.push(runtime);
+      return runtime.start('port.tess');
     });
-    running.push(runtime);
-    const { diagnostics, project } = await runtime.start('port.tess');
     expect(diagnostics).toEqual([]);
     expect(project).not.toBeNull();
 
@@ -677,8 +703,7 @@ describe('Runtime.start', () => {
   });
 
   it('waits in a delay step, whose duration is in the state', async () => {
-    const port = await freePort();
-    const script = (duration: string): string => `Project
+    const script = (port: number, duration: string): string => `Project
   title = "Delay"
   HttpListener(api)
     Config
@@ -701,14 +726,19 @@ describe('Runtime.start', () => {
     Result
       waited: integer
       resolver = {{ ({ waited: state.pause }) }}`;
-    const invalid = await Runtime.create(distribution, { env, read: () => Promise.resolve(script('-1')) });
+    const invalid = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(8080, '-1')) });
     const { diagnostics: rejected } = await invalid.validate('delay.tess');
     expect(rejected.map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
     await invalid.close();
 
-    const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script('{{ 2 + 3 }}')) });
-    running.push(runtime);
-    const { diagnostics } = await runtime.start('delay.tess');
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env,
+        read: () => Promise.resolve(script(port, '{{ 2 + 3 }}')),
+      });
+      running.push(runtime);
+      return runtime.start('delay.tess');
+    });
     expect(diagnostics).toEqual([]);
 
     const response = await fetch(`http://127.0.0.1:${port}/wait`);
@@ -716,8 +746,7 @@ describe('Runtime.start', () => {
   });
 
   it('runs another workflow from a step, and fails, rather than rejects, when it refuses its parameters', async () => {
-    const port = await freePort();
-    const script = `Project
+    const script = (port: number): string => `Project
   title = "Sub-workflow"
   HttpListener(api)
     Config
@@ -758,9 +787,11 @@ describe('Runtime.start', () => {
       country: string
       price: number
       resolver = {{ ({ country: state.address.code, price: state.address.eu ? 10 : 25 }) }}`;
-    const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script) });
-    running.push(runtime);
-    const { diagnostics } = await runtime.start('quote.tess');
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
+      running.push(runtime);
+      return runtime.start('quote.tess');
+    });
     expect(diagnostics).toEqual([]);
 
     const quoted = await fetch(`http://127.0.0.1:${port}/quote?country=nl`);
@@ -821,10 +852,11 @@ describe('Runtime.start', () => {
         resolver = {{ ({ text: \`\${state.profile.name}: \${state.invoice.total}\`, seen: Object.keys(state) }) }}`);
 
     it('runs steps in bundles, and gives the steps after a bundle only its value', async () => {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start('bundles.tess');
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
+        running.push(runtime);
+        return runtime.start('bundles.tess');
+      });
       expect(diagnostics).toEqual([]);
 
       const response = await fetch(`http://127.0.0.1:${port}/summary?user=ada`);
@@ -903,10 +935,11 @@ describe('Runtime.start', () => {
         resolver = {{ ({ member: state.loyalty !== null, points: state.loyalty?.points ?? 0, seen: state }) }}`);
 
     it('skips the steps whose condition does not hold, with null as their value', async () => {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start('conditions.tess');
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
+        running.push(runtime);
+        return runtime.start('conditions.tess');
+      });
       expect(diagnostics).toEqual([]);
 
       const member = await fetch(`http://127.0.0.1:${port}/points?customer=ada`);
@@ -990,10 +1023,11 @@ describe('Runtime.start', () => {
           currency: string = "EUR"`);
 
     it("checks a step's value against its Result, with its defaults applied", async () => {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start('results.tess');
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
+        running.push(runtime);
+        return runtime.start('results.tess');
+      });
       expect(diagnostics).toEqual([]);
 
       // The default comes from the step's Result.
@@ -1095,8 +1129,7 @@ ${indent(result, 4)}
     await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
     const address = other.address();
     const otherPort = typeof address === 'object' && address !== null ? address.port : 0;
-    const port = await freePort();
-    const script = `Project
+    const script = (port: number): string => `Project
   title = "Connector"
   HttpConnector(other)
     Config
@@ -1123,9 +1156,11 @@ ${indent(result, 4)}
           method = "GET"
           path = "/stock"`;
     try {
-      const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script) });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start('connector.tess');
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, { env, read: () => Promise.resolve(script(port)) });
+        running.push(runtime);
+        return runtime.start('connector.tess');
+      });
       expect(diagnostics).toEqual([]);
       const response = await fetch(`http://127.0.0.1:${port}/call`);
       expect(await response.json()).toEqual({ path: '/stock' });
@@ -1149,8 +1184,7 @@ ${indent(result, 4)}
     await new Promise<void>((resolve) => flaky.listen(0, '127.0.0.1', resolve));
     const address = flaky.address();
     const flakyPort = typeof address === 'object' && address !== null ? address.port : 0;
-    const port = await freePort();
-    const script = `Project
+    const script = (port: number): string => `Project
   title = "Retries"
   Config
     retries = "1"
@@ -1181,19 +1215,21 @@ ${indent(result, 4)}
           method = "GET"
           path = "/stock"`;
     try {
-      const runtime = await Runtime.create(distribution, {
-        env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json' },
-        read: () => Promise.resolve(script),
-      });
-      const lines = await linesOn(process.stdout, async () => {
-        try {
-          const { diagnostics } = await runtime.start('retries.tess');
-          expect(diagnostics).toEqual([]);
-          const response = await fetch(`http://127.0.0.1:${port}/call`);
-          expect(await response.json()).toEqual({ received: 2 });
-        } finally {
-          await runtime.close();
-        }
+      const [, lines] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, {
+          env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json' },
+          read: () => Promise.resolve(script(port)),
+        });
+        return linesOn(process.stdout, async () => {
+          try {
+            const { diagnostics } = await runtime.start('retries.tess');
+            expect(diagnostics).toEqual([]);
+            const response = await fetch(`http://127.0.0.1:${port}/call`);
+            expect(await response.json()).toEqual({ received: 2 });
+          } finally {
+            await runtime.close();
+          }
+        });
       });
       const events = lines
         .map((line) => JSON.parse(line) as { event?: { name?: string } })
@@ -1205,10 +1241,13 @@ ${indent(result, 4)}
   });
 
   it('runs one service at a time', async () => {
-    const runtime = await helloOn(await freePort());
-    running.push(runtime);
     const file = await writeScript(HELLO);
-    await runtime.start(file);
+    const [, runtime] = await onFreePort(async (port) => {
+      const runtime = await helloOn(port);
+      running.push(runtime);
+      await runtime.start(file);
+      return runtime;
+    });
     await expect(runtime.start(file)).rejects.toThrow('The runtime is already running a service');
   });
 });
@@ -1232,24 +1271,25 @@ type SystemRecord = { message: string; event?: Record<string, unknown> };
 // Starts the workers script as a worker, answers a request, and gives what
 // the system log recorded.
 async function startWorker(worker: { number: number; count: number }): Promise<SystemRecord[]> {
-  const port = await freePort();
-  const runtime = await Runtime.create(distribution, {
-    env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json', PORT: String(port) },
-  });
   const file = await writeScript(WORKERS);
-  const lines = await linesOn(process.stdout, async () => {
-    try {
-      const { diagnostics } = await runtime.start(file, { worker });
-      expect(diagnostics).toEqual([]);
-      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Ada' }),
-      });
-      expect(await response.json()).toEqual({ message: 'Hello, Ada!' });
-    } finally {
-      await runtime.close();
-    }
+  const [, lines] = await onFreePort(async (port) => {
+    const runtime = await Runtime.create(distribution, {
+      env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json', PORT: String(port) },
+    });
+    return linesOn(process.stdout, async () => {
+      try {
+        const { diagnostics } = await runtime.start(file, { worker });
+        expect(diagnostics).toEqual([]);
+        const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ name: 'Ada' }),
+        });
+        expect(await response.json()).toEqual({ message: 'Hello, Ada!' });
+      } finally {
+        await runtime.close();
+      }
+    });
   });
   return lines.map((line) => JSON.parse(line) as SystemRecord);
 }
@@ -1316,12 +1356,15 @@ describe('the telemetry of a service (FW-017)', () => {
   };
 
   it('starts the provider when a service starts, with its name, version, distribution and worker, and flushes it when it stops', async () => {
-    const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(await freePort()) } });
-    const telemetry = recorded(runtime);
-    expect(telemetry.services).toEqual([]);
-
     const script = await writeScript(HELLO.replace('  title = "Hello"', '  title = "Hello"\n  version = "1.4.0"'));
-    const { project } = await runtime.start(script);
+    const [, { runtime, telemetry, project }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      const telemetry = recorded(runtime);
+      expect(telemetry.services).toEqual([]);
+      const { project } = await runtime.start(script);
+      return { runtime, telemetry, project };
+    });
     expect(project).not.toBeNull();
     expect(telemetry.services).toEqual([
       {
@@ -1337,9 +1380,12 @@ describe('the telemetry of a service (FW-017)', () => {
   });
 
   it('names the worker a service runs in, on several', async () => {
-    const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(await freePort()) } });
-    running.push(runtime);
-    await runtime.start(await writeScript(HELLO), { worker: { number: 2, count: 3 } });
+    const [, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(traced, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      await runtime.start(await writeScript(HELLO), { worker: { number: 2, count: 3 } });
+      return runtime;
+    });
     expect(recorded(runtime).services[0]?.worker).toEqual({ number: 2, count: 3 });
   });
 
@@ -1389,9 +1435,12 @@ describe('the telemetry of a service (FW-017)', () => {
 
 describe('Runtime.close', () => {
   it('stops the service that started', async () => {
-    const port = await freePort();
-    const runtime = await helloOn(port);
-    await runtime.start(await writeScript(HELLO));
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await helloOn(port);
+      running.push(runtime);
+      await runtime.start(await writeScript(HELLO));
+      return runtime;
+    });
     await runtime.close();
     await expect(fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' })).rejects.toThrow();
   });
@@ -1420,29 +1469,39 @@ describe('the app log', () => {
     return lines.filter((line) => line.startsWith('{')).map((line) => JSON.parse(line) as Line);
   }
 
-  // The hello script with `edit` applied, answering one request.
-  async function greet(edit: (source: string) => string, logLevel: string, status = 200): Promise<void> {
-    const port = await freePort();
+  // The log records written to `stream` while the hello script, with `edit`
+  // applied, answers one request.
+  async function greet(
+    stream: NodeJS.WriteStream,
+    edit: (source: string) => string,
+    logLevel: string,
+    status = 200,
+  ): Promise<Line[]> {
     const file = await writeScript(edit(HELLO));
-    const runtime = await Runtime.create(distribution, {
-      env: { LOG_LEVEL: logLevel, LOG_FORMAT: 'json', PORT: String(port) },
-    });
-    try {
-      const { diagnostics } = await runtime.start(file);
-      expect(diagnostics).toEqual([]);
-      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Ada' }),
-      });
-      expect(response.status).toBe(status);
-    } finally {
-      await runtime.close();
-    }
+    const [, records] = await onFreePort((port) =>
+      recordsOn(stream, async () => {
+        const runtime = await Runtime.create(distribution, {
+          env: { LOG_LEVEL: logLevel, LOG_FORMAT: 'json', PORT: String(port) },
+        });
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: 'Ada' }),
+          });
+          expect(response.status).toBe(status);
+        } finally {
+          await runtime.close();
+        }
+      }),
+    );
+    return records;
   }
 
   it('goes with the system log, at its level, until the script configures one', async () => {
-    const records = await recordsOn(process.stdout, () => greet((source) => source, 'info'));
+    const records = await greet(process.stdout, (source) => source, 'info');
     const app = records.filter(({ stream }) => stream === 'app');
     expect(app.map(({ event }) => event?.name)).toEqual(['request.completed']);
     expect(app[0]).toMatchObject({
@@ -1485,7 +1544,7 @@ describe('the app log', () => {
         '      DataStep(message)\n',
         '      DataStep(message)\n        logLevel = "debug"\n',
       );
-    const records = await recordsOn(process.stderr, () => greet(edit, 'fatal'));
+    const records = await greet(process.stderr, edit, 'fatal');
     expect(records.map(({ stream, event }) => `${stream} ${event?.name}`)).toEqual([
       'app outcome.logged',
       'app step.started',
@@ -1520,7 +1579,7 @@ describe('the app log', () => {
           name = {{ params.name }}
 `,
       );
-    const records = await recordsOn(process.stdout, () => greet(edit, 'warn', 500));
+    const records = await greet(process.stdout, edit, 'warn', 500);
     const app = records.filter(({ stream }) => stream === 'app');
     expect(app.map(({ level, event }) => `${level} ${event?.name}`)).toEqual([
       'ERROR assertion.failed',
@@ -1571,7 +1630,7 @@ describe('the app log', () => {
       absent = {{ request.headers["x-absent"] }}
 `,
       );
-    const records = await recordsOn(process.stdout, () => greet(edit, 'debug'));
+    const records = await greet(process.stdout, edit, 'debug');
     const app = records.filter(({ stream }) => stream === 'app');
     expect(app.map(({ event }) => event?.name)).toEqual([
       'request.received',

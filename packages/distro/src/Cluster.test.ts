@@ -338,6 +338,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 // Waits until a condition holds.
 async function until(condition: () => boolean): Promise<void> {
   while (!condition()) {
@@ -345,14 +367,29 @@ async function until(condition: () => boolean): Promise<void> {
   }
 }
 
+// Waits until a worker has told its primary whether its service started.
+// If it didn't, it throws the reason, once the worker has ended, for
+// onFreePort to try another port if the worker's was taken.
+async function reported(primary: { sent: WorkerMessage[] }, running: Promise<number>): Promise<void> {
+  await until(() => primary.sent.length > 0);
+  const [message] = primary.sent;
+  if (message?.tessere === 'failed') {
+    await running;
+    throw new Error(message.error);
+  }
+}
+
 describe('runWorker', () => {
   it('starts the service as its worker, says it started, and stops when the primary says so', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: String(port) } });
-    const primary = channel();
+    const file = await writeScript(HELLO);
     const signals = process.listenerCount('SIGTERM');
-    const running = runWorker(runtime, await writeScript(HELLO), {}, { number: 2, count: 2 }, primary);
-    await until(() => primary.sent.length > 0);
+    const [port, { primary, running }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: String(port) } });
+      const primary = channel();
+      const running = runWorker(runtime, file, {}, { number: 2, count: 2 }, primary);
+      await reported(primary, running);
+      return { primary, running };
+    });
     expect(primary.sent).toEqual([{ tessere: 'started' }]);
 
     const response = await fetch(`http://127.0.0.1:${String(port)}/hello`, {
@@ -378,11 +415,15 @@ describe('runWorker', () => {
   });
 
   it('stops once it has started when the primary says stop before', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: String(port) } });
-    const primary = channel();
-    const running = runWorker(runtime, await writeScript(HELLO), {}, { number: 1, count: 2 }, primary);
-    primary.say({ tessere: 'stop' });
+    const file = await writeScript(HELLO);
+    const [, { primary, running }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: String(port) } });
+      const primary = channel();
+      const running = runWorker(runtime, file, {}, { number: 1, count: 2 }, primary);
+      primary.say({ tessere: 'stop' });
+      await reported(primary, running);
+      return { primary, running };
+    });
     expect(await running).toBe(0);
     expect(primary.sent).toEqual([{ tessere: 'started' }]);
   });
@@ -399,9 +440,11 @@ describe('runWorker', () => {
   });
 
   it('says why it could not start: a listener that cannot listen', async () => {
-    const port = await freePort();
+    // A port that another server listens on.
     const taken = createServer();
-    await new Promise<void>((resolve) => taken.listen(port, resolve));
+    await new Promise<void>((resolve) => taken.listen(0, resolve));
+    const address = taken.address();
+    const port = typeof address === 'object' && address !== null ? address.port : 0;
     try {
       const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal', PORT: String(port) } });
       const primary = channel();
