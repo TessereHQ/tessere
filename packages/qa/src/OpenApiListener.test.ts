@@ -97,6 +97,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 const dirs: string[] = [];
 const running: Runtime[] = [];
 
@@ -162,10 +184,11 @@ describe('an OpenApiListener', () => {
   });
 
   it('answers the operation of its document, and refuses a request the document does not allow', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
-    running.push(runtime);
-    const { diagnostics, project } = await runtime.start(await written());
+    const [port, { diagnostics, project }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      return runtime.start(await written());
+    });
     expect(diagnostics).toEqual([]);
     expect(project?.getListeners().map((listener) => listener.getType())).toEqual(['OpenApiListener']);
 

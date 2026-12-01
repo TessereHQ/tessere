@@ -73,6 +73,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 // An order service: a route whose workflow looks the order up in a shop,
 // another HTTP service. Its app log goes to stdout, as JSON, and over OTLP.
 const ORDERS = `Project
@@ -184,10 +206,6 @@ describe('telemetry', () => {
     }
     process.env.OTEL_EXPORTER_OTLP_ENDPOINT = collector.url;
     process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, {
-      env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port), SHOP_URL: shop.url },
-    });
     const written: string[] = [];
     jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
       written.push(String(chunk));
@@ -195,10 +213,21 @@ describe('telemetry', () => {
       done?.();
       return true;
     });
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', TESSERE_TELEMETRY: 'true', PORT: String(port), SHOP_URL: shop.url },
+      });
+      try {
+        expect((await runtime.start(script)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
+    });
 
     let answer: unknown;
     try {
-      expect((await runtime.start(script)).diagnostics).toEqual([]);
       const response = await fetch(`http://127.0.0.1:${port}/orders/42?expand=all`, {
         headers: { traceparent: `00-${INCOMING.traceId}-${INCOMING.spanId}-01` },
       });

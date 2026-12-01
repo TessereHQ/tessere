@@ -63,7 +63,18 @@ async function run(args: string[], env: Record<string, string> = {}, where: Wher
   const result = spawnSync('bash', [wrapper, ...args], {
     cwd: folder,
     encoding: 'utf8',
-    env: { PATH: `${bin}:${process.env.PATH ?? ''}`, CALLS: calls, IMAGE_PRESENT: '1', HOME: home, ...env },
+    // PWD, as the shell that runs the script gives it, keeps the working
+    // folder at the path it was reached by. Without it, bash takes the path
+    // with its links resolved: /private/var/... for macOS's temporary
+    // folder, whose /var links there, while HOME keeps /var/...
+    env: {
+      PATH: `${bin}:${process.env.PATH ?? ''}`,
+      CALLS: calls,
+      IMAGE_PRESENT: '1',
+      HOME: home,
+      PWD: folder,
+      ...env,
+    },
   });
   const recorded = await readFile(calls, 'utf8').catch(() => '');
   // printenv's lines, which hold one variable each, since no value the tests

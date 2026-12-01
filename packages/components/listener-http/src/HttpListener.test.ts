@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { request as httpRequest } from 'node:http';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
   Config,
@@ -314,6 +315,31 @@ function post(url: string, body: unknown): Promise<Response> {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
+  });
+}
+
+// The status and the JSON body of the answer to a POST whose Content-Length
+// says its body is larger than a listener reads, which the listener answers
+// from that alone. It sends no body: a server that answers before reading a
+// body can close the connection while the client still sends it, and fetch
+// then fails (EPIPE) in place of giving the answer.
+function postTooLarge(url: string): Promise<[number | undefined, unknown]> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(url, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json', 'content-length': String(1_100_000) },
+    });
+    request.on('error', reject);
+    request.on('response', (response) => {
+      const chunks: Buffer[] = [];
+      response.on('data', (chunk: Buffer) => chunks.push(chunk));
+      response.on('error', reject);
+      response.on('end', () => {
+        request.destroy();
+        resolve([response.statusCode, JSON.parse(Buffer.concat(chunks).toString('utf8')) as unknown]);
+      });
+    });
+    request.flushHeaders();
   });
 }
 
@@ -1433,13 +1459,7 @@ describe('the options of a listener built on this one', () => {
     expect(events.emitted[0]?.data).not.toHaveProperty('responder');
     // Another response the server gives itself keeps its reason phrase.
     const large = await serve([route()], () => ({}), { listener: { malformedBodyMessage: 'Malformed request body' } });
-    const tooLarge = await fetch(`${large.url}/things`, {
-      method: 'POST',
-      headers: { 'content-type': 'application/json' },
-      body: JSON.stringify({ text: 'x'.repeat(1_100_000) }),
-    });
-    expect(tooLarge.status).toBe(413);
-    expect(await tooLarge.json()).toEqual({ message: 'Payload Too Large' });
+    expect(await postTooLarge(`${large.url}/things`)).toEqual([413, { message: 'Payload Too Large' }]);
   });
 
   it('give expressions errors in every execution, undefined unless a check refused the request', async () => {

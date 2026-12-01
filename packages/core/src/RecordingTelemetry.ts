@@ -287,7 +287,12 @@ export class RecordingTelemetry implements ITelemetryProvider {
       },
       end: (time) => {
         if (!ended()) {
-          record.endTime = time ?? Date.now();
+          // As @tessere/telemetry-otel ends a span: at the performance
+          // clock's time, which components take a span's start from, such
+          // as a request's arrival, and never before its start. Date.now(),
+          // to the whole millisecond and running apart from that clock, can
+          // be before a short span started.
+          record.endTime = time ?? Math.max(record.startTime, performance.timeOrigin + performance.now());
         }
       },
       run: (fn) => this.storage.run(record, fn),

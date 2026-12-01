@@ -140,6 +140,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 let dir: string;
 let brokers = '';
 let seeder: { disconnect(): Promise<void> } | undefined;
@@ -173,20 +195,26 @@ afterAll(async () => {
 
 describe('a Kafka listener and connector', () => {
   it('turn an order posted over HTTP into a receipt on another topic, and park an order they can not take', async () => {
-    const port = await freePort();
     await mkdir(dir, { recursive: true });
     const file = join(dir, 'index.tess');
     await writeFile(file, SCRIPT);
-    const runtime = await Runtime.create(distribution, {
-      env: { LOG_LEVEL: 'fatal', PORT: String(port), KAFKA_BROKERS: brokers },
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'fatal', PORT: String(port), KAFKA_BROKERS: brokers },
+      });
+      try {
+        expect((await runtime.start(file)).diagnostics).toEqual([]);
+        return runtime;
+      } catch (error) {
+        await runtime.close();
+        throw error;
+      }
     });
     const reader = new KafkaJS.Kafka({ kafkaJS: { brokers: [brokers], logger: quiet } }).consumer({
       kafkaJS: { groupId: 'qa-reader', fromBeginning: true, sessionTimeout: 6_000 },
     });
     const read: Read[] = [];
     try {
-      const { diagnostics } = await runtime.start(file);
-      expect(diagnostics).toEqual([]);
       const post = async (body: unknown) => {
         const response = await fetch(`http://127.0.0.1:${String(port)}/orders`, {
           method: 'POST',

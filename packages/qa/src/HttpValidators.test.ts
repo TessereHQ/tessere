@@ -144,6 +144,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 const dirs: string[] = [];
 const running: Runtime[] = [];
 
@@ -226,10 +248,11 @@ describe("an HttpListener's validators", () => {
   });
 
   it('answer a request that does not pass, and let one that passes reach the workflow', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
-    running.push(runtime);
-    const { diagnostics } = await runtime.start(await written());
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      return runtime.start(await written());
+    });
     expect(diagnostics).toEqual([]);
 
     const book = async (body: unknown, headers: Record<string, string> = { 'x-request-id': REQUEST_ID }) => {
@@ -283,10 +306,11 @@ describe("an HttpListener's validators", () => {
   });
 
   it('give the handlers the path and query parameters as the types their schemas say', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
-    running.push(runtime);
-    await runtime.start(await written());
+    const [port] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      return runtime.start(await written());
+    });
 
     const list = async (path: string) => {
       const response = await fetch(`http://127.0.0.1:${port}${path}`);

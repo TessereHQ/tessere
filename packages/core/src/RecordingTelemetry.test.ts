@@ -186,6 +186,21 @@ describe('RecordingTelemetry', () => {
     );
   });
 
+  it('ends a span whose start it was given on the clock of its start, never before it', () => {
+    const recording = new RecordingTelemetry();
+    const handle = recording.handle('HttpListener', 'api');
+    // A request's arrival, which a listener takes from the performance
+    // clock, to a fraction of a millisecond.
+    const arrived = performance.timeOrigin + performance.now();
+    handle.startSpan('arrived', { kind: 'server', startTime: arrived }).end();
+    // A start in the future, from a clock that runs ahead.
+    handle.startSpan('ahead', { startTime: arrived + 60_000 }).end();
+
+    const [now, ahead] = recording.spans;
+    expect(now?.endTime).toBeGreaterThanOrEqual(arrived);
+    expect(ahead?.endTime).toBe(arrived + 60_000);
+  });
+
   it('runs code in a span that was started on its own', async () => {
     const recording = new RecordingTelemetry();
     const telemetry = recording.handle('HttpListener', 'api');

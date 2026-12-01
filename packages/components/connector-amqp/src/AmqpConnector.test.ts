@@ -253,9 +253,11 @@ describe('AmqpConnector', () => {
         failure: undefined,
       }) as unknown,
     ]);
-    expect(telemetry.measurements.map(({ instrument, value }) => [instrument, value > 0 || instrument])).toEqual([
-      ['messaging.client.operation.duration', true],
-      ['messaging.client.sent.messages', true],
+    // A send to the stand-in takes less than the tenth of a millisecond its
+    // duration is rounded to, so the duration can be 0.
+    expect(telemetry.measurements.map(({ instrument, value }) => [instrument, value])).toEqual([
+      ['messaging.client.operation.duration', expect.any(Number) as unknown],
+      ['messaging.client.sent.messages', 1],
     ]);
   });
 

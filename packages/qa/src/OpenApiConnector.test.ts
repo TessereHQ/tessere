@@ -241,6 +241,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 const dirs: string[] = [];
 const running: Runtime[] = [];
 
@@ -279,12 +301,14 @@ function replacing(from: string, to: string): (source: string) => string {
 
 // The service, started on two free ports: the shop's, and the warehouse's.
 async function started(edits: Edits = {}): Promise<string> {
-  const [port, apiPort] = [await freePort(), await freePort()];
-  const runtime = await Runtime.create(distribution, {
-    env: { ...env, PORT: String(port), API_PORT: String(apiPort) },
+  const dir = await written(edits);
+  const [port, { diagnostics }] = await onFreePort(async (port) => {
+    const runtime = await Runtime.create(distribution, {
+      env: { ...env, PORT: String(port), API_PORT: String(await freePort()) },
+    });
+    running.push(runtime);
+    return runtime.start(join(dir, 'index.tess'));
   });
-  running.push(runtime);
-  const { diagnostics } = await runtime.start(join(await written(edits), 'index.tess'));
   expect(diagnostics).toEqual([]);
   return `http://127.0.0.1:${port}`;
 }

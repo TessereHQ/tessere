@@ -44,6 +44,28 @@ function freePort(): Promise<number> {
   });
 }
 
+// Calls `start` with a port that is free, and again with another, up to
+// three times in all, while what it starts can't listen on the port because
+// it was taken: freePort() lets the port go before then, and another process
+// can take it in between (EADDRINUSE). Gives the port, and what `start` gave.
+async function onFreePort<T>(start: (port: number) => Promise<T>): Promise<[number, T]> {
+  for (let attempt = 1; ; attempt += 1) {
+    const port = await freePort();
+    try {
+      return [port, await start(port)];
+    } catch (error) {
+      if (attempt === 3 || !portTaken(error)) {
+        throw error;
+      }
+    }
+  }
+}
+
+// Whether an error, or one that caused it, says that a port was taken.
+function portTaken(error: unknown): boolean {
+  return error instanceof Error && (error.message.includes('EADDRINUSE') || portTaken(error.cause));
+}
+
 // The lines written to a stream while `fn` runs, such as log records.
 async function linesOn(stream: NodeJS.WriteStream, fn: () => Promise<void>): Promise<string[]> {
   const written: string[] = [];
@@ -410,12 +432,13 @@ describe('an agent', () => {
       },
     ]);
     try {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, {
-        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, {
+          env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
+        });
+        running.push(runtime);
+        return runtime.start(await writeScript(AGENT, AGENT_FILES));
       });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start(await writeScript(AGENT, AGENT_FILES));
       expect(diagnostics).toEqual([]);
 
       const response = await fetch(`http://127.0.0.1:${port}/ask`, {
@@ -459,12 +482,14 @@ describe('an agent', () => {
       ],
     ]);
     try {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, {
-        env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
+      const [port, { diagnostics }] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, {
+          env: { ...env, PORT: String(port), OPENAI_API_KEY: 'test-key', OPENAI_BASE_URL: openAI.url },
+        });
+        running.push(runtime);
+        return runtime.start(await writeScript(AGENT, AGENT_FILES));
       });
-      running.push(runtime);
-      expect((await runtime.start(await writeScript(AGENT, AGENT_FILES))).diagnostics).toEqual([]);
+      expect(diagnostics).toEqual([]);
 
       const page = await fetch(`http://127.0.0.1:${port}/`);
       expect(page.headers.get('content-type')).toBe('text/html; charset=utf-8');
@@ -557,10 +582,11 @@ ${indent(SHIPPING_COST, 2)}
 
 describe('an MCP server', () => {
   it('offers its workflows as tools to MCP clients', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
-    running.push(runtime);
-    const { diagnostics } = await runtime.start(await writeScript(MCP_SERVER));
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      running.push(runtime);
+      return runtime.start(await writeScript(MCP_SERVER));
+    });
     expect(diagnostics).toEqual([]);
 
     const rpc = async (id: number, method: string, params?: Record<string, unknown>) => {
@@ -711,16 +737,20 @@ const MCP_CLIENT = `Project
 describe('an MCP client', () => {
   // The MCP server, and the client pointed at it, each on a port that is free.
   async function startBoth(extra: Record<string, string> = {}) {
-    const serverPort = await freePort();
-    const server = await Runtime.create(distribution, { env: { ...env, PORT: String(serverPort) } });
-    running.push(server);
-    expect((await server.start(await writeScript(MCP_SERVER))).diagnostics).toEqual([]);
-    const port = await freePort();
-    const client = await Runtime.create(distribution, {
-      env: { ...env, PORT: String(port), SHIPPING_MCP_URL: `http://127.0.0.1:${serverPort}/mcp`, ...extra },
+    const [serverPort, served] = await onFreePort(async (port) => {
+      const server = await Runtime.create(distribution, { env: { ...env, PORT: String(port) } });
+      running.push(server);
+      return server.start(await writeScript(MCP_SERVER));
     });
-    running.push(client);
-    expect((await client.start(await writeScript(MCP_CLIENT))).diagnostics).toEqual([]);
+    expect(served.diagnostics).toEqual([]);
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const client = await Runtime.create(distribution, {
+        env: { ...env, PORT: String(port), SHIPPING_MCP_URL: `http://127.0.0.1:${serverPort}/mcp`, ...extra },
+      });
+      running.push(client);
+      return client.start(await writeScript(MCP_CLIENT));
+    });
+    expect(diagnostics).toEqual([]);
     const post = (path: string, body: unknown) =>
       fetch(`http://127.0.0.1:${port}${path}`, {
         method: 'POST',
@@ -980,33 +1010,37 @@ describe('a filesystem listener and connector', () => {
   }
 
   it('turns an order dropped into its inbox into a receipt, and refuses a path that leaves its root', async () => {
-    const port = await freePort();
     const files = await tempDir();
-    const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port), FILES_ROOT: files } });
     const file = await writeScript(FILES);
-    const url = `http://127.0.0.1:${port}`;
-    const app = await linesOn(process.stderr, async () => {
-      try {
-        const { diagnostics } = await runtime.start(file);
-        expect(diagnostics).toEqual([]);
-        expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: [] });
+    const [, app] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port), FILES_ROOT: files } });
+      const url = `http://127.0.0.1:${port}`;
+      return linesOn(process.stderr, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: [] });
 
-        await mkdir(join(files, 'inbox'));
-        await writeFile(join(files, 'inbox', 'order-1.json'), ORDER);
-        await until(() => exists(join(files, 'done', 'order-1.json')));
+          await mkdir(join(files, 'inbox'));
+          await writeFile(join(files, 'inbox', 'order-1.json'), ORDER);
+          await until(() => exists(join(files, 'done', 'order-1.json')));
 
-        expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: ['order-1.json'] });
-        const receipt = await fetch(`${url}/receipt?name=order-1.json`);
-        expect([receipt.status, await receipt.json()]).toEqual([200, { order: 'order-1', customer: 'Ada', total: 34 }]);
-        expect((await fetch(`${url}/receipt?name=order-404.json`)).status).toBe(404);
+          expect(await (await fetch(`${url}/receipts`)).json()).toEqual({ receipts: ['order-1.json'] });
+          const receipt = await fetch(`${url}/receipt?name=order-1.json`);
+          expect([receipt.status, await receipt.json()]).toEqual([
+            200,
+            { order: 'order-1', customer: 'Ada', total: 34 },
+          ]);
+          expect((await fetch(`${url}/receipt?name=order-404.json`)).status).toBe(404);
 
-        // The name leaves the root, so the connector refuses it, and the
-        // request fails without saying why.
-        const escape = await fetch(`${url}/receipt?name=../../../etc/passwd`);
-        expect([escape.status, await escape.json()]).toEqual([500, { message: 'Internal Server Error' }]);
-      } finally {
-        await runtime.close();
-      }
+          // The name leaves the root, so the connector refuses it, and the
+          // request fails without saying why.
+          const escape = await fetch(`${url}/receipt?name=../../../etc/passwd`);
+          expect([escape.status, await escape.json()]).toEqual([500, { message: 'Internal Server Error' }]);
+        } finally {
+          await runtime.close();
+        }
+      });
     });
 
     expect(JSON.parse(await readFile(join(files, 'outbox', 'order-1.json'), 'utf8'))).toEqual({
@@ -1033,17 +1067,17 @@ describe('a filesystem listener and connector', () => {
     const files = await tempDir();
     await mkdir(join(files, 'inbox'));
     await writeFile(join(files, 'inbox', 'order-1.json'), ORDER);
-    const runtime = await Runtime.create(distribution, {
-      env: { ...env, PORT: String(await freePort()), FILES_ROOT: files },
-    });
     const file = await writeScript(FILES);
-    await linesOn(process.stderr, async () => {
-      try {
-        await runtime.start(file);
-        await until(() => exists(join(files, 'done', 'order-1.json')));
-      } finally {
-        await runtime.close();
-      }
+    await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, { env: { ...env, PORT: String(port), FILES_ROOT: files } });
+      await linesOn(process.stderr, async () => {
+        try {
+          await runtime.start(file);
+          await until(() => exists(join(files, 'done', 'order-1.json')));
+        } finally {
+          await runtime.close();
+        }
+      });
     });
     expect(await exists(join(files, 'outbox', 'order-1.json'))).toBe(true);
   });
@@ -1179,23 +1213,24 @@ describe('the steps of a workflow', () => {
   });
 
   it('keep what a Result marks sensitive out of the log, store null for undefined, and fail for parameters their agent rejects', async () => {
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, {
-      env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port) },
-    });
     const file = await writeScript(STEPS);
     const answers: Record<string, [number, unknown]> = {};
-    const lines = await linesOn(process.stdout, async () => {
-      try {
-        const { diagnostics } = await runtime.start(file);
-        expect(diagnostics).toEqual([]);
-        for (const path of ['/login?user=ada', '/login?user=mallory', '/ask']) {
-          const response = await fetch(`http://127.0.0.1:${port}${path}`);
-          answers[path] = [response.status, await response.json()];
+    const [, lines] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port) },
+      });
+      return linesOn(process.stdout, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          for (const path of ['/login?user=ada', '/login?user=mallory', '/ask']) {
+            const response = await fetch(`http://127.0.0.1:${port}${path}`);
+            answers[path] = [response.status, await response.json()];
+          }
+        } finally {
+          await runtime.close();
         }
-      } finally {
-        await runtime.close();
-      }
+      });
     });
     expect(answers).toEqual({
       // The callers get the results whole. The step that read a property the
@@ -1420,12 +1455,15 @@ describe("the bounds of an agent's run", () => {
     const answers = () => [said(JSON.stringify({ answer: 'Done' }))];
     const openAI = await openAIStandIn([asksForAnother, answers, asksForAnother, answers]);
     try {
-      const [port, mcpPort] = [await freePort(), await freePort()];
-      const runtime = await Runtime.create(distribution, {
-        env: { ...env, PORT: String(port), MCP_PORT: String(mcpPort), OPENAI_BASE_URL: openAI.url },
+      const [port, { mcpPort, diagnostics }] = await onFreePort(async (port) => {
+        const mcpPort = await freePort();
+        const runtime = await Runtime.create(distribution, {
+          env: { ...env, PORT: String(port), MCP_PORT: String(mcpPort), OPENAI_BASE_URL: openAI.url },
+        });
+        running.push(runtime);
+        const { diagnostics } = await runtime.start(await writeScript(BOUNDS));
+        return { mcpPort, diagnostics };
       });
-      running.push(runtime);
-      const { diagnostics } = await runtime.start(await writeScript(BOUNDS));
       expect(diagnostics).toEqual([]);
 
       const ask = (headers: Record<string, string>) =>
@@ -1502,39 +1540,50 @@ describe("the bounds of an agent's run", () => {
       () => [toolCall('packaging-advisor', { item: 'a glass vase' })],
       'never',
     ]);
-    const port = await freePort();
-    const runtime = await Runtime.create(distribution, {
-      env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port), OPENAI_BASE_URL: openAI.url },
-    });
     const file = await writeScript(BOUNDS);
     const statuses: number[] = [];
     // How often the model had been asked after each request.
     const asked: number[] = [];
     let abandoned = 0;
-    const lines = await linesOn(process.stdout, async () => {
-      try {
-        const { diagnostics } = await runtime.start(file);
-        expect(diagnostics).toEqual([]);
-        for (const path of ['/ticket', '/packing']) {
-          const response = await fetch(`http://127.0.0.1:${port}${path}`, {
-            method: 'POST',
-            headers: { 'content-type': 'application/json' },
-            body: JSON.stringify({ question: 'Can you help?' }),
-          });
-          statuses.push(response.status);
-          asked.push(openAI.requests.length);
-        }
-        // The advisor's call ends with the packing desk's run, long before
-        // its own two minutes are over.
-        for (let waited = 0; openAI.abandoned() === 0 && waited < 2000; waited += 20) {
-          await new Promise((resolve) => setTimeout(resolve, 20));
-        }
-        abandoned = openAI.abandoned();
-      } finally {
-        await runtime.close();
-        await openAI.close();
-      }
-    });
+    let lines: string[];
+    try {
+      [, lines] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, {
+          env: {
+            LOG_LEVEL: 'debug',
+            LOG_FORMAT: 'json',
+            PORT: String(port),
+            MCP_PORT: String(await freePort()),
+            OPENAI_BASE_URL: openAI.url,
+          },
+        });
+        return linesOn(process.stdout, async () => {
+          try {
+            const { diagnostics } = await runtime.start(file);
+            expect(diagnostics).toEqual([]);
+            for (const path of ['/ticket', '/packing']) {
+              const response = await fetch(`http://127.0.0.1:${port}${path}`, {
+                method: 'POST',
+                headers: { 'content-type': 'application/json' },
+                body: JSON.stringify({ question: 'Can you help?' }),
+              });
+              statuses.push(response.status);
+              asked.push(openAI.requests.length);
+            }
+            // The advisor's call ends with the packing desk's run, long before
+            // its own two minutes are over.
+            for (let waited = 0; openAI.abandoned() === 0 && waited < 2000; waited += 20) {
+              await new Promise((resolve) => setTimeout(resolve, 20));
+            }
+            abandoned = openAI.abandoned();
+          } finally {
+            await runtime.close();
+          }
+        });
+      });
+    } finally {
+      await openAI.close();
+    }
     expect(statuses).toEqual([500, 500]);
     // Two calls each: the ticket desk's second turn was never asked for,
     // since its tool's prompt step had spent what its first turn left.
@@ -1566,17 +1615,19 @@ describe('the system log', () => {
     const descriptor = Object.getOwnPropertyDescriptor(process.stdout, 'isTTY');
     Object.defineProperty(process.stdout, 'isTTY', { value: isTTY, configurable: true, writable: true });
     try {
-      const port = await freePort();
-      const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'info', PORT: String(port), ...env } });
       const file = await writeScript(HELLO);
-      return await linesOn(process.stdout, async () => {
-        try {
-          const { diagnostics } = await runtime.start(file);
-          expect(diagnostics).toEqual([]);
-        } finally {
-          await runtime.close();
-        }
+      const [, lines] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'info', PORT: String(port), ...env } });
+        return linesOn(process.stdout, async () => {
+          try {
+            const { diagnostics } = await runtime.start(file);
+            expect(diagnostics).toEqual([]);
+          } finally {
+            await runtime.close();
+          }
+        });
       });
+      return lines;
     } finally {
       if (descriptor === undefined) {
         Reflect.deleteProperty(process.stdout, 'isTTY');
