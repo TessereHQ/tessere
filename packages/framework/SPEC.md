@@ -8,6 +8,8 @@ A script never wires up its components: the distribution does. Its service defin
 
 This package makes those choices for code, as the Standard Distribution makes them for scripts. Its `Service` holds what a distribution gives the components of a script, and runs a project as `tessere run` does. A component is still created with `new`, with what the service holds as its arguments, so that its constructor's types are checked (FW-010).
 
+Where a script writes an expression, `{{ ... }}`, code gives a TypeScript function, which `resolver` of `@tessere/core` turns into what the component evaluates. The framework offers no expression engines: an expression given as text would give up the type checks the code has. An application that evaluates expressions it reads as data can use an engine's package itself.
+
 It sits beside the distributions: it depends on the runtime, and on the components it chooses, the logger and the console sink. It depends on no other component, since it reads the manifests of the packages it is given, without loading their code (CORE-017). Nothing depends on it.
 
 ## 2. The service
@@ -22,4 +24,4 @@ It sits beside the distributions: it depends on the runtime, and on the componen
 
 It takes a telemetry provider too, `Service.create({ components, telemetry })`, from [the draft proposal for OpenTelemetry](../../docs/proposals/opentelemetry.md): `telemetryOf(type, id)` gives a component the handle a distribution's service locator would give it as `$telemetry`, with the type's package, and `NOOP_TELEMETRY` without a provider; `start` starts the provider with the project's title, before the listeners; and `stop` flushes it after the log. With `@tessere/telemetry-otel` in library mode, the spans go to the SDK the application has set up itself.
 
-Not yet done: the expression engines, so that code could give an expression as text; a component created by its type's name, with its values checked against its schema (FW-003), as `ServiceLocator.instantiate` does; and constructors with named arguments, in place of positional ones, which a typed API would give (FW-010).
+Not yet done: a component created by its type's name, with its values checked against its schema (FW-003), as `ServiceLocator.instantiate` does; and constructors with named arguments, in place of positional ones, which a typed API would give (FW-010).
