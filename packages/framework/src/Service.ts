@@ -128,7 +128,9 @@ export class Service {
    *   for a nested type, such as `HttpListener/Route`.
    * @param id The component's id. Undefined for a component without one.
    * @param attributes The component's attributes, for a type that takes the
-   *   level or the message of an event from one, as `LogStep` does.
+   *   level or the message of an event from one, as `LogStep` takes its
+   *   level. A message that is a run-time value, as `LogStep`'s is, is not
+   *   one of them: the component gives it when it emits the event.
    * @throws Error if none of the service's packages provides the type, the
    *   type declares no events, or an attribute an event needs is not given.
    */

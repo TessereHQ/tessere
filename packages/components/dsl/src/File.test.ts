@@ -45,10 +45,16 @@ const manifest: Manifest = {
         properties: {
           level: { enum: ['info', 'warn'] },
           message: { type: 'string' },
+          note: { type: 'string', 'x-tessere': { expression: 'runtime' } },
           data: { 'x-tessere': { expression: 'runtime' } },
         },
       },
-      events: { 'outcome.logged': { level: { attribute: 'level' }, message: { attribute: 'message' } } },
+      events: {
+        'outcome.logged': { level: { attribute: 'level' }, message: { attribute: 'message' } },
+        // Its message is a run-time value, which the step gives when it
+        // emits the event (CORE-039).
+        'note.taken': { level: { attribute: 'level' }, message: { attribute: 'note' } },
+      },
     },
   },
 };
@@ -243,6 +249,7 @@ describe('where a file can be read', () => {
     Log(log)
       level = "info"
       message = "Logged"
+      note = %file("a.txt")%
       data = %json("a.json")%`,
         files,
       ),

@@ -24,6 +24,7 @@ import {
   DelayStepError,
   HaltStep,
   LogStep,
+  LogStepError,
   MAX_DELAY,
   StateDuplicateError,
   StepConditionError,
@@ -92,18 +93,24 @@ function contextOf(sessions: Sessions): Context {
   return { sessionId: sessions.session()?.id, ...sessions.scope(), logLevel: sessions.get(APP_LOG_LEVEL) };
 }
 
-type Emitted = { name: string; data: unknown; context: Context };
+type Emitted = { name: string; data: unknown; message?: string; context: Context };
 
-// Records what is emitted, with its data built and the session context of the
-// moment, as a subscriber sees them.
+// Records what is emitted, with its data built, the message it was emitted
+// with, if any, and the session context of the moment, as a subscriber sees
+// them.
 class Events implements IEventEmitter {
   readonly emitted: Emitted[] = [];
 
   constructor(private readonly store: Sessions) {}
 
-  emit(name: string, data?: LogInput): void {
+  emit(name: string, data?: LogInput, message?: string): void {
     const built: unknown = typeof data === 'function' ? (data as () => unknown)() : data;
-    this.emitted.push({ name, data: built, context: contextOf(this.store) });
+    this.emitted.push({
+      name,
+      data: built,
+      ...(message === undefined ? {} : { message }),
+      context: contextOf(this.store),
+    });
   }
 
   names(): string[] {
@@ -114,6 +121,9 @@ class Events implements IEventEmitter {
 function resolver(read: (context: ExpressionContext) => unknown): IResolver {
   return { resolve: (context) => Promise.resolve(read(context)) };
 }
+
+// The message of a log step whose message doesn't matter to a test.
+const noted = resolver(() => 'Noted');
 
 // A schema for an object with these properties, all of them required unless
 // `optional` names them. A property's `default` goes on the property.
@@ -895,7 +905,7 @@ describe('condition', () => {
     expect(value('a', () => 1).getCondition()).toBeUndefined();
     expect(value('a', () => 1, condition).getCondition()).toBe(condition);
     expect(value('a', () => 1).storesValue()).toBe(true);
-    expect(new LogStep('note', new Events(store)).storesValue()).toBe(false);
+    expect(new LogStep('note', noted, new Events(store)).storesValue()).toBe(false);
   });
 });
 
@@ -1049,12 +1059,17 @@ describe('Result of a step', () => {
 });
 
 describe('LogStep', () => {
-  it('emits its data when its condition holds, and leaves the state and the result alone', async () => {
+  it('emits its message and its data when its condition holds, and leaves the state and the result alone', async () => {
     const events = new Events(store);
-    const step = new LogStep('note', events, {
-      data: resolver(({ state }) => ({ a: (state as { a: number }).a })),
-      condition: resolver(({ state }) => (state as { a: number }).a > 0),
-    });
+    const step = new LogStep(
+      'note',
+      resolver(({ state }) => `a is ${(state as { a: number }).a}`),
+      events,
+      {
+        data: resolver(({ state }) => ({ a: (state as { a: number }).a })),
+        condition: resolver(({ state }) => (state as { a: number }).a > 0),
+      },
+    );
     const result = await workflow([
       new DataStep(
         'a',
@@ -1067,12 +1082,74 @@ describe('LogStep', () => {
       ),
     ]).run({}, {});
     expect(result).toEqual({ a: 1 });
-    expect(events.emitted).toMatchObject([{ name: 'outcome.logged', data: { a: 1 }, context: { stepId: 'note' } }]);
+    expect(events.emitted).toMatchObject([
+      { name: 'outcome.logged', message: 'a is 1', data: { a: 1 }, context: { stepId: 'note' } },
+    ]);
+  });
+
+  it('evaluates its message each time it runs', async () => {
+    const events = new Events(store);
+    const shown = workflow(
+      [
+        new LogStep(
+          'shown',
+          resolver(({ params }) => `Product ${(params as { sku: string }).sku} shown`),
+          events,
+        ),
+      ],
+      { params: object({ sku: { type: 'string' } }) },
+    );
+    await shown.run({ sku: 'A-1' }, {});
+    await shown.run({ sku: 'B-2' }, {});
+    expect(events.emitted.map(({ message }) => message)).toEqual(['Product A-1 shown', 'Product B-2 shown']);
+  });
+
+  it.each<[unknown, string]>([
+    ['', "''"],
+    [42, '42'],
+    [undefined, 'undefined'],
+    [null, 'null'],
+    [{ sku: 'A-1' }, 'an object'],
+  ])('fails for a message that gives %p, and emits nothing', async (value, described) => {
+    const events = new Events(store);
+    const failure = new LogStep(
+      'note',
+      resolver(() => value),
+      events,
+    ).run({ config: {}, params: {}, state: {} });
+    await expect(failure).rejects.toBeInstanceOf(LogStepError);
+    await expect(failure).rejects.toMatchObject({
+      code: 'WORKFLOW_INVALID_LOG_MESSAGE',
+      stepId: 'note',
+      message: `The message of step 'note' must give text that isn't empty, not ${described}`,
+    });
+    expect(events.emitted).toEqual([]);
+  });
+
+  it('fails the workflow when its message cannot be evaluated, before its data is', async () => {
+    const events = new Events(store);
+    let evaluated = false;
+    const step = new LogStep(
+      'note',
+      resolver(() => {
+        throw new Error('no message');
+      }),
+      events,
+      {
+        data: resolver(() => {
+          evaluated = true;
+          return {};
+        }),
+      },
+    );
+    await expect(workflow([step]).run({}, {})).rejects.toThrow('no message');
+    expect(evaluated).toBe(false);
+    expect(events.emitted).toEqual([]);
   });
 
   it('emits nothing, and stores nothing, when its condition does not hold', async () => {
     const events = new Events(store);
-    const step = new LogStep('note', events, { condition: resolver(() => false) });
+    const step = new LogStep('note', noted, events, { condition: resolver(() => false) });
     const result = await workflow([
       step,
       new DataStep(
@@ -1086,8 +1163,8 @@ describe('LogStep', () => {
 
   it('emits without data or a condition', async () => {
     const events = new Events(store);
-    await new LogStep('note', events).run({ config: {}, params: {}, state: {} });
-    expect(events.emitted).toMatchObject([{ name: 'outcome.logged', data: undefined }]);
+    await new LogStep('note', noted, events).run({ config: {}, params: {}, state: {} });
+    expect(events.emitted).toMatchObject([{ name: 'outcome.logged', message: 'Noted', data: undefined }]);
   });
 
   it('is the last step without becoming the result', async () => {
@@ -1096,7 +1173,7 @@ describe('LogStep', () => {
         'a',
         resolver(() => 'value'),
       ),
-      new LogStep('note', new Events(store)),
+      new LogStep('note', noted, new Events(store)),
     ]).run({}, {});
     expect(result).toBe('value');
   });
@@ -1633,7 +1710,7 @@ describe('BundleStep', () => {
 
   it('gives its resolver nothing of a step that produces nothing', async () => {
     const result = await workflow([
-      new BundleStep('bundle', [value('a', () => 1), new LogStep('note', new Events(store))], both, {
+      new BundleStep('bundle', [value('a', () => 1), new LogStep('note', noted, new Events(store))], both, {
         concurrent: true,
       }),
     ]).run({}, {});
@@ -1854,8 +1931,8 @@ describe('Workflow.runStep', () => {
         () => 1,
         resolver(() => false),
       ),
-      new LogStep('note', new Events(store), { condition: resolver(() => false) }),
-      new LogStep('told', new Events(store)),
+      new LogStep('note', noted, new Events(store), { condition: resolver(() => false) }),
+      new LogStep('told', noted, new Events(store)),
     ]);
     expect(await flow.runStep('maybe', {}, {}, {})).toEqual({ kind: 'skipped', value: null });
     expect(await flow.runStep('note', {}, {}, {})).toEqual({ kind: 'skipped', value: undefined });

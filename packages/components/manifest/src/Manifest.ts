@@ -221,7 +221,9 @@ export function argumentNames(construct: ManifestConstruct | undefined): string[
 
 /**
  * The value the block gives for one of its attributes, for an event that is
- * the author's own, such as a log step's (CORE-039).
+ * the author's own, such as a log step's (CORE-039). An attribute that gives
+ * a message may be a run-time value: the component then evaluates it, and
+ * gives the message each time it emits the event.
  */
 export type ManifestAttributeValue = { attribute: string };
 

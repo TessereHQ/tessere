@@ -42,7 +42,7 @@ export type { DataStepOptions } from './Step/DataStep';
 export { DelayStep, DelayStepError, MAX_DELAY } from './Step/DelayStep';
 export { HaltStep } from './Step/HaltStep';
 export type { HaltStepOptions } from './Step/HaltStep';
-export { LogStep } from './Step/LogStep';
+export { LogStep, LogStepError } from './Step/LogStep';
 export type { LogStepEvent, LogStepOptions } from './Step/LogStep';
 export { WorkflowStep, WorkflowStepParamsError } from './Step/WorkflowStep';
 export type { WorkflowStepOptions } from './Step/WorkflowStep';

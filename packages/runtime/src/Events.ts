@@ -13,7 +13,11 @@ import { argumentNames, publicPart } from '@tessere/manifest';
 /** An event's level and message, as they are for one instance, and the schema of its data. */
 export type EventDeclaration = {
   level: LogLevel;
-  message: string;
+  /**
+   * Undefined for a message that is a run-time value, which the component
+   * evaluates and gives each time it emits the event (CORE-039).
+   */
+  message: string | undefined;
   /** Which fields of its data are safe to show to clients (`x-tessere.public`). */
   data?: ManifestSchema | undefined;
 };
@@ -28,6 +32,12 @@ function isAttribute(value: unknown): value is ManifestAttributeValue {
   return (
     typeof value === 'object' && value !== null && typeof (value as { attribute?: unknown }).attribute === 'string'
   );
+}
+
+// Whether an event's message is an attribute that is a run-time value, which
+// the component evaluates, and gives each time it emits the event (CORE-039).
+function isRuntimeMessage(type: ManifestType, message: string | ManifestAttributeValue): boolean {
+  return isAttribute(message) && type.schema.properties?.[message.attribute]?.['x-tessere']?.expression === 'runtime';
 }
 
 function messageOf(error: unknown): string {
@@ -51,9 +61,12 @@ export function eventProblems(type: ManifestType): string[] {
     problems.push('its construct names $events, but it declares no events');
   }
 
-  // An attribute that gives an event's level or message must be a property of
-  // the type that takes neither expressions nor placeholders, so that its value
-  // is fixed for the block, and for a level an enum of levels.
+  // An attribute that gives an event's level must be a property of the type
+  // that takes neither expressions nor placeholders, so that the level is
+  // fixed for the block (LOG-022), and an enum of levels. One that gives its
+  // message must be a property that takes neither too, so that the message is
+  // the block's, or else a run-time value, which the component evaluates and
+  // gives each time it emits the event.
   const checkAttribute = (event: string, field: 'level' | 'message', { attribute }: ManifestAttributeValue): void => {
     const property = type.schema.properties?.[attribute];
     if (property === undefined) {
@@ -63,8 +76,15 @@ export function eventProblems(type: ManifestType): string[] {
       return;
     }
     const options = property['x-tessere'];
-    if (options?.expression !== undefined || options?.placeholders === true) {
-      problems.push(`the ${field} of the event '${event}' is the attribute '${attribute}', which can be an expression`);
+    const evaluated = options?.expression !== undefined || options?.placeholders === true;
+    const runtime = options?.expression === 'runtime';
+    if (field === 'level' && evaluated) {
+      problems.push(`the level of the event '${event}' is the attribute '${attribute}', which can be an expression`);
+    }
+    if (field === 'message' && evaluated && !runtime) {
+      problems.push(
+        `the message of the event '${event}' is the attribute '${attribute}', which can be an expression or a placeholder, but is not a run-time value`,
+      );
     }
     const levels: readonly unknown[] = LOG_LEVEL_NAMES;
     const enumOfLevels = property.enum?.every((value) => levels.includes(value)) === true;
@@ -96,6 +116,8 @@ export function eventProblems(type: ManifestType): string[] {
 /**
  * The level and message of each event a type declares, for one instance: an
  * `{ attribute }` is replaced by the value the block gives for it (CORE-039).
+ * A message that is a run-time value is left undefined: the component gives
+ * it each time it emits the event.
  *
  * @throws Error if the block does not give an attribute an event needs.
  */
@@ -117,7 +139,7 @@ export function declarationsOf(
   for (const [name, event] of Object.entries<ManifestEvent>(type.events ?? {})) {
     declarations.set(name, {
       level: parseLogLevel(valueOf(name, 'level', event.level)),
-      message: valueOf(name, 'message', event.message),
+      message: isRuntimeMessage(type, event.message) ? undefined : valueOf(name, 'message', event.message),
       data: event.data,
     });
   }
@@ -154,11 +176,24 @@ export class EventEmitter implements IEventEmitter {
     private readonly context?: IExecutionContext,
   ) {}
 
-  emit(name: string, data?: LogInput): void {
+  emit(name: string, data?: LogInput, message?: string): void {
     const declaration = this.declarations.get(name);
     if (declaration === undefined) {
       // A programming error in the component, for its tests to find (LOG-024).
       throw new Error(`The type '${this.type}' does not declare the event '${name}'`);
+    }
+    // So is a message given for an event whose message the type declares, or
+    // one left out for an event whose message is a run-time value (CORE-039).
+    if (declaration.message !== undefined && message !== undefined) {
+      throw new Error(
+        `The event '${name}' was emitted with a message, but the type '${this.type}' declares its message`,
+      );
+    }
+    const text = declaration.message ?? message;
+    if (text === undefined) {
+      throw new Error(
+        `The event '${name}' was emitted without a message, which the type '${this.type}' declares as a run-time value`,
+      );
     }
     const progress = this.context?.get(PROGRESS);
     const scope = progress === undefined ? undefined : this.context?.scope();
@@ -177,7 +212,7 @@ export class EventEmitter implements IEventEmitter {
       type: this.type,
       component: this.component,
       level: declaration.level,
-      message: declaration.message,
+      message: text,
       get data(): unknown {
         if (!built) {
           built = true;
@@ -218,7 +253,7 @@ export class EventEmitter implements IEventEmitter {
           name,
           type: this.type,
           component: this.component,
-          message: declaration.message,
+          message: text,
           workflow: scope.workflowId,
           step: scope.stepId,
           data: copyOf(event.data),

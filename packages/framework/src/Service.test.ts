@@ -18,7 +18,9 @@ import { Service } from './Service';
 
 // The manifests of the test's own component packages: a listener with
 // events, a nested type with events of its own, a step whose events take
-// their level and message from its attributes, and a type without events.
+// their level and message from its attributes, another whose message is a
+// run-time value, which it gives when it emits the event, and a type without
+// events.
 const LISTENER = `
 types:
   FakeListener:
@@ -41,6 +43,16 @@ types:
     schema: { type: object }
     events:
       note.logged: { level: { attribute: level }, message: { attribute: message } }
+  Memo:
+    kind: step
+    export: Memo
+    schema:
+      type: object
+      properties:
+        level: { enum: [info, error] }
+        message: { type: string, x-tessere: { expression: runtime } }
+    events:
+      memo.logged: { level: { attribute: level }, message: { attribute: message } }
   Quiet:
     kind: step
     export: Quiet
@@ -254,6 +266,14 @@ describe('Service.events', () => {
       expect.objectContaining({ level: 'ERROR', message: 'Out of tea', component: 'note' }),
     ]);
     expect(() => service.events('Note', 'note')).toThrow('which is not given');
+  });
+
+  it('takes the message of an event when it is emitted, for an attribute that is a run-time value', async () => {
+    const { service, sink } = await serviceOf();
+    service.events('Memo', 'memo', { level: 'error' }).emit('memo.logged', undefined, 'Out of tea at noon');
+    expect(await delivered(service, sink)).toEqual([
+      expect.objectContaining({ level: 'ERROR', message: 'Out of tea at noon', component: 'memo' }),
+    ]);
   });
 
   it('ties the events to the execution they are emitted in', async () => {

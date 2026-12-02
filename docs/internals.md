@@ -490,7 +490,9 @@ A component reports what happens to the application as events, and never writes 
 1. **Declare each event in the manifest**, with its name, level and message, and optionally a description and a schema for its data (CORE-039). The name is lower-case words separated by dots, the subject and then what happened to it, in the past tense: `message.sent`, `call.failed` (LOG-023).
 2. **Choose the level** as the judgement of how important the event is. It is fixed for every occurrence, and neither a script nor a distribution can change it. An occurrence whose importance varies is two events, such as `call.completed` and `call.failed` (LOG-022).
 3. **Name `$events` in `construct.args`.** The emitter accepts only the events the type declares; a type that declares events must take it, and one that declares none must not.
-4. **Emit** with `this.events.emit(name, data)`. `emit` returns at once and never fails because of a subscriber. It throws only for an event the type doesn't declare, which is a mistake your tests should find (LOG-024).
+4. **Emit** with `this.events.emit(name, data)`. `emit` returns at once and never fails because of a subscriber. It throws only for a mistake your tests should find: an event the type doesn't declare, or a message given or left out where the manifest says otherwise (LOG-024).
+
+An event can be the author's own, as a log step's `outcome.logged` is: its manifest gives its level and its message as `{ attribute: <name> }`, the values the block gives for those attributes (CORE-039). A level's attribute takes no expression, so that the level is fixed for the block. A message's attribute may be a run-time value (`x-tessere: { expression: runtime }`): evaluate it each time, as you do any run-time value, and pass what it gives as the message, `this.events.emit(name, data, message)`.
 
 The data must be plain data that can be written as JSON, and must never hold a secret: report a URL without its query string, and a request without its headers (LOG-025). Pass data that is costly to build as a function, a `LogFactory`, which is called only if a subscriber reads the data, and at most once:
 

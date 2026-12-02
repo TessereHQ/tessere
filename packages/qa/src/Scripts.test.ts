@@ -233,7 +233,7 @@ const SCRIPT = `Project
       LogStep(fetch_failed)
         condition = {{ state.resource_data.status !== 200 }}
         level = "warn"
-        message = "The resource could not be fetched"
+        message = "The resource could not be fetched: status {{ state.resource_data.status }}"
         data
           status = {{ state.resource_data.status }}
 
@@ -401,6 +401,9 @@ describe('a script on the QA distribution', () => {
     ['{{ state.resource_data.status }}', '{{ session.id }}', 'DSL_UNKNOWN_NAME'],
     ['message = {{ log.message }}', 'message = {{ request.path }}', 'DSL_UNKNOWN_NAME'],
     ['resolver = {{ state.resource_data.data.key }}', 'resolver = {{ util.uuid() }}', 'DSL_NOT_ALLOWED'],
+    // A log step's message is evaluated each time it runs, but its level is
+    // the same for every record (LOG-015, LOG-022).
+    ['level = "warn"', 'level = {{ "warn" }}', 'DSL_NOT_ALLOWED'],
     ['{{ config.key_b }}', '{{ config.nope }}', 'DSL_UNKNOWN_CONFIG_KEY'],
     // Config reads what the distribution gives as process (DSL-130), and
     // nothing else does.

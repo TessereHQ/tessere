@@ -395,27 +395,35 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
-        # Plain values, not expressions, so that they are fixed for the block
-        # and known before it runs (LOG-015).
+        # A plain value, not an expression, so that it is fixed for the block
+        # and known before it runs (LOG-015, LOG-022).
         level:
           enum: [trace, debug, info, warn, error, fatal]
           description: >-
-            The record's level. The record is written only if it is at or above the level that applies where the step
-            runs.
+            The record's level, the same each time the step runs. The record is written only if it is at or above the
+            level that applies where the step runs.
+        # Evaluated each time the step runs, as data is, so that the record
+        # can say what it is about (LOG-015).
         message:
           type: string
           minLength: 1
-          description: "The record's message, which is fixed for the block: what varies goes in `data`."
+          description: >-
+            The record's message, evaluated each time the step runs: text, a template such as
+            `"Order {{ params.id }} refused"`, or an expression that gives text. One that gives anything but text that
+            isn't empty fails the step.
+          x-tessere: { expression: runtime }
         data:
           description: The record's data, evaluated each time the step runs.
           x-tessere: { expression: runtime }
       required: [level, message]
       additionalProperties: false
-    # The level and message are the block's (CORE-039).
+    # The level is the block's. The message is the block's too, a run-time
+    # value, which the step evaluates and gives each time it emits the event
+    # (CORE-039).
     events:
       outcome.logged:
         level: { attribute: level }
         message: { attribute: message }
-        description: The step ran. The data is the block's data.
+        description: The step ran. The message is what the step's message gave, and the data what its data gave.
     construct:
-      args: [$id, $events, { description, data, condition, logLevel, source: $source }]
+      args: [$id, message, $events, { description, data, condition, logLevel, source: $source }]
