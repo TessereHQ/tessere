@@ -20,6 +20,12 @@ export type {
   TestRunResult,
   Worker,
 } from './Runtime';
-export { ServiceLocator } from './ServiceLocator';
+export { loadWiring, ServiceLocator } from './ServiceLocator';
 export { ExecutionContextStore } from './ExecutionContextStore';
-export type { ComponentPackage, ServiceDefinition, ServiceLocatorOptions } from './ServiceLocator';
+export type {
+  ComponentPackage,
+  LoadedWiring,
+  ServiceDefinition,
+  ServiceLocatorOptions,
+  WiringPackage,
+} from './ServiceLocator';

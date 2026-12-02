@@ -159,6 +159,9 @@
     },
     {
       "path": "packages/qa"
+    },
+    {
+      "path": "packages/vscode"
     }
   ]
 }

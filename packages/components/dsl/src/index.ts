@@ -29,6 +29,12 @@ export { decodeDataUrl, encodeDataUrl, isDataUrl, mediaTypeOf } from './DataUrl'
 export { Dsl } from './Dsl';
 export { parseData } from './Files';
 export type { BundleResult, DslOptions, DslResult, FilesResult, ProcessOptions } from './Dsl';
+export { dslOptionsOf, EXPORT_FORMAT, ExportError, readExport } from './Export';
+export type { DistributionExport, ExportedComponent, ExportedEngine, ExportedPackage, ExportOptions } from './Export';
+export { describeSchema, LanguageService } from './Hover';
+export type { Hover, HoverPosition, LanguageServiceOptions } from './Hover';
+export { isTestFile, ScriptFinder, subjectOf, TEST_SUFFIX } from './Scripts';
+export type { NearestScripts, ScriptFinderOptions, TestScripts } from './Scripts';
 export { ServiceModelBuilder } from './ServiceModelBuilder';
 export { Diagnostic, Validator } from './Validator';
 export type { DiagnosticCode, DiagnosticSeverity, ValidateOptions } from './Validator';

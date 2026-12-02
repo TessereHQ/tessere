@@ -3,13 +3,14 @@
   "displayName": "Tessere",
   "version": "0.1.0",
   "private": true,
-  "description": "Syntax highlighting and editing support for Tessere scripts (.tess).",
+  "description": "Errors as you type, syntax highlighting and editing support for Tessere scripts (.tess), checked against the distribution each project uses.",
   "keywords": [
     "tessere",
     "tess",
     "dsl",
     "syntax",
-    "highlighting"
+    "highlighting",
+    "diagnostics"
   ],
   "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/vscode#readme",
   "bugs": {
@@ -25,11 +26,32 @@
   "publisher": "tessere",
   "icon": "images/icon.png",
   "engines": {
-    "vscode": "^1.90.0"
+    "vscode": "^1.105.0"
   },
   "categories": [
-    "Programming Languages"
+    "Programming Languages",
+    "Linters"
   ],
+  "main": "./out/extension.js",
+  "extensionKind": [
+    "workspace"
+  ],
+  "capabilities": {
+    "untrustedWorkspaces": {
+      "supported": "limited",
+      "description": "In Restricted Mode, the extension runs no tessere command that the workspace provides or names, and checks scripts against the user's own tessere or the Standard Distribution built into it.",
+      "restrictedConfigurations": [
+        "tessere.path",
+        "tessere.image",
+        "tessere.root",
+        "tessere.docker.command"
+      ]
+    },
+    "virtualWorkspaces": {
+      "supported": false,
+      "description": "Scripts are checked from the files on a disk."
+    }
+  },
   "contributes": {
     "languages": [
       {
@@ -61,6 +83,79 @@
         "editor.insertSpaces": true,
         "editor.detectIndentation": false
       }
-    }
+    },
+    "configuration": {
+      "title": "Tessere",
+      "properties": {
+        "tessere.path": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The `tessere` command whose distribution scripts are checked against, as an absolute path or one relative to the workspace folder, such as `./tessere`, `./node_modules/.bin/tessere` or `/usr/local/bin/tessere`. When empty, the extension uses the project's own `tessere`, then the one on the `PATH`, then the Standard Distribution built into it."
+        },
+        "tessere.image": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "A distribution's Docker image, such as `ghcr.io/acme/tessere:1.4`, whose distribution scripts are checked against, for those who don't have the Docker script. Used only when `#tessere.path#` is empty."
+        },
+        "tessere.root": {
+          "type": "string",
+          "default": "",
+          "scope": "resource",
+          "markdownDescription": "The project root of the folder's scripts, relative to the workspace folder, as `--root` gives it to `tessere validate`. When empty, a script's project root is the directory of its main file."
+        },
+        "tessere.docker.command": {
+          "type": "string",
+          "default": "docker",
+          "scope": "resource",
+          "markdownDescription": "The Docker command that runs a `#tessere.image#`."
+        },
+        "tessere.trace.server": {
+          "type": "string",
+          "enum": [
+            "off",
+            "messages",
+            "verbose"
+          ],
+          "default": "off",
+          "scope": "window",
+          "description": "Traces the messages between VS Code and the Tessere language server, in its output."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "tessere.selectDistribution",
+        "title": "Select Distribution",
+        "category": "Tessere"
+      },
+      {
+        "command": "tessere.reloadDistribution",
+        "title": "Reload Distribution",
+        "category": "Tessere"
+      },
+      {
+        "command": "tessere.showOutput",
+        "title": "Show Output",
+        "category": "Tessere"
+      }
+    ]
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/dsl": "^0",
+    "@tessere/expression-coffeescript": "^0",
+    "@tessere/expression-javascript": "^0",
+    "@tessere/expression-mustache": "^0",
+    "vscode-languageclient": "^12.0.0",
+    "vscode-languageserver": "^11.0.2",
+    "vscode-languageserver-textdocument": "^1.0.16"
+  },
+  "devDependencies": {
+    "@types/vscode": "~1.91.0",
+    "@vscode/vsce": "^4.1.1",
+    "esbuild": "^0.28.2",
+    "vscode-languageserver-protocol": "^3.18.7"
   }
 }

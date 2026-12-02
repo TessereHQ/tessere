@@ -1,5 +1,6 @@
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
 import type {
   IListener,
   ILogger,
@@ -10,8 +11,9 @@ import type {
   LogInput,
   ServiceModelNode,
 } from '@tessere/core';
-import { Dsl } from '@tessere/dsl';
-import type { DslResult, SourceReader } from '@tessere/dsl';
+import { Dsl, EXPORT_FORMAT } from '@tessere/dsl';
+import type { DistributionExport, DslResult, SourceReader } from '@tessere/dsl';
+import { readPackage } from '@tessere/manifest';
 import { isMock, LogRecorder, planTests } from '@tessere/test';
 import type { FileResult, Plan, PlannedTest, Test, TestResult } from '@tessere/test';
 import { Builder } from './Builder';
@@ -19,7 +21,7 @@ import type { IBuildSession } from './Builder';
 import type { Distribution } from './Distribution';
 import type { Environment } from './IServiceLocator';
 import { listenerContext, Processor } from './Processor';
-import { ServiceLocator } from './ServiceLocator';
+import { loadWiring, ServiceLocator } from './ServiceLocator';
 import { TestFileFinder } from './TestFiles';
 
 export { TEST_FILES } from './TestFiles';
@@ -246,6 +248,49 @@ export class Runtime {
     const serviceLocator = await ServiceLocator.create(distribution.services, env);
 
     return new Runtime(distribution, serviceLocator, env, options.read ?? ((path) => readFile(path, 'utf8')));
+  }
+
+  /**
+   * A distribution's export (DIST-005): what the DSL needs to check its
+   * scripts, as data, for the tools that check them without running the
+   * distribution, such as the VS Code extension. `tessere components --json`
+   * prints it. Only that is loaded (`loadWiring`): no component's module, and
+   * no shared service but the expression engines and `process`.
+   *
+   * @throws Error if the distribution can't be loaded.
+   */
+  static async export(
+    distribution: Distribution,
+    options: Pick<RuntimeOptions, 'env'> = {},
+  ): Promise<DistributionExport> {
+    const { wiring, components, engines } = await loadWiring(distribution.services, options.env ?? process.env);
+    const { version: dsl } = (await readPackage('@tessere/dsl', fileURLToPath(import.meta.url))).metadata;
+    if (dsl === undefined) {
+      throw new Error("The version of @tessere/dsl can't be read");
+    }
+    const withVersion = (version: string | undefined) => (version === undefined ? {} : { version });
+    return {
+      format: EXPORT_FORMAT,
+      distribution: { name: distribution.name, version: distribution.version },
+      dsl,
+      root: wiring.rootType,
+      ...(wiring.testRootType === undefined ? {} : { testRoot: wiring.testRootType }),
+      components: components.map(({ name, version }, index) => ({
+        package: name,
+        ...withVersion(version),
+        manifest: wiring.manifests[index] ?? { types: {} },
+      })),
+      expressions: {
+        default: wiring.engines.default,
+        engines: Object.fromEntries(
+          Object.entries(wiring.engines.engines).map(([selector, engine]) => [
+            selector,
+            { package: engines[selector]?.name ?? '', ...withVersion(engines[selector]?.version), scan: engine.scan },
+          ]),
+        ),
+      },
+      ...(wiring.process === undefined ? {} : { process: wiring.process.schema }),
+    };
   }
 
   /** Parses and validates a script (CLI-001). */

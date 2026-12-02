@@ -1,0 +1,94 @@
+import { describe, expect, it, jest } from '@jest/globals';
+import type { ExpressionCheck, IExpressionEngine, IResolver } from '@tessere/core';
+import { readExport } from '@tessere/dsl';
+import { CachingEngine, enginesFor, UncheckedEngine } from './Engines';
+
+// The engines the language server checks expressions with: the extension's
+// own copies of the standard engines, kept checks, and stand-ins for the
+// engines it doesn't have.
+
+const CHECKED: ExpressionCheck = {
+  errors: [],
+  warnings: [],
+  reads: ['config'],
+  readsComplete: true,
+  deterministic: true,
+};
+
+function counting(): { engine: IExpressionEngine; check: jest.Mock<IExpressionEngine['check']> } {
+  const check = jest.fn<IExpressionEngine['check']>(() => CHECKED);
+  const resolver: IResolver = { resolve: () => Promise.resolve(1) };
+  return { engine: { scan: 'text', check, compile: () => resolver }, check };
+}
+
+describe('enginesFor', () => {
+  it("uses the extension's own standard engines, and stand-ins for the others", () => {
+    const exported = readExport({
+      format: 1,
+      distribution: { name: '@acme/tessere', version: '1.0.0' },
+      dsl: '1.0.0',
+      root: 'Project',
+      components: [],
+      expressions: {
+        default: 'js',
+        engines: {
+          js: { package: '@tessere/expression-javascript', scan: 'code' },
+          mus: { package: '@tessere/expression-mustache', scan: 'text' },
+          pour: { package: '@tessere/expression-coffeescript', scan: 'text' },
+          xq: { package: '@acme/expression-xquery', scan: 'text' },
+        },
+      },
+    });
+    const { engines, unchecked } = enginesFor(exported);
+    expect(unchecked).toEqual(['xq']);
+    expect(engines.js).toBeInstanceOf(CachingEngine);
+    expect(engines.js?.check('1 +').errors).toHaveLength(1);
+    expect(engines.pour?.scan).toBe('text');
+    expect(engines.mus?.check('Hello {{name}}').errors).toEqual([]);
+    expect(engines.xq).toBeInstanceOf(UncheckedEngine);
+    expect(engines.xq?.scan).toBe('text');
+  });
+});
+
+describe('UncheckedEngine', () => {
+  it('accepts every expression, without saying what it reads, and evaluates none', () => {
+    const engine = new UncheckedEngine('code');
+    expect(engine.check()).toEqual({ errors: [], warnings: [], reads: [], readsComplete: false, deterministic: true });
+    expect(() => engine.compile()).toThrow("The editor checks expressions; it doesn't evaluate them");
+  });
+});
+
+describe('CachingEngine', () => {
+  it('checks an expression once for each scope, and gives what it kept after', () => {
+    const { engine, check } = counting();
+    const caching = new CachingEngine(engine);
+    expect(caching.scan).toBe('text');
+    expect(caching.check('a', ['x'])).toBe(CHECKED);
+    expect(caching.check('a', ['x'])).toBe(CHECKED);
+    caching.check('a', ['y']);
+    caching.check('a');
+    expect(check.mock.calls).toEqual([
+      ['a', ['x']],
+      ['a', ['y']],
+      ['a', undefined],
+    ]);
+  });
+
+  it('drops the checks used longest ago beyond its limit', () => {
+    const { engine, check } = counting();
+    const caching = new CachingEngine(engine, 2);
+    caching.check('a');
+    caching.check('b');
+    caching.check('a');
+    caching.check('c');
+    check.mockClear();
+    caching.check('a');
+    caching.check('b');
+    expect(check.mock.calls).toEqual([['b', undefined]]);
+  });
+
+  it('leaves compiling to the engine', async () => {
+    const { engine } = counting();
+    await expect(new CachingEngine(engine).compile('a', []).resolve({})).resolves.toBe(1);
+  });
+});

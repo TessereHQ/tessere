@@ -1,6 +1,11 @@
-# Only the manifest, the grammar, the language configuration, the icon, README.md and LICENSE go
-# into the .vsix.
+# Only the manifest, the bundles and the Standard Distribution's export in out/, the grammar, the
+# language configuration, the icon, README.md and LICENSE go into the .vsix. npm run vsix builds
+# out/.
 src/**
+dist/**
+node_modules/**
+tsconfig.json
+tsconfig.tsbuildinfo
 SPEC.md
 .claude/**
 .vscode-test/**

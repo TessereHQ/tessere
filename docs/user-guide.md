@@ -164,12 +164,22 @@ In a checkout of the repository, `npm run image` builds the image from your own 
 The Tessere extension for VS Code highlights scripts, including the JavaScript or CoffeeScript inside their expressions. It also sets the editor to indent `.tess` files with 2 spaces and folds blocks by their indentation. It isn't on the Marketplace yet: build and install it from a checkout of the repository, as [its README](../packages/vscode/README.md) describes:
 
 ```bash
-cd packages/vscode
-npx -y @vscode/vsce@4.1.1 package
-code --install-extension tessere-0.1.0.vsix
+npm run vsix
+code --install-extension packages/vscode/tessere-0.1.0.vsix
 ```
 
-> **Not available yet.** Errors as you type, completion and debugging in the editor are planned. Until then, `tessere validate` checks a script.
+It checks scripts as you type, as `tessere validate` does, and shows each problem where it is, with its code. A file is checked as part of the scripts that import it, and a test file as `tessere test` checks it. It checks them against the distribution your project uses, so your organization's own components are checked as the standard ones are. To find it, it looks for:
+
+1. **the `tessere` command that the `tessere.path` setting names**, or the Docker image that `tessere.image` names;
+2. **your project's own `tessere`**, from the script's folder up to the workspace folder: a `./tessere` script, such as a copy of the Docker script, or `node_modules/.bin/tessere`, a distribution installed in the project with npm;
+3. **the `tessere` on your `PATH`**;
+4. **the Standard Distribution**, which the extension has built in, so that it works with nothing else installed.
+
+Hold the pointer over a block's type, a child, a collection or an attribute to see what it is and what can go below it, from the distribution's manifests.
+
+It runs that `tessere` once, as `tessere components --json`, and keeps what it prints. The status bar shows the distribution, and clicking it chooses another. In a workspace you haven't trusted, it runs nothing that the workspace provides.
+
+> **Not available yet.** Completion and debugging in the editor are planned. Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed.
 
 ## Running a service
 

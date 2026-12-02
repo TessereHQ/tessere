@@ -33,6 +33,8 @@ A distribution's telemetry provider, the shared service its service definition n
 
 On stop, the listeners drain, and the shared services are flushed, so the log delivers what it holds (LOG-012). A build that fails flushes them too. `%env(NAME)%` and `%secret(NAME)%` are both read from environment variables for now.
 
+`Runtime.export` gives a distribution's export (DIST-005): what the DSL needs to check its scripts, as data, which `tessere components --json` prints for the VS Code extension. It loads only that, with `loadWiring` ([src/ServiceLocator.ts](src/ServiceLocator.ts)): the manifests, without the types that `exclude` leaves out, and only the shared services that are the expression engines and `process`, with those they name. No component's module is loaded, and no other service is created, so it doesn't fail for a component that can't load, such as one whose native module is missing (FW-004). The format of the export is `@tessere/dsl`'s, as [the draft proposal](../../docs/proposals/language-server.md) describes.
+
 `Runtime.validate` and `Runtime.bundle` carry out the first two steps without starting anything. `Runtime.test` checks each test file of a path as part of its script, and runs each of its tests in a build session of its own, as [section 3](#3-status) describes.
 
 ## 3. Status

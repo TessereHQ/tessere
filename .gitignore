@@ -4,9 +4,10 @@ dist/
 .tmp/
 .cache/
 reports/
-# VS Code extension packages and test installs (packages/vscode).
+# VS Code extension packages, bundles and test installs (packages/vscode).
 *.vsix
 .vscode-test/
+packages/vscode/out/
 .claude/worktrees/
 
 # Local environment variables, which `tessere` loads for development.

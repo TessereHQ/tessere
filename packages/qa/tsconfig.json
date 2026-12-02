@@ -40,6 +40,9 @@
       "path": "../components/connector-postgres"
     },
     {
+      "path": "../components/dsl"
+    },
+    {
       "path": "../components/expression-coffeescript"
     },
     {

@@ -1,7 +1,8 @@
-# Runs the same checks as the pre-commit hook (.githooks/pre-commit), and two
-# that only CI runs: the tea shop's tests through the tessere command, and the
-# Standard Distribution's Docker image, which needs a Docker daemon. On main,
-# it then publishes the image to GitHub's container registry.
+# Runs the same checks as the pre-commit hook (.githooks/pre-commit), and
+# three that only CI runs: the tea shop's tests through the tessere command,
+# the VS Code extension's .vsix, and the Standard Distribution's Docker image,
+# which needs a Docker daemon. On main, it then publishes the image to
+# GitHub's container registry.
 name: CI
 
 on:
@@ -41,6 +42,14 @@ jobs:
       # The tea shop's tests, run by the tessere command as its users run it,
       # on the packages that lint built.
       - run: ./tessere test --path examples/tea-shop
+
+      # The VS Code extension, packaged as a .vsix with the Standard
+      # Distribution's export, and kept with the run.
+      - run: npm run vsix -- --out tessere.vsix
+      - uses: actions/upload-artifact@v4
+        with:
+          name: tessere-vsix
+          path: tessere.vsix
 
   # The Standard Distribution's Docker image, built from its npm package and
   # checked as RT-001 to RT-004, RT-013 and RT-017 describe it.

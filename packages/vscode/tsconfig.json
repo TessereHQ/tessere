@@ -1,0 +1,25 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src"],
+  "references": [
+    {
+      "path": "../core"
+    },
+    {
+      "path": "../components/dsl"
+    },
+    {
+      "path": "../components/expression-coffeescript"
+    },
+    {
+      "path": "../components/expression-javascript"
+    },
+    {
+      "path": "../components/expression-mustache"
+    }
+  ]
+}

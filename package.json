@@ -24,7 +24,8 @@
     "packages/framework",
     "packages/distro",
     "packages/tessere",
-    "packages/qa"
+    "packages/qa",
+    "packages/vscode"
   ],
   "scripts": {
     "dev": "npx tsc -b --watch",
@@ -40,6 +41,7 @@
     "test:cov": "node scripts/test.mjs --coverage",
     "test:packages": "node scripts/test-packages.mjs",
     "test:image": "node scripts/test-image.mjs",
+    "vsix": "node scripts/vscode.mjs",
     "prepare": "node scripts/install-hooks.mjs"
   },
   "devDependencies": {
@@ -68,6 +70,7 @@
     "esbuild@0.28.2": true,
     "unrs-resolver": false,
     "fsevents": false,
-    "@confluentinc/kafka-javascript": true
+    "@confluentinc/kafka-javascript": true,
+    "@vscode/vsce-sign": false
   }
 }

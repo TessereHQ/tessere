@@ -572,3 +572,35 @@ describe('the tessere command on several workers', () => {
     expect(output.errors.at(-1)).toContain('--workers is "150%", which is not a number of workers');
   });
 });
+
+describe('tessere components (CLI-003)', () => {
+  it('lists the types scripts can use, by kind, with their descriptions', async () => {
+    expect(await main(distribution, ['components'])).toBe(0);
+    const [listing = ''] = output.results;
+    expect(listing.split('\n')[0]).toBe('@tessere/test-distribution 0.0.0');
+    expect(listing).toMatch(/^listener$/m);
+    expect(listing).toMatch(/^ {2}HttpListener +Receives HTTP requests and routes them to workflows\.$/m);
+    expect(listing).toMatch(/^workflow$/m);
+  });
+
+  it("prints the distribution's export with --json, for tools such as editors (DIST-005)", async () => {
+    expect(await main(distribution, ['components', '--json', '--quiet'])).toBe(0);
+    expect(output.results).toHaveLength(1);
+    const exported = JSON.parse(output.results[0] ?? '') as {
+      format: number;
+      distribution: unknown;
+      root: string;
+      components: { package: string }[];
+      expressions: unknown;
+    };
+    expect(exported.format).toBe(1);
+    expect(exported.distribution).toEqual({ name: '@tessere/test-distribution', version: '0.0.0' });
+    expect(exported.root).toBe('Project');
+    expect(exported.components.map((component) => component.package)).toContain('@tessere/listener-http');
+    expect(exported.expressions).toMatchObject({
+      default: 'js',
+      engines: { js: { package: '@tessere/expression-javascript', scan: 'code' } },
+    });
+    expect(output.errors).toEqual([]);
+  });
+});

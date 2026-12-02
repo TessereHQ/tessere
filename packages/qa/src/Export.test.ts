@@ -1,0 +1,147 @@
+import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import type { IExpressionEngine } from '@tessere/core';
+import { Dsl, dslOptionsOf, readExport } from '@tessere/dsl';
+import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
+import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
+import { ExpressionEngine as MustacheEngine } from '@tessere/expression-mustache';
+import { Runtime } from '@tessere/runtime';
+import { distribution } from './index';
+
+// The export of a distribution holds everything the DSL needs (DIST-005): a
+// DSL built from the export, read back from its JSON, with the standard
+// engines, as the VS Code extension builds it, gives the same diagnostics as
+// `tessere validate`, on the distribution of the end-to-end tests (NFR-019),
+// for scripts of the test's own (NFR-018).
+
+// Keeps the system log out of the test output.
+const env = { LOG_LEVEL: 'fatal' };
+
+const SCRIPTS: Record<string, string> = {
+  'valid.tess': `Project
+  title = "A project that uses each engine"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = "Hello"
+    pool = {{ process.cpus * 2 }}
+
+  HttpConnector(api)
+    Config
+      baseUrl = "https://api.example.com"
+
+  HttpListener(web)
+    Config
+      port = {{ Number(config.port) }}
+
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
+
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body?.name }}
+
+            Responders
+              Responder(greeting)
+                body
+                  message = {{ workflow.message }}
+                  note = (mus){{ Greetings }}
+
+  Workflow(greet)
+    Params
+      name: string
+
+    Result
+      message: string
+
+    Steps
+      DataStep(message)
+        resolver = (pour){{
+            message: "#{config.greeting}, #{params.name}!"
+          }}
+`,
+  'mistakes.tess': `Project
+  title = "A project with mistakes"
+
+  Config
+    pool = {{ process.nothing * 2 }}
+
+  HttpListener(web)
+    Config
+      port = 8080
+      colour = "blue"
+
+    Routes
+      Route(hello)
+        method = "FETCH"
+        path = "/hello"
+
+        Handlers
+          Handler
+            Workflow(@missing)
+
+            Responders
+              Responder(ok)
+                statusCode = 200
+                body
+                  message = {{ unknown.name }}
+`,
+  'expression.tess': `Project
+  title = "A project with an expression that doesn't parse"
+
+  Config
+    pool = {{ 2 * }}
+`,
+};
+
+const ENGINES: Readonly<Record<string, () => IExpressionEngine>> = {
+  '@tessere/expression-javascript': () => new JavaScriptEngine(),
+  '@tessere/expression-coffeescript': () => new CoffeeScriptEngine(),
+  '@tessere/expression-mustache': () => new MustacheEngine(),
+};
+
+let dir: string;
+let runtime: Runtime;
+let fromExport: Dsl;
+
+beforeAll(async () => {
+  dir = await mkdtemp(join(tmpdir(), 'tessere-export-'));
+  for (const [name, source] of Object.entries(SCRIPTS)) {
+    await writeFile(join(dir, name), source);
+  }
+  runtime = await Runtime.create(distribution, { env });
+  // Through JSON, as the extension reads what tessere components --json prints.
+  const exported = readExport(JSON.parse(JSON.stringify(await Runtime.export(distribution, { env }))));
+  const engines = Object.fromEntries(
+    Object.entries(exported.expressions.engines).map(([selector, engine]) => {
+      const create = ENGINES[engine.package];
+      if (create === undefined) {
+        throw new Error(`The distribution's engine ${engine.package} is not a standard one`);
+      }
+      return [selector, create()];
+    }),
+  );
+  fromExport = new Dsl(dslOptionsOf(exported, engines, (path) => readFile(path, 'utf8')));
+});
+
+afterAll(async () => {
+  await runtime.close();
+  await rm(dir, { recursive: true, force: true });
+});
+
+describe('a DSL built from the export', () => {
+  it.each(Object.keys(SCRIPTS))('gives the diagnostics tessere validate gives, for %s', async (name) => {
+    const script = join(dir, name);
+    const expected = (await runtime.validate(script)).diagnostics.map(String);
+    const actual = (await fromExport.process(script)).diagnostics.map(String);
+    expect(actual).toEqual(expected);
+    // The scripts are written so that the comparison means something.
+    expect(expected.length > 0).toBe(name !== 'valid.tess');
+  });
+});

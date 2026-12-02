@@ -1,10 +1,43 @@
 # Tessere for VS Code
 
-Syntax highlighting and editing support for Tessere scripts, the `.tess` files that describe a Tessere service.
+Errors as you type, hover documentation, syntax highlighting and editing support for Tessere scripts, the `.tess` files that describe a Tessere service, checked against the distribution each project uses.
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. This is a VS Code extension, `tessere.tessere`, not an npm package.
 
 ## What it does
+
+### Errors as you type
+
+The extension checks a script as you type, as `tessere validate` does, and shows each problem where it is, with its code, such as `DSL_UNKNOWN_ATTRIBUTE`, which links to its explanation. A file is checked as part of the scripts that import it, a test file as `tessere test` checks it, and a file that no script holds for its syntax only.
+
+It checks a script against the distribution of its project, so that an organization's own components are checked as the standard ones are. To find it, it takes the first of:
+
+1. **The `tessere.path` setting:** the `tessere` command to use, as an absolute path or one relative to the workspace folder, such as `./tessere`. Or else **`tessere.image`:** a distribution's Docker image, such as `ghcr.io/acme/tessere:1.4`, which the extension runs itself.
+2. **The project's own `tessere`,** from the script's folder up to the workspace folder: `./tessere`, such as a copy of the Docker script with the project's image as its default, then `node_modules/.bin/tessere`, a distribution installed in the project with npm.
+3. **The `tessere` on the `PATH`,** a distribution installed with `npm install -g`, or the Docker script.
+4. **The Standard Distribution,** which the extension has built in, so that it works with nothing else installed.
+
+It runs that `tessere` once, as `tessere components --json`, which prints the distribution's export, and keeps it. An image is run with nothing mounted and no network, and the extension asks before it pulls one. The status bar shows the distribution of the script you're editing; click it, or run **Tessere: Select Distribution**, to choose another. It exports it again by itself when a `manifest.yaml` or a `services.yaml` in the workspace changes, as while you write a component or a distribution, when npm installs something, and when a setting changes. **Tessere: Reload Distribution** exports it again at once, and **Tessere: Show Output** shows what the extension ran.
+
+A team can commit its choice in `.vscode/settings.json`:
+
+```json
+{
+  "tessere.image": "ghcr.io/acme/tessere:1.4"
+}
+```
+
+Other settings: `tessere.root`, a project root relative to the folder, as `--root` gives one to `tessere validate`; `tessere.docker.command`, the Docker command; and `tessere.trace.server`.
+
+In a workspace you haven't trusted, the extension runs nothing that the workspace provides or names: it uses your own `tessere`, or the Standard Distribution built in.
+
+### Hover documentation
+
+Hold the pointer over a block's type, such as `HttpListener`, to see what it is and what can go below it: its description, its kind and package, and tables of its parameters, what it takes in parentheses, such as its id, of its children, with the form of each (child, collection, or blocks in its body), and of its attributes, each table with the required entries first. Each entry is marked `!` if it is required and `?` if it isn't, as in `port!` and `host?`, and described: what it takes, and what its manifest says of it. Over a child such as `Config`, the hover lists its attributes; over a collection such as `Routes`, the types it holds; and over an attribute such as `port`, its type, its limits and its default.
+
+The hover comes from the manifests of the distribution that checks the script, so a custom distribution's own components are documented as the standard ones are. It finds the block under the pointer from the indentation of the lines above, so it works while the script has errors, as it does while you type. It shows what a manifest's `description`s say, and many entries have none yet.
+
+### Highlighting
 
 Files ending in `.tess` open as the Tessere language, and every part of a script has a colour of its own:
 
@@ -27,6 +60,8 @@ Files ending in `.tess` open as the Tessere language, and every part of a script
 
 - **Comments** and `import "..."`.
 
+### Editing
+
 It also sets up the editor for the way scripts are written:
 
 - **Indentation:** scripts are indented with 2 spaces, never tabs, so the extension sets `editor.tabSize` to 2 and `editor.insertSpaces` to true for `.tess` files. It also turns off `editor.detectIndentation`. Pressing Enter after a block, an object key or an opening `{{` indents the next line.
@@ -38,15 +73,16 @@ To see how a piece of a script is read, run **Developer: Inspect Editor Tokens a
 
 ## Installing
 
-The extension isn't on the Marketplace yet. Build it from this folder and install the package:
+The extension isn't on the Marketplace yet. Build it from a checkout of the repository, and install the package:
 
 ```bash
-cd packages/vscode
-npx -y @vscode/vsce@4.1.1 package
-code --install-extension tessere-0.1.0.vsix
+npm run vsix
+code --install-extension packages/vscode/tessere-0.1.0.vsix
 ```
 
-To try changes to the grammar without installing anything, open a window that loads the extension from this folder. Reload that window (**Developer: Reload Window**) after each change:
+It needs VS Code 1.105 or later. `npm run vsix` builds the packages, bundles the extension into `packages/vscode/out/`, writes the Standard Distribution's export beside it, and packages the folder.
+
+To try changes without installing anything, run `npm run vsix`, then open a window that loads the extension from this folder. Run `npm run vsix` again and reload that window (**Developer: Reload Window**) after each change:
 
 ```bash
 code --extensionDevelopmentPath="$PWD/packages/vscode" examples/extended
@@ -59,7 +95,7 @@ The colours come from a TextMate grammar, which reads one line at a time without
 - **An upper-case name alone on its line** is coloured as a block, even inside an object value, where it is a key.
 - **A quoted string alone after `- `** is coloured as a string, even when the lines below make it the first key of an object, as in `- "$match"`.
 
-Errors are only shown by `tessere validate`, for now. Completion of block types, attributes and references, errors as you type, formatting, and debugging are planned. See [SPEC.md](SPEC.md).
+Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed, and each problem covers only the word where it starts. Expressions of an engine that the extension doesn't have, such as an organization's own, aren't checked in the editor; `tessere validate` checks them. Completion of block types, attributes and references, formatting, and debugging are planned. See [SPEC.md](SPEC.md) and [the proposal](../../docs/proposals/language-server.md).
 
 ## License
 
