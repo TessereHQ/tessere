@@ -180,10 +180,13 @@ function formatsOf(components: readonly ComponentPackage[]): SchemaFormats {
   return formats;
 }
 
-// Loads one entry of the definition's `components`: the package's component
-// manifest, without the types the entry excludes, and its JavaScript module,
-// which exports the classes that implement the types.
-async function loadComponent(file: string, entry: ServiceDefinition['components'][number]): Promise<ComponentPackage> {
+// Reads one entry of the definition's `components`: the package's component
+// manifest, without the types the entry excludes, and its version, without
+// loading its module.
+async function readComponent(
+  file: string,
+  entry: ServiceDefinition['components'][number],
+): Promise<Omit<ComponentPackage, 'module'>> {
   const { package: name, exclude = [] } = typeof entry === 'string' ? { package: entry } : entry;
   const manifest = await readManifest(name, file);
 
@@ -197,11 +200,59 @@ async function loadComponent(file: string, entry: ServiceDefinition['components'
     delete manifest.types[excluded];
   }
 
-  const entryPoint = createRequire(file).resolve(name);
-  const module = (await import(pathToFileURL(entryPoint).href)) as Module;
   const { version } = (await readPackage(name, file)).metadata;
+  return { name, version, manifest };
+}
 
-  return { name, version, manifest, module };
+// Loads one entry of the definition's `components`: what `readComponent`
+// reads, and the package's JavaScript module, which exports the classes that
+// implement the types.
+async function loadComponent(file: string, entry: ServiceDefinition['components'][number]): Promise<ComponentPackage> {
+  const component = await readComponent(file, entry);
+  const entryPoint = createRequire(file).resolve(component.name);
+  const module = (await import(pathToFileURL(entryPoint).href)) as Module;
+  return { ...component, module };
+}
+
+// The name of a shared service that the definition refers to as `@Name`.
+function serviceName(reference: string): string {
+  return reference.replace(/^@/, '');
+}
+
+// The expression engines of a definition, by their indicator: shared
+// services, named `@Name` (CORE-035).
+function enginesOf(definition: ServiceDefinition, services: Readonly<Record<string, unknown>>): ExpressionEngines {
+  const engines: Record<string, IExpressionEngine> = {};
+  for (const [indicator, service] of Object.entries(definition.expressions.engines)) {
+    const engine = services[serviceName(service)];
+    if (!isEngine(engine)) {
+      throw new Error(`The expression engine '${indicator}' (${service}) is not an expression engine`);
+    }
+    engines[indicator] = engine;
+  }
+  return { default: definition.expressions.default, engines };
+}
+
+// What a script's Config reads as process, a shared service too (CORE-045).
+// Undefined for a definition that names none.
+function processValuesOf(
+  definition: ServiceDefinition,
+  services: Readonly<Record<string, unknown>>,
+): IProcessValues | undefined {
+  if (definition.process === undefined) {
+    return undefined;
+  }
+  const name = serviceName(definition.process);
+  if (!Object.hasOwn(services, name)) {
+    throw new Error(`The process values '${definition.process}' are not a shared service of the distribution`);
+  }
+  const values = services[name];
+  if (!isProcessValues(values)) {
+    throw new Error(
+      `The process values '${definition.process}' do not implement IProcessValues: getValues(), and an object schema`,
+    );
+  }
+  return values;
 }
 
 // Creates the shared services a definition declares (CORE-024), each once and
@@ -211,13 +262,15 @@ async function loadComponent(file: string, entry: ServiceDefinition['components'
 // whole value `{{ ... }}` an expression, compiled with the distribution's
 // engine for it and the service's scope, and anything else is passed as it
 // is. An environment variable that is not set is passed as undefined, so
-// that a service can default it, as the logger does for LOG_LEVEL.
+// that a service can default it, as the logger does for LOG_LEVEL. With
+// `names`, only those services are created, with the services they name.
 async function createServices(
   definitions: NonNullable<ServiceDefinition['services']>,
   expressions: ServiceDefinition['expressions'] | undefined,
   load: (specifier: string) => Promise<Module>,
   env: Environment,
   context: ExecutionContextStore,
+  names?: readonly string[],
 ): Promise<Record<string, unknown>> {
   const services = new Map<string, unknown>();
   const creating = new Set<string>();
@@ -307,10 +360,92 @@ async function createServices(
     }
   };
 
-  for (const name of Object.keys(definitions)) {
+  for (const name of names ?? Object.keys(definitions)) {
     await create(name);
   }
   return Object.fromEntries(services);
+}
+
+/** A package of a distribution, by its name, with its version if known. */
+export type WiringPackage = {
+  readonly name: string;
+  readonly version?: string | undefined;
+};
+
+/**
+ * What `loadWiring` loads: the service wiring (FW-004), with the package that
+ * each component manifest, and each expression engine, comes from.
+ */
+export type LoadedWiring = {
+  readonly wiring: ServiceWiring;
+  /** The package of each of the wiring's manifests, in the same order. */
+  readonly components: readonly WiringPackage[];
+  /** The package of each expression engine, by its indicator. */
+  readonly engines: Readonly<Record<string, WiringPackage>>;
+};
+
+/**
+ * Loads only the service wiring of a service definition (FW-004), as the
+ * tools that check scripts need it: the manifests of its component
+ * packages, and the shared services that are its expression engines and its
+ * `process`, with the services that their arguments name. No component's
+ * module is loaded, and no other service is created, such as the logger, so
+ * loading is quick, writes nothing, and doesn't fail for a reason that has
+ * nothing to do with checking scripts, such as a native module that is
+ * missing.
+ *
+ * @param servicesFile The `services.yaml` file. Packages are found from its
+ *   folder, as Node.js finds them for a file there.
+ * @param env The environment variables that `%env(NAME)%` reads.
+ * @throws Error if the definition, a package, a manifest, an engine or the
+ *   process values are not valid.
+ */
+export async function loadWiring(servicesFile: string, env: Environment = process.env): Promise<LoadedWiring> {
+  const file = resolvePath(servicesFile);
+  const definition = parse(await readFile(file, 'utf8')) as ServiceDefinition;
+  const require = createRequire(file);
+
+  const components: Omit<ComponentPackage, 'module'>[] = [];
+  for (const entry of definition.components) {
+    components.push(await readComponent(file, entry));
+  }
+  const definitions = definition.services ?? {};
+  const names = [
+    ...Object.values(definition.expressions.engines).map(serviceName),
+    ...(definition.process === undefined ? [] : [serviceName(definition.process)]),
+  ];
+  const services = await createServices(
+    definitions,
+    definition.expressions,
+    async (specifier) => (await import(pathToFileURL(require.resolve(specifier)).href)) as Module,
+    env,
+    new ExecutionContextStore(),
+    names,
+  );
+
+  const engines = enginesOf(definition, services);
+  if (!Object.hasOwn(engines.engines, engines.default)) {
+    throw new Error(`The default expression engine '${engines.default}' is not one of the engines`);
+  }
+  const packages: Record<string, WiringPackage> = {};
+  for (const [indicator, service] of Object.entries(definition.expressions.engines)) {
+    const [specifier = ''] = (definitions[serviceName(service)]?.class ?? '').split('#');
+    const { version } = (await readPackage(specifier, file)).metadata;
+    packages[indicator] = { name: specifier, version };
+  }
+  const processValues = processValuesOf(definition, services);
+
+  return {
+    wiring: {
+      rootType: definition.root,
+      ...(definition.testRoot === undefined ? {} : { testRootType: definition.testRoot }),
+      manifests: components.map(({ manifest }) => manifest),
+      engines,
+      ...(processValues === undefined ? {} : { process: processValues }),
+    },
+    components: components.map(({ name, version }) => ({ name, version })),
+    engines: packages,
+  };
 }
 
 /**
@@ -473,14 +608,7 @@ export class ServiceLocator implements IServiceLocator {
     );
 
     // Each engine is a shared service, named `@Name`.
-    const engines: Record<string, IExpressionEngine> = {};
-    for (const [indicator, service] of Object.entries(definition.expressions.engines)) {
-      const engine = services[service.replace(/^@/, '')];
-      if (!isEngine(engine)) {
-        throw new Error(`The expression engine '${indicator}' (${service}) is not an expression engine`);
-      }
-      engines[indicator] = engine;
-    }
+    const engines = enginesOf(definition, services);
 
     // Each event subscriber is a shared service, named `@Name` (CORE-041).
     const subscribers = (definition.events?.subscribers ?? []).map((service) => {
@@ -497,20 +625,7 @@ export class ServiceLocator implements IServiceLocator {
 
     // What a script's Config reads as process is a shared service too
     // (CORE-045).
-    let processValues: IProcessValues | undefined;
-    if (definition.process !== undefined) {
-      const name = definition.process.replace(/^@/, '');
-      if (!Object.hasOwn(services, name)) {
-        throw new Error(`The process values '${definition.process}' are not a shared service of the distribution`);
-      }
-      const values = services[name];
-      if (!isProcessValues(values)) {
-        throw new Error(
-          `The process values '${definition.process}' do not implement IProcessValues: getValues(), and an object schema`,
-        );
-      }
-      processValues = values;
-    }
+    const processValues = processValuesOf(definition, services);
 
     // So is the service components record their telemetry through
     // (CORE-047).
@@ -534,7 +649,7 @@ export class ServiceLocator implements IServiceLocator {
       testRoot: definition.testRoot,
       components,
       services,
-      engines: { default: definition.expressions.default, engines },
+      engines,
       subscribers,
       process: processValues,
       telemetry,

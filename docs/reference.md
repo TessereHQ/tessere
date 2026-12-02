@@ -23,12 +23,13 @@ The details of everything a script author uses: the `tessere` command, the scrip
 tessere <command> [arguments] [options]
 ```
 
-| Command    | Arguments                                                         | What it does                                                                                                                                     | Exit code                                                     |
-| ---------- | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `validate` | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                              | 0 if there are no errors, 1 otherwise                         |
-| `run`      | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                       | 0 after it stops, 1 if the script has errors or doesn't start |
-| `bundle`   | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                        | 0 if it was written, 1 if the script has errors               |
-| `test`     | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests) | 0 if every test passes, 1 otherwise                           |
+| Command      | Arguments                                                         | What it does                                                                                                                                     | Exit code                                                     |
+| ------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| `validate`   | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                              | 0 if there are no errors, 1 otherwise                         |
+| `run`        | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                       | 0 after it stops, 1 if the script has errors or doesn't start |
+| `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                        | 0 if it was written, 1 if the script has errors               |
+| `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests) | 0 if every test passes, 1 otherwise                           |
+| `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions: see [Listing the components](#listing-the-components)    | 0, 1 if the distribution doesn't load                         |
 
 | Command option              | Commands                            | What it does                                                                                                                                                  |
 | --------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -36,6 +37,7 @@ tessere <command> [arguments] [options]
 | `--script`, `-s` `<file>`   | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
 | `--only` `<ids>`            | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
 | `--workers`, `-w` `<count>` | `run`                               | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
+| `--json`                    | `components`                        | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
 
 | Option            | What it does                                       |
 | ----------------- | -------------------------------------------------- |
@@ -94,6 +96,12 @@ data/shop.yaml          ┘
 
 `src/index.tess` reads `%yaml("../data/shop.yaml")%`, and `dist/index.tess` holds `%yaml("data:application/yaml;base64,…")%`.
 
+### Listing the components
+
+`tessere components` lists the blocks that scripts can use in the distribution, grouped by kind, such as `listener` or `connector`, each with its description, from the manifests of the distribution's components. A custom distribution lists its own components with the standard ones it includes.
+
+With `--json`, it prints the distribution's **export** instead: one JSON document holding everything needed to check a script against the distribution without running it. That is the distribution's name and version, the version of its DSL, the manifests of its components, its expression engines, and what `process` holds. The VS Code extension checks scripts with it. `tessere components` reads no `.env` file, so that the export is the same wherever it is made.
+
 ### Running tests
 
 `tessere test` runs the test files of `--path`, which it always needs: a directory's, at any depth, outside `node_modules`, such as `.` for the current directory's, or one test file. A path to any other file is refused. A test file `<name>.test.tess` tests `<name>.tess` beside it, and is checked against the scripts that hold that file. Their main files, whose block is `Project`, are looked for in the test file's directory, then in each one above, as far as `--root`, if it is given, until a directory has any. Of these, the scripts are those that import the file, at any depth, or are it. A test file with no such file beside it is checked against every main file of that directory, and one that no script holds isn't run. `--script` names the script for every test file instead.
@@ -115,7 +123,7 @@ The report goes to stdout: each file, by its suite's `description`, if it gives 
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
-> **Not available yet.** `tessere components`, which lists the blocks a distribution offers; `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
+> **Not available yet.** `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
 
 ## Script syntax
 

@@ -70,7 +70,7 @@ Dependencies flow one way: `core` is the foundation that both components and the
 
 A distribution's tests cover only what it adds: its name and version, its bin and its wiring. Tests that run scripts across components, end to end, go in [packages/qa](packages/qa), on its own distribution (NFR-019 in [SPEC.md](SPEC.md)).
 
-The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is built as a `.vsix` and highlights `.tess` scripts; [its README](packages/vscode/README.md) says how to install it.
+The VS Code extension in [packages/vscode](packages/vscode) is not an npm package. It is a private workspace, built as a `.vsix` with `npm run vsix`, which highlights `.tess` scripts and checks them as they are typed, against the distribution of their project; [its README](packages/vscode/README.md) says how to install it.
 
 ## Repository layout
 

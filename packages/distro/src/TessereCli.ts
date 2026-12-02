@@ -80,6 +80,15 @@ const only: Option = {
   default: null,
 };
 
+const json: Option = {
+  name: 'json',
+  description: "Prints the distribution's export instead, as JSON, for tools such as editors",
+  type: ParameterType.SWITCH,
+  directives: ['--json'],
+  example: '--json',
+  default: false,
+};
+
 // The command line of a distribution's `tessere` command, whose banner names
 // the distribution and its version (DIST-004).
 const programOf = ({ name, version }: Distribution): Program => ({
@@ -144,6 +153,11 @@ const programOf = ({ name, version }: Distribution): Program => ({
       description: `Runs tests: the ${TEST_FILES} files of a path, each with mocks in place of the systems its script calls`,
       arguments: [path],
       options: [against, root, only],
+    },
+    {
+      name: 'components',
+      description: 'Lists the types scripts can use in the distribution, by kind',
+      options: [json],
     },
   ],
 });
@@ -406,6 +420,43 @@ class RunCommand implements IRuntimeCommand {
   }
 }
 
+// `tessere components` (CLI-003): the types a script can use in the
+// distribution, by kind, with their descriptions. With --json, the
+// distribution's export instead (DIST-005), which tools such as the VS Code
+// extension check scripts with, written as it is, whatever --quiet says.
+class ComponentsCommand implements IRuntimeCommand {
+  constructor(
+    private readonly output: Console,
+    private readonly distribution: Distribution,
+  ) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const exported = await Runtime.export(this.distribution);
+    if (parameters.json === true) {
+      console.info(JSON.stringify(exported, null, 2));
+      return 0;
+    }
+    const kinds = new Map<string, [string, string][]>();
+    for (const { manifest } of exported.components) {
+      for (const [name, type] of Object.entries(manifest.types)) {
+        const types = kinds.get(type.kind) ?? [];
+        types.push([name, type.description ?? '']);
+        kinds.set(type.kind, types);
+      }
+    }
+    const width = Math.max(0, ...[...kinds.values()].flat().map(([name]) => name.length));
+    const lines = [`${exported.distribution.name} ${exported.distribution.version}`];
+    for (const kind of [...kinds.keys()].sort()) {
+      lines.push('', `<highlight>${kind}</highlight>`);
+      for (const [name, description] of (kinds.get(kind) ?? []).sort(([a], [b]) => a.localeCompare(b))) {
+        lines.push(`  ${name.padEnd(width)}  ${description}`.trimEnd());
+      }
+    }
+    this.output.write(lines.join('\n'));
+    return 0;
+  }
+}
+
 // `tessere test` (CLI-004): runs the test files of --path, and exits non-zero
 // if a test fails, or the script or a test file has errors. The results go
 // to stdout, and the system log, from the level LOG_LEVEL gives, error if it
@@ -506,13 +557,18 @@ export async function main(
     return 1;
   }
 
-  loadEnvFile('.env');
+  // A project's .env configures what runs its scripts. The export describes
+  // the distribution alone, whatever folder it is made in.
+  if (command.name !== 'components') {
+    loadEnvFile('.env');
+  }
 
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output, distribution),
     run: new RunCommand(output, distribution, args),
     bundle: new BundleCommand(output, distribution),
     test: new TestCommand(output, distribution),
+    components: new ComponentsCommand(output, distribution),
   };
   try {
     return (await commands[command.name]?.run(parameters)) ?? 1;

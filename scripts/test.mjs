@@ -41,7 +41,11 @@ const MINIMUM = 80;
 // Packages below the minimum for now, by folder, with the floor that each metric below it must not
 // drop under. Raise a floor as tests are added, and remove the entry once the package reaches the
 // minimum; `test:cov` says when.
-const EXEMPTIONS = {};
+const EXEMPTIONS = {
+  // The extension's entry points, extension.ts and serve.ts, run only in VS Code, which Jest can't
+  // load; the modules they use are tested.
+  vscode: { statements: 67, branches: 60, functions: 66, lines: 67 },
+};
 const reportDir = join(root, 'reports', 'coverage');
 
 const { selected, rest } = parseArgs();

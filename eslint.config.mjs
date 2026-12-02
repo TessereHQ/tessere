@@ -4,7 +4,7 @@ import globals from 'globals';
 import tseslint from 'typescript-eslint';
 
 export default defineConfig(
-  globalIgnores(['**/dist/', '.tmp/', '.cache/', 'reports/']),
+  globalIgnores(['**/dist/', '.tmp/', '.cache/', 'reports/', 'packages/vscode/out/']),
 
   js.configs.recommended,
   tseslint.configs.strictTypeChecked,

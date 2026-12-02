@@ -1,0 +1,23 @@
+# A service definition that ServiceLocator.create refuses, since its shared
+# service Broken can't be created, but that loadWiring loads, since it
+# creates only the expression engines and process, which checking a script
+# uses. It excludes a type, which the wiring leaves out.
+
+root: Project
+
+components:
+  - '@tessere/project'
+  - package: '@tessere/workflow'
+    exclude: [DelayStep]
+
+services:
+  Broken:
+    class: '@tessere/config#ProcessValues'
+    args: [[no-such-value]]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'

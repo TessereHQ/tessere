@@ -63,6 +63,7 @@
   "devDependencies": {
     "@confluentinc/kafka-javascript": "^1.11.0",
     "@tessere/core": "^0",
+    "@tessere/dsl": "^0",
     "rhea": "^3.0.5"
   }
 }

@@ -133,6 +133,30 @@ try {
   assert.equal(invalid.status, 1, `validate of a broken script exited with ${String(invalid.status)}`);
   assert.match(invalid.stderr, /Nonsense/);
 
+  step('components --json exports the distribution, as the VS Code extension runs it (DIST-005)');
+  const exported = JSON.parse(
+    dockerOk([
+      'run',
+      '--rm',
+      '--pull',
+      'never',
+      '--network',
+      'none',
+      '--read-only',
+      '--tmpfs',
+      '/tmp',
+      '--cap-drop',
+      'ALL',
+      '--security-opt',
+      'no-new-privileges',
+      image,
+      'components',
+      '--json',
+    ]),
+  );
+  assert.deepEqual(exported.distribution, { name, version });
+  assert.equal(exported.format, 1);
+
   step("The image doesn't run as root (RT-004)");
   assert.notEqual(dockerOk(['run', '--rm', '--entrypoint', 'id', image, '-u']), '0');
 
