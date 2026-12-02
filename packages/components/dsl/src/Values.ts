@@ -148,7 +148,8 @@ function stringProblem(value: string, schema: ManifestSchema): string | null {
 
 function listProblem(value: ListValue, schema: ManifestSchema): string | null {
   const { length } = value.items;
-  if (schema.minItems !== undefined && length < schema.minItems) {
+  // A list an item of which couldn't be read may have more (DSL-101).
+  if (schema.minItems !== undefined && length < schema.minItems && !value.incomplete) {
     return `needs at least ${schema.minItems} items`;
   }
   if (schema.maxItems !== undefined && length > schema.maxItems) {

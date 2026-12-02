@@ -8,9 +8,10 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: "The model's settings: which model to call, in which region, and how."
           properties:
             region:
               type: string
@@ -29,7 +30,12 @@ types:
               type: string
               description: With secretAccessKey, the credentials that sign the calls. Without them, the default AWS credentials, such as an IAM role.
               x-tessere: { expression: instantiation }
-            secretAccessKey: { type: string, x-tessere: { expression: instantiation } }
+            secretAccessKey:
+              type: string
+              description: >-
+                The secret access key that goes with `accessKeyId`. Give both or neither: half a pair doesn't fall back
+                to other credentials.
+              x-tessere: { expression: instantiation }
             sessionToken:
               type: string
               description: The session token of temporary credentials.

@@ -5,11 +5,13 @@ import { parseEnv } from 'node:util';
 import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
 import Console from '@tessere/console';
+import { LanguageService } from '@tessere/dsl';
 import type { Diagnostic } from '@tessere/dsl';
 import { passed, reportLines } from '@tessere/test';
 import type { Distribution, ScriptOptions } from '@tessere/runtime';
 import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { Primary, runWorker } from './Cluster';
+import { terminalText } from './Documentation';
 import type { ForkWorker, IPrimaryChannel } from './Cluster';
 import { resolveWorkers, WORKER_VARIABLE, workerOf, WORKERS_VARIABLE } from './Workers';
 
@@ -77,6 +79,16 @@ const only: Option = {
   type: ParameterType.VALUE,
   directives: ['--only'],
   example: '--only quotes-a-parcel,france-weight-limit',
+  default: null,
+};
+
+const typeOption: Option = {
+  name: 'type',
+  description:
+    'Shows what one type is and what can be written in it, such as HttpListener, as an editor shows it over a block of it',
+  type: ParameterType.VALUE,
+  directives: ['--type'],
+  example: '--type HttpListener',
   default: null,
 };
 
@@ -156,8 +168,8 @@ const programOf = ({ name, version }: Distribution): Program => ({
     },
     {
       name: 'components',
-      description: 'Lists the types scripts can use in the distribution, by kind',
-      options: [json],
+      description: 'Lists the types scripts can use in the distribution, by kind, or shows one of them',
+      options: [typeOption, json],
     },
   ],
 });
@@ -421,9 +433,11 @@ class RunCommand implements IRuntimeCommand {
 }
 
 // `tessere components` (CLI-003): the types a script can use in the
-// distribution, by kind, with their descriptions. With --json, the
-// distribution's export instead (DIST-005), which tools such as the VS Code
-// extension check scripts with, written as it is, whatever --quiet says.
+// distribution, by kind, with their descriptions, or, with --type, the
+// documentation of one, as an editor's hover shows it: its description, what
+// its parentheses take, and its entries. With --json, the distribution's
+// export instead (DIST-005), which tools such as the VS Code extension check
+// scripts with, written as it is, whatever --quiet says.
 class ComponentsCommand implements IRuntimeCommand {
   constructor(
     private readonly output: Console,
@@ -434,6 +448,17 @@ class ComponentsCommand implements IRuntimeCommand {
     const exported = await Runtime.export(this.distribution);
     if (parameters.json === true) {
       console.info(JSON.stringify(exported, null, 2));
+      return 0;
+    }
+    if (typeof parameters.type === 'string') {
+      const documentation = LanguageService.fromExport(exported).document(parameters.type);
+      if (documentation === undefined) {
+        this.output.writeError(
+          `${exported.distribution.name} has no type '${parameters.type}': tessere components lists those it has`,
+        );
+        return 1;
+      }
+      this.output.write(terminalText(documentation));
       return 0;
     }
     const kinds = new Map<string, [string, string][]>();
@@ -452,6 +477,7 @@ class ComponentsCommand implements IRuntimeCommand {
         lines.push(`  ${name.padEnd(width)}  ${description}`.trimEnd());
       }
     }
+    lines.push('', 'Show what a type takes with tessere components --type <type>, such as --type HttpListener');
     this.output.write(lines.join('\n'));
     return 0;
   }

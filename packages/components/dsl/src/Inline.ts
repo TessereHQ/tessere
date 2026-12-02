@@ -85,6 +85,8 @@ function group(node: Node, schema: ManifestSchema, tables: readonly TypeTable[])
       collection = Node.createCollection(name);
       collection.location = child.location;
       collection.inline = true;
+      // A body an entry of which couldn't be read may hold more of its blocks.
+      collection.incomplete = node.incomplete;
       collections.set(name, collection);
       children.push(collection);
     }

@@ -1,17 +1,15 @@
 import { readdir } from 'node:fs/promises';
-import { dirname, isAbsolute, join, relative, resolve } from 'node:path';
-import type { ExpressionEngines } from '@tessere/core';
-import {
-  Dsl,
-  dslOptionsOf,
-  InvalidExpressionException,
-  isTestFile,
-  LanguageService,
-  Parser,
-  ScriptFinder,
-  UnexpectedTokenException,
+import { dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
+import { Dsl, dslOptionsOf, isTestFile, LanguageService, ScriptFinder } from '@tessere/dsl';
+import type {
+  Diagnostic,
+  DistributionExport,
+  Fix,
+  IdSite,
+  Position,
+  ScriptDefinition,
+  SourceReader,
 } from '@tessere/dsl';
-import type { Diagnostic, DistributionExport, SourceReader } from '@tessere/dsl';
 import { enginesFor } from './Engines';
 
 /** The distribution that checks the scripts of a directory. */
@@ -37,11 +35,12 @@ export type Problem = {
   readonly line: number;
   readonly column: number;
   /**
-   * For a problem with an import: the file it imports, as an absolute path,
-   * so that the problem is shown at the import, which the DSL doesn't
-   * locate.
+   * Where what the problem concerns ends, when the DSL knows it (DSL-100).
+   * Undefined for a point, such as where an engine finds an error.
    */
-  readonly imports?: string | undefined;
+  readonly end?: Position | undefined;
+  /** The fixes the DSL suggests for it, such as the name that was meant (DSL-100). */
+  readonly fixes?: readonly Fix[] | undefined;
 };
 
 /**
@@ -54,7 +53,6 @@ export type CheckResult = ReadonlyMap<string, ReadonlyMap<string, readonly Probl
 // The DSL of one export: for scripts, for test files attached to them, and
 // for what an editor asks of a position, such as a hover.
 type Checking = {
-  readonly engines: ExpressionEngines;
   readonly unchecked: readonly string[];
   readonly scripts: Dsl;
   readonly tests: Dsl | undefined;
@@ -93,23 +91,20 @@ async function scriptFilesIn(folder: string): Promise<string[]> {
   return found;
 }
 
-// A DSL diagnostic as a problem of the file it belongs in. The problem of an
-// import that can't be loaded is the importer's: the DSL places a file that
-// can't be read, holds no blocks or is imported in a cycle at the start of
-// that file, and a path that isn't allowed at the start of the importer.
+// A DSL diagnostic as a problem of the file it is in. The DSL reports the
+// problem of an import where the import is written.
 function problemOf(diagnostic: Diagnostic, script: string): Problem {
-  const { severity, code, message, location } = diagnostic;
-  const file = location?.file ?? script;
-  const [importer] = location?.importChain ?? [];
-  const base = { severity, code, message, line: location?.line ?? 0, column: location?.column ?? 0 };
-  if (code !== 'DSL_IMPORT') {
-    return { ...base, file };
-  }
-  const path = /^Import path [^:]*: (.*)$/.exec(message)?.[1];
-  if (path !== undefined) {
-    return { ...base, file, imports: isAbsolute(path) ? path : join(dirname(file), path) };
-  }
-  return importer === undefined ? { ...base, file } : { ...base, file: importer, line: 0, column: 0, imports: file };
+  const { severity, code, message, location, fixes } = diagnostic;
+  return {
+    severity,
+    code,
+    message,
+    file: location?.file ?? script,
+    line: location?.line ?? 0,
+    column: location?.column ?? 0,
+    end: location?.end,
+    fixes,
+  };
 }
 
 // The problems of the files of a script, with an empty list for each file
@@ -157,6 +152,93 @@ export class Checker {
   /** The language service of the distribution that checks the scripts of a directory, for hovers. */
   async languageOf(directory: string): Promise<LanguageService> {
     return this.checkingOf(await this.distributionOf(directory)).language;
+  }
+
+  /**
+   * The definitions that a file's references can name (DSL-062): those of
+   * the scripts that hold it, or, for a test file, of the scripts it is
+   * checked against, the first of each id.
+   */
+  async definitionsOf(path: string): Promise<ScriptDefinition[]> {
+    const definitions = new Map<string, ScriptDefinition>();
+    for (const { main, projectRoot, checking } of await this.scriptsOf(path)) {
+      for (const definition of await checking.scripts.definitions(main, { projectRoot })) {
+        if (!definitions.has(definition.id)) {
+          definitions.set(definition.id, definition);
+        }
+      }
+    }
+    return [...definitions.values()];
+  }
+
+  /**
+   * Where the ids of the scripts that hold a file are written, in every
+   * file of them: the blocks with ids of their own, and the references to
+   * ids, each once. A file that no script holds gives its own.
+   */
+  async idsOf(path: string): Promise<{ blocks: IdSite[]; references: IdSite[] }> {
+    const file = resolve(path);
+    const scripts = await this.scriptsOf(file);
+    const blocks = new Map<string, IdSite>();
+    const references = new Map<string, IdSite>();
+    const add = (into: Map<string, IdSite>, sites: readonly IdSite[]): void => {
+      for (const site of sites) {
+        const { file: at, line, column } = site.location;
+        into.set(`${at ?? ''}:${line}:${column}`, site);
+      }
+    };
+    for (const { main, projectRoot, checking } of scripts) {
+      const ids = await checking.scripts.ids(main, { projectRoot });
+      add(blocks, ids.blocks);
+      add(references, ids.references);
+    }
+    if (scripts.length === 0) {
+      const first = await this.distributionOf(dirname(file));
+      const ids = await this.checkingOf(first).scripts.ids(file, { projectRoot: first.root ?? dirname(file) });
+      add(blocks, ids.blocks);
+      add(references, ids.references);
+    }
+    return { blocks: [...blocks.values()], references: [...references.values()] };
+  }
+
+  // The scripts that hold a file, or that a test file is checked against,
+  // each with its project root and the DSL of its distribution.
+  private async scriptsOf(path: string): Promise<{ main: string; projectRoot: string; checking: Checking }[]> {
+    const file = resolve(path);
+    const first = await this.distributionOf(dirname(file));
+    const finder = new ScriptFinder(this.checkingOf(first).scripts, { root: first.root });
+    let mains: readonly string[];
+    if (isTestFile(file)) {
+      mains = (await finder.scriptsOfTest(file)).scripts;
+    } else {
+      const { found } = await finder.holdersOf(file);
+      mains = found.length > 0 ? found : await this.holdersInFolder(file, finder);
+    }
+    const scripts: { main: string; projectRoot: string; checking: Checking }[] = [];
+    for (const main of mains) {
+      const projectRoot = first.root ?? dirname(main);
+      scripts.push({ main, projectRoot, checking: this.checkingOf(await this.distributionOf(projectRoot)) });
+    }
+    return scripts;
+  }
+
+  /**
+   * The script files that an import in a file can name, relative to its
+   * directory, as an import writes them: those of its workspace folder, or
+   * of its directory outside one, but test files and the file itself.
+   */
+  async importableFrom(path: string): Promise<string[]> {
+    const file = resolve(path);
+    const [folder] = this.folders()
+      .filter((candidate) => isInside(file, candidate))
+      .sort((a, b) => b.length - a.length);
+    const files = await scriptFilesIn(folder ?? dirname(file));
+    return files
+      .filter((candidate) => candidate !== file && !isTestFile(candidate))
+      .map((candidate) => {
+        const written = relative(dirname(file), candidate).split(sep).join('/');
+        return written.startsWith('../') ? written : `./${written}`;
+      });
   }
 
   /** The selectors of the engines whose expressions aren't checked, in a distribution. */
@@ -255,33 +337,18 @@ export class Checker {
       if (isTestFile(candidate) || !(await finder.mainsIn(dirname(candidate))).includes(candidate)) {
         continue;
       }
-      const { diagnostics, files } = await finder.filesOf(candidate);
-      if (diagnostics.length === 0 && files.includes(file)) {
+      const { files } = await finder.filesOf(candidate);
+      if (files.includes(file)) {
         holders.push(candidate);
       }
     }
     return holders;
   }
 
-  // The syntax errors of a file read on its own, as a file of blocks.
+  // The problems of a file read on its own, as a file of blocks: its syntax
+  // errors, and those of its expressions.
   private async syntaxOf(file: string, checking: Checking): Promise<Problem[]> {
-    let source: string;
-    try {
-      source = await this.read(file);
-    } catch {
-      return [];
-    }
-    try {
-      new Parser(source, checking.engines, { file, importChain: [] }).parse();
-      return [];
-    } catch (error) {
-      if (!(error instanceof UnexpectedTokenException)) {
-        throw error;
-      }
-      const { line, cursor } = error.getToken();
-      const code = error instanceof InvalidExpressionException ? 'DSL_INVALID_EXPRESSION' : 'DSL_SYNTAX';
-      return [{ severity: 'error', code, message: error.reason, file, line, column: cursor }];
-    }
+    return (await checking.scripts.checkSyntax(file)).map((diagnostic) => problemOf(diagnostic, file));
   }
 
   private checkingOf({ key, exported }: CheckingDistribution): Checking {
@@ -289,7 +356,6 @@ export class Checker {
     if (checking === undefined) {
       const { engines, unchecked } = enginesFor(exported);
       checking = {
-        engines: { default: exported.expressions.default, engines },
         unchecked,
         scripts: new Dsl(dslOptionsOf(exported, engines, this.read)),
         tests:

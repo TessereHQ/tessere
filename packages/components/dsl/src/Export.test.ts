@@ -91,8 +91,8 @@ describe('readExport', () => {
       "The export's components[0].manifest.types must be an object",
     );
     expect(() =>
-      readExport(exportOf({ expressions: { default: 'js', engines: { js: { package: '@acme/x', scan: 'lines' } } } })),
-    ).toThrow("The export's expressions.engines.js.scan must be code or text");
+      readExport(exportOf({ expressions: { default: 'js', engines: { js: { package: '@acme/x', scan: 3 } } } })),
+    ).toThrow("The export's expressions.engines.js.scan must be a string that isn't empty, such as code or text");
     expect(() =>
       readExport(exportOf({ expressions: { default: 'mus', engines: { js: { package: '@acme/x', scan: 'code' } } } })),
     ).toThrow("The export's default engine, 'mus', is not one of its engines");

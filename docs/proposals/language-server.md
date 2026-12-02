@@ -1,12 +1,24 @@
 # Proposal: completion, hover and errors as you type, for any distribution
 
-Status: draft, 2026-12-02. Phase 1 is implemented: `tessere components --json`, and the extension's language server with errors as you type. Implementing it changed the first draft in these ways:
+Status: draft, 2026-12-02. All four phases are implemented: `tessere components --json`, the extension's language server with errors as you type, a DSL for editors, which recovers from syntax errors, gives ranges and shares its rules of what may go where, completion, hover and the documentation of the standard manifests, and navigation, quick fixes and semantic tokens. Implementing them changed the first draft in these ways:
 
 - The runtime loads the wiring with `loadWiring`, and `Runtime.export` writes the export, rather than one `Runtime.wiring`.
 - `tessere components` reads no `.env` file, so that the export depends on the distribution alone, wherever it is made.
 - Babel 8, under the JavaScript engine, needs Node.js 20.12 at least, for `util.styleText`, and declares 22.18, so the extension needs VS Code 1.105 or later.
 - The format is checked by `readExport`, without a JSON Schema of its own.
-- Hover documentation is implemented ahead of phase 3, as `LanguageService.hover` in `@tessere/dsl`. It finds the block under the pointer from indentation, and resolves names with the validator's own lookups, but not yet with the shared `Context.ts` of section 10, which completion still needs.
+- Hover documentation is implemented ahead of phase 3, as `LanguageService.hover` in `@tessere/dsl`. It finds the block under the pointer from indentation, and resolves names by the rules of `Context.ts`, as the validator does.
+- The parser keeps `parse`, which throws its first syntax error, for a file that must be valid, such as a bundle's, beside `parseAll`, which recovers. A block whose header can't be read keeps its body, rather than being skipped with it. An object or a list that loses an entry is marked incomplete too, not only a block.
+- A file that no script holds is checked with `Dsl.checkSyntax`: its syntax errors, and what its expressions' engines find wrong with them on their own, since the parser no longer checks expressions.
+- The DSL reports an import's problem where the import is written, so the extension takes every range from the DSL, and the range of the token at a position only for a point, such as where an engine finds an error.
+- An engine's `scan` that the extension doesn't know, from a newer distribution, is read as `code`.
+- The outline is `LanguageService.symbols`, in phase 2, as the phases say, rather than with navigation.
+- `tessere components --type HttpListener` shows one type, since the CLI's commands take named options, not positional arguments. It prints the hover's text, from `LanguageService.document`, as text for a terminal.
+- Until manifests are verified (CORE-031), `undescribed` in `@tessere/manifest` finds the types and entries that have no description, and `tessere-distro update` and `check` warn about them. The `distributions` step of `npm run lint` fails on a warning, so every standard manifest describes all of them. A connector's `request` and `response`, and the data of events, aren't counted yet.
+- A hover over a reference shows the definition it refers to: one of the script's (`Dsl.definitions`), or else the block of the file with that id, as for an alias's handler. Completion offers the ids of the same definitions after `@`.
+- Completion offers `{{ }}`, `%env()%` and `%secret()%` only where the validator's scope allows them, since the places it finds carry that scope, as the validator's do.
+- Code actions need fixes that the DSL didn't give, so diagnostics now carry them: the name, type, id, key or enum value that was meant, and indenting an entry one level less. The messages are unchanged.
+- File placeholders, such as `%json("rates.json")%`, are links too, beside imports, and lead to their files.
+- The semantic tokens are only those of the keys that the grammar reads wrong, and the extension turns semantic highlighting on for scripts, so that the correction doesn't depend on the theme.
 
 This proposal gives the VS Code extension completion, hover documentation and errors as you type, for scripts written against any distribution: the Standard Distribution, or one that an organization builds with components of its own. The extension checks scripts itself, in a language server of its own that bundles the DSL component and the standard expression engines. A distribution provides only what the extension can't know: the types its scripts can use, and the few other facts the DSL needs about it. Every distribution exports them with `tessere components --json`, whether it is installed with npm or used as a Docker image. The Standard Distribution's export is built into the extension, so it works with nothing else installed.
 
@@ -346,8 +358,8 @@ A script's project root (DSL-123) is the directory of its main file, as it is fo
 
 ### Diagnostics
 
-- **Ranges.** Until the DSL gives ranges (section 10), the server gives each diagnostic the range of the token at its start.
-- **Import errors** are reported at the import that failed, in the first file of the diagnostic's import chain, rather than at a file that doesn't exist.
+- **Ranges.** Each diagnostic has the range the DSL gives it (section 10): a block's header, an entry, a value or an import. A diagnostic at a point, such as where an engine finds an error in an expression, has the range of the token there.
+- **Import errors** are reported at the import that failed, in the file that imports it, rather than at a file that doesn't exist.
 - **The code,** such as `DSL_UNKNOWN_TYPE`, is the diagnostic's `code`, and its `codeDescription` links to [section 11 of the DSL SPEC](../../packages/components/dsl/SPEC.md#11-diagnostics).
 
 ### The protocol

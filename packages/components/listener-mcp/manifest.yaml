@@ -1,22 +1,24 @@
 # Manifest of @tessere/listener-mcp: the types it provides to scripts (CORE-016).
 $defs:
-  # The call of a workflow or an agent as a tool (LMCP-003). Its params are
-  # values the script binds, from the request and the session, which clients
-  # neither choose nor see. Their keys must be parameters of what the tool
-  # calls, but need not include the required ones, which clients give.
+  # The call of a workflow or an agent as a tool (LMCP-003).
   tool:
     type: object
     properties:
-      # Replaces the description of what the tool calls, for clients.
-      description: { type: string }
+      description:
+        type: string
+        description: What clients are told the tool does, in place of the workflow's or agent's own `description`.
       params:
         type: object
+        description: >-
+          Parameters the script binds, from `request` and `session`, which clients neither choose nor see. Their keys
+          are parameters of what the tool calls; clients give the others. A parameter whose value is undefined for a
+          request stays bound, and a call of the tool is then rejected.
         x-tessere:
           expression: runtime
           keysOf: { reference: $id, schema: Params, partial: true }
-      # What a client that asks for progress is told of the run, as progress
-      # notifications. Nothing, without it.
-      Progress: { x-tessere: { component: { type: Progress } } }
+      Progress:
+        description: What a client that asks for progress on a call is told of the run. Without it, nothing.
+        x-tessere: { component: { type: Progress } }
     additionalProperties: false
 
 types:
@@ -31,17 +33,33 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # The session mapping (EXC-004), from the request's method, path and
-        # headers.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # The session mapping (EXC-004).
         Session:
           type: object
+          description: >-
+            Attributes of each request's session, from `request`: its `method`, `path` and `headers`. Every record of
+            the request holds them, and the tools' `params` and `Event` blocks read them as `session`.
           x-tessere: { expression: runtime, scope: [request] }
         Config:
           type: object
+          description: "The listener's settings: where it serves MCP, and how it stops."
           properties:
-            port: { type: integer, minimum: 0, maximum: 65535, x-tessere: { expression: instantiation } }
-            host: { type: string, default: '0.0.0.0', x-tessere: { expression: instantiation } }
+            port:
+              type: integer
+              minimum: 0
+              maximum: 65535
+              description: >-
+                The port to listen on. With `0`, the system picks a free port, which the system log names when the
+                listener starts.
+              x-tessere: { expression: instantiation }
+            host:
+              type: string
+              default: '0.0.0.0'
+              description: >-
+                The address to listen on. The listener doesn't check who calls it, so give it one that only trusted
+                clients reach, or put it behind a gateway that does.
+              x-tessere: { expression: instantiation }
             path:
               type: string
               pattern: '^/'
@@ -56,12 +74,12 @@ types:
               x-tessere: { expression: instantiation }
           required: [port]
           additionalProperties: false
-        # The workflows and agents clients may call, as Workflow(@id) and
-        # Agent(@id). A tool's name, description and input are those of what
-        # it calls.
         Tools:
           type: array
           minItems: 1
+          description: >-
+            The workflows and agents clients may call, as `Workflow(@id)` and `Agent(@id)`. A tool's name, description
+            and input are those of what it calls.
           items: { x-tessere: { component: [{ type: Workflow }, { type: Agent }] } }
           x-tessere: { scope: [request, session] }
       required: [Config, Tools]
@@ -146,6 +164,9 @@ types:
       Workflow:
         kind: call
         export: McpTool
+        description: >-
+          A workflow that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's
+          name, description and input, and a `Result` that is an object as its output.
         id: { reference: workflow }
         schema: { $ref: '#/$defs/tool' }
         construct:
@@ -154,31 +175,40 @@ types:
       Agent:
         kind: call
         export: McpTool
+        description: >-
+          An agent that clients may call as a tool. Clients see its id, `description` and `Params` as the tool's name,
+          description and input, and a `Result` that is an object as its output.
         id: { reference: agent }
         schema: { $ref: '#/$defs/tool' }
         construct:
           args: [$id, $target, description, params, Progress]
 
-      # What a client that asks for progress on a tool call is told: the
-      # events of the run that the script names, each as a notification.
       Progress:
         kind: stream
         export: ProgressOptions
+        description: >-
+          What a client that asks for progress on a call is told: the events of the run that the script names, each as
+          a progress notification.
         id: none
         schema:
           type: object
           properties:
-            # Events to send, by name; a * stands for one word, as in tool.*.
             events:
               type: array
+              description: >-
+                The events to send, by name, each as its message, its name and its public data. A `*` stands for one
+                word, as in `tool.*`.
               items: { type: string }
               x-tessere: { events: true }
-            # Also the events of the workflows and agents the call runs.
-            nested: { type: boolean, default: false }
-            # Events sent in the script's own form: each event in that of the
-            # first block that takes it and whose condition holds.
+            nested:
+              type: boolean
+              default: false
+              description: Whether the events of the workflows and agents the call runs, at any depth, are sent too.
             Events:
               type: array
+              description: >-
+                Events sent in the script's own form. The first block that takes an event and whose `condition` holds
+                sends it, and `events` doesn't send it again.
               items: { x-tessere: { component: { type: Event } } }
               x-tessere: { scope: [event], firstMatch: { attribute: condition, per: 'on' } }
           additionalProperties: false
@@ -186,21 +216,31 @@ types:
           # nestedText is not offered over MCP, so it is always false.
           args: [events, nested, nestedText, Events]
 
-      # An event sent in the script's own form: its data gives the message of
-      # the notification, a string as it is, anything else as JSON.
       Event:
         kind: stream-event
         export: ProgressEventForm
+        description: >-
+          An event of the run sent in the script's own form, as the message of a progress notification. Its id isn't
+          sent: it names the block in `progress.event.failed`.
         id: required
         schema:
           type: object
           properties:
-            # The event, or with a *, the events, it takes.
-            on: { type: string, x-tessere: { events: true } }
-            # Without a condition, every event it takes.
-            condition: { x-tessere: { expression: runtime } }
-            # The message. Without it, the event's message, name and public data.
-            data: { x-tessere: { expression: runtime } }
+            on:
+              type: string
+              description: >-
+                The name of the event it takes. A `*` stands for one word, so that it takes several, as in `step.*`.
+              x-tessere: { events: true }
+            condition:
+              description: >-
+                Whether the block takes this event, read as `event`. Without it, the block takes every event that `on`
+                names.
+              x-tessere: { expression: runtime }
+            data:
+              description: >-
+                The message of the notification: a string as it is, anything else as JSON. Without it, the event as
+                JSON, with only the public fields of its data.
+              x-tessere: { expression: runtime }
           required: ['on']
           additionalProperties: false
         construct:

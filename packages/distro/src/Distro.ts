@@ -3,7 +3,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { chmod, mkdir, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { ServiceLocator } from '@tessere/runtime';
-import { readManifest, readPackage } from '@tessere/manifest';
+import { readManifest, readPackage, undescribed } from '@tessere/manifest';
 import type { Manifest } from '@tessere/manifest';
 import { isMap, isScalar, isSeq, parseDocument } from 'yaml';
 import type { Document, Pair, YAMLMap, YAMLSeq } from 'yaml';
@@ -187,6 +187,27 @@ async function tesserePackages(
     }
   }
   return { found, missing };
+}
+
+// The most undescribed types and entries a warning names.
+const UNDESCRIBED_NAMED = 3;
+
+// The components that leave types or entries of their manifests without a
+// description (CORE-031), which editors and `tessere components --type`
+// show to the authors of scripts: one warning each, naming the first few.
+function descriptionWarnings(found: readonly TesserePackage[]): string[] {
+  return found.flatMap(({ name, manifest }) => {
+    const missing = undescribed(manifest);
+    if (missing.length === 0) {
+      return [];
+    }
+    const named = missing.slice(0, UNDESCRIBED_NAMED).join(', ');
+    const more = missing.length > UNDESCRIBED_NAMED ? `, and ${missing.length - UNDESCRIBED_NAMED} more` : '';
+    const what = missing.length === 1 ? 'type or entry has' : 'types and entries have';
+    return [
+      `${name}: ${missing.length} ${what} no description, which editors and tessere components --type show: ${named}${more}`,
+    ];
+  });
 }
 
 // The Tessere components among the devDependencies, which aren't wired: the
@@ -511,7 +532,7 @@ async function plan(directory: string): Promise<{ document: Document; file: stri
     throw new Error(`These dependencies aren't installed: ${missing.join(', ')}. Run npm install first`);
   }
   const changes: string[] = [];
-  const warnings = await devDependencyWarnings(from, metadata);
+  const warnings = [...(await devDependencyWarnings(from, metadata)), ...descriptionWarnings(found)];
   updateComponents(document, found, changes);
   updateRoots(document, found, changes);
   updateServices(document, found, new Set(dependencies), changes, warnings);

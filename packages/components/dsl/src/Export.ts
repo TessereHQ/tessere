@@ -108,14 +108,17 @@ function componentOf(value: unknown, index: number): ExportedComponent {
   return { ...packageOf(component, where), manifest: manifest as Manifest };
 }
 
+// An engine's scan, as a string. One that this version doesn't know, from a
+// newer distribution, is read as code, the scan of most engines, so that
+// what can be is still checked.
 function engineOf(selector: string, value: unknown): ExportedEngine {
   const where = `expressions.engines.${selector}`;
   const engine = recordOf(value, where);
   const { scan } = engine;
-  if (typeof scan !== 'string' || !SCANS.includes(scan)) {
-    throw new ExportError(`The export's ${where}.scan must be code or text`);
+  if (typeof scan !== 'string' || scan === '') {
+    throw new ExportError(`The export's ${where}.scan must be a string that isn't empty, such as code or text`);
   }
-  return { ...packageOf(engine, where), scan: scan as ExpressionScan };
+  return { ...packageOf(engine, where), scan: SCANS.includes(scan) ? (scan as ExpressionScan) : 'code' };
 }
 
 /**

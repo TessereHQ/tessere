@@ -1,6 +1,20 @@
-import type { SourceLocation } from '@tessere/core';
+import type { SourceLocation as ModelLocation } from '@tessere/core';
 
-export type { SourceLocation };
+/** A position in a script, from 0: its line, and its column in UTF-16 code units. */
+export type Position = { readonly line: number; readonly column: number };
+
+/**
+ * Where a piece of syntax is: its file, the files that imported it and where
+ * it starts, as the service model records it, and where it ends, past its
+ * last character, for an editor (DSL-100). The end is undefined where it
+ * isn't known, as for a block that the DSL wrote itself.
+ */
+export type SourceLocation = ModelLocation & { readonly end?: Position | undefined };
+
+/** A location as the service model records it, without its end. */
+export function modelLocation({ file, importChain, line, column }: SourceLocation): ModelLocation {
+  return { file, importChain, line, column };
+}
 
 export enum NodeKind {
   Instance = 'Instance',
@@ -16,10 +30,15 @@ export type SourceOrigin = Pick<SourceLocation, 'file' | 'importChain'>;
  * delimiters. `engine` is null when the expression uses the default engine.
  */
 export class Expression {
+  /**
+   * @param sourceStart Where `source` starts in the script, after `{{` and
+   *   any spaces: the positions an engine gives are relative to it.
+   */
   constructor(
     public source: string,
     public engine: string | null = null,
     public location: SourceLocation | null = null,
+    public sourceStart: Position | null = null,
   ) {}
 
   toString(): string {
@@ -108,6 +127,9 @@ export class IdReference {
 
 /** A list value: `[ ... ]`, or `- ` items below its name. */
 export class ListValue {
+  /** True for a list an item of which couldn't be read (DSL-101). */
+  public incomplete = false;
+
   constructor(public items: AttributeValue[]) {}
 
   toString(): string {
@@ -117,6 +139,9 @@ export class ListValue {
 
 /** A `{ key = value }` value. */
 export class ObjectValue {
+  /** True for an object an entry of which couldn't be read (DSL-101). */
+  public incomplete = false;
+
   constructor(public entries: Attribute[]) {}
 
   toString(): string {
@@ -143,6 +168,10 @@ export class Attribute {
    * the script gives.
    */
   public synthetic = false;
+  /** Where its value is written, after `=`. Null for one whose entries are below its name. */
+  public valueLocation: SourceLocation | null = null;
+  /** Where the entry ends, the entries below its name included. */
+  public end: Position | null = null;
 
   constructor(
     public name: string,
@@ -180,7 +209,21 @@ export class Node {
   public name = '';
   public id: string | null = null;
   public path: string | null = null;
+  /** Where its header is: its type and id, or an import's path. */
   public location: SourceLocation | null = null;
+  /** Where its id is written in its header, without the `@` of a reference. */
+  public idLocation: SourceLocation | null = null;
+  /**
+   * Where the block ends, past its last line: its body, or its header for a
+   * block without one. Null for a block the DSL wrote itself.
+   */
+  public end: Position | null = null;
+  /**
+   * True for a block an entry of which couldn't be read, such as one with a
+   * syntax error, or an import that failed (DSL-101): what it holds is
+   * checked, but not what it lacks.
+   */
+  public incomplete = false;
   public attributes: Attribute[] = [];
   public children: Node[] = [];
   /** True for a block whose id is written as a reference: `Type(@id)`. */

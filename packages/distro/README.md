@@ -53,7 +53,7 @@ It exits with 1, and lists what `update` would change, if they aren't, or if the
 
 Each works on the folder `--dir` names, the working folder by default. Global options are `--quiet`, `--nocolor`, `--version` and `--help`.
 
-Only `dependencies` count: a component that is a devDependency isn't wired, since a distribution's image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency.
+Only `dependencies` count: a component that is a devDependency isn't wired, since a distribution's image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency. `update` and `check` also warn about a component that leaves a type or an entry of its manifest without a `description`, which editors and `tessere components --type` show to the authors of scripts.
 
 ## The tessere command
 

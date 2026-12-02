@@ -31,7 +31,9 @@ const { diagnostics, model } = await dsl.process('index.tess');
 diagnostics.forEach((diagnostic) => console.error(String(diagnostic)));
 ```
 
-You get a list of `diagnostics` every time, and a `model` only if none of them is an error. Warnings don't stop a model from being built. Syntax errors and files that can't be read are reported as diagnostics too.
+You get a list of `diagnostics` every time, and a `model` only if none of them is an error. Warnings don't stop a model from being built. Syntax errors and files that can't be read are reported as diagnostics too, and don't stop the rest of the script from being checked: you get every problem at once. A block with a syntax error isn't also said to lack what it may have lost, such as a required entry. Each diagnostic's `location` has the range of what it concerns, with its `end`.
+
+`dsl.checkSyntax(path)` checks a file read on its own, such as one that no script imports: its syntax errors, and what its expressions' engines find wrong with them.
 
 In the model, each component is a node with its `type`, `kind`, `id`, `attributes` and `children`, with defaults from the manifests already applied. Environment variables, secrets, expressions and templates stay as they are, marked with a `$__value__` property, because they are only known when the service runs. A reference such as `@my-workflow` holds the node it points to.
 
@@ -66,8 +68,21 @@ import { Parser } from '@tessere/dsl';
 const nodes = new Parser('Project\n  title = "Example"').parse();
 ```
 
-The parser returns an array of AST nodes, of kind `Instance`, `Collection` or
-`Import`. Attribute values are:
+`parse` returns an array of AST nodes, of kind `Instance`, `Collection` or
+`Import`, and throws an `UnexpectedTokenException` for the first syntax error.
+`parseAll` reads past syntax errors instead, as an editor needs: it gives the
+nodes it can read, every syntax error as a `Diagnostic`, and whether a block at
+the top of the file couldn't be read. After an entry it can't read, it goes on at
+the next line indented no deeper than that entry, and marks the block, object or
+list that held it `incomplete`:
+
+```ts
+const { nodes, diagnostics, incomplete } = new Parser('Project\n  title = ?\n  version = "1"').parseAll();
+```
+
+Each node and value has a `location`: its file, the files that imported it, the
+line and column where it starts, and the `end` of its range. A block's location
+is its header; `Node.end` is where its body ends. Attribute values are:
 
 | Syntax                        | AST value                                                     |
 | ----------------------------- | ------------------------------------------------------------- |
@@ -85,10 +100,12 @@ The parser works on one source string. It records imports as `Import` nodes and
 does not read files, and it records `@id` references without checking that the
 id exists. Write `\{{` in a string for a literal `{{`.
 
-To check expressions as they are parsed, pass the expression engines to `Parser`
-or `ParserLoader` as a second argument. An invalid expression, or a selector that
-names no engine, is then reported like any other syntax error. Without engines,
-the text of an expression is not checked. See
+To find where each expression ends as its engine does, pass the expression
+engines, or only their `scan`s, to `Parser` or `ParserLoader` as a second
+argument: an engine of templates, such as Mustache, is scanned as text. Without
+them, every expression is scanned as code. The parser doesn't check the text of
+an expression: the validator does, and `Dsl.checkSyntax` checks the expressions
+of a file read on its own. See
 [`@tessere/expression-javascript`](../expression-javascript),
 [`@tessere/expression-mustache`](../expression-mustache) and
 [`@tessere/expression-coffeescript`](../expression-coffeescript).
@@ -102,13 +119,15 @@ import { readFile } from 'node:fs/promises';
 import { ParserLoader } from '@tessere/dsl';
 
 const loader = new ParserLoader((path) => readFile(path, 'utf8'));
-const nodes = await loader.load('./index.tess');
+const { root, diagnostics } = await loader.load('./index.tess');
 ```
 
-Import paths are relative to the importing file. Any problem loading a script is
-reported as a `ParserLoaderException`, including syntax errors. Its `file` names
-the file concerned, `importChain` lists the files that led to it, nearest first,
-and its message includes both.
+Import paths are relative to the importing file. `load` gives the main file's
+root block, undefined if it can't be read, and the problems of every file: their
+syntax errors, and each import that fails, reported where the import is written,
+as `DSL_IMPORT`. It loads what it can: an import that fails is left out, and its
+block marked `incomplete`. A diagnostic's `location` names the file concerned,
+and its `importChain` the files that led to it, nearest first.
 
 `Tokenizer`, token types, AST classes, and `UnexpectedTokenException` are also
 exported.
@@ -128,8 +147,8 @@ type of a script's root block:
 ```ts
 import { ParserLoader, Validator } from '@tessere/dsl';
 
-const [root] = await new ParserLoader(read, engines).load('index.tess');
-const diagnostics = new Validator(manifests, engines, 'Project').validate(root);
+const { root } = await new ParserLoader(read, engines).load('index.tess');
+const diagnostics = root === undefined ? [] : new Validator(manifests, engines, 'Project').validate(root);
 ```
 
 It returns a list of diagnostics, each with a `severity`, a `code`, a `message`
@@ -179,7 +198,12 @@ It reports:
   runs where an expression runs more than once.
 - A `config` key that is never defined, or in `Config`, that is read above where
   it is defined.
-- Problems the expression engines report, including warnings.
+- Problems the expression engines report, including warnings, where the engine
+  finds them in the expression.
+
+A block, an object or a list that the parser marked `incomplete`, because an
+entry of it couldn't be read, isn't said to lack an entry, a key, an id, or
+blocks or items it needs at least some of.
 
 ## Grammar
 

@@ -7,11 +7,17 @@ import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { parseData } from './Files';
 import { FilePlaceholder, ListValue, NodeKind, ObjectValue } from './Node';
 import type { AttributeValue, Node } from './Node';
-import { ParserLoader, ParserLoaderException } from './ParserLoader';
+import type { ScriptDefinition } from './Definitions';
+import { Diagnostic } from './Diagnostics';
+import { expressionErrors } from './Expressions';
+import { idsOf } from './Ids';
+import type { ScriptIds } from './Ids';
+import { Parser } from './Parser';
+import { ParserLoader } from './ParserLoader';
 import type { SourceReader } from './ParserLoader';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
-import { InvalidExpressionException, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
-import { Diagnostic, filePathProblem, Validator } from './Validator';
+import { Tokenizer, TokenType } from './Tokenizer';
+import { filePathProblem, Validator } from './Validator';
 
 export type DslOptions = {
   /** Reads a script file, so a script can also come from memory (DSL-083). */
@@ -60,13 +66,14 @@ export type ProcessOptions = {
 
 export type FilesResult = {
   /**
-   * The problems that stopped the script from being loaded, such as a syntax
-   * error or an import that is missing. `files` is then empty.
+   * The problems found loading the script, such as syntax errors or imports
+   * that fail. The files that load are given all the same (DSL-101).
    */
   diagnostics: Diagnostic[];
   /**
    * The main file, then every file it imports, at any depth, in the order
    * they are imported, each once, by its path as the imports lead to it.
+   * Empty when the main file can't be read, or holds no block.
    */
   files: string[];
 };
@@ -76,25 +83,6 @@ export type BundleResult = {
   /** The script as one file, or null if there are any errors (DSL-125). */
   bundle: Bundle | null;
 };
-
-function toDiagnostic(error: ParserLoaderException): Diagnostic {
-  const { cause, reason, file, importChain } = error;
-  if (cause instanceof UnexpectedTokenException) {
-    const { line, cursor: column } = cause.getToken();
-    return new Diagnostic(
-      'error',
-      cause instanceof InvalidExpressionException ? 'DSL_INVALID_EXPRESSION' : 'DSL_SYNTAX',
-      cause.reason,
-      { file, importChain, line, column },
-    );
-  }
-  return new Diagnostic('error', 'DSL_IMPORT', reason, {
-    file,
-    importChain,
-    line: 0,
-    column: 0,
-  });
-}
 
 // The file placeholders of a block and the blocks inside it.
 function filesOf(node: Node, found: FilePlaceholder[] = []): FilePlaceholder[] {
@@ -161,26 +149,24 @@ export class Dsl {
   /** @param path The script's main file. */
   async process(path: string, options: ProcessOptions = {}): Promise<DslResult> {
     const projectRoot = options.projectRoot ?? dirname(path);
-    let nodes;
+    const { root, diagnostics: problems } = await this.loader.load(path, { projectRoot });
+    const diagnostics = [...problems];
     const attached: Node[] = [];
-    try {
-      nodes = await this.loader.load(path, { projectRoot });
-      for (const file of options.attach ?? []) {
-        attached.push(...(await this.loader.load(file, { projectRoot })));
+    for (const file of options.attach ?? []) {
+      const loaded = await this.loader.load(file, { projectRoot });
+      diagnostics.push(...loaded.diagnostics);
+      if (loaded.root !== undefined) {
+        attached.push(loaded.root);
       }
-    } catch (error) {
-      if (error instanceof ParserLoaderException) {
-        return { diagnostics: [toDiagnostic(error)], model: null };
-      }
-      throw error;
+    }
+    if (root === undefined) {
+      return { diagnostics, model: null };
     }
 
-    const [root] = nodes;
-    if (root === undefined) {
-      throw new Error('A loaded script always has a root block');
-    }
-    const diagnostics = this.attach(root, attached);
+    // What loads is checked even when a file has a syntax error, so that
+    // every problem is found at once (DSL-101).
     diagnostics.push(
+      ...this.attach(root, attached),
       ...this.validator.validate(root, { projectRoot }),
       ...(await this.checkFiles(root, path, projectRoot)),
     );
@@ -218,15 +204,9 @@ export class Dsl {
    * @param path The script's main file.
    */
   async files(path: string, options: ProcessOptions = {}): Promise<FilesResult> {
-    let nodes;
-    try {
-      nodes = await this.loader.load(path, { projectRoot: options.projectRoot ?? dirname(path) });
-    } catch (error) {
-      if (error instanceof ParserLoaderException) {
-        return { diagnostics: [toDiagnostic(error)], files: [] };
-      }
-      throw error;
-    }
+    const { root, diagnostics } = await this.loader.load(path, {
+      projectRoot: options.projectRoot ?? dirname(path),
+    });
     // An imported file holds at least one block (DSL-081), so each file is
     // the file of a block.
     const files = new Set<string>();
@@ -237,8 +217,59 @@ export class Dsl {
       }
       node.children.forEach(visit);
     };
-    nodes.forEach(visit);
-    return { diagnostics: [], files: [...files] };
+    if (root !== undefined) {
+      visit(root);
+    }
+    return { diagnostics: [...diagnostics], files: [...files] };
+  }
+
+  /**
+   * The definitions of a script that its references can refer to: the
+   * blocks with ids directly in its root block's collections (DSL-062), each
+   * with its type's kind, as far as the script can be read (DSL-101).
+   *
+   * @param path The script's main file.
+   */
+  async definitions(path: string, options: ProcessOptions = {}): Promise<ScriptDefinition[]> {
+    const { root } = await this.loader.load(path, { projectRoot: options.projectRoot ?? dirname(path) });
+    return root === undefined ? [] : this.validator.definitions(root);
+  }
+
+  /**
+   * Where the ids of a script are written, in every file of it, as far as
+   * it can be read: the blocks with ids of their own, at any depth, and the
+   * references to ids, for an editor to go from one to the other.
+   *
+   * @param path The script's main file.
+   */
+  async ids(path: string, options: ProcessOptions = {}): Promise<ScriptIds> {
+    const { root } = await this.loader.load(path, { projectRoot: options.projectRoot ?? dirname(path) });
+    return idsOf(root === undefined ? [] : [root]);
+  }
+
+  /**
+   * The problems of a file read on its own, as a file of blocks, such as one
+   * that no script holds (DSL-086): its syntax errors, and the errors of its
+   * expressions that need no manifest, as an engine that isn't known, or an
+   * expression its engine can't read.
+   */
+  async checkSyntax(path: string): Promise<Diagnostic[]> {
+    let source: string;
+    try {
+      source = await this.read(path);
+    } catch (error) {
+      const reason = error instanceof Error ? error.message : String(error);
+      return [
+        new Diagnostic('error', 'DSL_IMPORT', `Cannot read file: ${reason}`, {
+          file: path,
+          importChain: [],
+          line: 0,
+          column: 0,
+        }),
+      ];
+    }
+    const { nodes, diagnostics } = new Parser(source, this.engines, { file: path, importChain: [] }).parseAll();
+    return [...diagnostics, ...expressionErrors(nodes, this.engines)];
   }
 
   /**

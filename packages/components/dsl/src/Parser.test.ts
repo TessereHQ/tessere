@@ -529,7 +529,7 @@ describe('Parser declarations', () => {
     ['a: "x" | string', "'|' lists the values a property may take"],
     ['a? string', "Expected ':' after a?, as in a?: string"],
     ['a: map(', 'Expected a type'],
-    ['a: [string', 'Unexpected token'],
+    ['a: [string', 'Unexpected end of the file'],
     ['a: =', 'Expected a value after ='],
     ['"a" = 1', 'A quoted name is the name of a property'],
   ])('rejects %j', (lines, message) => {
@@ -863,5 +863,201 @@ Responder(my-error-responder)
 
   it('parses the responder it imports', () => {
     expect(parse(RESPONDER)).toMatchObject([{ name: 'Responder', id: 'my-error-responder' }]);
+  });
+});
+
+describe('Parser, recovering from syntax errors (DSL-101)', () => {
+  function parseAll(source: string) {
+    return new Parser(source, undefined, { file: 'main.tess', importChain: [] }).parseAll();
+  }
+
+  // Each syntax error, as its message and where it starts.
+  function errors(source: string): string[] {
+    return parseAll(source).diagnostics.map(
+      ({ code, message, location }) => `${location?.line ?? -1}:${location?.column ?? -1} ${code} ${message}`,
+    );
+  }
+
+  it('reports every syntax error of a file, once each, and reads the rest', () => {
+    const source = `A
+  a = ?
+  b = 1
+B
+  c = "unterminated
+  d = 2`;
+    expect(errors(source)).toEqual([
+      "1:6 DSL_SYNTAX Unexpected token: '?'",
+      '4:6 DSL_SYNTAX Unterminated string literal: unterminated',
+    ]);
+    expect(parseAll(source).nodes).toMatchObject([
+      { name: 'A', incomplete: true, attributes: [{ name: 'b' }] },
+      { name: 'B', incomplete: true, attributes: [{ name: 'd' }] },
+    ]);
+  });
+
+  it('skips the lines below an entry it cannot read', () => {
+    const source = `A
+  a = = 1
+    deeper = 1
+      deepest
+  b = 2`;
+    expect(errors(source)).toEqual(["1:6 DSL_SYNTAX Unexpected token: '='"]);
+    expect(parseAll(source).nodes[0]?.attributes.map(({ name }) => name)).toEqual(['b']);
+  });
+
+  it('goes on in the body around the entry, at the next line indented no deeper than it', () => {
+    const source = `A
+  B
+    c = ?
+  d = 1
+e = 2
+F`;
+    expect(errors(source)).toEqual([
+      "2:8 DSL_SYNTAX Unexpected token: '?'",
+      '4:0 DSL_SYNTAX A file holds blocks, each starting with its type, such as Project or Workflow(greet)',
+    ]);
+    const { nodes, incomplete } = parseAll(source);
+    expect(nodes).toMatchObject([
+      { name: 'A', incomplete: false, attributes: [{ name: 'd' }], children: [{ name: 'B', incomplete: true }] },
+      { name: 'F' },
+    ]);
+    expect(incomplete).toBe(true);
+  });
+
+  it('keeps a block whose header it cannot read, with what it read of it, and its body', () => {
+    const source = `A
+  B(x
+    c = 1
+  D(@y) z
+    e = 1`;
+    expect(errors(source)).toEqual([
+      "1:5 DSL_SYNTAX Expected ')' after the id, as in B(x)",
+      "3:8 DSL_SYNTAX Unexpected 'z': each entry is on a line of its own",
+    ]);
+    expect(parseAll(source).nodes[0]?.children).toMatchObject([
+      { name: 'B', id: 'x', incomplete: true, attributes: [{ name: 'c' }] },
+      { name: 'D', id: 'y', reference: true, incomplete: true, hasBody: true, attributes: [{ name: 'e' }] },
+    ]);
+  });
+
+  it('reports a line indented too deep, and goes on below it', () => {
+    const source = `A
+    b = 2
+  c = 3
+  d = 4
+      e = 5
+  f = 6`;
+    expect(errors(source)).toEqual([
+      '1:4 DSL_SYNTAX This line is indented by 4 spaces, but the entries of A are indented by 2',
+      '4:6 DSL_SYNTAX A value written after = has nothing below it: write d alone on its line, with its entries below it, or leave out what is below it',
+    ]);
+    expect(parseAll(source).nodes[0]?.attributes.map(({ name }) => name)).toEqual(['c', 'd', 'f']);
+  });
+
+  it('reports a line indented by an odd number of spaces, or with a tab, and goes on', () => {
+    const source = 'A\n   b = 1\n\tc = 2\n  d = 3';
+    expect(errors(source)).toEqual([
+      '1:3 DSL_SYNTAX This line is indented by 3 spaces: each level of indentation is 2 spaces',
+      '2:1 DSL_SYNTAX Indent with spaces, not tabs: each level of indentation is 2 spaces',
+    ]);
+    expect(parseAll(source).nodes[0]?.attributes.map(({ name }) => name)).toEqual(['d']);
+  });
+
+  it('skips a line whose first token it cannot read', () => {
+    const source = 'A\n  "unterminated: string\n  b = 1\n  c = {{ never closed\n  d = 1';
+    expect(errors(source)).toEqual([
+      '1:2 DSL_SYNTAX Unterminated string literal: unterminated: string',
+      '3:6 DSL_SYNTAX Unterminated expression',
+    ]);
+    expect(parseAll(source).nodes[0]?.attributes.map(({ name }) => name)).toEqual(['b', 'd']);
+  });
+
+  it('reads a file that starts with a token it cannot read', () => {
+    expect(errors('"oops\nA')).toEqual(['0:0 DSL_SYNTAX Unterminated string literal: oops']);
+    expect(parseAll('"oops\nA').nodes).toMatchObject([{ name: 'A' }]);
+  });
+
+  it('marks an object or a list that loses an entry incomplete, rather than the block that holds it', () => {
+    const { nodes } = parseAll(`A
+  headers
+    accept = ?
+    host = "h"
+  tags
+    - "a"
+    - ?
+  b = 1`);
+    const [headers, tags] = nodes[0]?.attributes.map(({ value }) => value) ?? [];
+    expect(nodes[0]?.incomplete).toBe(false);
+    expect(headers).toMatchObject({ incomplete: true, entries: [{ name: 'host' }] });
+    expect(tags).toMatchObject({ incomplete: true, items: ['"a"'] });
+  });
+
+  it('marks the file incomplete when a block at its top cannot be read', () => {
+    expect(parseAll('a = 1\nB').incomplete).toBe(true);
+    expect(parseAll('A\n  a = ?').incomplete).toBe(false);
+  });
+
+  it('says when a line or the file ends too soon', () => {
+    expect(errors('A\n  a = [1,')).toEqual(["1:8 DSL_SYNTAX Unexpected token: ','"]);
+    expect(errors('A(')).toEqual(['0:2 DSL_SYNTAX Unexpected end of the file']);
+    expect(errors('A(\n  b = 1')).toEqual(['0:2 DSL_SYNTAX Unexpected end of the line']);
+  });
+
+  it('still throws the first syntax error from parse(), for a file that must be valid', () => {
+    expect(() => parse('A\n  a = ?\n  b = ?')).toThrow("Unexpected token: '?' at line 2, position 7");
+  });
+});
+
+describe('Parser, ranges (DSL-100)', () => {
+  const at = (line: number, column: number, endLine: number, endColumn: number) => ({
+    line,
+    column,
+    end: { line: endLine, column: endColumn },
+  });
+
+  it('gives a block the range of its header, and the end of its body', () => {
+    const [route] = parse('Route(a)\n  path = "/"\n\n  Items\n    Item\n');
+    expect(route?.location).toMatchObject(at(0, 0, 0, 8));
+    expect(route?.end).toEqual({ line: 4, column: 8 });
+    expect(route?.children[0]).toMatchObject({ location: at(3, 2, 3, 7), end: { line: 4, column: 8 } });
+  });
+
+  it('gives an attribute the range of its entry, and one with entries below it the range of its name', () => {
+    const [block] = parse('A\n  path = "/" // the root\n  headers\n    accept = "*"');
+    expect(block?.attributes.map(({ location }) => location)).toMatchObject([at(1, 2, 1, 12), at(2, 2, 2, 9)]);
+    expect((block?.attributes[1]?.value as ObjectValue).entries[0]?.location).toMatchObject(at(3, 4, 3, 16));
+  });
+
+  it('gives values, imports and types their ranges', () => {
+    const [block] = parse(
+      'A\n  a = @target\n  b = %env(PORT, "80")%\n  c = %file("x.md")%\n  import "./b.tess"\n  d?: [string] = "x"',
+    );
+    const values = block?.attributes.map(({ value }) => value) ?? [];
+    expect(values.map((value) => (value as IdReference).location)).toMatchObject([
+      at(1, 6, 1, 13),
+      at(2, 6, 2, 23),
+      at(3, 6, 3, 20),
+    ]);
+    expect(block?.children[0]).toMatchObject({ kind: NodeKind.Import, location: at(4, 2, 4, 19) });
+    expect(block?.children[1]).toMatchObject({
+      location: at(5, 2, 5, 20),
+      declaration: { type: { kind: 'list', location: at(5, 6, 5, 14), items: { location: at(5, 7, 5, 13) } } },
+    });
+  });
+
+  it('gives an expression over several lines its range', () => {
+    const [block] = parse('A\n  a = {{\n    x\n  }}');
+    expect(block?.attributes[0]?.value).toMatchObject({
+      location: at(1, 6, 3, 4),
+      sourceStart: { line: 2, column: 4 },
+    });
+  });
+
+  it('gives a syntax error the range of the token it is at, or none at the end of a line', () => {
+    const { diagnostics } = new Parser('A\n  a = nope\n  b =').parseAll();
+    expect(diagnostics.map(({ location }) => location)).toMatchObject([
+      at(1, 6, 1, 10),
+      { line: 2, column: 5, end: undefined },
+    ]);
   });
 });

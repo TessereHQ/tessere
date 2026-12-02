@@ -5,7 +5,6 @@ import { checkValue, hasDefault, keyPath, typeNoun } from '@tessere/schema';
 import { fieldSchemaOf, linkManifests, partialSchema, propertyOf, selectorsOf } from '@tessere/manifest';
 import type {
   ComponentSelector,
-  ExpressionTiming,
   Manifest,
   ManifestSchema,
   ManifestType,
@@ -23,170 +22,53 @@ import {
   SecretPlaceholder,
   Template,
 } from './Node';
-import type { Attribute, AttributeValue, Node, SourceLocation } from './Node';
+import type { Attribute, AttributeValue, Node, Position, SourceLocation } from './Node';
 import { decodeDataUrl, isDataUrl } from './DataUrl';
 import { isInside } from './Files';
-import { aliasCandidates, findAliasTarget, findType, isAccepted, isReferenceRule, nearestTarget } from './Definitions';
+import {
+  aliasCandidates,
+  collectDefinitions,
+  findAliasTarget,
+  findType,
+  isAccepted,
+  isReferenceRule,
+  nearestTarget,
+  scriptDefinitionOf,
+} from './Definitions';
+import type { Definition, ScriptDefinition } from './Definitions';
 import { unreachedBlocks } from './FirstMatch';
 import type { Contender } from './FirstMatch';
-import { groupInline, inlineCollections, isInline, SCHEMA_BLOCK } from './Inline';
+import { groupInline, inlineCollections, isInline } from './Inline';
 import { manifestFormats, readSchema } from './Schemas';
 import { shapeTree } from './Shapes';
 import type { NamedSchemas } from './Schemas';
 import { SchemaValidation } from './SchemaValidation';
-import { plainValue, valueProblem } from './Values';
-
-export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
-
-export type DiagnosticCode =
-  | 'DSL_SYNTAX'
-  | 'DSL_IMPORT'
-  | 'DSL_UNKNOWN_TYPE'
-  | 'DSL_TYPE_NOT_ACCEPTED'
-  | 'DSL_ID_REQUIRED'
-  | 'DSL_UNKNOWN_ATTRIBUTE'
-  | 'DSL_MISSING_REQUIRED'
-  | 'DSL_INVALID_VALUE'
-  | 'DSL_DUPLICATE_NAME'
-  | 'DSL_DUPLICATE_ID'
-  | 'DSL_UNRESOLVED_REFERENCE'
-  | 'DSL_REFERENCE_CYCLE'
-  | 'DSL_EXCLUSIVE'
-  | 'DSL_UNKNOWN_EVENT'
-  | 'DSL_FILE_NOT_FOUND'
-  | 'DSL_INVALID_FILE'
-  | 'DSL_UNKNOWN_NAME'
-  | 'DSL_UNKNOWN_PROPERTY'
-  | 'DSL_NO_EFFECT'
-  | 'DSL_UNKNOWN_CONFIG_KEY'
-  | 'DSL_NOT_ALLOWED'
-  | 'DSL_INVALID_EXPRESSION'
-  | 'DSL_EXPRESSION_WARNING';
-
-/** A problem found in a script (DSL-100). */
-export class Diagnostic {
-  constructor(
-    public readonly severity: DiagnosticSeverity,
-    public readonly code: DiagnosticCode,
-    public readonly message: string,
-    public readonly location: SourceLocation | null,
-  ) {}
-
-  toString(): string {
-    const summary = `${this.severity} ${this.code}: ${this.message}`;
-    if (this.location === null) {
-      return summary;
-    }
-    const { file, importChain, line, column } = this.location;
-    const imports = importChain.map((path) => `\n  imported from ${path}`);
-    const position = `${file ?? '<script>'}:${line + 1}:${column + 1}`;
-    return `${position}: ${summary}${imports.join('')}`;
-  }
-}
-
-// How an entry of a block is written (DSL-043).
-type Form = 'attribute' | 'block' | 'collection';
+import { plainValue, unquote, valueProblem } from './Values';
+import {
+  acceptedTypes,
+  enter,
+  eventNamesOf,
+  formOf,
+  idTakenBy,
+  isDeclared,
+  membersOf,
+  placeOf,
+  takes,
+  written,
+} from './Context';
+import type { Form, Place } from './Context';
+import { Diagnostic } from './Diagnostics';
+import type { Fix } from './Diagnostics';
+import { INDENT } from './Parser';
+import { closest } from './Suggestions';
+import { engineOf, locationIn, unknownEngine } from './Expressions';
+import type { DiagnosticCode, DiagnosticSeverity } from './Diagnostics';
 
 const CONFIG = 'config';
 
 // What a script's Config reads as `process` in a distribution that gives none
 // (CORE-045): an object without properties.
 const NO_PROCESS: Schema = { type: 'object', properties: [] };
-
-// What applies at one position in the script, from the properties enclosing it.
-type Place = {
-  /** Tables of types a name can resolve to, nearest first (DSL-070). */
-  types: readonly TypeTable[];
-  /** Names run-time expressions can read, besides `config`. */
-  scope: readonly string[];
-  /** Names expressions evaluated at instantiation can read, besides `config`. */
-  instantiationScope: readonly string[];
-  timing: ExpressionTiming | undefined;
-  placeholders: boolean;
-  /**
-   * The value must be known when the script is validated, such as the names
-   * of events, so it cannot be read from a file (DSL-052).
-   */
-  fixed: boolean;
-  /** Keys of the project's Config that can be read here (DSL-099). */
-  configKeys: readonly string[];
-  /** Inside a data child, which holds only attributes (DSL-043). */
-  data: boolean;
-  /** Expressions must give the same value on every run (DSL-102). */
-  deterministic: boolean;
-  /** The names whose shape a schema gives here, such as `params` (DSL-094). */
-  shapes: ReadonlyMap<string, Schema>;
-  /**
-   * The shapes of the names the runtime engine gives to expressions evaluated
-   * at instantiation, such as `process` (CORE-045), which are shapes where a
-   * manifest's `instantiationScope` names them (DSL-130).
-   */
-  given: ReadonlyMap<string, Schema>;
-  /**
-   * Below something already reported as unknown or wrongly written. Nothing is
-   * known about what is allowed here, so only what does not depend on the
-   * manifests is checked, rather than reporting the same mistake many times.
-   */
-  unresolved: boolean;
-  /**
-   * Inside a request whose connector is not known, so that what its
-   * references refer to is not known either (CONN-008). Only the connector's
-   * own reference is reported.
-   */
-  opaque: boolean;
-};
-
-type Definition = {
-  node: Node;
-  /** Undefined when the manifests do not describe the definition. */
-  kind: string | undefined;
-  type: ManifestType | undefined;
-};
-
-function isDeclared(schema: ManifestSchema, name: string): boolean {
-  return (
-    schema.additionalProperties !== false || (schema.properties !== undefined && Object.hasOwn(schema.properties, name))
-  );
-}
-
-function formOf(name: string, property: ManifestSchema | undefined): Form {
-  if (!/^[A-Z]/.test(name)) {
-    return 'attribute';
-  }
-  return property?.type === 'array' || property?.items !== undefined ? 'collection' : 'block';
-}
-
-function written(form: Form, name: string): string {
-  switch (form) {
-    case 'attribute':
-      return `${name} = ...`;
-    case 'block':
-      return `${name}, with its entries below it`;
-    case 'collection':
-      return `${name}, with its blocks below it`;
-  }
-}
-
-function enter(place: Place, schema: ManifestSchema | undefined): Place {
-  const options = schema?.['x-tessere'];
-  if (options === undefined) {
-    return place;
-  }
-  const entering = (options.instantiationScope ?? []).flatMap((name) => {
-    const shape = place.given.get(name);
-    return shape === undefined ? [] : [[name, shape] as const];
-  });
-  return {
-    ...place,
-    scope: [...place.scope, ...(options.scope ?? [])],
-    instantiationScope: [...place.instantiationScope, ...(options.instantiationScope ?? [])],
-    shapes: entering.length === 0 ? place.shapes : new Map([...place.shapes, ...entering]),
-    timing: options.expression ?? place.timing,
-    placeholders: options.placeholders ?? place.placeholders,
-    fixed: place.fixed || options.events === true,
-    deterministic: options.deterministic ?? place.deterministic,
-  };
-}
 
 // What a collection says about each block it holds.
 type Member = { idRequired: boolean };
@@ -238,18 +120,6 @@ export function filePathProblem(path: string, from?: string | null, root?: strin
   return undefined;
 }
 
-// The names of the events the types of a table declare, and their nested
-// types.
-function eventNamesOf(table: TypeTable, names = new Set<string>()): Set<string> {
-  for (const type of Object.values(table)) {
-    for (const name of Object.keys(type.events ?? {})) {
-      names.add(name);
-    }
-    eventNamesOf(type.types ?? {}, names);
-  }
-  return names;
-}
-
 // The attributes whose values a type's events take as their level or message
 // (CORE-039), which must be known when the script is validated.
 function eventAttributesOf(type: ManifestType): Set<string> {
@@ -290,6 +160,11 @@ export type ValidateOptions = {
   projectRoot?: string;
 };
 
+// Where the id of an `@id` reference is written, without its `@`.
+function idIn(location: SourceLocation | null): SourceLocation | null {
+  return location === null ? null : { ...location, column: location.column + 1 };
+}
+
 /**
  * Checks a whole script against the distribution's component manifests: its
  * types, ids, entries and values, `@id` references, and the names expressions
@@ -298,6 +173,7 @@ export type ValidateOptions = {
 export class Validator {
   private readonly topLevel: TypeTable;
   private readonly formats: SchemaFormats;
+  private readonly prepared = new WeakSet<Node>();
 
   /**
    * @param rootType The type of a script's root block (DSL-072).
@@ -322,10 +198,7 @@ export class Validator {
    *   the script that holds it.
    */
   validate(root: Node, options: ValidateOptions = {}): Diagnostic[] {
-    if (root.name === this.rootType) {
-      shapeTree(root, this.topLevel);
-      groupInline(root, this.topLevel);
-    }
+    this.prepare(root);
     return new Validation(
       this.topLevel,
       this.engines,
@@ -335,6 +208,33 @@ export class Validator {
       options.projectRoot,
       this.process,
     ).run();
+  }
+
+  /**
+   * The definitions of a script that its references can refer to: the
+   * blocks with ids directly in its root block's collections (DSL-062),
+   * each with its type's kind, the first of each id.
+   *
+   * @param root The root block, with its imports already spliced in.
+   */
+  definitions(root: Node): ScriptDefinition[] {
+    this.prepare(root);
+    const type = root.name === this.rootType ? findType([this.topLevel], root.name) : undefined;
+    if (type === undefined) {
+      return [];
+    }
+    const { definitions } = collectDefinitions(root, type.schema, [type.types ?? {}, this.topLevel]);
+    return [...definitions].map(([id, definition]) => scriptDefinitionOf(id, definition));
+  }
+
+  // Reads the blocks written under a collection's name as the collection,
+  // and the blocks of inline collections into theirs, once per tree.
+  private prepare(root: Node): void {
+    if (root.name === this.rootType && !this.prepared.has(root)) {
+      shapeTree(root, this.topLevel);
+      groupInline(root, this.topLevel);
+      this.prepared.add(root);
+    }
   }
 }
 
@@ -387,7 +287,7 @@ class Validation {
       formats,
       named: this.named,
       checkReference: (reference) => {
-        this.checkTarget(reference.id, 'schema', reference.location);
+        this.checkTarget(reference.id, 'schema', reference.location, idIn(reference.location));
       },
       visitDeclared: (name, value, property, place, location) => {
         this.visitValue(value, property, enter(place, property), name, location);
@@ -396,21 +296,7 @@ class Validation {
     const type = root.name === rootType ? findType([topLevel], root.name) : undefined;
     this.rootTypeFound = type;
     this.eventNames = eventNamesOf(topLevel);
-    this.rootPlace = {
-      types: [type?.types ?? {}, topLevel],
-      scope: [],
-      instantiationScope: [],
-      timing: undefined,
-      placeholders: false,
-      fixed: false,
-      configKeys: [],
-      data: false,
-      deterministic: false,
-      shapes: new Map(),
-      given: new Map([['process', process]]),
-      unresolved: type === undefined,
-      opaque: false,
-    };
+    this.rootPlace = placeOf(type, topLevel, new Map([['process', process]]));
   }
 
   private get rootSchema(): ManifestSchema | undefined {
@@ -444,33 +330,45 @@ class Validation {
     message: string,
     location: SourceLocation | null,
     severity: DiagnosticSeverity = 'error',
+    fixes: readonly Fix[] = [],
   ): void {
-    this.diagnostics.push(new Diagnostic(severity, code, message, location));
+    this.diagnostics.push(new Diagnostic(severity, code, message, location, fixes));
+  }
+
+  // The fix that changes a name written at `at` to the candidate it was
+  // probably meant to be, if one is close enough (DSL-015).
+  private renameFix(written: string, candidates: Iterable<string>, at: SourceLocation | null): Fix[] {
+    const name = closest(written, candidates);
+    if (name === undefined || at === null) {
+      return [];
+    }
+    const end = { line: at.line, column: at.column + written.length };
+    return [{ title: `Change to '${name}'`, edits: [{ location: { ...at, end }, text: name }] }];
+  }
+
+  // The fix that indents an entry one level less, its lines from `from` to
+  // `end`, for one that may be indented one level too deep (DSL-100).
+  private outdentFix(from: SourceLocation | null, end: Position | null | undefined): Fix[] {
+    if (from === null) {
+      return [];
+    }
+    const last = end?.line ?? from.end?.line ?? from.line;
+    const edits = Array.from({ length: last - from.line + 1 }, (_, index) => ({
+      location: { ...from, line: from.line + index, column: 0, end: { line: from.line + index, column: INDENT } },
+      text: '',
+    }));
+    return [{ title: 'Indent it one level less', edits }];
   }
 
   // Only definitions directly in the root's collections can be referenced
   // (DSL-062), so they are collected before any reference is checked.
   private collectDefinitions(): void {
-    for (const collection of this.root.children) {
-      if (collection.kind !== NodeKind.Collection) {
-        continue;
-      }
-      const items = propertyOf(this.rootSchema, collection.name)?.items;
-      for (const member of collection.children) {
-        if (member.id === null || member.reference) {
-          continue;
-        }
-        if (this.definitions.has(member.id)) {
-          this.reportDuplicateBlock(member, member.id);
-          continue;
-        }
-        if (items?.['x-tessere']?.schema !== undefined) {
-          this.definitions.set(member.id, { node: member, kind: 'schema', type: undefined });
-          continue;
-        }
-        const type = selectorsOf(items) ? findType(this.rootPlace.types, member.name) : undefined;
-        this.definitions.set(member.id, { node: member, kind: type?.kind, type });
-      }
+    const { definitions, repeated } = collectDefinitions(this.root, this.rootSchema, this.rootPlace.types);
+    for (const [id, definition] of definitions) {
+      this.definitions.set(id, definition);
+    }
+    for (const node of repeated) {
+      this.reportDuplicateBlock(node, node.id ?? '');
     }
   }
 
@@ -503,7 +401,7 @@ class Validation {
 
   private visitBody(node: Node, schema: ManifestSchema | undefined, place: Place, fixed: ReadonlySet<string>): void {
     // The entries of this block are held by it, one level up from theirs.
-    const container: Container = { node, takes: (name, form) => this.takes(schema, place, name, form) };
+    const container: Container = { node, takes: (name, form) => takes(schema, place, name, form) };
     for (const child of node.children) {
       if (child.kind === NodeKind.Instance) {
         this.containers.set(child, container);
@@ -523,7 +421,7 @@ class Validation {
     }
     node.attributes.forEach((attribute, index) => {
       const { name, value, location } = attribute;
-      const entered = this.enterEntry(name, 'attribute', node, location, schema, place);
+      const entered = this.enterEntry(name, 'attribute', node, location, schema, place, undefined, attribute.end);
       const { property, inner } = this.withRequest(entered, node);
       const at = fixed.has(name) ? { ...inner, fixed: true } : inner;
       // Config is evaluated top to bottom: only keys above this one exist yet.
@@ -533,6 +431,7 @@ class Validation {
         node === this.config ? { ...at, configKeys: this.configKeys.slice(0, index) } : at,
         name,
         location,
+        attribute.valueLocation,
       );
     });
     for (const child of node.children) {
@@ -583,7 +482,7 @@ class Validation {
     if (!child.inline) {
       const container: Container = {
         node: child,
-        takes: (name, form) => form === 'block' && !inner.unresolved && this.membersOf(property, inner).has(name),
+        takes: (name, form) => form === 'block' && !inner.unresolved && membersOf(property, inner.types).has(name),
       };
       child.children.forEach((member) => this.containers.set(member, container));
     }
@@ -645,6 +544,7 @@ class Validation {
     schema: ManifestSchema | undefined,
     place: Place,
     entry?: Node,
+    end: Position | null = entry?.end ?? null,
   ): { property: ManifestSchema | undefined; inner: Place } {
     const owner = node.name;
     if (place.unresolved) {
@@ -652,10 +552,13 @@ class Validation {
     }
     const unresolved = { ...place, unresolved: true };
     if (place.data && form !== 'attribute') {
+      const hint = this.tooDeep(name, form, node, location);
       this.report(
         'DSL_UNKNOWN_ATTRIBUTE',
-        `${owner} holds only attributes, so it cannot contain the ${form === 'collection' ? 'collection' : 'block'} ${name}${this.tooDeep(name, form, node, location)}`,
+        `${owner} holds only attributes, so it cannot contain the ${form === 'collection' ? 'collection' : 'block'} ${name}${hint}`,
         location,
+        'error',
+        hint === '' ? [] : this.outdentFix(location, end),
       );
       return { property: undefined, inner: unresolved };
     }
@@ -668,16 +571,20 @@ class Validation {
     if (!isDeclared(schema, name)) {
       const hint = this.tooDeep(name, form, node, location);
       if (form === 'block' && inlineCollections(schema).length > 0) {
-        this.reportUnknownBlock(name, schema, place, location, hint);
+        this.reportUnknownBlock(name, schema, place, location, hint, end);
         return { property: undefined, inner: unresolved };
       }
       const available = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
         isInline(property) ? [] : [each],
       );
+      // A name of the same form is what was meant: an attribute, or a block.
+      const meant = available.filter((each) => (formOf(each, undefined) === 'attribute') === (form === 'attribute'));
       this.report(
         'DSL_UNKNOWN_ATTRIBUTE',
         `${owner} has no '${name}'. Available: ${listOf(available)}${hint}`,
         location,
+        'error',
+        hint === '' ? this.renameFix(name, meant, location) : this.outdentFix(location, end),
       );
       return { property: undefined, inner: unresolved };
     }
@@ -763,6 +670,9 @@ class Validation {
   // A request left out is an empty one, which must still give the entries
   // its schema requires.
   private checkMissingRequests(node: Node, schema: ManifestSchema): void {
+    if (node.incomplete) {
+      return;
+    }
     for (const [name, property] of Object.entries(schema.properties ?? {})) {
       const of = property['x-tessere']?.requestOf;
       if (of === undefined || node.attributes.some((attribute) => attribute.name === name)) {
@@ -863,61 +773,62 @@ class Validation {
     if (type !== undefined && isAccepted(selectors, node.name, type)) {
       return type;
     }
-    const accepted = listOf(this.acceptedTypes(selectors, place));
+    const names = acceptedTypes(selectors, place.types);
+    const accepted = listOf(names);
+    const fixes = this.renameFix(node.name, names, node.location);
     if (type === undefined) {
-      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${node.name}'. Accepted here: ${accepted}`, node.location);
+      this.report(
+        'DSL_UNKNOWN_TYPE',
+        `Unknown type '${node.name}'. Accepted here: ${accepted}`,
+        node.location,
+        'error',
+        fixes,
+      );
     } else {
       this.report(
         'DSL_TYPE_NOT_ACCEPTED',
         `${node.name} is not accepted here. Accepted here: ${accepted}`,
         node.location,
+        'error',
+        fixes,
       );
     }
     return undefined;
   }
 
-  // The names a block could use here, without those hidden by a nearer type.
-  private acceptedTypes(selectors: readonly ComponentSelector[], place: Place): Set<string> {
-    const seen = new Set<string>();
-    const accepted = new Set<string>();
-    for (const table of place.types) {
-      for (const [name, type] of Object.entries(table)) {
-        if (seen.has(name)) {
-          continue;
-        }
-        seen.add(name);
-        if (isAccepted(selectors, name, type)) {
-          accepted.add(name);
-        }
-      }
-    }
-    return accepted;
-  }
-
+  // What a block's parentheses hold, against what its type takes there
+  // (DSL-040, DSL-107, DSL-109). A block that lost an entry may have lost its
+  // id too (DSL-101).
   private checkId(node: Node, type: ManifestType, member?: Member): void {
-    const { id } = type;
-    if (isReferenceRule(id)) {
-      if (node.reference && node.id !== null) {
-        this.checkTarget(node.id, id.reference, node.location);
-      } else {
-        this.report(
-          'DSL_ID_REQUIRED',
-          `${node.name} refers to a ${id.reference} by its id, as in ${node.name}(@my-id)`,
-          node.location,
-        );
-      }
-    } else if ((id === 'required' || member?.idRequired === true) && node.id === null) {
-      this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id)`, node.location);
-    } else if (id === 'none' && node.id !== null) {
-      this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
-    }
-    const reserved = type.schema['x-tessere']?.reservedIds;
-    if (node.id !== null && !node.reference && reserved?.includes(node.id) === true) {
-      this.report(
-        'DSL_INVALID_VALUE',
-        `${node.name} cannot have the id '${node.id}', which is reserved: ${listOf(reserved)}`,
-        node.location,
-      );
+    const taken = idTakenBy(type, member?.idRequired === true);
+    switch (taken.kind) {
+      case 'reference':
+        if (node.reference && node.id !== null) {
+          this.checkTarget(node.id, taken.reference, node.location, node.idLocation);
+        } else if (!node.incomplete) {
+          this.report(
+            'DSL_ID_REQUIRED',
+            `${node.name} refers to a ${taken.reference} by its id, as in ${node.name}(@my-id)`,
+            node.location,
+          );
+        }
+        return;
+      case 'none':
+        if (node.id !== null) {
+          this.report('DSL_ID_REQUIRED', `${node.name} does not take an id`, node.location);
+        }
+        return;
+      case 'id':
+        if (taken.required && node.id === null && !node.incomplete) {
+          this.report('DSL_ID_REQUIRED', `${node.name} needs an id, as in ${node.name}(my-id)`, node.location);
+        }
+        if (node.id !== null && !node.reference && taken.reserved.includes(node.id)) {
+          this.report(
+            'DSL_INVALID_VALUE',
+            `${node.name} cannot have the id '${node.id}', which is reserved: ${listOf(taken.reserved)}`,
+            node.location,
+          );
+        }
     }
   }
 
@@ -968,16 +879,31 @@ class Validation {
     place: Place,
     location: SourceLocation | null,
     hint: string,
+    end: Position | null,
   ): void {
     const children = Object.entries(schema.properties ?? {}).flatMap(([each, property]) =>
       /^[A-Z]/.test(each) && formOf(each, property) === 'block' ? [each] : [],
     );
-    const members = inlineCollections(schema).flatMap(([, property]) => [...this.membersOf(property, place)]);
-    const accepted = listOf(new Set([...children, ...members]));
+    const members = inlineCollections(schema).flatMap(([, property]) => [...membersOf(property, place.types)]);
+    const names = new Set([...children, ...members]);
+    const accepted = listOf(names);
+    const fixes = hint === '' ? this.renameFix(name, names, location) : this.outdentFix(location, end);
     if (findType(place.types, name) === undefined) {
-      this.report('DSL_UNKNOWN_TYPE', `Unknown type '${name}'. Accepted here: ${accepted}${hint}`, location);
+      this.report(
+        'DSL_UNKNOWN_TYPE',
+        `Unknown type '${name}'. Accepted here: ${accepted}${hint}`,
+        location,
+        'error',
+        fixes,
+      );
     } else {
-      this.report('DSL_TYPE_NOT_ACCEPTED', `${name} is not accepted here. Accepted here: ${accepted}${hint}`, location);
+      this.report(
+        'DSL_TYPE_NOT_ACCEPTED',
+        `${name} is not accepted here. Accepted here: ${accepted}${hint}`,
+        location,
+        'error',
+        fixes,
+      );
     }
   }
 
@@ -996,44 +922,11 @@ class Validation {
     return `. ${blockLabel(container.node)} takes ${form === 'attribute' ? `'${name}'` : name}: is it indented one level too deep?`;
   }
 
-  // Whether a block of this schema takes an entry written in this form: as a
-  // property of its own, or as a block of one of its inline collections. A
-  // child and a collection are written alike (DSL-043).
-  private takes(schema: ManifestSchema | undefined, place: Place, name: string, form: Form): boolean {
-    if (schema === undefined || place.unresolved) {
-      return false;
-    }
-    if (schema.properties !== undefined && Object.hasOwn(schema.properties, name)) {
-      const property = propertyOf(schema, name);
-      if (isInline(property)) {
-        return false;
-      }
-      const expected = formOf(name, property);
-      return form === 'attribute' ? expected === 'attribute' : expected !== 'attribute';
-    }
-    return (
-      form === 'block' &&
-      !place.data &&
-      inlineCollections(schema).some(([, property]) => this.membersOf(property, place).has(name))
-    );
-  }
-
-  // The names of the blocks a collection can hold: the types its items accept,
-  // or Schema for a collection of named schemas.
-  private membersOf(property: ManifestSchema | undefined, place: Place): Set<string> {
-    const items = property?.items;
-    if (items?.['x-tessere']?.schema !== undefined) {
-      return new Set([SCHEMA_BLOCK]);
-    }
-    const selectors = selectorsOf(items);
-    return selectors === undefined ? new Set() : this.acceptedTypes(selectors, place);
-  }
-
   // A block of an inline collection, for a message: the first one written in
   // the collection, or one of a type it accepts.
   private exampleOf(name: string, property: ManifestSchema | undefined, place: Place, entry?: Node): string {
     const block = entry?.children.find((each) => each.kind === NodeKind.Instance);
-    const type = block?.name ?? [...this.membersOf(property, place)][0] ?? name;
+    const type = block?.name ?? [...membersOf(property, place.types)][0] ?? name;
     return `${type}(${block?.id ?? 'my-id'})`;
   }
 
@@ -1057,15 +950,18 @@ class Validation {
     }
   }
 
+  // A block an entry of which couldn't be read may have what it seems to
+  // lack (DSL-101): only what it has too much of is reported.
   private checkRequired(node: Node, schema: ManifestSchema, place: Place): void {
     const present = new Set([...node.attributes, ...node.children].map(({ name }) => name));
+    const complete = !node.incomplete;
     for (const name of schema.required ?? []) {
-      if (present.has(name)) {
+      if (present.has(name) || !complete) {
         continue;
       }
       const property = propertyOf(schema, name);
       if (isInline(property)) {
-        const members = listOf(this.membersOf(property, place));
+        const members = listOf(membersOf(property, place.types));
         this.report('DSL_MISSING_REQUIRED', `${node.name} needs at least one of: ${members}`, node.location);
         continue;
       }
@@ -1078,7 +974,7 @@ class Validation {
     const exclusive = options?.exactlyOne ?? options?.atMostOne;
     if (exclusive !== undefined) {
       const given = exclusive.filter((name) => present.has(name));
-      if (given.length === 0 && options?.exactlyOne !== undefined) {
+      if (given.length === 0 && options?.exactlyOne !== undefined && complete) {
         this.report('DSL_MISSING_REQUIRED', `${node.name} needs one of: ${listOf(exclusive)}`, node.location);
       } else if (given.length > 1) {
         this.report(
@@ -1092,7 +988,7 @@ class Validation {
     // Entries of which the block gives at least one, such as a validator's
     // parts and its condition.
     const some = options?.atLeastOne;
-    if (some !== undefined && !some.some((name) => present.has(name))) {
+    if (some !== undefined && !some.some((name) => present.has(name)) && complete) {
       this.report('DSL_MISSING_REQUIRED', `${node.name} needs at least one of: ${listOf(some)}`, node.location);
     }
   }
@@ -1132,11 +1028,14 @@ class Validation {
 
   // The blocks of an inline collection have no collection to point to, so
   // their count is reported at the block that holds them, naming the types.
+  // A collection a block of which couldn't be read may have more blocks
+  // than it seems to (DSL-101): only too many are reported.
   private checkItemCount(collection: Node, property: ManifestSchema | undefined, owner: Node, place: Place): void {
     const { name, location, children } = collection;
-    const { minItems, maxItems } = property ?? {};
+    const { maxItems } = property ?? {};
+    const minItems = collection.incomplete ? undefined : property?.minItems;
     if (collection.inline) {
-      const members = listOf(this.membersOf(property, place));
+      const members = listOf(membersOf(property, place.types));
       if (minItems !== undefined && children.length < minItems) {
         this.report('DSL_INVALID_VALUE', `${owner.name} needs at least ${minItems} of: ${members}`, owner.location);
       }
@@ -1423,19 +1322,21 @@ class Validation {
     this.report('DSL_DUPLICATE_ID', `The id '${id}' is already used by another definition`, location);
   }
 
+  // `valueAt` is where a value written after `=` is, for a fix.
   private visitValue(
     value: AttributeValue,
     schema: ManifestSchema | undefined,
     place: Place,
     path: string,
     location: SourceLocation | null,
+    valueAt: SourceLocation | null = null,
   ): void {
     if (value instanceof Expression) {
       if (this.isExpressionAllowed(place, path, value.location)) {
         this.checkExpression(value, place);
       }
     } else if (value instanceof Template) {
-      this.checkSchema(value, schema, place, path, location);
+      this.checkSchema(value, schema, place, path, location, valueAt);
       if (this.isExpressionAllowed(place, path, location)) {
         for (const part of value.parts) {
           if (part instanceof Expression) {
@@ -1452,7 +1353,7 @@ class Validation {
     } else if (!place.unresolved && schema?.['x-tessere']?.reference !== undefined) {
       this.report('DSL_INVALID_VALUE', `'${path}' must be a reference, as in @my-id`, location);
     } else {
-      this.checkSchema(value, schema, place, path, location);
+      this.checkSchema(value, schema, place, path, location, valueAt);
       if (!place.unresolved && schema?.['x-tessere']?.events === true) {
         this.checkEventNames(value, path, location);
       }
@@ -1525,8 +1426,11 @@ class Validation {
     location: SourceLocation | null,
   ): void {
     const keys = new Set(value.entries.map(({ name }) => name));
+    // An object an entry of which couldn't be read may have the keys it
+    // seems to lack (DSL-101).
+    const complete = !value.incomplete;
     for (const required of schema.required ?? []) {
-      if (keys.has(required)) {
+      if (keys.has(required) || !complete) {
         continue;
       }
       this.report('DSL_MISSING_REQUIRED', `'${path}' is missing '${required}'`, location);
@@ -1537,7 +1441,7 @@ class Validation {
     const exclusive = options?.exactlyOne ?? options?.atMostOne;
     if (exclusive !== undefined) {
       const given = exclusive.filter((name) => keys.has(name));
-      if (given.length === 0 && options?.exactlyOne !== undefined) {
+      if (given.length === 0 && options?.exactlyOne !== undefined && complete) {
         this.report('DSL_MISSING_REQUIRED', `'${path}' needs one of: ${listOf(exclusive)}`, location);
       } else if (given.length > 1) {
         this.report(
@@ -1548,7 +1452,7 @@ class Validation {
       }
     }
     const some = options?.atLeastOne;
-    if (some !== undefined && !some.some((name) => keys.has(name))) {
+    if (some !== undefined && !some.some((name) => keys.has(name)) && complete) {
       this.report('DSL_MISSING_REQUIRED', `'${path}' needs at least one of: ${listOf(some)}`, location);
     }
     for (const entry of value.entries) {
@@ -1563,6 +1467,8 @@ class Validation {
         'DSL_INVALID_VALUE',
         `'${path}' has no '${entry.name}'. Available: ${listOf(available)}`,
         entry.location ?? location,
+        'error',
+        this.renameFix(entry.name, available, entry.location),
       );
     }
   }
@@ -1573,14 +1479,34 @@ class Validation {
     place: Place,
     path: string,
     location: SourceLocation | null,
+    valueAt: SourceLocation | null = null,
   ): void {
     if (place.unresolved || schema === undefined) {
       return;
     }
     const problem = valueProblem(value, schema);
     if (problem !== null) {
-      this.report('DSL_INVALID_VALUE', `'${path}' ${problem}`, location);
+      this.report(
+        'DSL_INVALID_VALUE',
+        `'${path}' ${problem}`,
+        location,
+        'error',
+        this.valueFix(value, schema, valueAt),
+      );
     }
+  }
+
+  // The fix that changes a string that its schema's enum doesn't hold to the
+  // value of the enum it was probably meant to be, written at `at`.
+  private valueFix(value: AttributeValue, schema: ManifestSchema, at: SourceLocation | null): Fix[] {
+    const values = (schema.enum ?? []).filter((each): each is string => typeof each === 'string');
+    if (typeof value !== 'string' || !/^["']/.test(value) || values.length === 0 || at === null) {
+      return [];
+    }
+    const meant = closest(unquote(value), values);
+    return meant === undefined
+      ? []
+      : [{ title: `Change to ${JSON.stringify(meant)}`, edits: [{ location: at, text: JSON.stringify(meant) }] }];
   }
 
   private isExpressionAllowed(place: Place, path: string, location: SourceLocation | null): boolean {
@@ -1645,7 +1571,7 @@ class Validation {
       this.checkNestedTarget(reference, expected, options.within);
       return;
     }
-    this.checkTarget(reference.id, expected, reference.location);
+    this.checkTarget(reference.id, expected, reference.location, idIn(reference.location));
   }
 
   // A reference `within` a definition resolves to a block of the kind
@@ -1698,7 +1624,13 @@ class Validation {
 
   // A reference resolves to a definition directly in the root's collections,
   // of the kind expected (DSL-060, DSL-062).
-  private checkTarget(id: string, expected: string | undefined, location: SourceLocation | null): void {
+  // `at` is where the id is written, without its `@`.
+  private checkTarget(
+    id: string,
+    expected: string | undefined,
+    location: SourceLocation | null,
+    at: SourceLocation | null = null,
+  ): void {
     const definition = this.definitions.get(id);
     if (definition === undefined) {
       const candidates = [...this.definitions]
@@ -1708,6 +1640,8 @@ class Validation {
         'DSL_UNRESOLVED_REFERENCE',
         `Nothing is defined with the id '${id}'. Available: ${listOf(candidates)}`,
         location,
+        'error',
+        this.renameFix(id, candidates, at),
       );
     } else if (expected !== undefined && definition.kind !== undefined && definition.kind !== expected) {
       this.report(
@@ -1736,11 +1670,9 @@ class Validation {
 
   private checkExpression(expression: Expression, place: Place): void {
     const { location } = expression;
-    const name = expression.engine ?? this.engines.default;
-    const engine = Object.hasOwn(this.engines.engines, name) ? this.engines.engines[name] : undefined;
+    const engine = engineOf(expression, this.engines);
     if (engine === undefined) {
-      const available = listOf(Object.keys(this.engines.engines));
-      this.report('DSL_INVALID_EXPRESSION', `Unknown expression engine '${name}'. Available: ${available}`, location);
+      this.diagnostics.push(unknownEngine(expression, this.engines));
       return;
     }
 
@@ -1748,8 +1680,9 @@ class Validation {
     const given = place.timing === 'instantiation' ? place.instantiationScope : place.scope;
     const scope = place.unresolved ? undefined : [CONFIG, ...new Set(given)];
     const { errors, warnings, reads, readsComplete, deterministic } = engine.check(expression.source, scope);
-    for (const { message } of errors) {
-      this.report('DSL_INVALID_EXPRESSION', `Invalid expression: ${message}`, location);
+    // An engine's errors are where it finds them in the expression.
+    for (const error of errors) {
+      this.report('DSL_INVALID_EXPRESSION', `Invalid expression: ${error.message}`, locationIn(expression, error));
     }
     for (const { message } of warnings) {
       this.report('DSL_EXPRESSION_WARNING', message, location, 'warning');

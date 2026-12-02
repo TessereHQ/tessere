@@ -168,18 +168,18 @@ npm run vsix
 code --install-extension packages/vscode/tessere-0.1.0.vsix
 ```
 
-It checks scripts as you type, as `tessere validate` does, and shows each problem where it is, with its code. A file is checked as part of the scripts that import it, and a test file as `tessere test` checks it. It checks them against the distribution your project uses, so your organization's own components are checked as the standard ones are. To find it, it looks for:
+It checks scripts as you type, as `tessere validate` does, and underlines each problem over what it concerns, with its code. A syntax error doesn't hide the others: every problem shows at once. A file is checked as part of the scripts that import it, and a test file as `tessere test` checks it. It checks them against the distribution your project uses, so your organization's own components are checked as the standard ones are. To find it, it looks for:
 
 1. **the `tessere` command that the `tessere.path` setting names**, or the Docker image that `tessere.image` names;
 2. **your project's own `tessere`**, from the script's folder up to the workspace folder: a `./tessere` script, such as a copy of the Docker script, or `node_modules/.bin/tessere`, a distribution installed in the project with npm;
 3. **the `tessere` on your `PATH`**;
 4. **the Standard Distribution**, which the extension has built in, so that it works with nothing else installed.
 
-Hold the pointer over a block's type, a child, a collection or an attribute to see what it is and what can go below it, from the distribution's manifests.
+As you type, it offers what may be written where you are: the entries a block doesn't have yet, the required ones first; the types a collection holds; the values an attribute takes after its `=`, such as `"GET"`, `true`, or `@` and the id of a definition of the right kind; and the files an `import` can name. Choosing a block writes its required entries below it. Hold the pointer over a block's type, a child, a collection or an attribute to see what it is and what can go below it, and over a reference such as `@check` to see what it refers to. All of this comes from the distribution's manifests, so your own components are offered and documented as the standard ones are. The Outline view and the breadcrumbs list the blocks of the file. Go to Definition on a reference, such as `@quote`, opens what it refers to, in whichever file it is, and Find All References lists where an id is used; the paths of imports and of `%file(...)%` placeholders are links. A quick fix makes the fix the DSL suggests for a problem, such as the name you meant to write. `tessere components --type HttpListener` prints in a terminal what the hover shows.
 
 It runs that `tessere` once, as `tessere components --json`, and keeps what it prints. The status bar shows the distribution, and clicking it chooses another. In a workspace you haven't trusted, it runs nothing that the workspace provides.
 
-> **Not available yet.** Completion and debugging in the editor are planned. Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed.
+> **Not available yet.** Debugging in the editor is planned.
 
 ## Running a service
 

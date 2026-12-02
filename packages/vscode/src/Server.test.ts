@@ -9,7 +9,7 @@ import type { Connection } from 'vscode-languageserver/node';
 import { createProtocolConnection } from 'vscode-languageserver-protocol/node';
 import type { Diagnostic, ProtocolConnection, PublishDiagnosticsParams } from 'vscode-languageserver-protocol/node';
 import { DIAGNOSTICS_HELP, DISTRIBUTION_REQUEST, DISTRIBUTIONS_CHANGED } from './Protocol';
-import { diagnosticOf, importAt, rangeAt, startServer } from './Server';
+import { diagnosticOf, rangeAt, startServer } from './Server';
 
 // The language server, run in the test's process and driven over a pair of
 // streams by a client of the protocol's own library, so that the real library
@@ -29,7 +29,28 @@ const EXPORT = {
           Project: {
             kind: 'project',
             id: 'none',
-            schema: { type: 'object', properties: { title: { type: 'string' } }, additionalProperties: false },
+            schema: {
+              type: 'object',
+              properties: {
+                title: { type: 'string' },
+                Workflows: {
+                  type: 'array',
+                  items: { 'x-tessere': { component: { kind: 'workflow' } } },
+                  'x-tessere': { inline: true },
+                },
+              },
+              additionalProperties: false,
+            },
+          },
+          Workflow: {
+            kind: 'workflow',
+            id: 'required',
+            description: 'Steps that run in order.',
+            schema: {
+              type: 'object',
+              properties: { next: { 'x-tessere': { reference: 'workflow' } } },
+              additionalProperties: false,
+            },
           },
         },
       },
@@ -99,7 +120,7 @@ describe('the language server', () => {
     });
     const [problem] = await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
     expect(problem).toMatchObject({
-      range: { start: { line: 2, character: 2 }, end: { line: 2, character: 8 } },
+      range: { start: { line: 2, character: 2 }, end: { line: 2, character: 17 } },
       severity: 1,
       code: 'DSL_UNKNOWN_ATTRIBUTE',
       codeDescription: { href: DIAGNOSTICS_HELP },
@@ -148,7 +169,7 @@ describe('hovers', () => {
       contents: {
         kind: 'markdown',
         value:
-          '**Project** · project · `@acme/project`\n\n---\n\n&nbsp;\n\n| Attributes | Description |\n| :--- | :--- |\n| **`title?`** | string |',
+          '**Project** · project · `@acme/project`\n\n---\n\n&nbsp;\n\n| Children | Form | Description |\n| :--- | :--- | :--- |\n| **`Workflows?`** | blocks in its body | `Workflow` |\n\n---\n\n&nbsp;\n\n| Attributes | Description |\n| :--- | :--- |\n| **`title?`** | string |',
       },
       range: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
     });
@@ -161,6 +182,233 @@ describe('hovers', () => {
         position: { line: 0, character: 0 },
       }),
     ).toBeNull();
+  });
+});
+
+describe('completion', () => {
+  it('offers what may be written at a position, as snippets, documented when the editor asks', async () => {
+    const file = join(dir, 'index.tess');
+    const text = 'Project\n  title = "Shop"\n  Workflow(a)\n    next = @\n  Workflow(b)\n  \n';
+    await writeFile(file, text);
+    const uri = pathToFileURL(file).href;
+    await client.sendNotification('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'tessere', version: 1, text },
+    });
+    const references = await client.sendRequest<{ label: string; textEdit: unknown }[]>('textDocument/completion', {
+      textDocument: { uri },
+      position: { line: 3, character: 12 },
+    });
+    expect(references.map(({ label, textEdit }) => [label, textEdit])).toEqual([
+      ['@a', { range: { start: { line: 3, character: 11 }, end: { line: 3, character: 12 } }, newText: '@a' }],
+      ['@b', { range: { start: { line: 3, character: 11 }, end: { line: 3, character: 12 } }, newText: '@b' }],
+    ]);
+
+    const entries = await client.sendRequest<Record<string, unknown>[]>('textDocument/completion', {
+      textDocument: { uri },
+      position: { line: 5, character: 2 },
+    });
+    const workflow = entries.find(({ label }) => label === 'Workflow');
+    expect(workflow).toMatchObject({
+      kind: 7,
+      detail: 'workflow · in Workflows',
+      textEdit: { newText: 'Workflow(${1:id})' },
+      insertTextFormat: 2,
+      insertTextMode: 2,
+    });
+    expect(await client.sendRequest('completionItem/resolve', workflow)).toMatchObject({
+      documentation: { kind: 'markdown', value: expect.stringContaining('Steps that run in order.') },
+    });
+  });
+
+  it('describes the definition a reference refers to', async () => {
+    const file = join(dir, 'index.tess');
+    const text = 'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n';
+    await writeFile(file, text);
+    const uri = pathToFileURL(file).href;
+    await client.sendNotification('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'tessere', version: 1, text },
+    });
+    expect(
+      await client.sendRequest('textDocument/hover', { textDocument: { uri }, position: { line: 2, character: 12 } }),
+    ).toEqual({
+      contents: {
+        kind: 'markdown',
+        value: `**@b** · \`Workflow(b)\` · workflow\n\nDefined on [line 4 of \`index.tess\`](${uri}#L4,3).`,
+      },
+      range: { start: { line: 2, character: 11 }, end: { line: 2, character: 13 } },
+    });
+  });
+});
+
+describe('navigation', () => {
+  // Opens a file of the project with this text, and gives its URI.
+  async function open(name: string, text: string): Promise<string> {
+    const file = join(dir, name);
+    await writeFile(file, text);
+    const uri = pathToFileURL(file).href;
+    await client.sendNotification('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'tessere', version: 1, text },
+    });
+    return uri;
+  }
+
+  it('goes from a reference to the definition it names, and from an import to its file', async () => {
+    await writeFile(join(dir, 'other.tess'), 'Workflow(c)\n');
+    const uri = await open(
+      'index.tess',
+      'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n  import "./other.tess"\n',
+    );
+    expect(
+      await client.sendRequest('textDocument/definition', {
+        textDocument: { uri },
+        position: { line: 2, character: 13 },
+      }),
+    ).toEqual([{ uri, range: { start: { line: 3, character: 2 }, end: { line: 3, character: 13 } } }]);
+    expect(
+      await client.sendRequest('textDocument/definition', {
+        textDocument: { uri },
+        position: { line: 4, character: 12 },
+      }),
+    ).toEqual([
+      {
+        uri: pathToFileURL(join(dir, 'other.tess')).href,
+        range: { start: { line: 0, character: 0 }, end: { line: 0, character: 0 } },
+      },
+    ]);
+    expect(
+      await client.sendRequest('textDocument/definition', {
+        textDocument: { uri },
+        position: { line: 1, character: 3 },
+      }),
+    ).toEqual([]);
+  });
+
+  it('finds the references to an id, and the blocks that have it if asked', async () => {
+    // A block of another type with the same id is not what the references name.
+    const uri = await open(
+      'index.tess',
+      'Project\n  Workflow(a)\n    next = @b\n  Workflow(b)\n    next = @b\n  Other(b)\n',
+    );
+    const range = (line: number, from: number, to: number) => ({
+      start: { line, character: from },
+      end: { line, character: to },
+    });
+    expect(
+      await client.sendRequest('textDocument/references', {
+        textDocument: { uri },
+        position: { line: 3, character: 11 },
+        context: { includeDeclaration: true },
+      }),
+    ).toEqual([
+      { uri, range: range(3, 11, 12) },
+      { uri, range: range(2, 12, 13) },
+      { uri, range: range(4, 12, 13) },
+    ]);
+    expect(
+      await client.sendRequest('textDocument/references', {
+        textDocument: { uri },
+        position: { line: 2, character: 12 },
+        context: { includeDeclaration: false },
+      }),
+    ).toHaveLength(2);
+  });
+
+  it('links the files that imports and file placeholders name', async () => {
+    const uri = await open('index.tess', 'Project\n  import "./other.tess"\n  page = %file("page.html")%\n');
+    expect(await client.sendRequest('textDocument/documentLink', { textDocument: { uri } })).toEqual([
+      {
+        range: { start: { line: 1, character: 10 }, end: { line: 1, character: 22 } },
+        target: pathToFileURL(join(dir, 'other.tess')).href,
+      },
+      {
+        range: { start: { line: 2, character: 16 }, end: { line: 2, character: 25 } },
+        target: pathToFileURL(join(dir, 'page.html')).href,
+      },
+    ]);
+  });
+
+  it('marks the keys of objects that the grammar would read as blocks', async () => {
+    const uri = await open('index.tess', 'Project\n  data\n    Customer\n      name = "Ada"\n');
+    expect(await client.sendRequest('textDocument/semanticTokens/full', { textDocument: { uri } })).toMatchObject({
+      data: [2, 4, 8, 0, 0],
+    });
+  });
+
+  it('offers the fixes the DSL suggests as quick fixes', async () => {
+    const uri = await open('index.tess', 'Project\n  titel = "Shop"\n');
+    const [problem] = await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
+    expect(problem?.data).toEqual({
+      fixes: [
+        {
+          title: "Change to 'title'",
+          changes: {
+            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } }, newText: 'title' }],
+          },
+        },
+      ],
+    });
+    expect(
+      await client.sendRequest('textDocument/codeAction', {
+        textDocument: { uri },
+        range: problem?.range,
+        context: { diagnostics: [problem] },
+      }),
+    ).toEqual([
+      {
+        title: "Change to 'title'",
+        kind: 'quickfix',
+        diagnostics: [problem],
+        edit: {
+          changes: {
+            [uri]: [{ range: { start: { line: 1, character: 2 }, end: { line: 1, character: 7 } }, newText: 'title' }],
+          },
+        },
+        isPreferred: true,
+      },
+    ]);
+  });
+});
+
+describe('outlines', () => {
+  it('list the blocks of a file, with what each is, as far as the file can be read', async () => {
+    const file = join(dir, 'index.tess');
+    const text = 'Project\n  title = ?\n  Unknown(x)\n    Inner\n';
+    await writeFile(file, text);
+    const uri = pathToFileURL(file).href;
+    await client.sendNotification('textDocument/didOpen', {
+      textDocument: { uri, languageId: 'tessere', version: 1, text },
+    });
+    expect(await client.sendRequest('textDocument/documentSymbol', { textDocument: { uri } })).toEqual([
+      {
+        name: 'Project',
+        detail: 'project',
+        kind: 5,
+        range: { start: { line: 0, character: 0 }, end: { line: 3, character: 9 } },
+        selectionRange: { start: { line: 0, character: 0 }, end: { line: 0, character: 7 } },
+        children: [
+          {
+            name: 'Unknown(x)',
+            kind: 19,
+            range: { start: { line: 2, character: 2 }, end: { line: 3, character: 9 } },
+            selectionRange: { start: { line: 2, character: 2 }, end: { line: 2, character: 12 } },
+            children: [
+              {
+                name: 'Inner',
+                kind: 19,
+                range: { start: { line: 3, character: 4 }, end: { line: 3, character: 9 } },
+                selectionRange: { start: { line: 3, character: 4 }, end: { line: 3, character: 9 } },
+                children: [],
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+    expect(
+      await client.sendRequest('textDocument/documentSymbol', {
+        textDocument: { uri: pathToFileURL(join(dir, 'closed.tess')).href },
+      }),
+    ).toEqual([]);
   });
 });
 
@@ -177,7 +425,7 @@ describe('the files the server reads', () => {
     const [problem] = await diagnosticsOf(uri, (diagnostics) => diagnostics.length > 0);
     expect(problem?.code).toBe('DSL_IMPORT');
     expect(problem?.message).toContain('is not a file');
-    expect(problem?.range.start).toEqual({ line: 2, character: 9 });
+    expect(problem?.range).toEqual({ start: { line: 2, character: 2 }, end: { line: 2, character: 22 } });
   });
 
   it('checks the open files again when files change, and follows the workspace folders', async () => {
@@ -216,24 +464,20 @@ describe('diagnostics', () => {
     expect(rangeAt(text, 3, 8)).toEqual({ start: { line: 3, character: 8 }, end: { line: 3, character: 8 } });
   });
 
-  it('show the problem of an import at its path', () => {
-    const text = 'Project\n  // import "x.tess"\n  import "workflows/quote.tess"\n';
-    expect(importAt(text, '/p/index.tess', '/p/workflows/quote.tess')).toEqual({ line: 2, column: 9 });
-    expect(importAt(text, '/p/index.tess', '/p/other.tess')).toBeUndefined();
-    expect(
-      diagnosticOf(
-        {
-          severity: 'error',
-          code: 'DSL_IMPORT',
-          message: 'Cannot read file',
-          file: '/p/index.tess',
-          line: 0,
-          column: 0,
-          imports: '/p/workflows/quote.tess',
-        },
-        text,
-      ).range,
-    ).toEqual({ start: { line: 2, character: 9 }, end: { line: 2, character: 31 } });
+  it('cover the range the DSL gives a problem', () => {
+    const problem = {
+      severity: 'error',
+      code: 'DSL_UNKNOWN_TYPE',
+      message: "Unknown type 'Rute'",
+      file: '/p/index.tess',
+      line: 2,
+      column: 4,
+      end: { line: 2, column: 11 },
+    } as const;
+    expect(diagnosticOf(problem, 'Project\n  Routes\n    Rute(a)\n').range).toEqual({
+      start: { line: 2, character: 4 },
+      end: { line: 2, character: 11 },
+    });
   });
 
   it('give a note of the extension’s own no code', () => {

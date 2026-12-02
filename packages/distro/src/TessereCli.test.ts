@@ -583,6 +583,24 @@ describe('tessere components (CLI-003)', () => {
     expect(listing).toMatch(/^workflow$/m);
   });
 
+  it('shows the documentation of a type with --type, as an editor shows it over a block of it', async () => {
+    expect(await main(distribution, ['components', '--type', 'HttpListener'])).toBe(0);
+    const [shown = ''] = output.results;
+    expect(shown.split('\n')[0]).toBe('HttpListener · listener · @tessere/listener-http');
+    expect(shown).toContain('Receives HTTP requests and routes them to workflows.');
+    expect(shown).toMatch(/^Children +Form +Description$/m);
+    expect(shown).toMatch(/^ {2}Routes! +collection +Route, at least 1/m);
+    expect(await main(distribution, ['components', '--type', 'Route'])).toBe(0);
+    expect(output.results.at(-1)?.split('\n')[0]).toBe('Route · route · @tessere/listener-http');
+  });
+
+  it('says when the distribution has no such type', async () => {
+    expect(await main(distribution, ['components', '--type', 'Nothing'])).toBe(1);
+    expect(output.errors).toEqual([
+      "@tessere/test-distribution has no type 'Nothing': tessere components lists those it has",
+    ]);
+  });
+
   it("prints the distribution's export with --json, for tools such as editors (DIST-005)", async () => {
     expect(await main(distribution, ['components', '--json', '--quiet'])).toBe(0);
     expect(output.results).toHaveLength(1);

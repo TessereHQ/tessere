@@ -1,6 +1,86 @@
-import type { ComponentSelector, IdReferenceRule, IdRule, ManifestType, TypeTable } from '@tessere/manifest';
+import { propertyOf, selectorsOf } from '@tessere/manifest';
+import type {
+  ComponentSelector,
+  IdReferenceRule,
+  IdRule,
+  ManifestSchema,
+  ManifestType,
+  TypeTable,
+} from '@tessere/manifest';
 import { NodeKind } from './Node';
-import type { Node } from './Node';
+import type { Node, SourceLocation } from './Node';
+import { unquote } from './Values';
+
+/** A block that a script's references can refer to (DSL-062). */
+export type Definition = {
+  readonly node: Node;
+  /** The kind of its type, `schema` for a named schema, or undefined where the manifests don't describe it. */
+  readonly kind: string | undefined;
+  readonly type: ManifestType | undefined;
+};
+
+/** A definition of a script, as an editor shows it, such as where a reference leads. */
+export type ScriptDefinition = {
+  readonly id: string;
+  /** The block's type, as written, such as `Workflow`. */
+  readonly type: string;
+  /** Its type's kind, such as `workflow`, `schema` for a named schema, or undefined where the manifests don't say. */
+  readonly kind: string | undefined;
+  readonly location: SourceLocation | null;
+  /** What its `description` attribute says, if it has one. */
+  readonly description: string | undefined;
+};
+
+/**
+ * The definitions of a script, by id: the blocks with ids directly in the
+ * collections of its root block (DSL-062), once its collections are known
+ * (DSL-043, DSL-126), with the blocks whose id a definition before them
+ * already has.
+ *
+ * @param tables The type tables of the root block, nearest first.
+ */
+export function collectDefinitions(
+  root: Node,
+  rootSchema: ManifestSchema | undefined,
+  tables: readonly TypeTable[],
+): { definitions: Map<string, Definition>; repeated: Node[] } {
+  const definitions = new Map<string, Definition>();
+  const repeated: Node[] = [];
+  for (const collection of root.children) {
+    if (collection.kind !== NodeKind.Collection) {
+      continue;
+    }
+    const items = propertyOf(rootSchema, collection.name)?.items;
+    for (const member of collection.children) {
+      if (member.id === null || member.reference) {
+        continue;
+      }
+      if (definitions.has(member.id)) {
+        repeated.push(member);
+        continue;
+      }
+      if (items?.['x-tessere']?.schema !== undefined) {
+        definitions.set(member.id, { node: member, kind: 'schema', type: undefined });
+        continue;
+      }
+      const type = selectorsOf(items) ? findType(tables, member.name) : undefined;
+      definitions.set(member.id, { node: member, kind: type?.kind, type });
+    }
+  }
+  return { definitions, repeated };
+}
+
+/** A definition as an editor shows it. */
+export function scriptDefinitionOf(id: string, { node, kind }: Definition): ScriptDefinition {
+  const description = node.attributes.find(({ name }) => name === 'description')?.value;
+  return {
+    id,
+    type: node.name,
+    kind,
+    location: node.location,
+    description: typeof description === 'string' && /^["']/.test(description) ? unquote(description) : undefined,
+  };
+}
 
 /** Whether a type's id refers to a definition of a kind (DSL-107). */
 export function isReferenceRule(rule: IdRule): rule is IdReferenceRule {

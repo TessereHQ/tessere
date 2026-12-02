@@ -12,43 +12,87 @@ $defs:
   Matchers:
     type: object
     properties:
-      # Equal entirely: an object with exactly these keys, a list with
-      # exactly these entries.
-      equals: { x-tessere: { expression: instantiation } }
-      # Matched as an example: an object by the keys it gives.
-      like: { x-tessere: { expression: instantiation } }
-      # Equal to one of the values of the list.
-      oneOf: { type: array, x-tessere: { expression: instantiation } }
-      greaterThan: { type: number, x-tessere: { expression: instantiation } }
-      greaterThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
-      lessThan: { type: number, x-tessere: { expression: instantiation } }
-      lessThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
-      # A number that differs from this one by less than tolerance.
-      closeTo: { type: number, x-tessere: { expression: instantiation } }
-      tolerance: { type: number, minimum: 0, x-tessere: { expression: instantiation } }
-      # The number of entries of a list, or of characters of a text.
-      length: { type: integer, minimum: 0, x-tessere: { expression: instantiation } }
-      # A list with an entry that matches this as an example, or a text that
-      # holds this text.
-      contains: { x-tessere: { expression: instantiation } }
-      # A regular expression that must match the whole text, as a schema's
-      # pattern does (SCH-005).
-      matches: { type: string, x-tessere: { expression: instantiation } }
-      startsWith: { type: string, x-tessere: { expression: instantiation } }
-      endsWith: { type: string, x-tessere: { expression: instantiation } }
+      equals:
+        description: >-
+          Holds when the value is equal to this entirely: an object with exactly these keys, and a list with exactly
+          these entries, in order.
+        x-tessere: { expression: instantiation }
+      like:
+        description: 'Holds when the value matches this as an example: an object checks only the keys it gives.'
+        x-tessere: { expression: instantiation }
+      oneOf:
+        type: array
+        description: Holds when the value is equal to one of the values of this list.
+        x-tessere: { expression: instantiation }
+      greaterThan:
+        type: number
+        description: Holds when the value is a number greater than this.
+        x-tessere: { expression: instantiation }
+      greaterThanOrEqual:
+        type: number
+        description: Holds when the value is a number greater than or equal to this.
+        x-tessere: { expression: instantiation }
+      lessThan:
+        type: number
+        description: Holds when the value is a number less than this.
+        x-tessere: { expression: instantiation }
+      lessThanOrEqual:
+        type: number
+        description: Holds when the value is a number less than or equal to this.
+        x-tessere: { expression: instantiation }
+      closeTo:
+        type: number
+        description: Holds when the value is a number that differs from this by less than `tolerance`.
+        x-tessere: { expression: instantiation }
+      tolerance:
+        type: number
+        minimum: 0
+        description: 'How far the value may be from `closeTo`: it must differ by less than this. 0.005 if not given.'
+        x-tessere: { expression: instantiation }
+      length:
+        type: integer
+        minimum: 0
+        description: Holds when the value is a list with this many entries, or a text with this many characters.
+        x-tessere: { expression: instantiation }
+      contains:
+        description: >-
+          Holds when the value is a list with an entry that matches this as an example, or a text that holds this text.
+        x-tessere: { expression: instantiation }
+      # Matched as a schema's pattern is (SCH-005).
+      matches:
+        type: string
+        description: Holds when the value is a text that matches this regular expression as a whole, not only in part.
+        x-tessere: { expression: instantiation }
+      startsWith:
+        type: string
+        description: Holds when the value is a text that starts with this text.
+        x-tessere: { expression: instantiation }
+      endsWith:
+        type: string
+        description: Holds when the value is a text that ends with this text.
+        x-tessere: { expression: instantiation }
       type:
-        { enum: [string, number, integer, boolean, object, array, 'null'], x-tessere: { expression: instantiation } }
-      # Anything but undefined, with true; undefined, a key that is missing,
-      # with false.
-      defined: { type: boolean, x-tessere: { expression: instantiation } }
+        enum: [string, number, integer, boolean, object, array, 'null']
+        description: Holds when the value is of this type. A whole number is both an `integer` and a `number`.
+        x-tessere: { expression: instantiation }
+      defined:
+        type: boolean
+        description: >-
+          With `true`, holds when the value is anything but `undefined`; with `false`, when it is `undefined`, as a
+          missing key is.
+        x-tessere: { expression: instantiation }
     additionalProperties: false
 
-  # What a mock's call gives instead of an answer: the call fails with it.
+  # The error of a mock's call, which the calls of every mock share.
   Error:
     type: object
     properties:
-      message: { type: string }
-      code: { type: string }
+      message:
+        type: string
+        description: What the error says.
+      code:
+        type: string
+        description: The error's code, such as `ECONNREFUSED` or `FS_NOT_FOUND`.
     required: [message]
     additionalProperties: true
     x-tessere: { expression: instantiation }
@@ -58,49 +102,53 @@ types:
     kind: suite
     export: TestSuite
     description: Tests, and suites of tests, with the environment and the mocks they share.
-    # A suite nested in another needs an id, which the report names it by, and
-    # which --only can name; the test file's own needs none.
+    # A suite nested in another needs an id, which Tests requires; the test
+    # file's own needs none.
     id: optional
     schema:
       type: object
       properties:
-        # What the suite is about. The report names a file by its suite's,
-        # before its path, and a nested suite by its id and its description.
-        description: { type: string }
-        # The values of the environment variables and secrets that the
-        # script's placeholders read, in place of the machine's: the only ones
-        # they read. A suite's values replace those of the suites around it
-        # with the same names.
+        description:
+          type: string
+          description: >-
+            A note on what it is for, for those who read the script. The report shows it before the file's path, or, for
+            a nested suite, after its id.
         env:
           type: object
+          description: >-
+            Values of the environment variables and secrets that the script's placeholders read: the only ones they
+            read, never the machine's. A nested suite's replace those of the suites around it with the same names.
           additionalProperties: { type: string }
-        # Values of process that the script's Config reads in place of the
-        # machine's, such as cpus, so that a test gives the same result on
-        # every machine (CORE-045). Each must be one the distribution gives;
-        # the others are the machine's. A suite's values replace those of the
-        # suites around it with the same names.
+        # Given to the test's build as BuildOptions.process (CORE-045).
         process:
           type: object
+          description: >-
+            Values of `process` that the script's `Config` reads in place of the machine's, such as `cpus = 4`, so that
+            a test gives the same result on every machine. Each must be one the distribution gives, and the others stay
+            the machine's. A nested suite's replace those of the suites around it with the same names.
           additionalProperties: true
-        # Values by name that every test in the suite reads, at any depth, as
-        # fixtures.<name>, in its mocks, its calls and its expectations, so
-        # that a value is written once. A suite's or a test's replace those of
-        # the suites around it with the same names. Literals, or files.
         fixtures:
           type: object
+          description: >-
+            Values by name that the tests of the suite, at any depth, read as `fixtures.<name>` in their mocks, calls
+            and expectations, so that a value is written once. Each is a literal or a file, such as
+            `%json("fixtures/rates.json")%`, and a nested suite's replace those of the suites around it with the same
+            names.
           additionalProperties: true
-        # The mocks of every test in the suite, at any depth. A suite's or a
-        # test's mock of a definition that a suite around it mocks too adds
-        # its calls before those around it.
         Mocks:
+          description: >-
+            Mocks for every test in the suite, at any depth. For the same definition, a test's calls are tried first,
+            then those of each suite around it, from the innermost out.
           x-tessere:
             component: { type: Mocks }
             instantiationScope: [fixtures]
-        # The tests, and the suites nested in this one, written directly in
-        # it, as Test(my-test) and TestSuite(my-suite), in the order they run.
         Tests:
           type: array
           minItems: 1
+          description: >-
+            The tests, and the suites nested in this one, written directly in it as `Test(my-test)` and
+            `TestSuite(my-suite)`, in the order they run. Their ids name them in the report and in `--only`, and must
+            all differ, across the whole file.
           items:
             x-tessere:
               component: [{ type: Test }, { type: TestSuite }]
@@ -111,8 +159,6 @@ types:
       args: [$id, description, env, process, Mocks, Tests]
 
     types:
-      # One test: a call, of a workflow, one of its steps, an agent or a
-      # listener, and what it must give.
       Test:
         kind: test
         export: Test
@@ -121,34 +167,49 @@ types:
         schema:
           type: object
           properties:
-            description: { type: string }
-            # Environment variables of its own, which replace those of the
-            # file with the same names.
+            description:
+              type: string
+              description: >-
+                A note on what it is for, for those who read the script. The report shows it after the test's id.
             env:
               type: object
+              description: >-
+                The test's own values of environment variables and secrets, which replace those of the suites around it
+                with the same names.
               additionalProperties: { type: string }
-            # Values of process of its own, which replace those of the suites
-            # around it with the same names.
             process:
               type: object
+              description: >-
+                The test's own values of `process`, which replace those of the suites around it with the same names.
               additionalProperties: true
-            # Fixtures of its own, which replace those of the suites around it
-            # with the same names.
             fixtures:
               type: object
+              description: >-
+                The test's own fixtures, read as `fixtures.<name>`, which replace those of the suites around it with the
+                same names.
               additionalProperties: true
-            # Mocks of its own, whose calls are tried before those of the
-            # suites around it for the same definitions.
             Mocks:
+              description: >-
+                The test's own mocks, whose calls are tried before those of the suites around it for the same
+                definitions.
               x-tessere: { component: { type: Mocks } }
             Workflow:
+              description: >-
+                Runs a workflow of the script as a handler calls it, or one of its steps, as the test's call. A test has
+                exactly one call: `Workflow`, `Agent` or `Listener`.
               x-tessere: { component: { type: Workflow } }
             Agent:
+              description: >-
+                Runs an agent of the script, as the test's call. A test has exactly one call: `Workflow`, `Agent` or
+                `Listener`.
               x-tessere: { component: { type: Agent } }
             Listener:
+              description: >-
+                Sends a listener of the script one event, as the test's call. A test has exactly one call: `Workflow`,
+                `Agent` or `Listener`.
               x-tessere: { component: { type: Listener } }
-            # Without it, the call must complete.
             Expect:
+              description: What the call must give. Without it, the call must complete.
               x-tessere: { component: { type: Expect } }
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent, Listener] }
@@ -156,9 +217,6 @@ types:
           args: [$id, description, Workflow, Agent, Listener, Expect, $source]
 
         types:
-          # Runs a workflow of the script with params, as a handler calls it,
-          # or, with step, one of its steps, given the state the steps before
-          # it would leave.
           Workflow:
             kind: call
             export: WorkflowCall
@@ -167,24 +225,28 @@ types:
             schema:
               type: object
               properties:
-                # Checked against the workflow's Params, as a handler's are.
                 params:
+                  description: >-
+                    The parameters to run the workflow with, checked against its `Params` before any test runs.
                   x-tessere:
                     expression: instantiation
                     keysOf: { reference: $id, schema: Params }
-                # The id of one of its steps, at any depth.
-                step: { type: string }
-                # The values the steps before it would have stored, by their
-                # ids.
+                step:
+                  type: string
+                  description: >-
+                    The id of one of the workflow's steps, at any depth, to run that step alone, as the workflow would
+                    run it. Without it, the whole workflow runs.
                 state:
                   type: object
+                  description: >-
+                    The values that the steps before `step` would have stored, by their ids. Only those the step reads
+                    are needed, and `step` must be given too.
                   additionalProperties: true
                   x-tessere: { expression: instantiation }
               additionalProperties: false
             construct:
               args: [$id, $target, params, step, state]
 
-          # Runs an agent of the script with params.
           Agent:
             kind: call
             export: AgentCall
@@ -194,6 +256,7 @@ types:
               type: object
               properties:
                 params:
+                  description: The parameters to run the agent with, checked against its `Params` before any test runs.
                   x-tessere:
                     expression: instantiation
                     keysOf: { reference: $id, schema: Params }
@@ -201,8 +264,6 @@ types:
             construct:
               args: [$id, $target, params]
 
-          # Sends a listener of the script one event, which it handles as one
-          # from outside, without being started.
           Listener:
             kind: call
             export: ListenerCall
@@ -211,9 +272,12 @@ types:
             schema:
               type: object
               properties:
-                # Of the shape the listener's type declares (inject.event).
+                # Its shape is the inject.event of the listener's type.
                 event:
                   type: object
+                  description: >-
+                    The event to send, of the shape the listener's type takes, such as an HTTP request's `method` and
+                    `path`. The listener handles it as one from outside, without being started.
                   x-tessere:
                     expression: instantiation
                     schemaOf: { field: event }
@@ -222,8 +286,6 @@ types:
             construct:
               args: [$id, $target, event]
 
-          # What the call must give. Each value is an example: an object
-          # checks only the keys it gives.
           Expect:
             kind: test
             export: Expect
@@ -232,29 +294,48 @@ types:
             schema:
               type: object
               properties:
-                # How the call ended. completed if not given.
-                outcome: { enum: [completed, rejected, failed, skipped, halted] }
-                # A workflow's or an agent's result, or a halting step's.
-                result: { x-tessere: { expression: instantiation } }
-                # A step's value.
-                value: { x-tessere: { expression: instantiation } }
-                # The values of the steps that ran, by their ids.
+                outcome:
+                  enum: [completed, rejected, failed, skipped, halted]
+                  description: >-
+                    How the call must end, `completed` if not given. Only a step can end `skipped` or `halted`.
+                result:
+                  description: >-
+                    An example of the result of the workflow or the agent, or of a step that halted the workflow: an
+                    object checks only the keys it gives.
+                  x-tessere: { expression: instantiation }
+                value:
+                  description: >-
+                    An example of the value of the step under test: an object checks only the keys it gives.
+                  x-tessere: { expression: instantiation }
                 state:
                   type: object
+                  description: >-
+                    An example of the values of the workflow's steps that ran, by their ids: steps it leaves out aren't
+                    checked. A test of one step has none: check its `value`.
                   additionalProperties: true
                   x-tessere: { expression: instantiation }
-                # A listener's reply.
-                reply: { x-tessere: { expression: instantiation } }
-                # The error the call ended with.
-                error: { x-tessere: { expression: instantiation } }
-                # An expression of all of these, which must give true.
+                reply:
+                  description: >-
+                    An example of the listener's reply, such as an HTTP response's `statusCode` and `body`: an object
+                    checks only the keys it gives.
+                  x-tessere: { expression: instantiation }
+                error:
+                  description: >-
+                    An example of the error the call ended with: its `message`, its `code` and its other fields, such as
+                    `problems`.
+                  x-tessere: { expression: instantiation }
                 that:
+                  description: >-
+                    A condition that must give `true`, for what no example or check can say. It reads `outcome`,
+                    `result`, `value`, `state`, `reply`, `error` and `fixtures`.
                   x-tessere:
                     expression: runtime
                     scope: [outcome, result, value, state, reply, error, fixtures]
-                # Checks, written directly in Expect, as Check(my-check).
                 Checks:
                   type: array
+                  description: >-
+                    Checks of one value each, written directly in `Expect` as `Check`, or `Check(my-check)` to name it
+                    in the report.
                   items: { x-tessere: { component: { type: Check } } }
                   x-tessere: { inline: true }
               additionalProperties: false
@@ -262,7 +343,6 @@ types:
               args: [outcome, result, value, state, reply, error, that, Checks, $source]
 
             types:
-              # One value, compared with matchers, each of which must hold.
               Check:
                 kind: test
                 export: Check
@@ -272,42 +352,95 @@ types:
                   type: object
                   properties:
                     value:
+                      description: >-
+                        The value the check's matchers compare, such as `{{ result.total }}`: each matcher must hold for
+                        it. It reads `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures`.
                       x-tessere:
                         expression: runtime
                         scope: [outcome, result, value, state, reply, error, fixtures]
-                    equals: { x-tessere: { expression: instantiation } }
-                    like: { x-tessere: { expression: instantiation } }
-                    oneOf: { type: array, x-tessere: { expression: instantiation } }
-                    greaterThan: { type: number, x-tessere: { expression: instantiation } }
-                    greaterThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
-                    lessThan: { type: number, x-tessere: { expression: instantiation } }
-                    lessThanOrEqual: { type: number, x-tessere: { expression: instantiation } }
-                    closeTo: { type: number, x-tessere: { expression: instantiation } }
-                    tolerance: { type: number, minimum: 0, x-tessere: { expression: instantiation } }
-                    length: { type: integer, minimum: 0, x-tessere: { expression: instantiation } }
-                    contains: { x-tessere: { expression: instantiation } }
-                    matches: { type: string, x-tessere: { expression: instantiation } }
-                    startsWith: { type: string, x-tessere: { expression: instantiation } }
-                    endsWith: { type: string, x-tessere: { expression: instantiation } }
+                    equals:
+                      description: >-
+                        Holds when the value is equal to this entirely: an object with exactly these keys, and a list
+                        with exactly these entries, in order.
+                      x-tessere: { expression: instantiation }
+                    like:
+                      description: >-
+                        Holds when the value matches this as an example: an object checks only the keys it gives.
+                      x-tessere: { expression: instantiation }
+                    oneOf:
+                      type: array
+                      description: Holds when the value is equal to one of the values of this list.
+                      x-tessere: { expression: instantiation }
+                    greaterThan:
+                      type: number
+                      description: Holds when the value is a number greater than this.
+                      x-tessere: { expression: instantiation }
+                    greaterThanOrEqual:
+                      type: number
+                      description: Holds when the value is a number greater than or equal to this.
+                      x-tessere: { expression: instantiation }
+                    lessThan:
+                      type: number
+                      description: Holds when the value is a number less than this.
+                      x-tessere: { expression: instantiation }
+                    lessThanOrEqual:
+                      type: number
+                      description: Holds when the value is a number less than or equal to this.
+                      x-tessere: { expression: instantiation }
+                    closeTo:
+                      type: number
+                      description: Holds when the value is a number that differs from this by less than `tolerance`.
+                      x-tessere: { expression: instantiation }
+                    tolerance:
+                      type: number
+                      minimum: 0
+                      description: >-
+                        How far the value may be from `closeTo`: it must differ by less than this. 0.005 if not given.
+                      x-tessere: { expression: instantiation }
+                    length:
+                      type: integer
+                      minimum: 0
+                      description: >-
+                        Holds when the value is a list with this many entries, or a text with this many characters.
+                      x-tessere: { expression: instantiation }
+                    contains:
+                      description: >-
+                        Holds when the value is a list with an entry that matches this as an example, or a text that
+                        holds this text.
+                      x-tessere: { expression: instantiation }
+                    matches:
+                      type: string
+                      description: >-
+                        Holds when the value is a text that matches this regular expression as a whole, not only in
+                        part.
+                      x-tessere: { expression: instantiation }
+                    startsWith:
+                      type: string
+                      description: Holds when the value is a text that starts with this text.
+                      x-tessere: { expression: instantiation }
+                    endsWith:
+                      type: string
+                      description: Holds when the value is a text that ends with this text.
+                      x-tessere: { expression: instantiation }
                     type:
-                      {
-                        enum: [string, number, integer, boolean, object, array, 'null'],
-                        x-tessere: { expression: instantiation },
-                      }
-                    defined: { type: boolean, x-tessere: { expression: instantiation } }
-                    # Matchers none of which may hold.
-                    not: { $ref: '#/$defs/Matchers' }
+                      enum: [string, number, integer, boolean, object, array, 'null']
+                      description: >-
+                        Holds when the value is of this type. A whole number is both an `integer` and a `number`.
+                      x-tessere: { expression: instantiation }
+                    defined:
+                      type: boolean
+                      description: >-
+                        With `true`, holds when the value is anything but `undefined`; with `false`, when it is
+                        `undefined`, as a missing key is.
+                      x-tessere: { expression: instantiation }
+                    not:
+                      $ref: '#/$defs/Matchers'
+                      description: Matchers none of which may hold for the value.
                   required: [value]
                   additionalProperties: false
                 construct:
                   args: [$id, $attributes, $source]
 
-      # Definitions of the script replaced in a test, by their ids, written
-      # directly in Mocks. Every connector and model that no mock replaces is
-      # replaced by one that refuses every call. The calls of a connector's,
-      # a workflow's or an agent's mock are tried before those of the mocks
-      # of the same definition in the suites around it, unless it says
-      # replace.
       Mocks:
         kind: mock
         export: Mocks
@@ -318,6 +451,10 @@ types:
           properties:
             Definitions:
               type: array
+              description: >-
+                The mocks, written directly in `Mocks`, each replacing the definition of the script whose id it gives,
+                as `Connector(@backend)`. Every connector and model that no mock replaces refuses every call, while
+                workflows and agents run for real.
               items:
                 x-tessere:
                   component: [{ type: Connector }, { type: Workflow }, { type: Agent }, { type: Model }]
@@ -327,7 +464,6 @@ types:
           args: [Definitions]
 
         types:
-          # Answers the calls a connector gets, by their requests.
           Connector:
             kind: mock
             export: ConnectorMock
@@ -336,26 +472,38 @@ types:
             schema:
               type: object
               properties:
-                # Whether its calls replace those of the mocks of the same
-                # connector around it, rather than being tried before them.
-                replace: { type: boolean }
-                # The tools the connector's system offers, for a connector
-                # that offers tools, such as an McpConnector.
+                replace:
+                  type: boolean
+                  description: >-
+                    Whether it replaces the mocks of the same connector in the suites around it, rather than its calls
+                    being tried before theirs.
                 tools:
                   type: array
+                  description: >-
+                    The tools the connector's system lists, such as an `McpConnector`'s, for an agent that offers them
+                    with `Connector(@id)`. If no mock of the connector gives them, the agent finds none.
                   items:
                     type: object
                     properties:
-                      name: { type: string }
-                      description: { type: string }
-                      # What the tool takes, in JSON Schema.
-                      input: { type: object, additionalProperties: true }
+                      name:
+                        type: string
+                        description: >-
+                          The tool's own name, which a call's `request` gives as `tool`. The model sees it after the
+                          agent's `prefix`.
+                      description:
+                        type: string
+                        description: What the tool does, as the system describes it to the model.
+                      input:
+                        type: object
+                        description: What the tool takes, as a JSON Schema that the model sees. Any object if not given.
+                        additionalProperties: true
                     required: [name]
                     additionalProperties: false
-                # The calls it answers, tried in order, written directly in
-                # the mock, as Call(my-call).
                 Calls:
                   type: array
+                  description: >-
+                    The calls it answers, written directly in the mock as `Call`, or `Call(my-call)` to name it in the
+                    report. The first that matches a request, and isn't used up, answers it.
                   items: { x-tessere: { component: { type: Call } } }
                   x-tessere: { inline: true }
               additionalProperties: false
@@ -371,34 +519,46 @@ types:
                 schema:
                   type: object
                   properties:
-                    # How many times it must be made. Any number of times,
-                    # none included, if not given.
-                    times: { type: integer, minimum: 1 }
-                    # An example of the requests it answers, checked against
-                    # the connector's request, with every property optional.
+                    times:
+                      type: integer
+                      minimum: 1
+                      description: >-
+                        How many times the call must be made, in each test that gets it, after which the next call that
+                        matches answers. Any number of times, none included, if not given.
                     request:
                       type: object
+                      description: >-
+                        An example of the requests the call answers, as a step's `options` give them: an object checks
+                        only the keys it gives. It must fit what the connector takes, and without it, the call answers
+                        any request.
                       x-tessere:
                         expression: instantiation
                         schemaOf: { field: request, partial: true }
-                    # Whether it answers a request, for what an example can't
-                    # say.
                     condition:
                       type: boolean
+                      description: >-
+                        Whether the call answers, for what its `request` example can't say: it answers only when this
+                        gives `true`. It reads `request` and `fixtures`.
                       x-tessere: { expression: runtime, scope: [request, fixtures] }
-                    # What the connector gives, checked against its response.
                     response:
+                      description: >-
+                        What the connector gives the step, such as an `HttpConnector`'s `status` and `data`, never what
+                        its system sends on the wire. It is checked against what the connector's type gives, with its
+                        defaults, and reads `request` and `fixtures`.
                       x-tessere:
                         expression: runtime
                         scope: [request, fixtures]
                         schemaOf: { field: response }
-                    error: { $ref: '#/$defs/Error' }
+                    error:
+                      $ref: '#/$defs/Error'
+                      description: >-
+                        Instead of a `response`, the error the call fails with, as the connector would fail. It holds a
+                        `message`, and can hold a `code` and other fields.
                   additionalProperties: false
                   x-tessere: { exactlyOne: [response, error] }
                 construct:
                   args: [$id, times, request, condition, response, error, $source]
 
-          # Gives the results a workflow gives, by its params.
           Workflow:
             kind: mock
             export: WorkflowMock
@@ -407,11 +567,16 @@ types:
             schema:
               type: object
               properties:
-                # Whether its calls replace those of the mocks of the same
-                # workflow around it, rather than being tried before them.
-                replace: { type: boolean }
+                replace:
+                  type: boolean
+                  description: >-
+                    Whether it replaces the mocks of the same workflow in the suites around it, rather than its calls
+                    being tried before theirs.
                 Calls:
                   type: array
+                  description: >-
+                    The calls it answers, written directly in the mock as `Call`, or `Call(my-call)` to name it in the
+                    report. The first that matches the parameters, and isn't used up, answers.
                   items: { x-tessere: { component: { type: Call } } }
                   x-tessere: { inline: true }
               additionalProperties: false
@@ -427,28 +592,42 @@ types:
                 schema:
                   type: object
                   properties:
-                    times: { type: integer, minimum: 1 }
-                    # An example of the params it answers.
+                    times:
+                      type: integer
+                      minimum: 1
+                      description: >-
+                        How many times the call must be made, in each test that gets it, after which the next call that
+                        matches answers. Any number of times, none included, if not given.
                     params:
+                      description: >-
+                        An example of the parameters the call answers, checked against the workflow's `Params`: an
+                        object checks only the keys it gives. Without it, the call answers any parameters.
                       x-tessere:
                         expression: instantiation
                         keysOf: { reference: $target, schema: Params, partial: true }
                     condition:
                       type: boolean
+                      description: >-
+                        Whether the call answers, for what its `params` example can't say: it answers only when this
+                        gives `true`. It reads `params` and `fixtures`.
                       x-tessere: { expression: runtime, scope: [params, fixtures] }
-                    # What the workflow gives, checked against its Result.
                     result:
+                      description: >-
+                        What the workflow gives, checked against its `Result`. It reads `params` and `fixtures`.
                       x-tessere:
                         expression: runtime
                         scope: [params, fixtures]
                         keysOf: { reference: $target, schema: Result }
-                    error: { $ref: '#/$defs/Error' }
+                    error:
+                      $ref: '#/$defs/Error'
+                      description: >-
+                        Instead of a `result`, the error the call fails with, as the workflow would fail. It holds a
+                        `message`, and can hold a `code` and other fields.
                   additionalProperties: false
                   x-tessere: { exactlyOne: [result, error] }
                 construct:
                   args: [$id, times, params, condition, result, error, $source]
 
-          # Gives the results an agent gives, by its params.
           Agent:
             kind: mock
             export: WorkflowMock
@@ -457,11 +636,16 @@ types:
             schema:
               type: object
               properties:
-                # Whether its calls replace those of the mocks of the same
-                # agent around it, rather than being tried before them.
-                replace: { type: boolean }
+                replace:
+                  type: boolean
+                  description: >-
+                    Whether it replaces the mocks of the same agent in the suites around it, rather than its calls being
+                    tried before theirs.
                 Calls:
                   type: array
+                  description: >-
+                    The calls it answers, written directly in the mock as `Call`, or `Call(my-call)` to name it in the
+                    report. The first that matches the parameters, and isn't used up, answers.
                   items: { x-tessere: { component: { type: Call } } }
                   x-tessere: { inline: true }
               additionalProperties: false
@@ -477,28 +661,41 @@ types:
                 schema:
                   type: object
                   properties:
-                    times: { type: integer, minimum: 1 }
+                    times:
+                      type: integer
+                      minimum: 1
+                      description: >-
+                        How many times the call must be made, in each test that gets it, after which the next call that
+                        matches answers. Any number of times, none included, if not given.
                     params:
+                      description: >-
+                        An example of the parameters the call answers, checked against the agent's `Params`: an object
+                        checks only the keys it gives. Without it, the call answers any parameters.
                       x-tessere:
                         expression: instantiation
                         keysOf: { reference: $target, schema: Params, partial: true }
                     condition:
                       type: boolean
+                      description: >-
+                        Whether the call answers, for what its `params` example can't say: it answers only when this
+                        gives `true`. It reads `params` and `fixtures`.
                       x-tessere: { expression: runtime, scope: [params, fixtures] }
                     result:
+                      description: What the agent gives, checked against its `Result`. It reads `params` and `fixtures`.
                       x-tessere:
                         expression: runtime
                         scope: [params, fixtures]
                         keysOf: { reference: $target, schema: Result }
-                    error: { $ref: '#/$defs/Error' }
+                    error:
+                      $ref: '#/$defs/Error'
+                      description: >-
+                        Instead of a `result`, the error the call fails with, as the agent would fail. It holds a
+                        `message`, and can hold a `code` and other fields.
                   additionalProperties: false
                   x-tessere: { exactlyOne: [result, error] }
                 construct:
                   args: [$id, times, params, condition, result, error, $source]
 
-          # Replies as the test says, each time the model is asked. Its replies
-          # are one conversation, so a model's mock replaces one around it as a
-          # whole.
           Model:
             kind: mock
             export: ModelMock
@@ -507,10 +704,13 @@ types:
             schema:
               type: object
               properties:
-                # The replies, one for each time the model is asked, written
-                # directly in the mock, as Reply(my-reply).
                 Replies:
                   type: array
+                  description: >-
+                    The replies, one for each time the model is asked, in order, written directly in the mock as
+                    `Reply`. A request after the last reply fails the test, and so does a reply left unused. They are
+                    one conversation, so they replace those of a mock of the same model around it, rather than adding to
+                    them.
                   items: { x-tessere: { component: { type: Reply } } }
                   x-tessere: { inline: true }
               additionalProperties: false
@@ -526,37 +726,65 @@ types:
                 schema:
                   type: object
                   properties:
-                    # Whether what the model is asked is what the test
-                    # expects: a reply whose condition gives false fails the
-                    # run.
                     condition:
                       type: boolean
+                      description: >-
+                        Whether what the model is asked is what the test expects, such as a tool's result: a reply whose
+                        condition gives `false` fails the run. It reads `request`, which holds the `instructions`,
+                        `messages` and `tools` the model is given, and `fixtures`.
                       x-tessere: { expression: runtime, scope: [request, fixtures] }
-                    # The model's text.
-                    text: { type: string, x-tessere: { expression: instantiation } }
-                    # An answer of the shape of the Result, as structured
-                    # output.
-                    answer: { x-tessere: { expression: instantiation } }
-                    # The tools the model asks for.
+                    text:
+                      type: string
+                      description: >-
+                        The model's text: the answer of a model asked without a `Result`, or text before the tools it
+                        asks for. A reply gives `text` or `answer`, not both.
+                      x-tessere: { expression: instantiation }
+                    answer:
+                      description: >-
+                        An answer of the shape of the `Result` of the agent or the `PromptStep` that asks, given as
+                        structured output. A reply gives `text` or `answer`, not both.
+                      x-tessere: { expression: instantiation }
                     calls:
                       type: array
+                      description: >-
+                        The tools the model asks for, each by its `tool` name with its `input`. The agent runs them, for
+                        real unless they are mocked, and asks the model again with their results.
                       x-tessere: { expression: instantiation }
                       items:
                         type: object
                         properties:
-                          # The tool's name: for a workflow or an agent, its id.
-                          tool: { type: string }
-                          input: { type: object, additionalProperties: true }
+                          tool:
+                            type: string
+                            description: >-
+                              The name of the tool, as the model sees it: a workflow's or an agent's id, or a
+                              connector's tool's name after the agent's `prefix`.
+                          input:
+                            type: object
+                            description: >-
+                              What the model gives the tool: a workflow's or an agent's parameters, or the `arguments`
+                              of a connector's tool.
+                            additionalProperties: true
                         required: [tool]
                         additionalProperties: false
-                    # Why the model stopped, to test how a run fails.
-                    stop: { enum: [max_tokens, refusal] }
-                    # The tokens the reply counts, to test a token budget.
+                    stop:
+                      enum: [max_tokens, refusal]
+                      description: >-
+                        Why the model stopped short, to test how a run fails: `max_tokens` when it is cut off at its
+                        maximum number of tokens, `refusal` when it declines to answer.
                     usage:
                       type: object
+                      description: >-
+                        The tokens the reply counts, to test an agent's `tokenBudget`. Without it, the reply counts
+                        none.
                       properties:
-                        input: { type: integer, minimum: 0 }
-                        output: { type: integer, minimum: 0 }
+                        input:
+                          type: integer
+                          minimum: 0
+                          description: The tokens the model read. 0 if not given.
+                        output:
+                          type: integer
+                          minimum: 0
+                          description: The tokens the model wrote. 0 if not given.
                       additionalProperties: false
                   additionalProperties: false
                   x-tessere: { atMostOne: [text, answer] }

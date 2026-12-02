@@ -1,8 +1,9 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
+import { Dsl } from './Dsl';
+import { expressionErrors } from './Expressions';
 import { Expression, Template } from './Node';
 import { Parser } from './Parser';
-import { ParserLoader, ParserLoaderException } from './ParserLoader';
 import { Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
 
 // Reports an error at the position of the first "!" in the source.
@@ -63,6 +64,15 @@ function token(source: string) {
   return new Tokenizer(source, engines).getNextToken();
 }
 
+// The errors of a script's expressions that need no manifest.
+function errorsOf(source: string, withEngines = engines) {
+  return expressionErrors(new Parser(source, withEngines).parse(), withEngines);
+}
+
+function messagesOf(source: string, withEngines = engines): string[] {
+  return errorsOf(source, withEngines).map(({ message }) => message);
+}
+
 describe('engine selector', () => {
   it('records no engine when none is selected', () => {
     expect(value('{{ a }}')).toMatchObject({ source: 'a', engine: null });
@@ -96,12 +106,14 @@ describe('engine selector', () => {
     });
   });
 
-  it('rejects an unknown engine and lists the available ones', () => {
-    expect(() => value('(nope){{ a }}')).toThrow("Unknown expression engine 'nope'. Available: js, mus");
+  it('reports an unknown engine and lists the available ones', () => {
+    expect(messagesOf('P\n  a = (nope){{ a }}')).toEqual(["Unknown expression engine 'nope'. Available: js, mus"]);
   });
 
-  it('rejects a default engine that does not exist', () => {
-    expect(() => value('{{ a }}', { default: 'x', engines: {} })).toThrow("Unknown expression engine 'x'");
+  it('reports a default engine that does not exist', () => {
+    expect(messagesOf('P\n  a = {{ a }}', { default: 'x', engines: {} })).toEqual([
+      "Unknown expression engine 'x'. Available: none",
+    ]);
   });
 
   it('leaves a selector in a string as plain text', () => {
@@ -173,18 +185,6 @@ describe('finding the end of an expression', () => {
 });
 
 describe('checking expressions', () => {
-  function failure(source: string): UnexpectedTokenException {
-    try {
-      new Parser(source, engines).parse();
-    } catch (error) {
-      if (error instanceof UnexpectedTokenException) {
-        return error;
-      }
-      throw error;
-    }
-    throw new Error('Expected a failure');
-  }
-
   it.each([
     ['P\n  a = {{ x! }}', 1, 10],
     ['P\n  a = "x {{ b! }}"', 1, 13],
@@ -192,32 +192,61 @@ describe('checking expressions', () => {
     ['P\n  a = {{\n    x\n    y!\n  }}', 3, 5],
     ['P\n  a = {{\n    x!\n  }}', 2, 5],
     ['P\r\n  a = {{\r\n    x!\r\n  }}', 2, 5],
-  ])('reports the error at its place in the script: %j', (source, line, cursor) => {
-    const error = failure(source);
-    expect(error.message).toContain('Invalid expression: bad');
-    expect(error.message).toContain(`at line ${line + 1}, position ${cursor + 1}`);
+  ])('reports the error at its place in the script: %j', (source, line, column) => {
+    expect(errorsOf(source).map(({ message, location }) => ({ message, location }))).toEqual([
+      { message: 'Invalid expression: bad', location: { file: null, importChain: [], line, column } },
+    ]);
   });
 
-  it('points at the offending character', () => {
-    expect(failure('P\n  a = {{ x! }}').getSnippet()).toBe('\n  a = {{ x! }}\n          ^');
+  it('leaves the expressions to be checked: the parser only finds where they end', () => {
+    expect(new Parser('P\n  a = {{ x! }}', engines).parse()).toHaveLength(1);
+    expect(new Parser('P\n  a = (nope){{ x }}', engines).parse()).toHaveLength(1);
   });
 
-  it('does not check without engines', () => {
-    expect(new Parser('P\n  a = {{ x! }}').parse()).toHaveLength(1);
+  it('records where an expression is, and where its source starts', () => {
+    expect(value('(mus){{  x }}')).toMatchObject({
+      location: { line: 1, column: 6, end: { line: 1, column: 19 } },
+      sourceStart: { line: 1, column: 15 },
+    });
+    expect(value('"a {{ b }}"')).toMatchObject({
+      parts: [
+        'a ',
+        { location: { line: 1, column: 9, end: { line: 1, column: 16 } }, sourceStart: { line: 1, column: 12 } },
+      ],
+    });
   });
 
   it('checks an expression nested in a list or object', () => {
-    expect(() => value('[{{ x! }}]')).toThrow('Invalid expression');
-    expect(() => inObject('{{ x! }}')).toThrow('Invalid expression');
+    expect(messagesOf('P\n  a = [{{ x! }}]')).toEqual(['Invalid expression: bad']);
+    expect(messagesOf('P\n  a\n    k = {{ x! }}')).toEqual(['Invalid expression: bad']);
   });
 
-  it('names the file through ParserLoader', async () => {
+  it('checks the default of a declaration, and every expression of a file', () => {
+    expect(messagesOf('P\n  a: string = {{ x! }}\n  B\n    c = {{ y! }}\n    d = (nope){{ z }}')).toEqual([
+      'Invalid expression: bad',
+      'Invalid expression: bad',
+      "Unknown expression engine 'nope'. Available: js, mus",
+    ]);
+  });
+
+  it('checks the syntax of a file on its own, with its syntax errors, naming the file', async () => {
     const files: Record<string, string> = {
-      'main.tess': 'P\n  a = {{ x! }}',
+      'main.tess': 'P\n  a = {{ x! }}\n  b = ?\n  c = (nope){{ x }}',
     };
-    const loader = new ParserLoader((path) => Promise.resolve(files[path] ?? ''), engines);
-    await expect(loader.load('main.tess')).rejects.toThrow(ParserLoaderException);
-    await expect(loader.load('main.tess')).rejects.toThrow(/main\.tess: Invalid expression: bad at line 2/);
+    const dsl = new Dsl({
+      read: (path) => (files[path] === undefined ? Promise.reject(new Error('missing')) : Promise.resolve(files[path])),
+      manifests: [],
+      engines,
+      rootType: 'P',
+    });
+    expect((await dsl.checkSyntax('main.tess')).map((each) => each.toString())).toEqual([
+      "main.tess:3:7: error DSL_SYNTAX: Unexpected token: '?'",
+      'main.tess:2:11: error DSL_INVALID_EXPRESSION: Invalid expression: bad',
+      "main.tess:4:7: error DSL_INVALID_EXPRESSION: Unknown expression engine 'nope'. Available: js, mus",
+    ]);
+    expect((await dsl.checkSyntax('other.tess')).map((each) => each.toString())).toEqual([
+      'other.tess:1:1: error DSL_IMPORT: Cannot read file: missing',
+    ]);
   });
 });
 

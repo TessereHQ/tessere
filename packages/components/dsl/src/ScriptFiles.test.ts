@@ -84,15 +84,17 @@ describe('Dsl.files', () => {
     ]);
   });
 
-  it('gives no files, and why, for a script that cannot be loaded, without checking its blocks', async () => {
+  it('gives the files that load, and why the others do not, without checking its blocks', async () => {
     const dsl = dslOf({
-      '/p/index.tess': 'Project\n  import "missing.tess"\n',
+      '/p/index.tess': 'Project\n  import "missing.tess"\n  import "broken.tess"\n',
+      '/p/broken.tess': 'Workflow(w)\n  a = ?\n',
       '/p/unknown.tess': 'Project\n  Unknown(x)\n',
       '/p/outside.tess': 'Project\n  import "../elsewhere.tess"\n',
     });
     const missing = await dsl.files('/p/index.tess');
-    expect(missing.files).toEqual([]);
-    expect(missing.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
+    expect(missing.files).toEqual(['/p/index.tess', '/p/broken.tess']);
+    expect(missing.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT', 'DSL_SYNTAX']);
+    expect(await dsl.files('/p/none.tess')).toMatchObject({ diagnostics: [{ code: 'DSL_IMPORT' }], files: [] });
     // Its blocks aren't checked: an unknown type is the validator's to report.
     expect(await dsl.files('/p/unknown.tess')).toEqual({
       diagnostics: [],

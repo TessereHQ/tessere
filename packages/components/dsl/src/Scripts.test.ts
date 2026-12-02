@@ -79,8 +79,17 @@ describe('ScriptFinder', () => {
     expect((await finder.holdersOf(join(dir, 'other.tess'))).found).toEqual([join(dir, 'other.tess')]);
   });
 
-  it('takes a main file that cannot be loaded as holding the file, so that its problems are reported', async () => {
+  it('takes a main file an import of which fails as holding the file, so that its problems are reported', async () => {
     const dir = await project({ 'index.tess': 'Project\n  import "missing.tess"\n', 'quote.tess': 'Workflow(q)\n' });
+    expect((await new ScriptFinder(dsl).holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
+  });
+
+  it('reads past a syntax error of a main file to find the files it holds', async () => {
+    const dir = await project({
+      'index.tess': 'Project\n  a = ?\n  import "quote.tess"\n',
+      'other.tess': 'Project\n  a = ?\n',
+      'quote.tess': 'Workflow(q)\n',
+    });
     expect((await new ScriptFinder(dsl).holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
   });
 

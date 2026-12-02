@@ -14,55 +14,75 @@ types:
     schema:
       type: object
       properties:
-        title: { type: string }
-        description: { type: string }
-        version: { type: string }
+        title:
+          type: string
+          description: >-
+            The project's name. The system log gives it as `project` when the service starts and stops, and telemetry
+            names the service with it, unless `OTEL_SERVICE_NAME` does.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        version:
+          type: string
+          description: The project's version, as in `version = "1.4.0"`. Telemetry reports it as the service's version.
         authors:
           type: array
+          description: The people who wrote the project.
           items:
             type: object
             properties:
-              name: { type: string }
-              email: { type: string, format: email }
+              name: { type: string, description: "The author's name." }
+              email:
+                type: string
+                format: email
+                description: The author's email address, checked when the service starts rather than by `tessere validate`.
             required: [name]
-        license: { type: string }
-        # The project's global config: a component child, provided by
-        # @tessere/config.
+        license: { type: string, description: 'The license the project is under, such as `MIT`.' }
+        # A component child, provided by @tessere/config.
         Config:
+          description: >-
+            The project's configuration, which expressions read as `config`. It is the only block that reads
+            environment variables and secrets. Without it, `config` is empty.
           x-tessere: { component: { kind: config } }
-        # The app log: its sinks and its minimum level. A component child,
-        # provided by @tessere/logger (LOG-028).
+        # A component child, provided by @tessere/logger (LOG-028).
         Logger:
+          description: >-
+            The app log's settings: its level, its layout and its sinks. Without it, the app log goes with the system
+            log.
           x-tessere: { component: { kind: logger } }
         # The project's definitions, in inline collections of components.
-        # Models are the LLMs agents and prompt steps use, such as
-        # AnthropicModel.
         Models:
           type: array
+          description: The LLMs that agents and prompt steps use, such as an `AnthropicModel`.
           items: { x-tessere: { component: { kind: model } } }
           x-tessere: { inline: true }
         Connectors:
           type: array
+          description: The connectors, which call other systems on a workflow's behalf, such as an `HttpConnector`.
           items: { x-tessere: { component: { kind: connector } } }
           x-tessere: { inline: true }
         Listeners:
           type: array
           minItems: 1
+          description: >-
+            The listeners, which receive requests and events from outside and start workflows or agents, such as an
+            `HttpListener`. They start in the order they are written.
           items: { x-tessere: { component: { kind: listener } } }
           x-tessere: { inline: true }
         Workflows:
           type: array
+          description: The workflows, which listeners, steps and agents run.
           items: { x-tessere: { component: { kind: workflow } } }
           x-tessere: { inline: true }
-        # Agents: workflows whose steps a model chooses at run time.
         Agents:
           type: array
+          description: 'The agents: workflows whose steps a model chooses at run time.'
           items: { x-tessere: { component: { kind: agent } } }
           x-tessere: { inline: true }
-        # Named schemas, written Schema(name), which schemas anywhere in the
-        # project refer to as a type, as in to: @name (DSL-120).
+        # The named schemas of DSL-120.
         Schemas:
           type: array
+          description: >-
+            Named schemas, written `Schema(name)`, which schemas anywhere in the project use as a type, as in
+            `to: @name`.
           items: { x-tessere: { schema: true, id: required } }
           x-tessere: { inline: true }
       required: [title, Listeners]
@@ -85,8 +105,7 @@ types:
         - method: setListeners
           args: [Listeners]
 
-  # Starts a workflow, or an agent, for an incoming event. Every listener's
-  # routes can use it.
+  # Every listener's routes can use it.
   Handler:
     kind: handler
     export: Handler
@@ -95,15 +114,18 @@ types:
     schema:
       type: object
       properties:
-        # A reference (@id) to a workflow, or to an agent: one of the two.
-        workflow: { x-tessere: { reference: workflow } }
-        agent: { x-tessere: { reference: agent } }
-        # The keys must be properties of the referenced workflow's or agent's
-        # Params schema, and every required parameter without a default must
-        # be given. The values are run-time expressions, evaluated with the
-        # names the enclosing route puts in scope, such as request.
+        workflow:
+          description: The workflow to start. A handler gives either this or `agent`.
+          x-tessere: { reference: workflow }
+        agent:
+          description: The agent to start. A handler gives either this or `workflow`.
+          x-tessere: { reference: agent }
         params:
           type: object
+          description: >-
+            The parameters to start it with, built from the event. Each key is a parameter of its `Params`, and each
+            required one without a default must be given. The values are evaluated for each event, with the names the
+            route puts in scope, such as `request`.
           x-tessere:
             expression: runtime
             keysOf: { reference: [workflow, agent], schema: Params }

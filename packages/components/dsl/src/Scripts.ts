@@ -78,14 +78,16 @@ export class ScriptFinder {
 
   /**
    * The nearest main files that hold a file, by being it or by importing it,
-   * at any depth. One that can't be loaded might hold any, so it does: its
-   * problems are then reported, rather than that no script holds the file.
+   * at any depth. One that can't be read, or an import of which fails, might
+   * hold any, so it does: its problems are then reported, rather than that no
+   * script holds the file. A syntax error doesn't hide a file, since what
+   * follows it is read all the same (DSL-101).
    */
   holdersOf(file: string): Promise<NearestScripts> {
     const target = resolve(file);
     return this.nearest(dirname(target), async (main) => {
       const { diagnostics, files } = await this.filesOf(main);
-      return diagnostics.length > 0 || files.includes(target);
+      return files.includes(target) || diagnostics.some(({ code }) => code === 'DSL_IMPORT');
     });
   }
 

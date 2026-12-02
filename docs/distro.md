@@ -85,7 +85,7 @@ Commit `services.yaml`: it is part of the distribution's source, and a change to
 npx tessere-distro check
 ```
 
-It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load.
+It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load. Both commands also warn about a component whose manifest leaves a type or an entry without a `description`, naming the first few: editors show what a manifest describes, in hovers and completion, and so does `tessere components --type`. The warning doesn't change the exit code.
 
 For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's mainframe, and nothing else: no agents, no MCP, no filesystem. After the commands above, its `package.json`, without the fields `npm init` writes, is:
 

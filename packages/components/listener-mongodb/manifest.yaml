@@ -8,18 +8,23 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: How it connects to MongoDB, and the database it watches.
           properties:
-            uri: { type: string, x-tessere: { expression: instantiation } }
-            database: { type: string }
+            uri:
+              type: string
+              description: Where the deployment is, such as `mongodb://host:27017` or `mongodb+srv://cluster.example.com`.
+              x-tessere: { expression: instantiation }
+            database: { type: string, description: 'The database whose collections it watches.' }
           required: [uri, database]
           additionalProperties: false
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          description: The collections it watches, and what it does with their changes.
       required: [Config, Routes]
       additionalProperties: false
     construct:
@@ -32,16 +37,19 @@ types:
       Route:
         kind: route
         export: MongodbRoute
+        description: A collection the listener watches, the kinds of change it takes, and the handler that runs for each.
         id: required
         schema:
           type: object
           properties:
-            collection: { type: string }
+            collection: { type: string, description: 'The collection it watches.' }
             operations:
               type: array
               items: { enum: [insert, update, replace, delete] }
               default: [insert, update, replace, delete]
+              description: The kinds of change it takes.
             Handler:
+              description: The handler that runs for each change it takes, with `change` in scope.
               x-tessere: { component: { kind: handler }, scope: [change] }
           required: [collection, Handler]
           additionalProperties: false

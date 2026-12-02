@@ -27,6 +27,7 @@ export type {
   SchemaOptions,
   TypeTable,
 } from './Manifest';
+export { undescribed } from './Documentation';
 export { readManifest, readPackage } from './Read';
 export type { PackageInfo } from './Read';
 export { coerce, describeError, instanceSchema, InvalidValuesError, publicPart, ValuesChecker } from './Schema';

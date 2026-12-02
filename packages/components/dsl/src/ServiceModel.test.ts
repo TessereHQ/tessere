@@ -495,6 +495,12 @@ describe('Dsl.process', () => {
     const { diagnostics } = await dsl({
       'main.tess': 'Project\n  title = "t"\n  Holders\n    import "./main.tess"',
     }).process('main.tess');
-    expect(diagnostics).toMatchObject([{ code: 'DSL_IMPORT', message: 'Circular import' }]);
+    expect(diagnostics).toMatchObject([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Circular import: ./main.tess imports this file, directly or through others',
+        location: { file: 'main.tess', line: 3, column: 4 },
+      },
+    ]);
   });
 });

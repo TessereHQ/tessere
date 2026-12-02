@@ -1,8 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
 import { NodeKind } from './Node';
 import type { Node } from './Node';
-import { ParserLoader, ParserLoaderException } from './ParserLoader';
-import { UnexpectedTokenException } from './Tokenizer';
+import { ParserLoader } from './ParserLoader';
+import type { LoadOptions, LoadResult } from './ParserLoader';
 
 // Indents every line of a script's text by `by` spaces, so that it can be
 // put at a depth of a script, in the indented syntax (DSL-032).
@@ -23,47 +23,60 @@ function reader(files: Record<string, string>) {
   return { read, reads };
 }
 
+// A main file whose root's `Items` holds `entries`, each on a line of its
+// own from the third line, indented by 4 spaces.
 function main(...entries: string[]): string {
   return `Project
   Items
 ${indent(entries.join('\n'), 4)}`;
 }
 
-async function failure(files: Record<string, string>, path = 'main.tess'): Promise<ParserLoaderException> {
-  try {
-    await new ParserLoader(reader(files).read).load(path);
-  } catch (error) {
-    if (error instanceof ParserLoaderException) {
-      return error;
-    }
-    throw error;
-  }
-  throw new Error('Expected loading to fail');
+function load(files: Record<string, string>, path = 'main.tess', options?: LoadOptions): Promise<LoadResult> {
+  return new ParserLoader(reader(files).read).load(path, options);
 }
 
-function items(nodes: Node[]): Node[] {
-  return nodes[0]?.children[0]?.children ?? [];
+function rootOf({ root }: LoadResult): Node {
+  if (root === undefined) {
+    throw new Error('Expected a root block');
+  }
+  return root;
+}
+
+function items(result: LoadResult): Node[] {
+  return rootOf(result).children[0]?.children ?? [];
+}
+
+// The problems found, each as its code, its message and where it is.
+function problems({ diagnostics }: LoadResult) {
+  return diagnostics.map(({ code, message, location }) => ({
+    code,
+    message,
+    file: location?.file,
+    importChain: location?.importChain,
+    line: location?.line,
+    column: location?.column,
+  }));
 }
 
 describe('ParserLoader', () => {
   it('loads a script without imports', async () => {
-    const { read } = reader({ 'main.tess': main('A(a)') });
-    const nodes = await new ParserLoader(read).load('main.tess');
-    expect(items(nodes)).toMatchObject([{ name: 'A', id: 'a' }]);
+    const result = await load({ 'main.tess': main('A(a)') });
+    expect(result.diagnostics).toEqual([]);
+    expect(items(result)).toMatchObject([{ name: 'A', id: 'a' }]);
   });
 
   it('replaces an import with all its blocks, in position', async () => {
-    const { read } = reader({
+    const result = await load({
       'main.tess': main('A(a)', 'import "./b.tess"', 'D(d)'),
       'b.tess': 'B(b)\nC(c)',
     });
-    const nodes = await new ParserLoader(read).load('main.tess');
-    expect(items(nodes).map(({ id }) => id)).toEqual(['a', 'b', 'c', 'd']);
-    expect(items(nodes).map(({ kind }) => kind)).not.toContain(NodeKind.Import);
+    expect(items(result).map(({ id }) => id)).toEqual(['a', 'b', 'c', 'd']);
+    expect(items(result).map(({ kind }) => kind)).not.toContain(NodeKind.Import);
+    expect(rootOf(result).children[0]?.incomplete).toBe(false);
   });
 
   it('resolves imports nested inside blocks', async () => {
-    const { read } = reader({
+    const result = await load({
       'main.tess': `Project
   Outer
     A(a)
@@ -71,10 +84,9 @@ describe('ParserLoader', () => {
         import "./b.tess"`,
       'b.tess': 'B(b)',
     });
-    const nodes = await new ParserLoader(read).load('main.tess');
     // The loader only parses, so Inner is a block: whether it is a collection
     // or a child, the DSL learns from the manifests when it validates.
-    expect(nodes[0]?.children[0]?.children[0]?.children[0]).toMatchObject({
+    expect(rootOf(result).children[0]?.children[0]?.children[0]).toMatchObject({
       kind: NodeKind.Instance,
       children: [{ name: 'B', id: 'b' }],
     });
@@ -88,30 +100,42 @@ describe('ParserLoader', () => {
     import "../c.tess"`,
       'app/c.tess': 'C(c)',
     });
-    const nodes = await new ParserLoader(read).load('./app/main.tess');
+    const result = await new ParserLoader(read).load('./app/main.tess');
     expect(reads).toEqual(['app/main.tess', 'app/sub/b.tess', 'app/c.tess']);
-    expect(items(nodes)[0]?.children[0]?.children).toMatchObject([{ name: 'C', id: 'c' }]);
+    expect(items(result)[0]?.children[0]?.children).toMatchObject([{ name: 'C', id: 'c' }]);
   });
 
-  it("rejects an import outside the project root, which defaults to the main file's directory", async () => {
+  it("reports an import outside the project root, which defaults to the main file's directory, where it is written", async () => {
     const files = {
       'app/src/main.tess': main('import "../shared/b.tess"'),
       'app/shared/b.tess': 'B(b)',
     };
-    const error = await failure(files, 'app/src/main.tess');
-    expect(error.reason).toBe('Import path is outside the project root: ../shared/b.tess');
-    expect(error.file).toBe('app/src/main.tess');
+    const outside = await load(files, 'app/src/main.tess');
+    expect(problems(outside)).toEqual([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Import path is outside the project root: ../shared/b.tess',
+        file: 'app/src/main.tess',
+        importChain: [],
+        line: 2,
+        column: 4,
+      },
+    ]);
+    expect(outside.diagnostics[0]?.location?.end).toEqual({ line: 2, column: 29 });
+    expect(items(outside)).toEqual([]);
 
-    const nodes = await new ParserLoader(reader(files).read).load('app/src/main.tess', { projectRoot: 'app' });
-    expect(items(nodes)).toMatchObject([{ name: 'B', id: 'b' }]);
+    const inside = await load(files, 'app/src/main.tess', { projectRoot: 'app' });
+    expect(inside.diagnostics).toEqual([]);
+    expect(items(inside)).toMatchObject([{ name: 'B', id: 'b' }]);
   });
 
   it('gives each import of a file its own copy', async () => {
-    const { read } = reader({
-      'main.tess': main('import "./b.tess"', 'import "./b.tess"'),
-      'b.tess': 'B(b)',
-    });
-    const [first, second] = items(await new ParserLoader(read).load('main.tess'));
+    const [first, second] = items(
+      await load({
+        'main.tess': main('import "./b.tess"', 'import "./b.tess"'),
+        'b.tess': 'B(b)',
+      }),
+    );
     expect(first).toEqual(second);
     expect(first).not.toBe(second);
   });
@@ -119,7 +143,7 @@ describe('ParserLoader', () => {
   it('allows two files to import the same file', async () => {
     const shared = `Items
   import "./c.tess"`;
-    const { read } = reader({
+    const result = await load({
       'main.tess': main('import "./a.tess"', 'import "./b.tess"'),
       'a.tess': `A
 ${indent(shared, 2)}`,
@@ -127,54 +151,84 @@ ${indent(shared, 2)}`,
 ${indent(shared, 2)}`,
       'c.tess': 'C',
     });
-    await expect(new ParserLoader(read).load('main.tess')).resolves.toHaveLength(1);
+    expect(result.diagnostics).toEqual([]);
+    expect(items(result).map((node) => node.children[0]?.children[0]?.name)).toEqual(['C', 'C']);
   });
 
-  it('names the file of a syntax error in the main file', async () => {
-    const error = await failure({ 'main.tess': 'Project\n  a = ?' });
-    expect(error.file).toBe('main.tess');
-    expect(error.importChain).toEqual([]);
-    expect(error.message).toContain('main.tess: Unexpected token');
-    expect(error.message).toContain('at line 2, position 7');
-    expect(error.cause).toBeInstanceOf(UnexpectedTokenException);
+  it('names the file of a syntax error in the main file, and loads the rest of it', async () => {
+    const result = await load({ 'main.tess': 'Project\n  a = ?\n  b = 1' });
+    expect(problems(result)).toEqual([
+      {
+        code: 'DSL_SYNTAX',
+        message: "Unexpected token: '?'",
+        file: 'main.tess',
+        importChain: [],
+        line: 1,
+        column: 6,
+      },
+    ]);
+    expect(rootOf(result)).toMatchObject({ incomplete: true, attributes: [{ name: 'b' }] });
   });
 
   it('names the file and importers of a syntax error in an import', async () => {
-    const error = await failure({
+    const result = await load({
       'main.tess': main('import "./a.tess"'),
       'a.tess': `A
   Items
     import "./b.tess"`,
       'b.tess': 'B\n  a = 1, b = 2',
     });
-    expect(error.file).toBe('b.tess');
-    expect(error.importChain).toEqual(['a.tess', 'main.tess']);
-    expect(error.message).toContain('b.tess: Unexpected');
-    expect(error.message).toContain('at line 2, position 8');
-    expect(error.message).toContain('imported from a.tess');
-    expect(error.message).toContain('imported from main.tess');
+    expect(problems(result)).toEqual([
+      {
+        code: 'DSL_SYNTAX',
+        message: "Unexpected ',': each entry is on a line of its own",
+        file: 'b.tess',
+        importChain: ['a.tess', 'main.tess'],
+        line: 1,
+        column: 7,
+      },
+    ]);
+    // The imported block is there, with what was read of the line that
+    // can't be: its first entry.
+    expect(items(result)[0]?.children[0]?.children).toMatchObject([
+      { name: 'B', incomplete: true, attributes: [{ name: 'a', value: '1' }] },
+    ]);
   });
 
-  it('reports a missing import', async () => {
-    const error = await failure({ 'main.tess': main('import "./b.tess"') });
-    expect(error.file).toBe('b.tess');
-    expect(error.importChain).toEqual(['main.tess']);
-    expect(error.message).toContain('Cannot read file: No such file: b.tess');
-    expect(error.cause).toBeInstanceOf(Error);
+  it('reports a missing import where it is written, and marks its block incomplete', async () => {
+    const result = await load({ 'main.tess': main('A(a)', 'import "./b.tess"') });
+    expect(problems(result)).toEqual([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Cannot read file: No such file: b.tess',
+        file: 'main.tess',
+        importChain: [],
+        line: 3,
+        column: 4,
+      },
+    ]);
+    expect(rootOf(result).children[0]).toMatchObject({ incomplete: true, children: [{ id: 'a' }] });
   });
 
   it('reports a file importing itself', async () => {
     const source = `A
   Items
     import "./a.tess"`;
-    const error = await failure({ 'a.tess': source }, 'a.tess');
-    expect(error.file).toBe('a.tess');
-    expect(error.importChain).toEqual(['a.tess']);
-    expect(error.message).toContain('Circular import');
+    const result = await load({ 'a.tess': source }, 'a.tess');
+    expect(problems(result)).toEqual([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Circular import: ./a.tess imports this file, directly or through others',
+        file: 'a.tess',
+        importChain: [],
+        line: 2,
+        column: 4,
+      },
+    ]);
   });
 
-  it('reports an indirect cycle', async () => {
-    const error = await failure({
+  it('reports an indirect cycle at the import that closes it', async () => {
+    const result = await load({
       'main.tess': main('import "./a.tess"'),
       'a.tess': `A
   Items
@@ -183,33 +237,87 @@ ${indent(shared, 2)}`,
   Items
     import "./a.tess"`,
     });
-    expect(error.file).toBe('a.tess');
-    expect(error.importChain).toEqual(['b.tess', 'a.tess', 'main.tess']);
-    expect(error.message).toContain('Circular import');
+    expect(problems(result)).toEqual([
+      {
+        code: 'DSL_IMPORT',
+        message: 'Circular import: ./a.tess imports this file, directly or through others',
+        file: 'b.tess',
+        importChain: ['a.tess', 'main.tess'],
+        line: 2,
+        column: 4,
+      },
+    ]);
   });
 
   it('reports an imported file with no blocks', async () => {
-    const error = await failure({
+    const result = await load({
       'main.tess': main('import "./b.tess"'),
       'b.tess': '// nothing here\n',
     });
-    expect(error.file).toBe('b.tess');
-    expect(error.message).toContain('no blocks');
+    expect(problems(result)).toMatchObject([
+      { code: 'DSL_IMPORT', message: 'Imported file contains no blocks: ./b.tess', file: 'main.tess', line: 2 },
+    ]);
+  });
+
+  it('reports only the syntax error of an imported file whose block cannot be read', async () => {
+    const result = await load({
+      'main.tess': main('import "./b.tess"'),
+      'b.tess': 'b = 1',
+    });
+    expect(problems(result)).toMatchObject([{ code: 'DSL_SYNTAX', file: 'b.tess' }]);
+    expect(rootOf(result).children[0]).toMatchObject({ incomplete: true, children: [] });
+  });
+
+  it('marks the block that imports a file incomplete when a block of that file cannot be read', async () => {
+    const result = await load({
+      'main.tess': main('import "./b.tess"'),
+      'b.tess': 'B(b)\nc = 1',
+    });
+    expect(problems(result)).toMatchObject([{ code: 'DSL_SYNTAX', file: 'b.tess', line: 1 }]);
+    expect(rootOf(result).children[0]).toMatchObject({ incomplete: true, children: [{ id: 'b' }] });
   });
 
   it('reports an absolute import path in the importing file', async () => {
-    const error = await failure({ 'main.tess': main('import "/b.tess"') });
-    expect(error.file).toBe('main.tess');
-    expect(error.message).toContain('must be relative: /b.tess');
+    const result = await load({ 'main.tess': main('import "/b.tess"') });
+    expect(problems(result)).toMatchObject([
+      { code: 'DSL_IMPORT', message: 'Import path must be relative: /b.tess', file: 'main.tess', line: 2 },
+    ]);
   });
 
-  it.each(['', 'A\nB'])('requires one root block in the main file: %j', async (source) => {
-    const error = await failure({ 'main.tess': source });
-    expect(error.message).toContain('exactly one root block');
+  it('reports every problem of a script at once', async () => {
+    const result = await load({
+      'main.tess': main('import "./missing.tess"', 'A(a', 'import "./b.tess"'),
+      'b.tess': 'B\n  x = \n  y = [1,',
+    });
+    expect(problems(result).map(({ code, file, line }) => `${code} ${file}:${line}`)).toEqual([
+      'DSL_SYNTAX main.tess:3',
+      'DSL_IMPORT main.tess:2',
+      'DSL_SYNTAX b.tess:1',
+      'DSL_SYNTAX b.tess:2',
+    ]);
+    expect(items(result).map(({ name, id }) => `${name}(${id ?? ''})`)).toEqual(['A(a)', 'B()']);
+  });
+
+  it.each([
+    ['', 0],
+    ['A\nB', 1],
+  ])('requires one root block in the main file: %j', async (source, line) => {
+    const result = await load({ 'main.tess': source });
+    expect(problems(result)).toMatchObject([
+      { code: 'DSL_IMPORT', message: 'The main file must contain exactly one root block', line },
+    ]);
+  });
+
+  it('reports the main file that cannot be read', async () => {
+    const result = await load({}, 'main.tess');
+    expect(result.root).toBeUndefined();
+    expect(problems(result)).toMatchObject([
+      { code: 'DSL_IMPORT', message: 'Cannot read file: No such file: main.tess', file: 'main.tess', line: 0 },
+    ]);
   });
 
   it('splices an import among the blocks of a collection deep in a script', async () => {
-    const { read } = reader({
+    const result = await load({
       'main.tess': `Project
   HttpListener(api)
     Routes
@@ -227,10 +335,9 @@ ${indent(shared, 2)}`,
 Responder(my-error-responder)
   statusCode = 500`,
     });
-    const nodes = await new ParserLoader(read).load('main.tess');
 
     const collect = (list: Node[]): Node[] => list.flatMap((node) => [node, ...collect(node.children)]);
-    const all = collect(nodes);
+    const all = collect([rootOf(result)]);
 
     expect(all.filter(({ kind }) => kind === NodeKind.Import)).toEqual([]);
     // The responders of the route's handler, with the imported one spliced

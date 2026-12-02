@@ -1,36 +1,41 @@
 # Manifest of @tessere/agent: the types it provides to scripts (CORE-016).
 
-# The minimum level of the app log while an agent or a step runs (LOG-014).
 $defs:
+  # The agent and both steps take it (LOG-014).
   logLevel:
     enum: [trace, debug, info, warn, error, fatal]
+    description: >-
+      The minimum level of the app log while it runs, for everything emitted meanwhile, connector calls included.
+      Where workflows, agents and steps nest, the innermost one that sets it wins.
     x-tessere: { expression: instantiation }
-  # Runs the step only when it gives true. A step whose condition gives
-  # false is skipped: it stores null, unless it never stores a value, and is
-  # not the workflow's result. Any other value fails the step. Every step
-  # type takes it; the workflow's step runner evaluates it.
+  # Every step type takes it; the workflow's step runner evaluates it.
   condition:
     type: boolean
+    description: >-
+      Runs the step only when it gives `true`. When it gives `false`, the step is skipped: it stores `null`, unless it
+      never stores a value, and isn't the workflow's result. Any other value fails the step.
     x-tessere: { expression: runtime }
-  # The shape of the value the step stores: a schema, which the step
-  # runner checks the value against when the step has run, with its
-  # defaults applied. A value that doesn't match fails the step. A skipped
-  # step's null is not checked.
+  # The workflow's step runner checks the step's value against it.
   result:
+    description: >-
+      A schema of the value the step stores, checked once the step has run, with its defaults applied. A value that
+      doesn't match fails the step; a skipped step's `null` isn't checked.
     x-tessere: { schema: true }
-  # The call of a workflow or an agent as a tool (AGT-010). Its params are
-  # values the script binds: the model neither chooses nor sees them. Their
-  # keys must be parameters of what the tool calls, but need not include the
-  # required ones, which the model gives. A key whose value is undefined for
-  # a run stays bound: the tool cannot be called in that run (AGT-011).
+  # The call of a workflow or an agent as a tool (AGT-010, AGT-011).
   toolSchema:
     type: object
     properties:
-      # Replaces the description of what the tool calls, for the model. Best
-      # written to say when to call the tool.
-      description: { type: string }
+      description:
+        type: string
+        description: >-
+          What the model is told the tool does, in place of the workflow's or agent's own `description`. Best written
+          to say when to call the tool.
       params:
         type: object
+        description: >-
+          Parameters the script binds, which the model neither chooses nor sees, such as the customer a request is for.
+          Their keys are parameters of what the tool calls; the model gives the others. A parameter whose value is
+          undefined in a run stays bound, and a call of the tool then fails.
         x-tessere:
           expression: runtime
           keysOf: { reference: $id, schema: Params, partial: true }
@@ -38,46 +43,58 @@ $defs:
 
 types:
   # An agent (AGT-001): a workflow whose steps a model chooses at run time.
-  # Listeners call it with Agent(@id), workflows with an AgentStep, and other
-  # agents list it in their Tools.
   Agent:
     kind: agent
     export: Agent
-    description: A workflow whose steps a model chooses at run time, using workflows and other agents as tools.
+    description: >-
+      A workflow whose steps a model chooses at run time, using workflows and other agents as tools. Listeners call it
+      with `Agent(@id)`, workflows with an `AgentStep`, and other agents list it in their `Tools`.
     id: required
     schema:
       type: object
       # Inside the agent, params has the shape its Params give (DSL-094).
       x-tessere: { schemas: { params: { child: Params } } }
       properties:
-        # For people, and for the model when the agent is another agent's tool.
-        description: { type: string }
+        description:
+          type: string
+          description: >-
+            A note on what it is for, for those who read the script. When the agent is offered as a tool, to another
+            agent's model or to an MCP client, it is also the tool's description, unless the tool gives its own.
         logLevel: { $ref: '#/$defs/logLevel' }
-        # The model the agent thinks with.
-        model: { x-tessere: { reference: model } }
-        # The system prompt. Evaluated once, when the service starts, so that
-        # it is the same on every run and the provider can cache it.
-        instructions: { type: string, x-tessere: { expression: instantiation } }
-        # The message the model answers, for each run. Without it, the
-        # parameters as JSON.
-        prompt: { x-tessere: { expression: runtime, scope: [params] } }
-        # Earlier turns of a conversation, as a list of { role, text }, before
-        # the prompt.
-        messages: { x-tessere: { expression: runtime, scope: [params] } }
-        # The agent's parameters (WF-002), its only input, and the rules they
-        # must meet besides (WF-045).
+        model:
+          description: The model the agent thinks with.
+          x-tessere: { reference: model }
+        instructions:
+          type: string
+          description: >-
+            The system prompt, the same on every run, so that the provider can cache it. Put what differs per run in
+            the `prompt`.
+          x-tessere: { expression: instantiation }
+        prompt:
+          description: The message the model answers, for each run. Without it, the parameters as JSON.
+          x-tessere: { expression: runtime, scope: [params] }
+        messages:
+          description: >-
+            Earlier turns of a conversation, which come before the `prompt`: a list of `{ role, text }`, whose role is
+            `user` or `assistant`.
+          x-tessere: { expression: runtime, scope: [params] }
+        # Checked as a workflow's parameters are (WF-002, WF-045).
         Params:
+          description: >-
+            The agent's parameters, its only input, and the `Rules` they must meet besides. When the agent is a tool,
+            they are the tool's input.
           x-tessere: { schema: { rules: true }, scope: [params], deterministic: true }
-        # The shape of the answer (WF-008): asked of the model as structured
-        # output, and checked. Without it, the answer is text.
+        # Checked as a workflow's result is (WF-008).
         Result:
+          description: >-
+            The shape of the answer, asked of the model as structured output, and checked. An answer that doesn't
+            match gets one more turn. Without it, the answer is text.
           x-tessere: { schema: true }
-        # The workflows and agents the model may call, as Workflow(@id) and
-        # Agent(@id), and the tools of connectors that provide tools, such as
-        # an McpConnector, as Connector(@id). The parameters a tool binds read
-        # the agent's params.
         Tools:
           type: array
+          description: >-
+            What the model may call: workflows as `Workflow(@id)`, other agents as `Agent(@id)`, and the tools of a
+            connector, such as an `McpConnector`, as `Connector(@id)`. A tool's `params` read the agent's `params`.
           items: { x-tessere: { component: [{ type: Workflow }, { type: Agent }, { type: Connector }] } }
           x-tessere: { scope: [params] }
         maxTurns:
@@ -110,7 +127,7 @@ types:
         data:
           type: object
           properties:
-            params: { description: The parameters, with defaults applied }
+            params: { description: 'The parameters, with defaults applied' }
       agent.completed:
         level: debug
         message: The agent answered
@@ -220,6 +237,9 @@ types:
       Workflow:
         kind: call
         export: ToolCall
+        description: >-
+          A workflow the model may call as a tool. The model sees the workflow's id, `description` and `Params` as the
+          tool's name, description and input.
         id: { reference: workflow }
         schema: { $ref: '#/$defs/toolSchema' }
         construct:
@@ -228,31 +248,39 @@ types:
       Agent:
         kind: call
         export: ToolCall
+        description: >-
+          Another agent the model may call as a tool, which gives back only its answer. The model sees the agent's id,
+          `description` and `Params` as the tool's name, description and input.
         id: { reference: agent }
         schema: { $ref: '#/$defs/toolSchema' }
         construct:
           args: [$id, $target, description, params]
-      # And Connector means the tools of a connector that provides tools,
-      # such as an McpConnector: Connector(@my-server). The agent lists them
-      # for each run, and offers the model each of them, or those in include,
-      # under their own names, with the prefix before them. A connector that
-      # provides no tools is refused when the service starts.
+      # And Connector means the tools of a connector that provides tools:
+      # Connector(@my-server).
       Connector:
         kind: call
         export: ConnectorTools
+        description: >-
+          The tools of a connector, such as an `McpConnector`, which the model may call. The agent lists them when each
+          run starts, and the model sees each one as the connector's system describes it. A connector that provides no
+          tools is refused when the service starts.
         id: { reference: connector }
         schema:
           type: object
           properties:
-            # The names of the tools to offer, as the connector's system names
-            # them. Without it, every tool the connector lists.
             include:
               type: array
+              description: >-
+                The names of the tools to offer, as the connector's system names them. Without it, every tool the
+                connector lists, which can change when its system does.
               items: { type: string, minLength: 1 }
               uniqueItems: true
-            # Put before the name of each tool the model sees, such as gh_, so
-            # that tools of different connectors keep apart.
-            prefix: { type: string, pattern: '^[a-zA-Z0-9_-]*$' }
+            prefix:
+              type: string
+              pattern: '^[a-zA-Z0-9_-]*$'
+              description: >-
+                Put before the name of each tool the model sees, such as `gh_`, so that the tools of different
+                connectors keep apart.
           additionalProperties: false
         construct:
           args: [$id, $target, include, prefix]
@@ -267,12 +295,15 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        agent: { x-tessere: { reference: agent } }
+        agent: { description: 'The agent to run.', x-tessere: { reference: agent } }
         params:
+          description: >-
+            The parameters the agent runs with, which it checks against its `Params`. Without it, the agent gets an
+            empty object.
           x-tessere:
             expression: runtime
             keysOf: { reference: agent, schema: Params }
@@ -281,29 +312,36 @@ types:
     construct:
       args: [$id, description, agent, params, Result, condition, logLevel, $source]
 
-  # Asks a model once, in a workflow (AGT-030). Inside an agent's run, such as
-  # in a workflow that is one of its tools, it spends from the run's budget
-  # and stops when the run does.
+  # Asks a model once, in a workflow (AGT-030).
   PromptStep:
     kind: step
     export: PromptStep
-    description: Asks a model once and stores its answer.
+    description: >-
+      Asks a model once and stores its answer. Inside an agent's run, such as in a workflow that is one of its tools,
+      it spends from the run's `tokenBudget`, and stops when the run does.
     id: required
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
-        model: { x-tessere: { reference: model } }
-        instructions: { type: string, x-tessere: { expression: instantiation } }
-        # The message, for each run. Its scope is the workflow's: params and
-        # state.
-        prompt: { x-tessere: { expression: runtime } }
-        # The shape of the answer: asked of the model as structured output,
-        # and checked, with one more turn for an answer that doesn't match,
-        # as an agent's Result is. Without it, the answer is text.
-        Result: { $ref: '#/$defs/result' }
+        model: { description: 'The model to ask.', x-tessere: { reference: model } }
+        instructions:
+          type: string
+          description: The system prompt, the same on every run. Without it, the model gets only the `prompt`.
+          x-tessere: { expression: instantiation }
+        prompt:
+          description: >-
+            The message the model answers, each time the step runs. It reads the workflow's `params` and `state`.
+          x-tessere: { expression: runtime }
+        # A description of its own, over the shared one: the model is asked
+        # for this shape too.
+        Result:
+          $ref: '#/$defs/result'
+          description: >-
+            The shape of the answer, asked of the model as structured output, and checked. An answer that doesn't
+            match gets one more call. Without it, the answer is text.
       required: [model, prompt]
       additionalProperties: false
     construct:
