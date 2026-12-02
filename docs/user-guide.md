@@ -2785,13 +2785,13 @@ A `LogStep` writes one record, with a level, a message and data that you choose.
 LogStep(order_refused)
   condition = {{ params.quantity > state.stock }}
   level = "warn"
-  message = "An order was refused: not enough stock"
+  message = "Order for {{ params.item }} refused: not enough stock"
   data
     item = {{ params.item }}
     wanted = {{ params.quantity }}
 ```
 
-The record is written if its level is at or above the level that applies where the step runs. A log step produces no value: it leaves the state and the workflow's result as they were.
+The message, like the data, is worked out each time the step runs, so it can say which order a record is about: write it as plain text, as a template like this one, or as an expression that gives text. The level is the same for every record of the step. The record is written if its level is at or above the level that applies where the step runs. A log step produces no value: it leaves the state and the workflow's result as they were.
 
 ### Shaping records with a layout
 

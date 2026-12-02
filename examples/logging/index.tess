@@ -92,11 +92,12 @@ Project
         condition = {{ params.quantity > state.stock }}
         resolver = {{ ({ accepted: false, message: `Only ${state.stock} left` }) }}
 
-      // A record of every order placed. A LogStep produces no value, so the
-      // workflow's result is still the last DataStep's.
+      // A record of every order placed, whose message, a template, says what
+      // was ordered. A LogStep produces no value, so the workflow's result is
+      // still the last DataStep's.
       LogStep(placed)
         level = "info"
-        message = "An order was placed"
+        message = "Order placed: {{ params.quantity }} {{ params.item }}"
         data
           item = {{ params.item }}
           quantity = {{ params.quantity }}

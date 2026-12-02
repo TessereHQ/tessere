@@ -3,7 +3,8 @@ import type { LogInput, LogLevel } from './Logger';
 /**
  * One occurrence of an event that a component's type declares in its manifest
  * (CORE-039, CORE-040). The emitter fills in everything but the data from the
- * declaration and the instance.
+ * declaration and the instance, and the message too, unless the component
+ * gives it.
  */
 export type ComponentEvent = {
   /** The event's name, such as `request.completed` (LOG-023). */
@@ -14,7 +15,11 @@ export type ComponentEvent = {
   readonly component: string | undefined;
   /** The level the declaration gives the event (LOG-022). */
   readonly level: LogLevel;
-  /** The message the declaration gives the event. */
+  /**
+   * The message the declaration gives the event, or the one the component
+   * gave when it emitted it, for an event whose message is a run-time value,
+   * as a log step's is (CORE-039).
+   */
   readonly message: string;
   /**
    * The event's data. Data emitted as a `LogFactory` is built when a subscriber
@@ -38,9 +43,15 @@ export interface IEventEmitter<Name extends string = string> {
    *
    * @param data Plain data that can be written as JSON, or a `LogFactory` that
    *   builds it (LOG-025).
-   * @throws Error if the instance's type does not declare the event.
+   * @param message The event's message, as the component evaluated it, for an
+   *   event whose type declares its message as a run-time value, as a log
+   *   step's is (CORE-039). Left out for any other event, whose message the
+   *   declaration gives.
+   * @throws Error if the instance's type does not declare the event, or if
+   *   the message is left out for an event whose message is a run-time value,
+   *   or given for any other.
    */
-  emit(name: Name, data?: LogInput): void;
+  emit(name: Name, data?: LogInput, message?: string): void;
 }
 
 /**

@@ -4,8 +4,13 @@ import type { ComponentEvent, IEventSubscriber, IProgress, ProgressEvent } from 
 import { LogLevel, PROGRESS } from '@tessere/core';
 import { ExecutionContextStore } from './ExecutionContextStore';
 import { EventEmitter } from './Events';
+import type { EventDeclaration } from './Events';
 
-const declarations = new Map([['thing.happened', { level: LogLevel.INFO, message: 'The thing happened' }]]);
+const declarations = new Map<string, EventDeclaration>([
+  ['thing.happened', { level: LogLevel.INFO, message: 'The thing happened' }],
+  // An event whose message is a run-time value, as a log step's is.
+  ['outcome.logged', { level: LogLevel.WARN, message: undefined }],
+]);
 
 function emitter(...subscribers: IEventSubscriber[]): EventEmitter {
   return new EventEmitter('Thing', 'a', declarations, subscribers);
@@ -92,6 +97,25 @@ describe('EventEmitter', () => {
     expect(() => {
       emitter().emit('thing.vanished');
     }).toThrow("The type 'Thing' does not declare the event 'thing.vanished'");
+  });
+
+  it('gives an event whose message is a run-time value the message it is emitted with', () => {
+    const received: ComponentEvent[] = [];
+    emitter({ receive: (event) => received.push(event) }).emit('outcome.logged', { sku: 'A-1' }, 'Product A-1 shown');
+    expect(received.map(({ level, message, data }) => ({ level, message, data }))).toEqual([
+      { level: LogLevel.WARN, message: 'Product A-1 shown', data: { sku: 'A-1' } },
+    ]);
+  });
+
+  it('throws for a message its type declares as a run-time value but is not given, or given where the type declares it, even without subscribers', () => {
+    expect(() => {
+      emitter().emit('outcome.logged', { sku: 'A-1' });
+    }).toThrow(
+      "The event 'outcome.logged' was emitted without a message, which the type 'Thing' declares as a run-time value",
+    );
+    expect(() => {
+      emitter().emit('thing.happened', undefined, 'Something else happened');
+    }).toThrow("The event 'thing.happened' was emitted with a message, but the type 'Thing' declares its message");
   });
 });
 
@@ -202,6 +226,19 @@ describe('EventEmitter and a progress channel', () => {
     });
     expect(received).toEqual(['tool.completed']);
     expect(errors[0]?.[0]).toBe("A progress channel failed on 'tool.completed':");
+  });
+
+  it('offers an event whose message is a run-time value with the message it was emitted with', async () => {
+    const progress = channel(['outcome.logged']);
+    const logged = new Map([['outcome.logged', { level: LogLevel.INFO, message: undefined }]]);
+    await inExecution(() => {
+      store.withValue(PROGRESS, progress, () => {
+        new EventEmitter('LogStep', 'shown', logged, [], store).emit('outcome.logged', undefined, 'Product A-1 shown');
+      });
+    });
+    expect(progress.events).toMatchObject([
+      { name: 'outcome.logged', component: 'shown', message: 'Product A-1 shown' },
+    ]);
   });
 
   it('offers nothing outside a run that has a channel', () => {

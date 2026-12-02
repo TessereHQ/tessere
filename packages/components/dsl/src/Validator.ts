@@ -121,14 +121,20 @@ export function filePathProblem(path: string, from?: string | null, root?: strin
 }
 
 // The attributes whose values a type's events take as their level or message
-// (CORE-039), which must be known when the script is validated.
+// (CORE-039), which must be known when the script is validated: all but a
+// message that is a run-time value, which the component evaluates each time
+// it emits the event.
 function eventAttributesOf(type: ManifestType): Set<string> {
   const names = new Set<string>();
   for (const { level, message } of Object.values(type.events ?? {})) {
-    for (const value of [level, message]) {
-      if (typeof value === 'object') {
-        names.add(value.attribute);
-      }
+    if (typeof level === 'object') {
+      names.add(level.attribute);
+    }
+    if (
+      typeof message === 'object' &&
+      propertyOf(type.schema, message.attribute)?.['x-tessere']?.expression !== 'runtime'
+    ) {
+      names.add(message.attribute);
     }
   }
   return names;

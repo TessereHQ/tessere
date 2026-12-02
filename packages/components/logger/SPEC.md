@@ -132,7 +132,7 @@ The level is the component developer's judgement of how important the event is. 
 - **LOG-022** (MUST) Every event a component emits MUST be declared in its type's manifest with its name, level and message (CORE-039). The level MUST be set by the component's developer, and MUST be the same for every occurrence. A script or a distribution MUST NOT be able to change it. An occurrence whose importance varies MUST be declared as separate events, such as `call.completed` and `call.failed`, not as one event with a varying level.
 - **LOG-023** (MUST) An event name MUST be lower-case words separated by dots, naming the subject and then what happened to it, in the past tense: `request.completed`, `step.failed`. It MUST be unique within its type. Event names are part of a component's public interface: renaming or removing one, or raising or lowering its level, MUST be treated as a breaking change of the component.
 
-One kind of event is the author's own: the outcome a log step records (LOG-015). There the author is the one who knows what it means, so the manifest says that the level and the message are those the block gives:
+One kind of event is the author's own: the outcome a log step records (LOG-015). There the author is the one who knows what it means, so the manifest says that the level and the message are those the block gives. The message is a run-time value, evaluated each time the step runs, so that a record can say what it is about, such as which order:
 
 ```yaml
 # packages/components/workflow/manifest.yaml (excerpt)
@@ -143,14 +143,14 @@ types:
       type: object
       properties:
         level: { enum: [trace, debug, info, warn, error, fatal] }
-        message: { type: string }
+        message: { type: string, x-tessere: { expression: runtime } }
     events:
       outcome.logged:
         level: { attribute: level }
         message: { attribute: message }
 ```
 
-The rule stays the same: the level is fixed by whoever defines the event, and is known before the service runs. For a component's events that is the manifest; for an author's own event it is the block in the script.
+The rule for the level stays the same: it is fixed by whoever defines the event, and is known before the service runs. For a component's events that is the manifest; for an author's own event it is the block in the script. The message is the author's text for people, as a log statement's is in code. It need not be fixed to tell the records of a log step apart: each has the event `outcome.logged`, and the step's id as its `component`.
 
 ### 6.3 Emitting
 
@@ -160,7 +160,13 @@ A component that declares events receives an **emitter** (`IEventEmitter`, CORE-
 this.events.emit('request.completed', { route, method, path, statusCode, duration });
 ```
 
-- **LOG-024** (MUST) Emitting MUST NOT hold up, fail or change the outcome of an execution: `emit` MUST return without waiting for any subscriber, and a subscriber that fails MUST NOT affect the component or the other subscribers (FW-012). The one exception is an event the instance's type does not declare: that is a programming error in the component, and `emit` MUST throw, so that the component's tests find it.
+For an event whose message is a run-time value, as a log step's is (CORE-039), the component evaluates the message and passes it too:
+
+```ts
+this.events.emit('outcome.logged', data, message);
+```
+
+- **LOG-024** (MUST) Emitting MUST NOT hold up, fail or change the outcome of an execution: `emit` MUST return without waiting for any subscriber, and a subscriber that fails MUST NOT affect the component or the other subscribers (FW-012). The one exception is a programming error in the component: an event the instance's type does not declare, a message given for an event whose message the type declares, or none given for one whose message is a run-time value (CORE-039). `emit` MUST then throw, so that the component's tests find it.
 - **LOG-025** (MUST) An event's data MUST be plain data that can be written as JSON, and MUST NOT hold secrets (NFR-002). Data that is costly to build SHOULD be given as a `LogFactory` (CORE-005), which is called only if a subscriber reads the data, and at most once.
 
 ### 6.4 Events of the standard components
@@ -495,19 +501,19 @@ LogStep(stock_level)
   message = "Stock level"
   data = {{ state.stock }}
 
-// An outcome that needs attention.
+// An outcome that needs attention, with a message that says which order.
 LogStep(order_rejected)
   condition = {{ state.check.approved === false }}
   level = "warn"
-  message = "The order was rejected"
+  message = "Order {{ params.orderId }} was rejected"
   data
     order = {{ params.orderId }}
     reason = {{ state.check.reason }}
 ```
 
-Its record is written like any other event's, if its level is at or above the level that applies there, so an author chooses a level that shows. A log step at `debug` records something only while that workflow is being followed. A log step produces no value: it leaves the state and the workflow's result as they were, even as the last step.
+Its record is written like any other event's, if its level is at or above the level that applies there, so an author chooses a level that shows. A log step at `debug` records something only while that workflow is being followed. Its message, like its data, is evaluated each time it runs, so that what a reader of the app log sees first can say what the record is about; its level is the same for every record. A log step produces no value: it leaves the state and the workflow's result as they were, even as the last step.
 
-- **LOG-015** (MUST) Authors MUST be able to write an app record on purpose, for a value or an outcome of a workflow, with a log step: a step with a `level`, a `message`, optional `data` and an optional `condition`. If its condition holds, or it has none, it emits one event, `outcome.logged`, with that level, message and data. Its `level` and `message` MUST be written in the script as plain values, not expressions, so that they are fixed for the block and known when the script is validated (LOG-022). It MUST NOT change the workflow's state or result.
+- **LOG-015** (MUST) Authors MUST be able to write an app record on purpose, for a value or an outcome of a workflow, with a log step: a step with a `level`, a `message`, optional `data` and an optional `condition`. If its condition holds, or it has none, it emits one event, `outcome.logged`, with that level, message and data. Its `level` MUST be written in the script as a plain value, not an expression, so that it is fixed for the block and known when the script is validated (LOG-022). Its `message` MUST be evaluated each time the step runs, as its `data` is: plain text, a template, or one expression. A message that cannot be evaluated, or that gives anything but text that is not empty, MUST fail the step. It MUST NOT change the workflow's state or result.
 
 ### 7.6 Fields
 

@@ -48,7 +48,7 @@ The app log for the two orders, with the timestamps, ids and details shortened:
 ```
 … DEBUG app    The step started (component=place-order session.id=495c… workflow.id=place-order workflow.stepId=stock) {"name":"step.started",…}
 … DEBUG app    The step completed (component=place-order session.id=495c… workflow.id=place-order workflow.stepId=stock) {…,"data":{"output":10,"duration":0.1}}
-… INFO  app    An order was placed (component=placed session.id=495c… workflow.id=place-order workflow.stepId=placed) {…,"data":{"item":"tea","quantity":2}}
+… INFO  app    Order placed: 2 tea (component=placed session.id=495c… workflow.id=place-order workflow.stepId=placed) {…,"data":{"item":"tea","quantity":2}}
 … INFO  app    The request was answered (component=api session.id=495c…) {…,"data":{"route":"orders","responder":"accepted",…,"statusCode":201,"duration":3}}
 … DEBUG app    The step started (component=place-order session.id=c179… workflow.id=place-order workflow.stepId=stock) {"name":"step.started",…}
 … DEBUG app    The step completed (component=place-order session.id=c179… workflow.id=place-order workflow.stepId=stock) {…,"data":{"output":10,"duration":0}}
@@ -65,7 +65,7 @@ To watch one log at a time, send the other elsewhere: `> /dev/null` leaves only 
 - **The `Logger` block** sends the app log to a `ConsoleSink` on stderr, in the `pretty` format, from the level in `APP_LOG_LEVEL`, by default `info`. Without the block, the app log would go with the system log: to stdout, in the system log's format, from `LOG_LEVEL`.
 - **`logLevel = "debug"` on the `stock` step** writes everything that step does from `debug` up: its start, and its end, with the value it produced. The step's level replaces the app log's while it runs, so its records show even when `APP_LOG_LEVEL` is `warn`. On a `ConnectorStep`, it would show the connector's call as well.
 - **`LogStep(short)`** writes a warning for an order that is refused, with the item, the quantity wanted and how many there are. Its `condition` makes it write only then. It comes before the `HaltStep` that refuses the order, since a halt ends the workflow.
-- **`LogStep(placed)`** writes a record of each order placed. A log step produces no value, so the workflow's result is still that of its last `DataStep`.
+- **`LogStep(placed)`** writes a record of each order placed. Its message is a template, worked out each time the step runs, so that it says what was ordered; its level is the same for every record. A log step produces no value, so the workflow's result is still that of its last `DataStep`.
 
 ## Try it
 

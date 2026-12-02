@@ -224,7 +224,7 @@ Requirements:
           error: { type: string }
   ```
 
-  For an event that is the author's own, such as the outcome a log step records (LOG-015), `level` and `message` MAY each be `{ attribute: <name> }` instead: the value is then the one the block gives for that attribute. The attribute MUST be one of the type's schema, MUST NOT permit expressions or placeholders, and for `level` MUST be an `enum` of levels, so that the value is fixed for the block and known when the script is validated. The component emits the event like any other.
+  For an event that is the author's own, such as the outcome a log step records (LOG-015), `level` and `message` MAY each be `{ attribute: <name> }` instead: the value is then the one the block gives for that attribute. The attribute MUST be one of the type's schema. For `level`, it MUST NOT permit expressions or placeholders, and MUST be an `enum` of levels, so that the level is fixed for the block and known when the script is validated (LOG-022). For `message`, it MUST either permit neither, so that the message is fixed for the block, or be a run-time value (`x-tessere: { expression: runtime }`), so that the message is evaluated each time the event is emitted. The component emits the event like any other, but for a message that is a run-time value: it evaluates the attribute's resolver (CORE-037) and gives the message when it emits the event (CORE-040). A component's own events keep the fixed messages their manifests declare.
 
   A type that declares events receives its emitter by naming `$events` in `construct.args` or in a call's arguments (CORE-020). The emitter accepts only the events the type declares. A nested type declares its own events; it does not inherit those of the type it is nested in.
 

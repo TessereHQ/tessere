@@ -1263,6 +1263,106 @@ describe('the steps of a workflow', () => {
   });
 });
 
+// Log steps whose messages say which product a record is about, evaluated
+// each time they run (LOG-015): one expression, a template, and one that
+// gives no text, which fails its step.
+const PRODUCTS = `Project
+  title = "Products"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(product)
+        method = "GET"
+        path = "/product"
+
+        Handlers
+          Handler
+            Workflow(@products)
+              params
+                sku = {{ request.query.sku }}
+
+            Responders
+              Responder(product)
+                body = {{ workflow }}
+
+  Workflow(products)
+    Params
+      sku: string
+
+    Result
+      sku: string
+
+    Steps
+      DataStep(product)
+        resolver = {{ ({ sku: params.sku }) }}
+
+      LogStep(show-product)
+        level = "info"
+        message = {{ \`Product show completed for SKU \${params.sku}\` }}
+
+      LogStep(shown)
+        level = "warn"
+        message = "Shown {{ params.sku }}"
+        data
+          sku = {{ params.sku }}
+
+      LogStep(counted)
+        condition = {{ params.sku === "none" }}
+        level = "info"
+        message = {{ params.sku.length }}
+`;
+
+describe('a log step', () => {
+  it('writes a message that its record is about, evaluated each time it runs, and fails for one that gives no text', async () => {
+    const file = await writeScript(PRODUCTS);
+    const statuses: Record<string, number> = {};
+    const [, lines] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'info', LOG_FORMAT: 'json', PORT: String(port) },
+      });
+      return linesOn(process.stdout, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          for (const sku of ['A-1', 'B-2', 'none']) {
+            const response = await fetch(`http://127.0.0.1:${port}/product?sku=${sku}`);
+            statuses[sku] = response.status;
+          }
+        } finally {
+          await runtime.close();
+        }
+      });
+    });
+    expect(statuses).toEqual({ 'A-1': 200, 'B-2': 200, none: 500 });
+
+    const records = lines.map((line) => JSON.parse(line) as LogLine & { level: string; component?: string });
+    const logged = records
+      .filter(({ event }) => event?.name === 'outcome.logged')
+      .map(({ level, component, message, event }) => [level, component, message, event?.data]);
+    expect(logged).toEqual([
+      ['INFO', 'show-product', 'Product show completed for SKU A-1', undefined],
+      ['WARN', 'shown', 'Shown A-1', { sku: 'A-1' }],
+      ['INFO', 'show-product', 'Product show completed for SKU B-2', undefined],
+      ['WARN', 'shown', 'Shown B-2', { sku: 'B-2' }],
+      ['INFO', 'show-product', 'Product show completed for SKU none', undefined],
+      ['WARN', 'shown', 'Shown none', { sku: 'none' }],
+    ]);
+    expect(records.find(({ event }) => event?.name === 'workflow.failed')?.event?.data).toMatchObject({
+      step: 'counted',
+      error: {
+        code: 'WORKFLOW_INVALID_LOG_MESSAGE',
+        message: "The message of step 'counted' must give text that isn't empty, not 4",
+      },
+    });
+  });
+});
+
 // Agents whose runs the script bounds: a tool with a parameter the script
 // binds, which an MCP listener offers too; a budget, with a tool whose
 // workflow asks a model itself; and a short timeout, with another agent as a

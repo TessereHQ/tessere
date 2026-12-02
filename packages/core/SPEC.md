@@ -46,7 +46,7 @@ Requirements:
 
 - **CORE-040** (MUST) Core MUST define the event contracts that components, the runtime and subscribers share ([logger SPEC, section 6](../components/logger/SPEC.md#6-events)):
   - `ComponentEvent`: one occurrence, with its `name`, the `type` that declared it, the id of the `component` that emitted it, its `level`, its `message` and its `data`.
-  - `IEventEmitter`: what a component emits through. `emit(name, data)` emits an event its type declares (CORE-039). An emitter belongs to one instance, so a component never passes its own type or id, nor the event's level or message.
+  - `IEventEmitter`: what a component emits through. `emit(name, data)` emits an event its type declares (CORE-039). An emitter belongs to one instance, so a component never passes its own type or id, nor the event's level. Nor does it pass the event's message, unless its type declares the message as a run-time value, as a log step's is (CORE-039): it then evaluates the message and passes it with `emit(name, data, message)`.
   - `IEventSubscriber`: what receives events. `receive(event)` is called once for every event emitted in the service.
 
   These contracts MUST NOT depend on the logger: an event says what happened, and a subscriber decides what to do with it. They replace `EventDispatcher`, `AbstractEventEmitter`, `Event`, `SysEvent` and `AppEvent` of the earlier design, which MUST be removed.

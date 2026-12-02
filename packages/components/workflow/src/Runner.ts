@@ -73,7 +73,7 @@ export class StepConditionError extends DomainError {
     readonly stepId: string,
     readonly value: unknown,
   ) {
-    super(`The condition of step '${stepId}' must give true or false, not ${describe(value)}`);
+    super(`The condition of step '${stepId}' must give true or false, not ${describeValue(value)}`);
     this.name = 'StepConditionError';
   }
 }
@@ -91,7 +91,11 @@ export class StepResultError extends DomainError {
   }
 }
 
-function describe(value: unknown): string {
+/**
+ * A value a step refuses, for its error's message: a string quoted, as the
+ * script would write it, and an object or an array by what it is.
+ */
+export function describeValue(value: unknown): string {
   if (typeof value === 'string') {
     return `'${value}'`;
   }

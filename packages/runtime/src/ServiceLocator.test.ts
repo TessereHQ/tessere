@@ -136,8 +136,10 @@ function locator(
 
 const config = { port: 8080 };
 
-// A type that emits events: one with a fixed level and message, and one whose
-// level and message are the block's.
+// A type that emits events: one with a fixed level and message, one whose
+// level and message are the block's, and one whose level is the block's and
+// whose message is a run-time value, which the component gives when it emits
+// the event.
 const emitting: ManifestType = {
   kind: 'step',
   export: 'Thing',
@@ -147,11 +149,13 @@ const emitting: ManifestType = {
     properties: {
       level: { enum: ['debug', 'info', 'warn'] },
       message: { type: 'string' },
+      note: { type: 'string', 'x-tessere': { expression: 'runtime' } },
     },
   },
   events: {
     'thing.happened': { level: 'warn', message: 'The thing happened' },
     'outcome.logged': { level: { attribute: 'level' }, message: { attribute: 'message' } },
+    'note.taken': { level: { attribute: 'level' }, message: { attribute: 'note' } },
   },
   construct: { args: ['$id', '$events'] },
 };
@@ -375,6 +379,17 @@ describe('ServiceLocator.instantiate gives $events an emitter (FW-012)', () => {
     expect(received[0]).toMatchObject({ level: LogLevel.DEBUG, message: 'Stock level' });
   });
 
+  it("takes an event's message when it is emitted, for an attribute that is a run-time value", async () => {
+    const { events, received } = await emitter({ level: 'debug', message: 'Stock level' });
+    events.emit('note.taken', { sku: 'A-1' }, 'Product A-1 shown');
+    expect(received[0]).toMatchObject({ name: 'note.taken', level: LogLevel.DEBUG, message: 'Product A-1 shown' });
+    expect(() => {
+      events.emit('note.taken');
+    }).toThrow(
+      "The event 'note.taken' was emitted without a message, which the type 'Emitting' declares as a run-time value",
+    );
+  });
+
   it('rejects a block that does not give an attribute an event needs', async () => {
     await expect(emitter({ level: 'info' })).rejects.toThrow(
       "The message of the event 'outcome.logged' is the attribute 'message', which is not given",
@@ -551,15 +566,52 @@ describe('new ServiceLocator', () => {
       "the attribute 'message', which is not an enum of levels",
     ],
     [
-      'an attribute that can be an expression',
+      'a level attribute that can be an expression, even one evaluated each time',
       {
-        schema: { type: 'object', properties: { message: { type: 'string', 'x-tessere': { expression: 'runtime' } } } },
+        schema: {
+          type: 'object',
+          properties: { level: { enum: ['info', 'warn'], 'x-tessere': { expression: 'runtime' } } },
+        },
+        events: { 'a.b': { level: { attribute: 'level' }, message: 'M' } },
+      },
+      "the level of the event 'a.b' is the attribute 'level', which can be an expression",
+    ],
+    [
+      'a message attribute that can be an expression evaluated when the service starts',
+      {
+        schema: {
+          type: 'object',
+          properties: { message: { type: 'string', 'x-tessere': { expression: 'instantiation' } } },
+        },
         events: { 'a.b': { level: 'info', message: { attribute: 'message' } } },
       },
-      "the attribute 'message', which can be an expression",
+      "the attribute 'message', which can be an expression or a placeholder, but is not a run-time value",
+    ],
+    [
+      'a message attribute that can be a placeholder',
+      {
+        schema: { type: 'object', properties: { message: { type: 'string', 'x-tessere': { placeholders: true } } } },
+        events: { 'a.b': { level: 'info', message: { attribute: 'message' } } },
+      },
+      "the attribute 'message', which can be an expression or a placeholder, but is not a run-time value",
     ],
   ])('rejects a type with %s', (_, change, message) => {
     expect(() => subscribed({ ...emitting, ...change })).toThrow(message);
+  });
+
+  it('accepts a type whose message attribute is a run-time value', () => {
+    const logging: ManifestType = {
+      ...emitting,
+      schema: {
+        type: 'object',
+        properties: {
+          level: { enum: ['info', 'warn'] },
+          message: { type: 'string', 'x-tessere': { expression: 'runtime', placeholders: true } },
+        },
+      },
+      events: { 'outcome.logged': { level: { attribute: 'level' }, message: { attribute: 'message' } } },
+    };
+    expect(() => subscribed(logging)).not.toThrow();
   });
 
   it('finds $events in an object of names, and gives the emitter there', async () => {
