@@ -90,7 +90,7 @@ Responder(bad-request)
     errors = {{ (errors ?? []).map(e => ({ pointer: e.pointer, detail: e.problems.map(p => p.message).join('; ') })) }}
 ```
 
-`errors` is undefined for a 400 that has another cause, such as parameters a workflow rejects.
+Parameters that a handler can't map, or that a workflow rejects, are a mistake in the script, not in the request: they are answered with 500, as a workflow that fails is, and the app log's `request.failed` says what is wrong with them. Check the request in the document, not in a workflow's `Params`.
 
 ### Responses
 

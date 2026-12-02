@@ -1012,7 +1012,7 @@ describe('built-in responses', () => {
     ]);
   });
 
-  it('replies 400 without starting the workflow when the mapping fails', async () => {
+  it('replies 500 without starting the workflow when the mapping fails, a mistake in the script', async () => {
     const { url, events, calls } = await serve([
       route({
         handlers: [
@@ -1026,17 +1026,18 @@ describe('built-in responses', () => {
       }),
     ]);
     const response = await post(`${url}/things`, {});
-    expect(response.status).toBe(400);
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
     expect(calls.workflows).toEqual([]);
     expect(events.outcomes()).toMatchObject([
       {
-        name: 'request.rejected',
-        data: { reason: 'mapping', workflow: 'my-workflow', problems: [expect.any(String)] },
+        name: 'request.failed',
+        data: { reason: 'mapping', workflow: 'my-workflow', error: expect.any(String), statusCode: 500 },
       },
     ]);
   });
 
-  it("replies 400 when the workflow rejects its parameters, without trying the handler's responders", async () => {
+  it("replies 500 when the workflow rejects its parameters, a mistake in the script, without trying the handler's responders", async () => {
     const { url, events } = await serve(
       [route({ handlers: [handler('my-workflow', { responders: [responder('never', { statusCode: 418 })] })] })],
       () => {
@@ -1044,18 +1045,29 @@ describe('built-in responses', () => {
       },
     );
     const response = await post(`${url}/things`, {});
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ message: 'Bad Request' });
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
     expect(events.outcomes()).toMatchObject([
       {
-        name: 'request.rejected',
+        name: 'request.failed',
         data: {
           route: 'my-route',
+          workflow: 'my-workflow',
           reason: 'parameters',
           problems: [{ path: 'name', code: 'required', message: 'name is required' }],
-          statusCode: 400,
+          statusCode: 500,
         },
       },
+    ]);
+  });
+
+  it('replies 500 when an agent rejects its parameters, naming the agent', async () => {
+    const { url, events } = await serve([route({ handlers: [handler('my-agent', { agent: true })] })], () => {
+      throw new WorkflowParamsError('my-agent', [{ path: 'question', code: 'required', message: 'required' }]);
+    });
+    expect((await post(`${url}/things`, {})).status).toBe(500);
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { agent: 'my-agent', reason: 'parameters', statusCode: 500 } },
     ]);
   });
 
@@ -1164,25 +1176,43 @@ describe('listener-level responders', () => {
     expect(events.emitted).toMatchObject([{ name: 'request.unmatched', data: { responder: 'not-found' } }]);
   });
 
-  it('replace a 400 for parameters that are not valid, and a 405, which keeps its Allow header', async () => {
+  it('replace a 400 for a body that is not valid JSON, and a 405, which keeps its Allow header', async () => {
     const responders = [
       responder('bad-request', { body: ({ workflow }) => ({ workflow: workflow ?? null }) }),
       responder('method-not-allowed', { statusCode: 404, headers: () => ({ 'x-why': 'method' }) }),
     ];
-    const { url } = await serve(
+    const { url } = await serve([route()], () => ({}), { responders });
+    const malformed = await fetch(`${url}/things`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: '{',
+    });
+    expect(malformed.status).toBe(400);
+    expect(await malformed.json()).toEqual({ workflow: null });
+    const wrong = await fetch(`${url}/things`);
+    expect(wrong.status).toBe(404);
+    expect(wrong.headers.get('allow')).toBe('POST');
+    expect(wrong.headers.get('x-why')).toBe('method');
+  });
+
+  it('replace the 500 for parameters a workflow rejects with internal-server-error, not bad-request', async () => {
+    const responders = [
+      responder('bad-request', { body: () => ({ replaced: 'bad-request' }) }),
+      responder('internal-server-error', { body: () => ({ replaced: 'internal-server-error' }) }),
+    ];
+    const { url, events } = await serve(
       [route()],
       () => {
         throw new WorkflowParamsError('my-workflow', [{ message: 'bad' }]);
       },
       { responders },
     );
-    const rejected = await post(`${url}/things`, {});
-    expect(rejected.status).toBe(400);
-    expect(await rejected.json()).toEqual({ workflow: null });
-    const wrong = await fetch(`${url}/things`);
-    expect(wrong.status).toBe(404);
-    expect(wrong.headers.get('allow')).toBe('POST');
-    expect(wrong.headers.get('x-why')).toBe('method');
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ replaced: 'internal-server-error' });
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { reason: 'parameters', responder: 'internal-server-error' } },
+    ]);
   });
 
   it("replace a 500, and leave the built-in response alone when their condition doesn't hold", async () => {
@@ -1746,21 +1776,33 @@ describe('telemetry (OBS-003, OBS-004)', () => {
   it('fails the span of a request answered with a 5xx, and not of one answered with a 4xx', async () => {
     const telemetry = new RecordingTelemetry();
     const { url } = await serve(
-      [route({ path: '/broken', handlers: [handler('broken')] }), route({ path: '/bad', handlers: [handler('bad')] })],
+      [
+        route({ path: '/broken', handlers: [handler('broken')] }),
+        route({ path: '/rejected', handlers: [handler('rejected')] }),
+        route({
+          path: '/bad',
+          handlers: [handler('bad', { responders: [responder('refused', { statusCode: 400 })] })],
+        }),
+      ],
       (_params, id) => {
         if (id === 'broken') {
           throw new Error('the workflow failed');
         }
-        throw new WorkflowParamsError('bad', []);
+        if (id === 'rejected') {
+          throw new WorkflowParamsError('rejected', []);
+        }
+        return {};
       },
       { telemetry: telemetry.handle('HttpListener', 'my-listener') },
     );
     expect((await fetch(`${url}/broken`, { method: 'POST' })).status).toBe(500);
+    expect((await fetch(`${url}/rejected`, { method: 'POST' })).status).toBe(500);
     expect((await fetch(`${url}/bad`, { method: 'POST' })).status).toBe(400);
 
-    const [broken, bad] = telemetry.spans;
+    const [broken, rejected, bad] = telemetry.spans;
     expect(broken?.failure).toEqual({ type: '500' });
     expect(broken?.attributes['http.response.status_code']).toBe(500);
+    expect(rejected?.failure).toEqual({ type: '500' });
     expect(bad?.failure).toBeUndefined();
     expect(bad?.attributes['http.response.status_code']).toBe(400);
   });

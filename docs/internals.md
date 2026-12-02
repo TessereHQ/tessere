@@ -574,7 +574,7 @@ Everything called inside `execute`, `within` or `withValue`, directly or asynchr
 
 ### Errors
 
-Throw an error that extends `DomainError`, with a stable `code`, for a failure that is expected, such as another system refusing a request, so that workflows can tell it apart from a bug (CORE-004). A workflow parameter that is not valid is a `WorkflowParamsError`, which listeners turn into a rejection of the event (LSN-009).
+Throw an error that extends `DomainError`, with a stable `code`, for a failure that is expected, such as another system refusing a request, so that workflows can tell it apart from a bug (CORE-004). A workflow parameter that is not valid is a `WorkflowParamsError`, which listeners report as a mistake in the script, not in the event, since the script maps the event to the parameters (LSN-009).
 
 ### Testing
 

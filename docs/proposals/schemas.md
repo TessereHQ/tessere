@@ -663,7 +663,7 @@ Params {
 - **Rules run after the schema check,** with defaults applied, and only when it passes, so a condition can rely on the parameters' shape. A rejection therefore holds either the schema's problems or the rules' errors, never both.
 - **Every rule runs, in the order written.** A condition is taken as true or false, as other conditions are, and each rule whose condition doesn't hold adds its `error` to the rejection.
 - **A condition reads `config` and `params`,** and must give the same value on every run, as every expression of a workflow must (DSL-102). One that can't be evaluated, such as one that reads a property of a value that isn't there, is a mistake in the script, and the workflow fails.
-- **Parameters that a rule rejects are rejected as parameters of the wrong shape are,** before the workflow starts (WF-044): an HTTP listener answers 400, and the log, an MCP client and a model whose tool call is rejected get the errors.
+- **Parameters that a rule rejects are rejected as parameters of the wrong shape are,** before the workflow starts (WF-044): an HTTP listener answers 500, since the parameters its handler gave are the script's mistake (LSN-009), and the log, an MCP client and a model whose tool call is rejected get the errors.
 - **An `error` holds plain values,** not expressions, so it is known when validating, can't fail, and holds none of the caller's values.
 - **Describe a rule where callers read it,** in the `description` of the workflow or of a property, since the JSON Schema export can't express it (section 8).
 - **A workflow's and an agent's `Params` take `Rules`.** `Result` and `Output` don't. A rule's id is unique in its `Rules`.
@@ -730,7 +730,7 @@ It lives in a new component package, `@tessere/schema`, with the export of secti
 
 As today:
 
-- **Parameters,** before a workflow's first step, with defaults applied, and then against the `Rules` of `Params`, if it has any. A workflow rejects invalid ones (WF-002), and a listener answers as it does now, such as an HTTP 400.
+- **Parameters,** before a workflow's first step, with defaults applied, and then against the `Rules` of `Params`, if it has any. A workflow rejects invalid ones (WF-002), and a listener answers as LSN-009 says, such as an HTTP 500 for the parameters a handler gave.
 - **A result,** when a workflow ends (WF-008). One that doesn't match fails the workflow.
 - **An agent's parameters and its answer** (AGT-002). An answer that doesn't match gets one more turn, with the problems. A prompt step checks its output in the same way (AGT-030).
 - **Strings aren't converted.** A handler that maps a query parameter to an `integer` converts it itself, as in `page = {{ Number(request.query.page) }}`, since what a protocol sends as text is the listener's business (LSN-010).
@@ -759,7 +759,7 @@ The codes are `type`, `required`, `unknown` (a key the object doesn't declare), 
 - **One problem per value.** A value has one schema, so there is one thing wrong with it. The values inside it are checked too, and each reports its own.
 - **Every problem, in a stable order:** the order of the properties and the items.
 - **No values in run-time messages.** Parameters come from callers, and messages go to logs and to models. A diagnostic when validating may show a value, since it is in the script.
-- **Who reads them:** the log, in `request.rejected` and MCP's `tool.rejected`; MCP clients and models, in a tool call that is rejected; and models, in an agent's repair turn. `WorkflowResultError.problems` becomes a list of these objects.
+- **Who reads them:** the log, in an HTTP listener's `request.failed` and MCP's `tool.rejected`; MCP clients and models, in a tool call that is rejected; and models, in an agent's repair turn. `WorkflowResultError.problems` becomes a list of these objects.
 
 A rule that doesn't hold gives its `error` instead, as the author wrote it (section 4). `WorkflowParamsError.problems` holds the schema's problems, or the errors of the rules that don't hold: never both, since rules run only after the schema check passes.
 

@@ -49,8 +49,7 @@ export type ScheduleValue = {
 };
 
 /** The events a schedule listener emits. */
-export type ScheduleListenerEvent =
-  'session.unmapped' | 'run.started' | 'run.completed' | 'run.skipped' | 'run.rejected' | 'run.failed';
+export type ScheduleListenerEvent = 'session.unmapped' | 'run.started' | 'run.completed' | 'run.skipped' | 'run.failed';
 
 const DEFAULT_TIMEZONE = 'UTC';
 const DEFAULT_DRAIN_TIMEOUT = 10_000;
@@ -82,11 +81,11 @@ type Entry = {
 
 /**
  * How one time a schedule was due ended, as `inject` gives it: as its
- * run.completed, run.rejected, run.failed or run.skipped event says, with
- * the result of its workflow or agent for one that completed.
+ * run.completed, run.failed or run.skipped event says, with the result of its
+ * workflow or agent for one that completed.
  */
 export type ScheduleReply = {
-  outcome: 'completed' | 'rejected' | 'failed' | 'skipped';
+  outcome: 'completed' | 'failed' | 'skipped';
   result?: WorkflowResult;
 };
 
@@ -305,7 +304,7 @@ export class ScheduleListener implements IListener, IInjectable {
   // with the schedule as `schedule`, and whose session the runtime gives
   // from the session mapping (EXC-004). A mapping that fails doesn't fail the
   // run: the listener reports it first. Each time ends in exactly one of
-  // run.completed, run.rejected, run.failed and run.skipped.
+  // run.completed, run.failed and run.skipped.
   private async handle(
     context: ListenerContext,
     entry: Entry,
@@ -402,7 +401,7 @@ export class ScheduleListener implements IListener, IInjectable {
   // workflow to the runtime, so the workflow resolver starts both.
   // Parameters come from the script and its config, never from a client, so
   // parameters that can't be mapped, or that the workflow rejects, are the
-  // script's mistake.
+  // script's mistake, and fail the run (LSN-009).
   private async run(
     context: ListenerContext,
     call: WorkflowCall,
@@ -418,8 +417,8 @@ export class ScheduleListener implements IListener, IInjectable {
       params = await call.getParams(execution.values());
     } catch (error) {
       span.fail(error);
-      this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
-      return { outcome: 'rejected' };
+      this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
+      return { outcome: 'failed' };
     }
 
     let result: WorkflowResult;
@@ -427,11 +426,13 @@ export class ScheduleListener implements IListener, IInjectable {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
     } catch (error) {
       // A run's parameters come from the script, so parameters that are
-      // refused are the script's mistake, and fail the run's span too.
+      // refused are the script's mistake, and fail the run's span too. A
+      // workflow that rejects its parameters hasn't started, and reports
+      // nothing, so the run's outcome says what is wrong with them.
       span.fail(error);
       if (error instanceof WorkflowParamsError) {
-        this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
-        return { outcome: 'rejected' };
+        this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });
+        return { outcome: 'failed' };
       }
       // The workflow or agent reports its own failure, with the error
       // (WF-041).

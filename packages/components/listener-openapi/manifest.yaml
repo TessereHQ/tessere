@@ -181,23 +181,20 @@ types:
         message: The request was rejected
         description: >-
           The request doesn't match its operation in the document, and is answered with a 400, or a 415 for its
-          media type; or a handler cannot map the request to its workflow's parameters, or the parameters are not
-          valid, and it is answered with a 400.
+          media type.
         data:
           type: object
           properties:
             route: { type: string }
             operation: { type: string, description: The operationId of the route's operation }
             handler: { type: string }
-            workflow: { type: string }
-            agent: { type: string }
             responder: { type: string, description: 'The listener-level responder that answered, if one did' }
-            reason: { enum: [validation, mapping, parameters] }
+            reason: { enum: [validation] }
             problems:
               type: array
               description: >-
-                What is wrong: for validation, each problem with where it is (in, name and path), its code and its
-                message, which shows no value.
+                What is wrong: each problem with where it is (in, name and path), its code and its message, which
+                shows no value.
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
@@ -206,20 +203,24 @@ types:
         level: error
         message: The request failed
         description: >-
-          The request was answered with a 500: a workflow, an agent or a store failed, no handler answered, a responder
-          failed, or something failed unexpectedly, whose error is in the system log. A response that doesn't match the
-          document is response.invalid instead.
+          The request was answered with a 500: a handler's parameters could not be mapped (mapping), or its workflow or
+          agent rejected them (parameters), which are mistakes in the script; a workflow, an agent or a store failed, no
+          handler answered, a responder failed, or something failed unexpectedly, whose error is in the system log. A
+          response that doesn't match the document is response.invalid instead.
         data:
           type: object
           properties:
             route: { type: string }
             operation: { type: string, description: The operationId of the route's operation }
             handler: { type: string }
-            reason: { enum: [workflow, agent, store, responder, internal] }
+            reason: { enum: [mapping, parameters, workflow, agent, store, responder, internal] }
             workflow: { type: string }
             agent: { type: string }
             responder: { type: string }
             error: { type: string }
+            problems:
+              type: array
+              description: For parameters, what the workflow or agent found wrong with them (WF-002, WF-045).
             streamed: { type: boolean, description: 'Whether the response was a stream of events, ended by this one' }
             method: { type: string }
             path: { type: string }

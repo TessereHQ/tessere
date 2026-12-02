@@ -195,8 +195,10 @@ export class Workflow implements IWorkflow {
    */
   async runWithState(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowRun> {
     // Check the parameters against `Params`, and its rules. The caller turns
-    // the error into its own response, such as a 400 from an HTTP listener.
-    // The workflow has not started, so it emits nothing.
+    // the error into its own response, such as a 500 from an HTTP listener,
+    // whose script gave them (LSN-009), or a tool's result that tells a model
+    // what is wrong with its arguments. The workflow has not started, so it
+    // emits nothing.
     let params: WorkflowRequest;
     try {
       params = await this.params.check(request, config);

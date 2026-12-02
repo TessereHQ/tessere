@@ -923,11 +923,12 @@ export class HttpListener implements IListener, IInjectable {
 
   // Runs a handler's call: maps its parameters, calls its workflow or agent
   // and keeps the result as `workflow` or `agent`; undefined when it
-  // succeeds. Parameters that cannot be mapped, or are not valid, end the
-  // request with a 400, and a workflow or agent that fails with a 500
-  // (LSN-009). An agent is a workflow to the runtime, so the workflow
-  // resolver starts both. A call that streams runs with a progress channel,
-  // which sends the client what its Stream block lets through.
+  // succeeds. Parameters that cannot be mapped, or that the workflow or agent
+  // rejects, are a mistake in the script, not in the request: they end the
+  // request with a 500, as a workflow or agent that fails does (LSN-009). An
+  // agent is a workflow to the runtime, so the workflow resolver starts both.
+  // A call that streams runs with a progress channel, which sends the client
+  // what its Stream block lets through.
   private async runCall(
     route: Route,
     call: WorkflowCall,
@@ -941,10 +942,10 @@ export class HttpListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
-      return this.builtIn(400, execution, 'request.rejected', {
+      return this.builtIn(500, execution, 'request.failed', {
         ...idsOf(ids),
         reason: 'mapping',
-        problems: [messageOf(error)],
+        error: messageOf(error),
       });
     }
 
@@ -963,7 +964,9 @@ export class HttpListener implements IListener, IInjectable {
           );
     const run = (): Promise<WorkflowResult> => workflowResolver(workflow, params as WorkflowRequest);
 
-    // The workflow reports its own failure, with the error (WF-041).
+    // The workflow reports its own failure, with the error (WF-041). One that
+    // rejects its parameters hasn't started, and reports nothing, so the
+    // request's outcome says what is wrong with them.
     let result: WorkflowResult;
     try {
       result = await (channel === undefined || context === undefined
@@ -971,7 +974,7 @@ export class HttpListener implements IListener, IInjectable {
         : context.withValue(PROGRESS, channel, run));
     } catch (error) {
       if (error instanceof WorkflowParamsError) {
-        return await this.builtIn(400, execution, 'request.rejected', {
+        return await this.builtIn(500, execution, 'request.failed', {
           ...idsOf(ids),
           reason: 'parameters',
           problems: error.problems,

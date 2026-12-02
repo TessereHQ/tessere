@@ -127,6 +127,21 @@ Project
     Config
       port = {{ config.port }}
 
+    // What a client may send is checked here, before a workflow runs: a
+    // request that doesn't fit is the client's mistake, answered with 400.
+    // A workflow's Params say what it requires of the script, which gives
+    // it the values of a request that passes. This validator is checked
+    // where a handler refers to it, as Validator(@order-id).
+    Validators
+      Validator(order-id)
+        Path
+          id: string
+            pattern = "[0-9a-f]{24}"
+
+        Responder
+          body
+            message = "An order's id is an ObjectId: 24 hexadecimal digits"
+
     Routes
       Route(customers)
         method = "GET"
@@ -146,6 +161,9 @@ Project
 
         Handlers
           Handler
+            Validators
+              Validator(@order-id)
+
             Workflow(@get-order)
               params
                 id = {{ request.params.id }}
@@ -165,6 +183,15 @@ Project
 
         Handlers
           Handler
+            Validators
+              Validator
+                Query
+                  status?: "open" | "paid" | "cancelled"
+
+                Responder
+                  body
+                    message = "status is open, paid or cancelled"
+
             Workflow(@list-orders)
               params
                 status = {{ request.query.status }}
@@ -179,6 +206,18 @@ Project
 
         Handlers
           Handler
+            Validators
+              Validator
+                Body
+                  customer: integer
+                  total: number
+                    minimum = 0
+
+                Responder
+                  body
+                    message = "An order has a customer's id, and a total of 0 or more"
+                    errors = {{ errors }}
+
             Workflow(@add-order)
               params
                 customer = {{ request.body?.customer }}
@@ -201,6 +240,9 @@ Project
 
         Handlers
           Handler
+            Validators
+              Validator(@order-id)
+
             Workflow(@cancel-order)
               params
                 id = {{ request.params.id }}
@@ -235,8 +277,8 @@ Project
   Workflow(get-order)
     description = "One order, by its id"
 
-    // An id that isn't an ObjectId is refused here, and the listener
-    // answers 400, rather than the step failing.
+    // An id that isn't an ObjectId would fail the step: the listener's
+    // validator order-id refuses it first, with 400.
     Params
       id: string
         pattern = "[0-9a-f]{24}"

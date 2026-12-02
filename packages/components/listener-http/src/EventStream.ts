@@ -8,7 +8,7 @@ export const DEFAULT_KEEP_ALIVE = 15_000;
 /**
  * The response to a request that asks for server-sent events. It is opened by
  * the first streaming call whose workflow or agent starts, so that a request
- * rejected before that is answered as usual, and ended with the request's
+ * answered before that is answered as usual, and ended with the request's
  * response as its last event. When the client goes away first, the runs that
  * stream to it are cancelled.
  */

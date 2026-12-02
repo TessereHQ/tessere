@@ -526,7 +526,7 @@ describe('GrpcListener', () => {
     ]);
   });
 
-  it('answers INVALID_ARGUMENT a call whose parameters cannot be mapped, or that the workflow rejects', async () => {
+  it('answers INTERNAL a call whose parameters cannot be mapped, or that the workflow rejects, mistakes in the script', async () => {
     const mapping = routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], {
       workflow: new WorkflowCall('place-order', failing('request.items is not a list')),
     });
@@ -539,15 +539,25 @@ describe('GrpcListener', () => {
     const client = await startOf(listenerOf({}, [mapping, rejecting]), contextOf(resolve));
 
     await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
-      code: 'GRPC_INVALID_ARGUMENT',
+      code: 'GRPC_INTERNAL',
+      message: expect.stringContaining('INTERNAL: Internal error'),
     });
-    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({ code: 'GRPC_INVALID_ARGUMENT' });
-    expect(events.data('request.rejected')).toEqual([
-      expect.objectContaining({ route: 'place', reason: 'mapping', problems: ['request.items is not a list'] }),
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({ code: 'GRPC_INTERNAL' });
+    expect(events.data('request.rejected')).toEqual([]);
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({
+        route: 'place',
+        workflow: 'place-order',
+        reason: 'mapping',
+        error: 'request.items is not a list',
+        code: 'INTERNAL',
+      }),
       expect.objectContaining({
         route: 'get',
+        workflow: 'get-order',
         reason: 'parameters',
         problems: [{ path: '/orderId', message: 'orderId is required' }],
+        code: 'INTERNAL',
       }),
     ]);
   });
@@ -624,15 +634,14 @@ describe('GrpcListener', () => {
       new GrpcResponder({ id: 'unimplemented', code: 'NOT_FOUND', message: expr(() => 'No such method') }),
       new GrpcResponder({ id: 'internal', condition: expr(() => false), message: expr(() => 'Never') }),
     ];
-    const mapping = routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], {
-      workflow: new WorkflowCall('place-order', failing('no items')),
-    });
     const broken = routeOf('get', 'shop.v1.Orders/GetOrder', [new GrpcResponder({ condition: expr(() => false) })]);
-    const listener = listenerOf({}, [mapping, broken], { responders });
+    const listener = listenerOf({}, [placeRoute(), broken], { responders });
     const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
     const client = await startOf(listener, context);
 
-    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+    // A request message that can't be read.
+    const place = schema.method('shop.v1.Orders/PlaceOrder', 'The test');
+    await expect(client.call(place, new Uint8Array([0x0a, 0xff]), [], 5_000)).rejects.toMatchObject({
       code: 'GRPC_INVALID_ARGUMENT',
       message: expect.stringContaining('INVALID_ARGUMENT: Check your request s1'),
     });
@@ -650,10 +659,10 @@ describe('GrpcListener', () => {
       expect.objectContaining({ responder: 'unimplemented', code: 'NOT_FOUND' }),
     ]);
     expect(events.data('request.failed')).toEqual([expect.not.objectContaining({ responder: 'internal' })]);
-    expect(await listener.inject(context, { method: 'shop.v1.Orders/PlaceOrder', body: ORDER })).toEqual({
-      code: 'INVALID_ARGUMENT',
-      message: 'Check your request s4',
-      metadata: { 'x-help': 'docs' },
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder' })).toEqual({
+      code: 'NOT_FOUND',
+      message: 'No such method',
+      metadata: {},
     });
   });
 

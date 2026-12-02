@@ -22,7 +22,7 @@ The workflow contract defines only how a workflow is started and what it returns
 
 - **`IWorkflow`**: a workflow with an id and a description. `run(params, config)` runs it once and returns its result. `config` is the project's global config, which every expression in the workflow reads (DSL-103). `getSignature()` gives its id, its description, the schemas (`Schema`, SCH-001) of its parameters and its result, and the formats of the distribution they may name (`WorkflowSignature`), so that a component can describe it to others, such as an agent offering it to a model as a tool (AGT-010) or a listener offering it over MCP (LMCP-002).
 - **`WorkflowResolver`**: the function the runtime gives a listener at start-up. Given a workflow id and parameters, it runs the workflow and returns its result (CORE-009).
-- **`WorkflowParamsError`**: thrown when the parameters are not valid (WF-002), with its `problems`: the problems their schema finds (SCH-030), or each rule that doesn't hold, as `{ rule, path, error }` (WF-045), so that a listener can reject the event (LSN-009).
+- **`WorkflowParamsError`**: thrown when the parameters are not valid (WF-002), with its `problems`: the problems their schema finds (SCH-030), or each rule that doesn't hold, as `{ rule, path, error }` (WF-045), so that a listener can report what is wrong with the parameters its script mapped (LSN-009).
 
 Steps and the state of an execution are not part of Core (CORE-019): they belong to the workflow implementation, which defines them in its own package. Execution semantics, step types, error handling and durability are specified by the workflow component ([packages/components/workflow/SPEC.md](../components/workflow/SPEC.md)).
 

@@ -1,11 +1,17 @@
 ### All pets, at most 100
 GET http://localhost:8080/pets
 x-request-id: {{$guid}}
+Authorization: Bearer 3f8e2a1c-5b7d-4e9f-a0c2-6d1b8e4f7a90
+
+### A token that isn't a UUID: 401
+GET http://localhost:8080/pets
+x-request-id: {{$guid}}
 Authorization: Bearer 123
 
 ### All the dogs but no cats, at most 3
 GET http://localhost:8080/pets?tags=dog&limit=3
 x-request-id: {{$guid}}
+Authorization: Bearer 3f8e2a1c-5b7d-4e9f-a0c2-6d1b8e4f7a90
 
 ### One pet
 GET http://localhost:8080/pets/1

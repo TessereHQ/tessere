@@ -328,33 +328,41 @@ describe('ScheduleListener', () => {
     expect(events.names()).not.toContain('run.skipped');
   });
 
-  it("rejects a run whose parameters can't be mapped, without starting its workflow", async () => {
+  it("fails a run whose parameters can't be mapped, a mistake in the script, without starting its workflow", async () => {
     const { calls, resolve } = resolverOf();
     const params: IResolver = { resolve: () => Promise.reject(new Error('config.region is not a region')) };
     const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *', { params })]);
     await listener.start(contextOf(resolve));
     await jest.advanceTimersByTimeAsync(60_000);
     expect(calls).toEqual([]);
-    expect(events.data('run.rejected')).toEqual([
+    expect(events.data('run.failed')).toEqual([
       {
         schedule: 'nightly',
         workflow: 'send-report',
         time: '2026-11-22T01:00:00.000Z',
         reason: 'mapping',
-        problems: ['config.region is not a region'],
+        error: 'config.region is not a region',
       },
     ]);
   });
 
-  it('rejects a run whose workflow rejects its parameters', async () => {
+  it('fails a run whose workflow rejects its parameters, a mistake in the script, with what is wrong', async () => {
     const problems = [{ path: 'day', code: 'required', message: 'day is required' }];
     const { resolve } = resolverOf(() => Promise.reject(new WorkflowParamsError('send-report', problems)));
     const context = contextOf(resolve);
     const { listener, events } = listenerOf([scheduleOf('nightly', '0 1 * * *')]);
     await listener.start(context);
     await jest.advanceTimersByTimeAsync(60_000);
-    expect(events.names()).toEqual(['run.started', 'run.rejected']);
-    expect(events.data('run.rejected')[0]).toMatchObject({ reason: 'parameters', problems });
+    expect(events.names()).toEqual(['run.started', 'run.failed']);
+    expect(events.data('run.failed')).toEqual([
+      {
+        schedule: 'nightly',
+        workflow: 'send-report',
+        time: '2026-11-22T01:00:00.000Z',
+        reason: 'parameters',
+        problems,
+      },
+    ]);
     expect(context.runs[0]?.set).toEqual({});
   });
 
@@ -579,7 +587,7 @@ describe('a time it is given to handle (inject)', () => {
     expect(events.emitted.map(({ name }) => name)).toEqual(['run.started', 'run.completed']);
   });
 
-  it('gives a run whose params are rejected, can not be mapped, or fail', async () => {
+  it('gives a run whose params are rejected or can not be mapped, mistakes in the script, as failed, as one that fails', async () => {
     const reject = resolverOf(() => Promise.reject(new WorkflowParamsError('send-report', [])));
     const { listener } = listenerOf([
       scheduleOf('daily', '0 7 * * *', { params: fromSchedule }),
@@ -590,12 +598,12 @@ describe('a time it is given to handle (inject)', () => {
     expect(
       await listener.inject(contextOf(reject.resolve), { schedule: 'daily', time: '2026-11-24T07:00:00Z' }),
     ).toEqual({
-      outcome: 'rejected',
+      outcome: 'failed',
     });
     expect(
       await listener.inject(contextOf(reject.resolve), { schedule: 'broken', time: '2026-11-24T07:00:00Z' }),
     ).toEqual({
-      outcome: 'rejected',
+      outcome: 'failed',
     });
     const fail = resolverOf(() => Promise.reject(new Error('Down')));
     expect(await listener.inject(contextOf(fail.resolve), { schedule: 'daily', time: '2026-11-24T07:00:00Z' })).toEqual(
@@ -682,7 +690,7 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     await jest.advanceTimersByTimeAsync(60_000);
     const [run] = telemetry.spans;
     expect(run?.failure?.type).toBe('WORKFLOW_INVALID_PARAMS');
-    expect(run?.attributes['tessere.outcome']).toBe('rejected');
+    expect(run?.attributes['tessere.outcome']).toBe('failed');
   });
 
   it('makes no span for a time it skips while the last run is still going, and counts it', async () => {

@@ -70,8 +70,7 @@ export type FileValue = {
 };
 
 /** The events a filesystem listener emits. */
-export type FilesystemListenerEvent =
-  'session.unmapped' | 'run.started' | 'run.completed' | 'run.rejected' | 'run.failed';
+export type FilesystemListenerEvent = 'session.unmapped' | 'run.started' | 'run.completed' | 'run.failed';
 
 const DEFAULT_SETTLE = 2000;
 const DEFAULT_CONCURRENCY = 4;
@@ -80,10 +79,9 @@ const DEFAULT_DRAIN_TIMEOUT = 10_000;
 // A change waiting to be handled, with the watcher that handles it.
 type Task = { readonly watcher: Watcher; readonly file: FileValue };
 
-// How the run of one change ended, as its run.completed, run.rejected or
-// run.failed event says, with its workflow's or agent's result for one that
-// completed.
-type FilesystemOutcome = { outcome: 'completed' | 'rejected' | 'failed'; result?: WorkflowResult };
+// How the run of one change ended, as its run.completed or run.failed event
+// says, with its workflow's or agent's result for one that completed.
+type FilesystemOutcome = { outcome: 'completed' | 'failed'; result?: WorkflowResult };
 
 /**
  * What the listener gives for a change it is given to handle (`inject`): the
@@ -93,7 +91,7 @@ type FilesystemOutcome = { outcome: 'completed' | 'rejected' | 'failed'; result?
  */
 export type FilesystemReply = {
   watcher?: string;
-  outcome?: 'completed' | 'rejected' | 'failed';
+  outcome?: 'completed' | 'failed';
   result?: WorkflowResult;
 };
 
@@ -393,7 +391,7 @@ export class FilesystemListener implements IListener, IInjectable {
   // as `file`, and whose session the runtime gives from the session
   // mapping (EXC-004). A mapping that fails doesn't fail the run: the
   // listener reports it first. Each change ends in exactly one of
-  // run.completed, run.rejected and run.failed.
+  // run.completed and run.failed.
   //
   // Each run is in a span that starts a trace of its own, since nothing
   // calls it (OBS-003), named for its watcher. The file's path isn't on it:
@@ -453,7 +451,8 @@ export class FilesystemListener implements IListener, IInjectable {
   // Runs the watcher's call: maps its parameters, starts its workflow or agent,
   // and keeps the result as `workflow` or `agent`. Parameters come from the
   // script and the change, never from a client, so parameters that can't be
-  // mapped, or that the workflow rejects, are the script's mistake.
+  // mapped, or that the workflow rejects, are the script's mistake, and fail
+  // the run (LSN-009).
   private async run(
     context: ListenerContext,
     call: WorkflowCall,
@@ -468,8 +467,8 @@ export class FilesystemListener implements IListener, IInjectable {
       params = await call.getParams(execution.values());
     } catch (error) {
       span.fail(error);
-      this.events.emit('run.rejected', { ...fields, reason: 'mapping', problems: [messageOf(error)] });
-      return { outcome: 'rejected' };
+      this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
+      return { outcome: 'failed' };
     }
 
     let result: WorkflowResult;
@@ -477,11 +476,13 @@ export class FilesystemListener implements IListener, IInjectable {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
     } catch (error) {
       // A run's parameters come from the script and the change, so
-      // parameters that are refused fail the run's span too.
+      // parameters that are refused fail the run's span too. A workflow that
+      // rejects its parameters hasn't started, and reports nothing, so the
+      // run's outcome says what is wrong with them.
       span.fail(error);
       if (error instanceof WorkflowParamsError) {
-        this.events.emit('run.rejected', { ...fields, reason: 'parameters', problems: error.problems });
-        return { outcome: 'rejected' };
+        this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });
+        return { outcome: 'failed' };
       }
       // The workflow or agent reports its own failure, with the error
       // (WF-041).

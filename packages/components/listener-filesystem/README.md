@@ -31,7 +31,7 @@ FilesystemListener(orders)
       Workflow(@reload-prices)
 ```
 
-The listener says what changed; a workflow reads the file, if it needs to, with a [`FilesystemConnector`](../connector-filesystem/README.md) whose root is the same. `file.path` is relative to the root, so the connector takes it as it is. Nobody waits for the run, so there are no responders: how each one ended is written to the app log, as `run.completed`, `run.rejected` or `run.failed`. [examples/hello-files](../../../examples/hello-files/index.tess) is a small service to try.
+The listener says what changed; a workflow reads the file, if it needs to, with a [`FilesystemConnector`](../connector-filesystem/README.md) whose root is the same. `file.path` is relative to the root, so the connector takes it as it is. Nobody waits for the run, so there are no responders: how each one ended is written to the app log, as `run.completed` or `run.failed`. [examples/hello-files](../../../examples/hello-files/index.tess) is a small service to try.
 
 ## The listener
 
@@ -116,15 +116,14 @@ Workers are not instances: a service that runs on several workers, with `TESSERE
 
 ## Events
 
-| Event              | Level | When                                                                      |
-| ------------------ | ----- | ------------------------------------------------------------------------- |
-| `session.unmapped` | warn  | The `Session` failed, didn't give an object, or gave `id`                 |
-| `run.started`      | debug | A change matched a watcher, and its run starts                            |
-| `run.completed`    | info  | The workflow or agent finished                                            |
-| `run.rejected`     | error | Its parameters couldn't be mapped, or the workflow or agent rejected them |
-| `run.failed`       | error | The workflow or agent failed                                              |
+| Event              | Level | When                                                                                                                               |
+| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped` | warn  | The `Session` failed, didn't give an object, or gave `id`                                                                          |
+| `run.started`      | debug | A change matched a watcher, and its run starts                                                                                     |
+| `run.completed`    | info  | The workflow or agent finished                                                                                                     |
+| `run.failed`       | error | Its parameters couldn't be mapped, or the workflow or agent rejected them, mistakes in the script; or the workflow or agent failed |
 
-Each change ends in exactly one of `run.completed`, `run.rejected` and `run.failed`. The [Reference](../../../docs/reference.md#filesystemlistener-events) lists their data.
+Each change ends in exactly one of `run.completed` and `run.failed`. The [Reference](../../../docs/reference.md#filesystemlistener-events) lists their data.
 
 ## Installation
 

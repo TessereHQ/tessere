@@ -461,7 +461,7 @@ describe('FilesystemListener', () => {
     ]);
   });
 
-  it('rejects a run whose parameters cannot be mapped, or that the workflow rejects', async () => {
+  it('fails a run whose parameters cannot be mapped, or that the workflow rejects, mistakes in the script', async () => {
     const broken: IResolver = { resolve: () => Promise.reject(new Error('file.nope is undefined')) };
     const { calls, resolve } = resolverOf((id) =>
       Promise.reject(new WorkflowParamsError(id, [{ path: '/path', message: 'must match pattern' }])),
@@ -475,14 +475,14 @@ describe('FilesystemListener', () => {
     fileWatcher.change('created', 'inbox/a.json');
     await flush();
     expect(calls).toHaveLength(1);
-    expect(events.data('run.rejected')).toEqual([
+    expect(events.data('run.failed')).toEqual([
       {
         watcher: 'broken',
         event: 'created',
         path: 'inbox/broken.json',
         workflow: 'import-order',
         reason: 'mapping',
-        problems: ['file.nope is undefined'],
+        error: 'file.nope is undefined',
       },
       {
         watcher: 'orders',
@@ -697,7 +697,7 @@ describe('a change it is given to handle (inject)', () => {
       await listener.inject(contextOf(rejecting.resolve).context, { event: 'created', path: 'inbox/a.json' }),
     ).toEqual({
       watcher: 'orders',
-      outcome: 'rejected',
+      outcome: 'failed',
     });
     const failing = resolverOf(() => Promise.reject(new Error('Down')));
     expect(

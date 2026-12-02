@@ -192,8 +192,9 @@ export class Agent implements IWorkflow {
   }
 
   async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
-    // Checked before the run starts, so that a listener rejects the event
-    // (LSN-009). The agent has not started, so it emits nothing.
+    // Checked before the run starts, so that a listener reports parameters
+    // that aren't valid as its script's mistake (LSN-009). The agent has not
+    // started, so it emits nothing.
     const params = await this.params.check(request, config);
 
     // The run is in a span, `invoke_agent support`, in which its turns and

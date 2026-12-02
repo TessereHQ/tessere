@@ -13,8 +13,7 @@ OpenApiListener(api)
   checked against the document, these included.
   */
   Responders
-    // A request the document doesn't allow, with what is wrong with it,
-    // and parameters a workflow rejects, for which errors is undefined.
+    // A request the document doesn't allow, with what is wrong with it.
     Responder(bad-request)
       statusCode = 400
       body
@@ -44,15 +43,30 @@ OpenApiListener(api)
             code = "MISSING_REQUEST_ID"
             message = "X-Request-Id header missing"
 
-    // Example security handler for missing authorization header
+    // The security workflow requires a token, a UUID. The document can't
+    // check the Authorization header, so this handler, which calls nothing,
+    // answers a request without a bearer token that is a UUID with 401:
+    // the client's mistake. A request that passes gives the workflow what
+    // it requires; one that didn't would be the script's mistake, answered
+    // with 500.
+    Handler(bearer-token)
+      Responders
+        Responder(unauthorized)
+          condition = {{ !/^Bearer [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.headers.authorization ?? '') }}
+          statusCode = 401
+          body
+            code = "UNAUTHORIZED"
+            message = "Authorization header missing, or not a bearer token"
+
+    // Example security handler: checks the token.
     Handler(security)
       Workflow(@security)
         params
-          token = {{ request.headers.authorization?.replace(/^Bearer /i, '') }}
+          token = {{ request.headers.authorization.replace(/^Bearer /i, '') }}
 
       Responders
         Responder(unauthorized)
-          condition = {{ !workflow.result }}
+          condition = {{ !workflow }}
           statusCode = 401
           body
             code = "UNAUTHORIZED"
@@ -62,6 +76,7 @@ OpenApiListener(api)
     Route(findPets)
       Handlers
         Handler(@request-id)
+        Handler(@bearer-token)
         Handler(@security)
         Handler
           Workflow(@find-pets)

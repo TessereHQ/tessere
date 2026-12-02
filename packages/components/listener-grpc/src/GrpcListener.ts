@@ -564,8 +564,8 @@ export class GrpcListener implements IListener, IInjectable {
   // Runs a handler's call: maps its parameters, starts its workflow or agent
   // through the workflow resolver, and keeps the result as `workflow` or
   // `agent`; undefined when it succeeds. Parameters that can't be mapped, or
-  // that the workflow rejects, end the call INVALID_ARGUMENT, and a run that
-  // fails INTERNAL (LSN-009).
+  // that the workflow or agent rejects, are a mistake in the script, not in
+  // the call: they end it INTERNAL, as a run that fails does (LSN-009).
   private async runCall(
     context: ListenerContext,
     call: WorkflowCall,
@@ -577,18 +577,20 @@ export class GrpcListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
-      return this.builtIn('INVALID_ARGUMENT', method, execution, 'request.rejected', {
+      return this.builtIn('INTERNAL', method, execution, 'request.failed', {
         ...ids,
         reason: 'mapping',
-        problems: [messageOf(error)],
+        error: messageOf(error),
       });
     }
     let result: WorkflowResult;
     try {
       result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
     } catch (error) {
+      // A workflow or agent that rejects its parameters hasn't started, and
+      // reports nothing, so the call's outcome says what is wrong with them.
       if (error instanceof WorkflowParamsError) {
-        return this.builtIn('INVALID_ARGUMENT', method, execution, 'request.rejected', {
+        return this.builtIn('INTERNAL', method, execution, 'request.failed', {
           ...ids,
           reason: 'parameters',
           problems: error.problems,
