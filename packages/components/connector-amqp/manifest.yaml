@@ -11,22 +11,23 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # Each value may be an expression evaluated when the service starts,
-        # such as brokers = {{ config.amqp.brokers }}. The settings from
-        # brokers to vhost are those of an AmqpListener too.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: >-
+            The connector's settings: the brokers, and how it connects to them and signs in. Each can come from the
+            project's config, as `brokers = {{ config.amqp.brokers }}`. Those from `brokers` to `vhost` are an
+            `AmqpListener`'s too.
           properties:
-            # The brokers, as host:port: a list, or one text with commas
-            # between them. The connection goes to the first it can reach, in
-            # turn, and to the next when it loses one. A broker without a port
-            # is at 5672, or 5671 with ssl.
             brokers:
               type: [array, string]
               minItems: 1
               minLength: 1
               items: { type: string, minLength: 1 }
+              description: >-
+                The brokers, each as `host:port`: a list, or one text with commas between them. The connection goes to
+                the first it can reach, in turn, and to the next when it loses one. A broker without a port is at 5672,
+                or 5671 with `ssl`.
               x-tessere: { expression: instantiation }
             ssl:
               enum: [disable, require, verify]
@@ -52,8 +53,16 @@ types:
                 How it signs in: with user and password; as nobody; or by the client's certificate. plain if user is
                 given, anonymous otherwise.
               x-tessere: { expression: instantiation }
-            user: { type: string, x-tessere: { expression: instantiation } }
-            password: { type: string, x-tessere: { expression: instantiation } }
+            user:
+              type: string
+              description: The user it signs in as, with `password`.
+              x-tessere: { expression: instantiation }
+            password:
+              type: string
+              description: >-
+                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
             vhost:
               type: string
               minLength: 1
@@ -155,7 +164,7 @@ types:
       type: object
       properties:
         address: { type: string }
-        messageId: { type: string, description: The message id of the first message, or the only one }
+        messageId: { type: string, description: 'The message id of the first message, or the only one' }
         messages:
           type: array
           description: The message id of each message, in order.

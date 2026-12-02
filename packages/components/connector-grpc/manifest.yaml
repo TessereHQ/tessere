@@ -8,9 +8,10 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The connector's settings.
           properties:
             address:
               {
@@ -19,8 +20,8 @@ types:
                 description: 'Host and port, such as api.example.com:443.',
               }
             proto: { type: string, description: Path to the service's .proto file. }
-            service: { type: string }
-            tls: { type: boolean, default: true }
+            service: { type: string, description: 'The service it calls, as the `.proto` file names it.' }
+            tls: { type: boolean, default: true, description: 'Whether it connects with TLS.' }
             timeout:
               { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [address, proto, service]

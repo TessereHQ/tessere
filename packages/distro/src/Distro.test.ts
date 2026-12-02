@@ -88,6 +88,7 @@ const MAINFRAME = [
   '  MainframeListener:',
   '    kind: listener',
   '    export: MainframeListener',
+  '    description: Receives the transactions of the mainframe.',
   '    id: required',
   '    schema: { type: object }',
 ].join('\n');
@@ -292,6 +293,34 @@ describe('update and check', () => {
       services: { Audit: { class: '@acme/audit#Audit', args: ['$context'] } },
       events: { subscribers: ['@Logger', '@Audit'] },
     });
+  });
+
+  it('warn about a component that leaves types or entries without a description, which editors show', async () => {
+    const dir = await distribution();
+    const undescribedListener = [
+      'types:',
+      '  MainframeListener:',
+      '    kind: listener',
+      '    export: MainframeListener',
+      '    id: required',
+      '    schema:',
+      '      type: object',
+      '      properties:',
+      '        port: { type: integer, description: The port it listens on. }',
+      '        region: { type: string }',
+      '        Config:',
+      '          type: object',
+      '          description: How it connects.',
+      '          properties: { host: { type: string }, user: { type: string }, key: { type: string } }',
+    ].join('\n');
+    await install(dir, '@acme/listener-mainframe', undescribedListener, 'export class MainframeListener {}\n');
+    await dependencies(dir, (all) => {
+      all['@acme/listener-mainframe'] = '^1.0.0';
+    });
+    expect((await update(dir)).warnings).toEqual([
+      '@acme/listener-mainframe: 5 types and entries have no description, which editors and tessere components --type show: MainframeListener, MainframeListener.region, MainframeListener.Config.host, and 2 more',
+    ]);
+    expect((await check(dir)).warnings).toHaveLength(1);
   });
 
   it('name what gives process, unless another service does, and remove it with its package', async () => {

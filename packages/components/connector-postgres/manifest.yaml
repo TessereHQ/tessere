@@ -8,23 +8,45 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # A data child: written as Config, with its entries below it, in a script. Each value may be
-        # an expression evaluated when the service starts, such as
-        # host = {{ config.pg.host }}, and a password from a secret.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # A data child: written as Config, with its entries below it, in a script.
         Config:
           type: object
+          description: >-
+            The connector's settings: where the database is, how it connects, and its limits. Each can come from the
+            project's config, as `host = {{ config.pg.host }}`.
           properties:
-            # Where the database is: a connection string, or its parts.
             connectionString:
               type: string
-              description: Such as postgresql://user:password@host:5432/database.
+              description: >-
+                Where the database is, such as `postgresql://user:password@host:5432/database`, in place of `host`,
+                `port`, `database`, `user` and `password`.
               x-tessere: { expression: instantiation }
-            host: { type: string, x-tessere: { expression: instantiation } }
-            port: { type: integer, minimum: 1, maximum: 65535, default: 5432, x-tessere: { expression: instantiation } }
-            database: { type: string, x-tessere: { expression: instantiation } }
-            user: { type: string, x-tessere: { expression: instantiation } }
-            password: { type: string, x-tessere: { expression: instantiation } }
+            host:
+              type: string
+              description: The server's host name or address, in place of a `connectionString`.
+              x-tessere: { expression: instantiation }
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              default: 5432
+              description: The server's port.
+              x-tessere: { expression: instantiation }
+            database:
+              type: string
+              description: The database's name.
+              x-tessere: { expression: instantiation }
+            user:
+              type: string
+              description: The role it connects as.
+              x-tessere: { expression: instantiation }
+            password:
+              type: string
+              description: >-
+                The role's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
             ssl:
               enum: [disable, require, verify]
               description: >-
@@ -58,15 +80,14 @@ types:
               default: 1000
               description: Rows a step may get.
               x-tessere: { expression: instantiation }
-            # An operation is tried again only when it can't have changed
-            # anything: a connection that couldn't be had, or was lost before
-            # the commit, and a transaction Postgres rolled back because it
-            # conflicted with another.
             retryCount:
               type: integer
               minimum: 0
               default: 0
-              description: How many times an operation that failed in a way that is safe to repeat is tried again.
+              description: >-
+                How many times an operation that failed in a way that is safe to repeat is tried again. It is safe when
+                the operation can't have changed anything: a connection couldn't be had, or was lost before the commit,
+                or Postgres rolled its transaction back because it conflicted with another.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer
@@ -85,10 +106,10 @@ types:
               description: The name the connections give, which pg_stat_activity shows.
               x-tessere: { expression: instantiation }
           additionalProperties: false
-        # The statements steps run by name, as query = @order-by-id.
         Queries:
           type: array
           minItems: 1
+          description: The statements that steps run by their ids, as `query = @order-by-id` in a step's `options`.
           items: { x-tessere: { component: { type: Query } } }
       required: [Config]
       additionalProperties: false
@@ -160,7 +181,7 @@ types:
           properties:
             query: { type: string }
             sql: { type: string }
-            attempt: { type: integer, description: The attempt that failed, from 1 }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
             sqlState: { type: string }
             error: { type: string }
       call.failed:
@@ -196,10 +217,14 @@ types:
         schema:
           type: object
           properties:
-            description: { type: string }
-            # A string, or a file of the project, as %file("sql/orders.sql")%.
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
             # Never an expression.
-            sql: { type: string, minLength: 1 }
+            sql:
+              type: string
+              minLength: 1
+              description: >-
+                The SQL of its statements, separated by `;`, with each parameter written `:name`. It can be a file of
+                the project, read as `%file("sql/orders.sql")%`.
           required: [sql]
           additionalProperties: false
         construct:

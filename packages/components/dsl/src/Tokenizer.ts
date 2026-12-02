@@ -1,5 +1,15 @@
-import type { ExpressionEngines } from '@tessere/core';
+import type { ExpressionScan } from '@tessere/core';
 import type { FileSource } from './Node';
+
+/**
+ * How the expressions of each engine are scanned for their end (DSL-090),
+ * by selector, and the selector of the default engine: all that reading a
+ * script needs of its engines. The engines themselves give it.
+ */
+export type ExpressionScans = {
+  readonly default: string;
+  readonly engines: Readonly<Record<string, { readonly scan: ExpressionScan }>>;
+};
 
 export enum TokenType {
   NEW_LINE,
@@ -88,9 +98,6 @@ export class UnexpectedTokenException extends Error {
     return this.snippet;
   }
 }
-
-/** An expression that its engine rejects, or that names no engine. */
-export class InvalidExpressionException extends UnexpectedTokenException {}
 
 export class SpecRule {
   constructor(
@@ -222,9 +229,9 @@ export class Tokenizer {
   private cursor = 0;
   private line = 0;
   private readonly source: string;
-  private readonly engines: ExpressionEngines | undefined;
+  private readonly engines: ExpressionScans | undefined;
 
-  constructor(source: string, engines?: ExpressionEngines) {
+  constructor(source: string, engines?: ExpressionScans) {
     this.source = source;
     this.engines = engines;
   }
@@ -307,6 +314,23 @@ export class Tokenizer {
     this.index += token.value.length;
   }
 
+  /**
+   * Moves past the rest of the line it is at, without reading its tokens, as
+   * after a token that can't be read, such as a string that isn't closed.
+   */
+  skipLine(): void {
+    const rest = this.source.slice(this.index);
+    const end = /\r\n|\n|\r/.exec(rest);
+    if (end === null) {
+      this.index = this.source.length;
+      this.cursor += rest.length;
+      return;
+    }
+    this.index += end.index + end[0].length;
+    this.line++;
+    this.cursor = 0;
+  }
+
   getNextToken(token: Token = this.peek()): Token {
     if (token.type !== TokenType.NULL) {
       this.advance(token);
@@ -349,11 +373,7 @@ export class Tokenizer {
       }
     };
     const fail = (message: string) =>
-      new UnexpectedTokenException(
-        new Token(type, source.slice(0, i + 1), this.line, this.cursor + i),
-        this.source,
-        message,
-      );
+      new UnexpectedTokenException(new Token(type, source.charAt(i), this.line, this.cursor + i), this.source, message);
 
     skipSpaces();
     if (source.charAt(i) === ',') {
@@ -384,7 +404,7 @@ export class Tokenizer {
     };
     const fail = (message: string) =>
       new UnexpectedTokenException(
-        new Token(TokenType.PLACEHOLDER_FILE, source.slice(0, i + 1), this.line, this.cursor + i),
+        new Token(TokenType.PLACEHOLDER_FILE, source.charAt(i), this.line, this.cursor + i),
         this.source,
         message,
       );

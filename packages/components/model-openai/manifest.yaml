@@ -8,11 +8,16 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: "The model's settings: which model to call, and how."
           properties:
-            apiKey: { type: string, x-tessere: { expression: instantiation } }
+            apiKey:
+              type: string
+              description: >-
+                The OpenAI API key, from a secret in the project's `Config`, such as `{{ config.openai_api_key }}`.
+              x-tessere: { expression: instantiation }
             model:
               type: string
               description: The model's id at OpenAI.

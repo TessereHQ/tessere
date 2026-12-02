@@ -1,6 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { Manifest } from '@tessere/manifest';
-import { describeSchema, LanguageService } from './Hover';
+import { describeSchema, LanguageService } from './LanguageService';
 
 // Hover documentation from manifests of the test's own (NFR-018), shaped as
 // the standard listener's are: inline collections in the root, a data child,

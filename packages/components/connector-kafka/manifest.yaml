@@ -11,21 +11,22 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # Each value may be an expression evaluated when the service starts,
-        # such as brokers = {{ config.kafka.brokers }}. The settings from
-        # brokers to password are those of a KafkaListener too.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: >-
+            The connector's settings: the brokers, how it connects and signs in, and how it sends. Each can come from
+            the project's config, as `brokers = {{ config.kafka.brokers }}`. Those from `brokers` to `password` are a
+            `KafkaListener`'s too.
           properties:
-            # The brokers to start from, as host:port: a list, or one text with
-            # commas between them, as an environment variable such as
-            # KAFKA_BROKERS usually holds them.
             brokers:
               type: [array, string]
               minItems: 1
               minLength: 1
               items: { type: string, minLength: 1 }
+              description: >-
+                The brokers to start from, each as `host:port`: a list, or one text with commas between them, as an
+                environment variable such as `KAFKA_BROKERS` usually holds them. The client finds the others from them.
               x-tessere: { expression: instantiation }
             ssl:
               enum: [disable, require, verify]
@@ -49,8 +50,16 @@ types:
               enum: [plain, scram-sha-256, scram-sha-512]
               description: How it signs in, with user and password. Without it, it doesn't sign in.
               x-tessere: { expression: instantiation }
-            user: { type: string, x-tessere: { expression: instantiation } }
-            password: { type: string, x-tessere: { expression: instantiation } }
+            user:
+              type: string
+              description: The user it signs in as, with `sasl` and `password`.
+              x-tessere: { expression: instantiation }
+            password:
+              type: string
+              description: >-
+                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
             clientId:
               type: string
               minLength: 1
@@ -141,7 +150,7 @@ types:
       type: object
       properties:
         topic: { type: string }
-        partition: { type: integer, description: Where the first message, or the only one, was written. }
+        partition: { type: integer, description: 'Where the first message, or the only one, was written.' }
         offset: { type: integer, description: Its offset in that partition. }
         messages:
           type: array

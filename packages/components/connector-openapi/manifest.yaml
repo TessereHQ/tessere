@@ -14,21 +14,25 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: >-
+            The connector's settings: the API's document, and an `HttpConnector`'s settings, which work as they do
+            there. Every call goes to `baseUrl`: the document's `servers` are not read.
           properties:
-            # The OpenAPI document of the API the connector calls, as data:
-            # %yaml("warehouse.yaml")% or %json(...)% of a file of the
-            # project, in one file. Never an expression, so that it is the
-            # same on every start.
+            # Never an expression, so that it is the same on every start.
             spec:
               type: object
-              description: The OpenAPI 3.0 or 3.1 document whose operations the connector calls.
-            # The HTTP connector's, each of which may be an expression
-            # evaluated when the service starts. Every call goes to baseUrl:
-            # the document's servers are not read.
-            baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
+              description: >-
+                The OpenAPI 3.0 or 3.1 document whose operations the connector calls. It is read from one file of the
+                project, as `%yaml("warehouse.yaml")%` or `%json("warehouse.json")%`.
+            # The HTTP connector's settings, from here on.
+            baseUrl:
+              type: string
+              format: uri
+              description: The URL that every call's path is added to, such as `https://api.example.com/v2`.
+              x-tessere: { expression: instantiation }
             timeout:
               type: integer
               minimum: 1
@@ -37,17 +41,16 @@ types:
               x-tessere: { expression: instantiation }
             headers:
               type: object
+              description: Header names and values sent with every call, such as `Authorization`.
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
-            # A call that fails, such as one that times out or can't connect, is
-            # tried again only if its method is safe to repeat: GET, HEAD,
-            # OPTIONS, TRACE, PUT and DELETE. A response, whatever its status,
-            # is never tried again, and neither is a request that doesn't
-            # match the document, which isn't sent.
             retryCount:
               type: integer
               minimum: 0
               default: 0
-              description: How many times a call that fails is tried again.
+              description: >-
+                How many times a call that fails is tried again. A call that fails, such as one that times out or can't
+                connect, is tried again only if its method is safe to repeat: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`
+                or `DELETE`. A response's status never makes a call fail.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer
@@ -129,7 +132,7 @@ types:
         data:
           type: object
           properties:
-            version: { type: string, description: The document's version of OpenAPI, 3.0 or 3.1 }
+            version: { type: string, description: "The document's version of OpenAPI, 3.0 or 3.1" }
             operations: { type: integer, description: How many operations it has }
       call.completed:
         level: debug
@@ -151,7 +154,7 @@ types:
             operationId: { type: string }
             method: { type: string }
             url: { type: string }
-            attempt: { type: integer, description: The attempt that failed, from 1 }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
             error: { type: string }
       call.failed:
         level: warn

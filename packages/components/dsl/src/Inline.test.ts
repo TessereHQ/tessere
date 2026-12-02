@@ -9,7 +9,7 @@ import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
 import { Validator } from './Validator';
-import type { Diagnostic } from './Validator';
+import type { Diagnostic } from './Diagnostics';
 
 // Indents every line of a script's text by `by` spaces, so that it can be
 // put at a depth of a script, in the indented syntax (DSL-032).

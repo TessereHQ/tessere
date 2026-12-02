@@ -101,6 +101,8 @@ function shapeMember(node: Node, property: ManifestSchema | undefined, tables: r
 function toCollection(block: Node): Node {
   const collection = Node.createCollection(block.name);
   collection.location = block.location;
+  collection.end = block.end;
+  collection.incomplete = block.incomplete;
   collection.id = block.id;
   collection.reference = block.reference;
   collection.attributes = block.attributes;

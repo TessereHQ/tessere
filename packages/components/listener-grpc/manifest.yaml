@@ -8,18 +8,20 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The port it listens on, and the service it serves.
           properties:
-            port: { type: integer, minimum: 1, maximum: 65535 }
-            service_name: { type: string }
+            port: { type: integer, minimum: 1, maximum: 65535, description: 'The port to listen on.' }
+            service_name: { type: string, description: 'The name of the gRPC service it serves.' }
             proto: { type: string, description: Path to the service's .proto file. }
           required: [port, service_name]
           additionalProperties: false
         Routes:
           type: array
           items: { x-tessere: { component: { type: Route } } }
+          description: The methods of the service it serves, and how it answers each.
       required: [Config]
       additionalProperties: false
     construct:
@@ -32,25 +34,28 @@ types:
       Route:
         kind: route
         export: GrpcRoute
+        description: Serves one method of the service, with a handler and the responders that answer its calls.
         id: required
         schema:
           type: object
           properties:
-            # The name of the RPC method this route serves.
-            method: { type: string }
+            method: { type: string, description: 'The name of the RPC method it serves.' }
             Handler:
+              description: The handler that runs for each call of the method, with `request` and `metadata` in scope.
               x-tessere: { component: { kind: handler }, scope: [request, metadata] }
             Responders:
               type: array
               minItems: 1
               items: { x-tessere: { component: { kind: responder } } }
+              description: >-
+                The responders that turn the workflow's result into the call's response, with `request`, `metadata` and
+                `result` in scope.
               x-tessere: { scope: [request, metadata, result] }
           required: [method, Handler, Responders]
           additionalProperties: false
         construct:
           args: [$id, method, Handler, Responders]
 
-  # Turns a workflow result into a gRPC response.
   GrpcResponder:
     kind: responder
     export: GrpcResponder
@@ -59,8 +64,9 @@ types:
     schema:
       type: object
       properties:
-        # Without a condition, the responder always matches.
-        condition: { x-tessere: { expression: runtime } }
+        condition:
+          description: When the responder answers. Without one, it always does.
+          x-tessere: { expression: runtime }
         code:
           enum:
             [
@@ -75,10 +81,14 @@ types:
               UNAVAILABLE,
             ]
           default: OK
-        message: { x-tessere: { expression: runtime } }
+          description: The gRPC status of the response.
+        message:
+          description: The message of the response.
+          x-tessere: { expression: runtime }
         metadata:
           type: object
           additionalProperties: { type: string, x-tessere: { expression: runtime } }
+          description: The metadata of the response, by name.
       additionalProperties: false
     construct:
       args: [$id, condition, code, message, metadata]

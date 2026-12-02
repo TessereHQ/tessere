@@ -1,37 +1,39 @@
 # Manifest of @tessere/logger: the types it provides to scripts (CORE-016).
 types:
-  # A script's app log (LOG-028): from which level it is written, how each
-  # record is written, and the sinks it is delivered to. Without this block, or
-  # for what it leaves out, the app log follows the distribution's settings
-  # and the system log (LOG-027, LOG-030).
+  # A script's app log (LOG-028), with the defaults of LOG-027 and LOG-030.
   Logger:
     kind: logger
     export: AppLog
-    description: Configures the app log, its sinks and its minimum level.
+    description: >-
+      Configures the app log, its sinks and its minimum level. Without it, or for what it leaves out, the app log
+      follows the system log and the distribution's settings.
     id: none
     schema:
       type: object
       properties:
-        # trace, debug, info, warn, error or fatal, in any case, so that it can
-        # come from an environment variable through the project's config, as
-        # in level = {{ config.logLevel }}.
-        level: { type: string, x-tessere: { expression: instantiation } }
-        # What a sink writes for each app record (LOG-031), replacing the
-        # distribution's layout: an object whose values are evaluated for each
-        # record, or one expression that gives the object. It reads log, the log
-        # record Tessere builds, with the workflow and step it belongs to as
-        # log.workflow; session, of the request it belongs to, with the
-        # attributes its listener's Session block gave beside its id;
-        # workflow, the result of the last workflow a handler ran; vars, what
-        # handlers stored; and config. Outside a request, session is undefined.
-        # A field whose value is undefined is left out.
+        level:
+          type: string
+          description: >-
+            The app log's minimum level: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. It can come
+            from an environment variable through the project's config, as in `level = {{ config.logLevel }}`. Without
+            it, or when it is empty, the app log has the system log's level.
+          x-tessere: { expression: instantiation }
+        # The layout of LOG-031.
         layout:
           type: object
+          description: >-
+            Shapes each app record into the fields a logging standard asks for, in place of the distribution's layout.
+            Its values are evaluated for each record, and read `log`, the record, with its workflow and step as
+            `log.workflow`; `session`, of its request, with what the listener's `Session` gave beside its `id`, and
+            undefined outside a request; `workflow`, the result of the last workflow a handler ran; `vars`, what
+            handlers stored; and `config`. A field whose value is undefined is left out.
           x-tessere: { expression: runtime, scope: [log, session, workflow, vars] }
-        # The sinks the app log is delivered to. Any type of kind sink, from any
-        # package, such as ConsoleSink from @tessere/sink-console.
+        # Any type of kind sink, from any package.
         Sinks:
           type: array
+          description: >-
+            The sinks the app log is delivered to, such as a `ConsoleSink`. Without them, it goes to the system log's
+            sinks.
           items: { x-tessere: { component: { kind: sink } } }
       additionalProperties: false
     construct:

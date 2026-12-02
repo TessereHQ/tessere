@@ -1,24 +1,26 @@
 # Manifest of @tessere/workflow: the types it provides to scripts (CORE-016).
 
-# The minimum level of the app log while a workflow or a step runs (LOG-014).
-# It replaces the level for everything emitted meanwhile, including by the
-# components the workflow or step calls, and the innermost one wins.
 $defs:
+  # The logLevel of LOG-014, which Workflow and every step type take.
   logLevel:
     enum: [trace, debug, info, warn, error, fatal]
+    description: >-
+      The minimum level of the app log while it runs, for everything emitted meanwhile, connector calls included.
+      Where workflows, agents and steps nest, the innermost one that sets it wins.
     x-tessere: { expression: instantiation }
-  # Runs the step only when it gives true. A step whose condition gives
-  # false is skipped: it stores null, unless it never stores a value, and is
-  # not the workflow's result. Any other value fails the step. Every step
-  # type takes it; the workflow's step runner evaluates it.
+  # Every step type takes it; the workflow's step runner evaluates it.
   condition:
     type: boolean
+    description: >-
+      Runs the step only when it gives `true`. When it gives `false`, the step is skipped: it stores `null`, unless it
+      never stores a value, and isn't the workflow's result. Any other value fails the step.
     x-tessere: { expression: runtime }
-  # The shape of the value the step stores: a schema, which the step
-  # runner checks the value against when the step has run, with its
-  # defaults applied. A value that doesn't match fails the step. A skipped
-  # step's null is not checked.
+  # Every step type that stores a value takes it; the workflow's step runner
+  # checks the value against it.
   result:
+    description: >-
+      A schema of the value the step stores, checked once the step has run, with its defaults applied. A value that
+      doesn't match fails the step; a skipped step's `null` isn't checked.
     x-tessere: { schema: true }
 
 types:
@@ -32,33 +34,42 @@ types:
       # Inside the workflow, params has the shape its Params give (DSL-094).
       x-tessere: { schemas: { params: { child: Params } } }
       properties:
-        description: { type: string }
+        description:
+          type: string
+          description: >-
+            A note on what it is for, for those who read the script. When the workflow is offered as a tool, to an
+            agent's model or to an MCP client, it is also the tool's description, unless the tool gives its own.
         logLevel: { $ref: '#/$defs/logLevel' }
-        # The parameters the workflow is started with (WF-002): a schema
-        # they must match, whose defaults are applied, and the rules they
-        # must meet besides (WF-045). Without it, the workflow takes no
-        # parameters. Inside the workflow, they are params.
+        # The parameters of WF-002, with the rules of WF-045.
         Params:
+          description: >-
+            The parameters the workflow takes: a schema they must match, whose defaults are applied, and the `Rules`
+            they must meet besides. Without it, the workflow takes no parameters. The workflow reads them as `params`.
           # The rules' conditions read params, and a durable workflow checks
           # them again when it replays (DSL-102).
           x-tessere: { schema: { rules: true }, scope: [params], deterministic: true }
-        # What the workflow returns (WF-008, WF-042): a schema the result
-        # must match, which every workflow gives, so that its callers know
-        # what they get, and the resolver that produces it from the
-        # parameters and the state, once the steps have run. Without a
-        # resolver, the result is the value of the last step that produced
-        # one. A workflow whose result is not checked says so, with
-        # type = "any".
+        # The result of WF-008, with the resolver of WF-042.
         Result:
+          description: >-
+            The schema the workflow's result must match, so that its callers know what they get, and the `resolver`
+            that builds it. A workflow whose result isn't checked says so with `Result: any`.
           properties:
-            resolver: { x-tessere: { expression: runtime } }
+            resolver:
+              description: >-
+                Builds the result from `params` and `state`, once the steps have run. Without it, the result is the
+                value of the last step that produced one, or `null` if none did. A `HaltStep` that ends the workflow
+                gives the result in its place.
+              x-tessere: { expression: runtime }
           # A durable workflow replays its expressions, so they must give the
           # same value on every run (DSL-102).
           x-tessere: { schema: true, scope: [params, state], deterministic: true }
-        # A workflow without steps goes straight to its Result.
         Steps:
           type: array
           minItems: 1
+          description: >-
+            The steps the workflow runs, in order. A step's value is `state.<id>` for the steps after it, so step ids
+            must differ across the whole workflow, inside bundles too. Without steps, the workflow goes straight to its
+            `Result`.
           items: { x-tessere: { component: { kind: step } } }
           # Names in scope for run-time expressions anywhere inside the steps,
           # which must give the same value on every run (DSL-102). Steps
@@ -77,7 +88,7 @@ types:
         data:
           type: object
           properties:
-            params: { description: The parameters, with defaults applied }
+            params: { description: 'The parameters, with defaults applied' }
       workflow.completed:
         level: debug
         message: The workflow completed
@@ -92,7 +103,7 @@ types:
         data:
           type: object
           properties:
-            step: { type: string, description: The step that failed, if a step did, x-tessere: { public: true } }
+            step: { type: string, description: 'The step that failed, if a step did', x-tessere: { public: true } }
             error:
               type: object
               properties:
@@ -113,7 +124,7 @@ types:
         data:
           type: object
           properties:
-            output: { description: What the step produced, if anything }
+            output: { description: 'What the step produced, if anything' }
             duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
             halted: { type: boolean, description: Whether the step ended the workflow, x-tessere: { public: true } }
       step.skipped:
@@ -164,24 +175,25 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        connector: { x-tessere: { reference: connector } }
-        # The connector's request, and the only place a step gives it: its
-        # shape is the request its connector's type declares (CONN-008), which
-        # also says where an expression may be written in it.
+        connector: { description: 'The connector the step calls.', x-tessere: { reference: connector } }
+        # The only place a step gives its connector's request, checked against
+        # the request its connector's type declares (CONN-008).
         options:
           type: object
+          description: >-
+            The request to the connector, with the fields its type declares, such as an `HttpConnector`'s `method` and
+            `path`. The connector's type also says which of them may be expressions, evaluated each time the step runs.
           x-tessere: { requestOf: connector }
       required: [connector]
       additionalProperties: false
     construct:
       args: [$id, connector, { description, options, result: Result, condition, logLevel, source: $source }]
 
-  # Runs another workflow, a sub-workflow (WF-005), and stores its result
-  # under the step's id.
+  # The sub-workflow step of WF-005.
   WorkflowStep:
     kind: step
     export: WorkflowStep
@@ -190,14 +202,19 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        workflow: { x-tessere: { reference: workflow } }
-        # The other workflow's parameters. Written as an object, its keys and
-        # literal values are checked against that workflow's Params.
+        workflow:
+          description: >-
+            The workflow to run. It gets only the step's `params`, and can't read the `params` or `state` of the
+            workflow that runs it.
+          x-tessere: { reference: workflow }
         params:
+          description: >-
+            The other workflow's parameters. Written as an object, its keys and literal values are checked against that
+            workflow's `Params`; left out, the workflow gets an empty object.
           x-tessere:
             expression: runtime
             keysOf: { reference: workflow, schema: Params }
@@ -216,39 +233,46 @@ types:
       properties:
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
-        # The workflow's result when the step ends it, in place of what the
-        # Result's resolver would give.
-        resolver: { x-tessere: { expression: runtime } }
+        resolver:
+          description: >-
+            The workflow's result when the step ends it, in place of what the `Result`'s `resolver` would give. It is
+            still checked against the `Result`. Without it, the result is `null`.
+          x-tessere: { expression: runtime }
       additionalProperties: false
     construct:
       args: [$id, { resolver, condition, logLevel, source: $source }]
 
-  # Checks something the workflow relies on, such as a value another system
-  # must give (WF-046). Its condition is the assertion, not whether the step
-  # runs: the step runs every time, and when the condition gives a falsy
-  # value, it writes an error record that says where and why, and fails the
-  # workflow as an internal error, which an HTTP listener answers with a 500.
-  # Unlike a HaltStep, it is no way to end a workflow on purpose. It produces
-  # no value, so it leaves the state and the result as they were.
+  # The assert step of WF-046.
   AssertStep:
     kind: step
     export: AssertStep
-    description: Fails the workflow as an internal error when its condition does not hold.
+    description: >-
+      Fails the workflow as an internal error when its condition does not hold. It checks something the workflow relies
+      on, such as a value another system must give, and produces no value. Unlike a `HaltStep`, it is no way to end a
+      workflow on purpose.
     id: required
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
-        # Gives a truthy value when all is as it should be.
-        condition: { x-tessere: { expression: runtime } }
-        # What must hold, in the author's words, such as "Every customer must
-        # have an address". A plain value, so that a reviewer reads it in the
-        # script.
-        message: { type: string, minLength: 1 }
-        # The values that explain a failure, evaluated only when the
-        # condition does not hold.
-        data: { x-tessere: { expression: runtime } }
+        condition:
+          description: >-
+            The assertion, which holds when it gives a truthy value. The step runs every time, and when this gives a
+            falsy value, the step writes an error record that says where and why, and fails the workflow, which an
+            HTTP listener answers with 500.
+          x-tessere: { expression: runtime }
+        message:
+          type: string
+          minLength: 1
+          description: >-
+            What must hold, in the author's words, such as `Every customer must have an address`. A reviewer reads it
+            in the script, so what varies goes in `data`.
+        data:
+          description: >-
+            The values that explain a failure, evaluated only when the condition does not hold. They are written to the
+            log as they are, so leave out what is secret.
+          x-tessere: { expression: runtime }
       required: [condition]
       additionalProperties: false
     events:
@@ -261,7 +285,7 @@ types:
         data:
           type: object
           properties:
-            message: { type: string, description: The step's message, if it gives one }
+            message: { type: string, description: "The step's message, if it gives one" }
             condition:
               type: object
               properties:
@@ -283,17 +307,14 @@ types:
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        resolver: { x-tessere: { expression: runtime } }
+        resolver:
+          description: The value the step stores, which the steps after it read as `state.<id>`.
+          x-tessere: { expression: runtime }
       required: [resolver]
       additionalProperties: false
     construct:
       args: [$id, resolver, { result: Result, condition, logLevel, source: $source }]
 
-  # Groups steps: runs them one after another or all at once, and once all
-  # have finished, stores what its resolver builds from them under its id.
-  # Its steps read the state before the bundle, and steps after it read only
-  # the bundle's value. Their scope, and that they must be deterministic,
-  # come from the workflow's Steps, which enclose them.
   BundleStep:
     kind: step
     export: BundleStep
@@ -302,30 +323,38 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        # Whether the steps run all at once rather than one after another. A
-        # plain value, so that a reviewer sees how the bundle runs.
+        # A plain value, so that a reviewer sees how the bundle runs.
         concurrent:
           type: boolean
           default: false
+          description: >-
+            Whether the steps run all at once, rather than one after another. Steps that run at once can't read each
+            other's values.
+        # Their scope, and that they must be deterministic, come from the
+        # workflow's Steps, which enclose them.
         Steps:
           type: array
           minItems: 1
+          description: >-
+            The steps the bundle runs, bundles too. Each reads the state before the bundle and, unless the bundle is
+            `concurrent`, the values of the steps before it in the bundle. The steps after the bundle read only its
+            value.
           items: { x-tessere: { component: { kind: step } } }
-        # Builds the bundle's value, once all its steps have finished, from
-        # the state before the bundle and the values of its steps.
-        resolver: { x-tessere: { expression: runtime } }
+        resolver:
+          description: >-
+            Builds the bundle's value, once all its steps have finished, from the state before the bundle and the
+            values of its steps.
+          x-tessere: { expression: runtime }
       required: [Steps, resolver]
       additionalProperties: false
     construct:
       args: [$id, Steps, resolver, { description, concurrent, result: Result, condition, logLevel, source: $source }]
 
-  # Waits a number of milliseconds, and stores that number under the step's
-  # id. The wait happens in the process; long waits that do not hold
-  # resources are for durable workflows (DUR-007).
+  # Long waits that do not hold resources are for durable workflows (DUR-007).
   DelayStep:
     kind: step
     export: DelayStep
@@ -334,42 +363,52 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
         Result: { $ref: '#/$defs/result' }
-        # Milliseconds. The most is what Node's timers can wait, about 24.8
-        # days. A computed duration is checked when the step runs.
+        # The most is what Node's timers can wait.
         duration:
           type: integer
           minimum: 0
           maximum: 2147483647
+          description: >-
+            Milliseconds to wait, at most about 24.8 days. A computed duration that isn't a whole number in that range
+            fails the step. The wait happens in the service's process, and holds the run and its caller.
           x-tessere: { expression: runtime }
       required: [duration]
       additionalProperties: false
     construct:
       args: [$id, duration, { description, result: Result, condition, logLevel, source: $source }]
 
-  # Writes an app record on purpose (LOG-015). It produces no value, so it
-  # leaves the state and the workflow's result as they were, even when its
-  # condition does not hold.
+  # The log step of LOG-015.
   LogStep:
     kind: step
     export: LogStep
-    description: Writes an app record with a level, a message and data of the author's choosing.
+    description: >-
+      Writes an app record with a level, a message and data of the author's choosing. It produces no value, so it
+      leaves the state and the workflow's result as they were, whether it runs or not.
     id: required
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         logLevel: { $ref: '#/$defs/logLevel' }
         condition: { $ref: '#/$defs/condition' }
-        # The record's level and message. Plain values, not expressions, so
-        # that they are fixed for the block and known before it runs (LOG-015).
-        level: { enum: [trace, debug, info, warn, error, fatal] }
-        message: { type: string, minLength: 1 }
-        # The record's data, evaluated each time the step logs.
-        data: { x-tessere: { expression: runtime } }
+        # Plain values, not expressions, so that they are fixed for the block
+        # and known before it runs (LOG-015).
+        level:
+          enum: [trace, debug, info, warn, error, fatal]
+          description: >-
+            The record's level. The record is written only if it is at or above the level that applies where the step
+            runs.
+        message:
+          type: string
+          minLength: 1
+          description: "The record's message, which is fixed for the block: what varies goes in `data`."
+        data:
+          description: The record's data, evaluated each time the step runs.
+          x-tessere: { expression: runtime }
       required: [level, message]
       additionalProperties: false
     # The level and message are the block's (CORE-039).

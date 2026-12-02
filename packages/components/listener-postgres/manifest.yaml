@@ -8,17 +8,22 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: How it connects to PostgreSQL.
           properties:
-            connectionString: { type: string, x-tessere: { expression: instantiation } }
+            connectionString:
+              type: string
+              description: Where the database is, as `postgresql://user:password@host:5432/database`.
+              x-tessere: { expression: instantiation }
           required: [connectionString]
           additionalProperties: false
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          description: The channels it listens on, and what it does with their notifications.
       required: [Config, Routes]
       additionalProperties: false
     construct:
@@ -31,12 +36,14 @@ types:
       Route:
         kind: route
         export: PostgresRoute
+        description: A channel the listener listens on, and the handler that runs for each of its notifications.
         id: required
         schema:
           type: object
           properties:
-            channel: { type: string }
+            channel: { type: string, description: 'The channel it listens on, as `LISTEN` and `NOTIFY` name it.' }
             Handler:
+              description: The handler that runs for each notification on the channel, with `notification` in scope.
               x-tessere: { component: { kind: handler }, scope: [notification] }
           required: [channel, Handler]
           additionalProperties: false

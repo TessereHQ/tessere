@@ -575,7 +575,12 @@ describe('a project of several files', () => {
     const runtime = await Runtime.create(distribution, { env });
     const narrow = await runtime.validate(join(dir, 'src/index.tess'), { root: join(dir, 'src/workflow') });
     await runtime.close();
-    expect(narrow.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
+    // The import outside it is reported where it is written, and the rest of
+    // the script is checked all the same: its data file is outside it too.
+    expect(narrow.diagnostics.map(({ code, message }) => `${code}: ${message}`)).toEqual([
+      'DSL_IMPORT: Import path is outside the project root: listener/shop-listener.tess',
+      "DSL_INVALID_VALUE: 'shop' reads 'data/shop.yaml', which is outside the project root",
+    ]);
   });
 
   it('bundles into one file, which stands alone and describes the same service', async () => {

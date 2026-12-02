@@ -8,14 +8,19 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # A data child: written as Config, with its entries below it, in a script. Each value may be
-        # an expression evaluated when the service starts, so that it can come
-        # from the project's config, such as retryCount = {{ Number(config.retries) }}.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # A data child: written as Config, with its entries below it, in a script.
         Config:
           type: object
+          description: >-
+            The connector's settings: the API it calls, the headers it sends, and its timeout and retries. Each can
+            come from the project's config, as `baseUrl = {{ config.warehouse_url }}`.
           properties:
-            baseUrl: { type: string, format: uri, x-tessere: { expression: instantiation } }
+            baseUrl:
+              type: string
+              format: uri
+              description: The URL that every call's path is added to, such as `https://api.example.com/v2`.
+              x-tessere: { expression: instantiation }
             timeout:
               type: integer
               minimum: 1
@@ -24,16 +29,16 @@ types:
               x-tessere: { expression: instantiation }
             headers:
               type: object
+              description: Header names and values sent with every call, such as `Authorization`.
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
-            # A call that fails, such as one that times out or can't connect, is
-            # tried again only if its method is safe to repeat: GET, HEAD,
-            # OPTIONS, TRACE, PUT and DELETE. A response, whatever its status,
-            # is never tried again.
             retryCount:
               type: integer
               minimum: 0
               default: 0
-              description: How many times a call that fails is tried again.
+              description: >-
+                How many times a call that fails is tried again. A call that fails, such as one that times out or can't
+                connect, is tried again only if its method is safe to repeat: `GET`, `HEAD`, `OPTIONS`, `TRACE`, `PUT`
+                or `DELETE`. A response's status never makes a call fail.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer
@@ -108,7 +113,7 @@ types:
           properties:
             method: { type: string }
             url: { type: string }
-            attempt: { type: integer, description: The attempt that failed, from 1 }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
             error: { type: string }
       call.failed:
         level: warn

@@ -1,8 +1,7 @@
 # Manifest of @tessere/connector-mongodb: the types it provides to scripts (CORE-016).
 $defs:
   # The documents and options an operation takes, the same in a Query and in
-  # a step's own operation. None is an expression: a value a run gives is a
-  # parameter, written as the whole string ":name", whose value is in params.
+  # a step's own operation. None is an expression.
   operation:
     type: string
     enum:
@@ -29,7 +28,6 @@ $defs:
   sort:
     type: object
     description: The order of the documents, as an object of fields and directions, such as created = -1.
-  # A whole number, or a parameter, as ":page_size".
   skip:
     description: How many documents to pass over, 0 or more, or a parameter.
   limit:
@@ -37,18 +35,15 @@ $defs:
   pipeline:
     type: array
     description: The stages of an aggregation, a list of documents of one key each, such as "$match".
-  # A document, or a parameter whose value is one.
   document:
-    description: The document to insert.
-  # A list of documents, or a parameter whose value is one.
+    description: The document to insert, or a parameter whose value is one.
   documents:
-    description: The documents to insert, in order.
-  # A document of update operators, such as "$set", or a pipeline.
+    description: 'The documents to insert, in order: a list, or a parameter whose value is one.'
   update:
-    description: How to change the documents the filter matches, with update operators such as "$set".
-  # A document, or a parameter whose value is one.
+    description: >-
+      How to change the documents the filter matches, with update operators such as `"$set"`, or with a pipeline.
   replacement:
-    description: The document that replaces the one the filter matches.
+    description: The document that replaces the one the filter matches, or a parameter whose value is one.
   upsert:
     type: boolean
     description: Whether to insert a document when the filter matches none; false if not given.
@@ -62,12 +57,13 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # A data child: written as Config, with its entries below it, in a script. Each value may be
-        # an expression evaluated when the service starts, such as
-        # uri = {{ config.mongodb.uri }}, and a password from a secret.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # A data child: written as Config, with its entries below it, in a script.
         Config:
           type: object
+          description: >-
+            The connector's settings: where the deployment is, how it connects, and its limits. Each can come from the
+            project's config, as `uri = {{ config.mongodb.uri }}`.
           properties:
             uri:
               type: string
@@ -84,7 +80,12 @@ types:
               type: string
               description: The user it signs in as, when the uri doesn't say.
               x-tessere: { expression: instantiation }
-            password: { type: string, x-tessere: { expression: instantiation } }
+            password:
+              type: string
+              description: >-
+                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
             tlsCa:
               type: string
               description: The certificate of the authority to trust, in PEM; it turns TLS on.
@@ -112,14 +113,14 @@ types:
               default: 1000
               description: Documents a step may get.
               x-tessere: { expression: instantiation }
-            # An operation is tried again only when it can't have changed
-            # anything: no server could be reached, a server that isn't the
-            # primary refused it, or, for a read, the connection failed.
             retryCount:
               type: integer
               minimum: 0
               default: 0
-              description: How many times an operation that failed in a way that is safe to repeat is tried again.
+              description: >-
+                How many times an operation that failed in a way that is safe to repeat is tried again. It is safe when
+                the operation can't have changed anything: no server could be reached, a server that isn't the primary
+                refused it, or, for a read, the connection failed.
               x-tessere: { expression: instantiation }
             retryDelay:
               type: integer
@@ -139,10 +140,10 @@ types:
               x-tessere: { expression: instantiation }
           required: [uri, database]
           additionalProperties: false
-        # The operations steps run by name, as query = @order-by-id.
         Queries:
           type: array
           minItems: 1
+          description: The operations that steps run by their ids, as `query = @order-by-id` in a step's `options`.
           items: { x-tessere: { component: { type: Query } } }
       required: [Config]
       additionalProperties: false
@@ -234,7 +235,7 @@ types:
             query: { type: string }
             collection: { type: string }
             operation: { type: string }
-            attempt: { type: integer, description: The attempt that failed, from 1 }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
             serverCode: { type: integer }
             codeName: { type: string }
             error: { type: string }
@@ -261,16 +262,20 @@ types:
       Query:
         kind: query
         export: MongodbQuery
-        description: An operation on a collection, which steps run by its id.
+        description: >-
+          An operation on a collection, which steps run by its id. Its documents are written in the script, or read
+          from a file of the project, as `pipeline = %json("queries/sales.json")%`. A value a run gives is a parameter,
+          written as the whole string `":name"`, whose value the step gives in `params`.
         id: required
         schema:
           type: object
           properties:
-            description: { type: string }
-            collection: { type: string, minLength: 1 }
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            collection:
+              type: string
+              minLength: 1
+              description: The name of the collection the operation works on.
             operation: { $ref: '#/$defs/operation' }
-            # Documents written here, or read from a file of the project, as
-            # %json("queries/sales.json")%. Never an expression.
             filter: { $ref: '#/$defs/filter' }
             projection: { $ref: '#/$defs/projection' }
             sort: { $ref: '#/$defs/sort' }

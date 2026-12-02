@@ -142,7 +142,9 @@ describe('Checker', () => {
     expect(problem).toMatchObject({
       code: 'DSL_IMPORT',
       file: join(dir, 'index.tess'),
-      imports: join(dir, 'missing.tess'),
+      line: 2,
+      column: 2,
+      end: { line: 2, column: 23 },
     });
   });
 
@@ -158,10 +160,54 @@ describe('Checker', () => {
     expect(checker().uncheckedOf({ key: 'standard', exported: STANDARD })).toEqual(['xq']);
   });
 
-  it('checks a file that no script holds for its syntax only', async () => {
-    await write({ 'index.tess': 'Project\n', 'loose.tess': 'Workflow(a)\n  size = = 3\n' });
+  it('checks a file that no script holds for its syntax only, its expressions included', async () => {
+    await write({
+      'index.tess': 'Project\n',
+      'loose.tess': 'Workflow(a)\n  size = = 3\n  query = {{ 2 * }}\n  other = ?\n',
+    });
     const result = await checker().check(join(dir, 'loose.tess'));
-    expect(summary(result)).toEqual([[`syntax:./loose.tess`, './loose.tess', 1, 'DSL_SYNTAX']]);
+    expect(summary(result)).toEqual([
+      [`syntax:./loose.tess`, './loose.tess', 1, 'DSL_SYNTAX'],
+      [`syntax:./loose.tess`, './loose.tess', 3, 'DSL_SYNTAX'],
+      [`syntax:./loose.tess`, './loose.tess', 2, 'DSL_INVALID_EXPRESSION'],
+    ]);
+  });
+
+  it('checks every file of a script that has a syntax error, as far as it can be read', async () => {
+    await write({
+      'index.tess': 'Project\n  title = ?\n  import "workflows/quote.tess"\n',
+      'workflows/quote.tess': 'Workflow(quote)\n  size = "big"\n',
+    });
+    expect(summary(await checker().check(join(dir, 'workflows/quote.tess')))).toEqual([
+      ['./index.tess', './index.tess', 1, 'DSL_SYNTAX'],
+      ['./index.tess', './workflows/quote.tess', 1, 'DSL_INVALID_VALUE'],
+    ]);
+  });
+
+  it('gives the definitions of the scripts that hold a file, and of the scripts a test file is checked against', async () => {
+    await write({
+      'index.tess': 'Project\n  Workflow(a)\n  import "workflows/b.tess"\n',
+      'workflows/b.tess': 'Workflow(b)\n',
+      'index.test.tess': 'TestSuite\n',
+    });
+    const ids = async (file: string) =>
+      (await checker().definitionsOf(join(dir, file))).map(({ id, kind }) => `${id} ${kind ?? ''}`);
+    expect(await ids('workflows/b.tess')).toEqual(['a workflow', 'b workflow']);
+    expect(await ids('index.test.tess')).toEqual(['a workflow', 'b workflow']);
+  });
+
+  it('gives the script files an import can name, relative to the file, as an import writes them', async () => {
+    await write({
+      'index.tess': 'Project\n',
+      'index.test.tess': 'TestSuite\n',
+      'workflows/b.tess': 'Workflow(b)\n',
+      'shared/c.tess': 'Workflow(c)\n',
+    });
+    expect(await checker().importableFrom(join(dir, 'workflows/b.tess'))).toEqual([
+      '../index.tess',
+      '../shared/c.tess',
+    ]);
+    expect(await checker().importableFrom(join(dir, 'index.tess'))).toEqual(['./shared/c.tess', './workflows/b.tess']);
   });
 
   it('checks a test file attached to the script that holds the file it tests, with only its own problems', async () => {

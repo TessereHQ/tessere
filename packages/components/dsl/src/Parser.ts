@@ -1,4 +1,4 @@
-import type { ExpressionEngines } from '@tessere/core';
+import { Diagnostic } from './Diagnostics';
 import {
   Attribute,
   EnvPlaceholder,
@@ -11,8 +11,9 @@ import {
   SecretPlaceholder,
   Template,
 } from './Node';
-import type { AttributeValue, FileSource, SourceLocation, SourceOrigin, TypeExpression } from './Node';
-import { InvalidExpressionException, Token, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
+import type { AttributeValue, FileSource, Position, SourceLocation, SourceOrigin, TypeExpression } from './Node';
+import { Token, Tokenizer, TokenType, UnexpectedTokenException } from './Tokenizer';
+import type { ExpressionScans } from './Tokenizer';
 import { unquote } from './Values';
 
 // The offset of the first `{{` in a quoted string that is not written `\{{`,
@@ -26,6 +27,15 @@ function unescapedExpressionStart(raw: string): number {
     }
   }
   return -1;
+}
+
+// Where a token ends, past its last character.
+function endOf(token: Token): Position {
+  const lines = (token.value ?? '').split(/\r\n|\r|\n/);
+  const last = lines.at(-1) ?? '';
+  return lines.length === 1
+    ? { line: token.line, column: token.cursor + last.length }
+    : { line: token.line + lines.length - 1, column: last.length };
 }
 
 export const Keywords = {
@@ -59,6 +69,23 @@ const LITERALS = [
 const NO_BRACES =
   'Blocks and objects are written by indentation, without braces: write the name alone on its line, with its entries indented by 2 spaces below it';
 
+/** What a file holds, as far as it can be read (DSL-101). */
+export type ParseResult = {
+  /** Its blocks, without the entries that couldn't be read. */
+  readonly nodes: Node[];
+  /** Its syntax errors, one for each entry that couldn't be read, in the order of the file. */
+  readonly diagnostics: readonly Diagnostic[];
+  /**
+   * True when a block at the top of the file couldn't be read, so that what
+   * imports the file may lack it.
+   */
+  readonly incomplete: boolean;
+};
+
+// What holds the entries of a body, marked incomplete when one of them can't
+// be read: a block, an object or a list.
+type Holder = { incomplete: boolean };
+
 /**
  * Parses a script file into its blocks. A file's structure is its
  * indentation (DSL-032): an entry's contents are the lines below it,
@@ -66,20 +93,30 @@ const NO_BRACES =
  * blocks, attributes, objects, lists, declarations (`name: type`) and items
  * (`- ...`) as they are written, and leaves it to the DSL's later steps to
  * tell a collection from a child, and to read declarations as a schema.
+ *
+ * After an entry it can't read, it goes on at the next line indented no
+ * deeper than that entry, so that it finds every syntax error of a file, and
+ * reads what it can of a file that is being written (DSL-101). A block whose
+ * header can't be read keeps its body.
  */
 export class Parser {
   private tokenizer: Tokenizer;
   private currentToken: Token;
   private readonly lines: string[];
+  // Where the last token the parser moved past ends, other than a line's end.
+  private lastEnd: Position = { line: 0, column: 0 };
+  private errors: UnexpectedTokenException[] = [];
+  private incomplete = false;
 
   /**
-   * @param engines When given, each expression is checked by its engine, and
-   * a selector must name one of them.
+   * @param engines How each engine's expressions are scanned for their end
+   *   (DSL-090). Without them, every expression is scanned as code. The
+   *   validator checks the expressions themselves.
    * @param origin The file being parsed, recorded in every source location.
    */
   constructor(
     private readonly source: string,
-    private readonly engines?: ExpressionEngines,
+    private readonly engines?: ExpressionScans,
     private readonly origin: SourceOrigin = { file: null, importChain: [] },
   ) {
     this.tokenizer = new Tokenizer(source, engines);
@@ -87,20 +124,62 @@ export class Parser {
     this.lines = source.split(/\r\n|\n|\r/);
   }
 
+  /**
+   * The blocks of a file that must be valid, such as one being bundled.
+   *
+   * @throws UnexpectedTokenException for its first syntax error.
+   */
   parse(): Node[] {
+    const nodes = this.read();
+    const [first] = this.errors;
+    if (first !== undefined) {
+      throw first;
+    }
+    return nodes;
+  }
+
+  /** The blocks of a file, as far as they can be read, and its syntax errors (DSL-101). */
+  parseAll(): ParseResult {
+    const nodes = this.read();
+    return { nodes, diagnostics: this.errors.map((error) => this.diagnosticOf(error)), incomplete: this.incomplete };
+  }
+
+  private read(): Node[] {
     const nodes: Node[] = [];
     this.tokenizer = new Tokenizer(this.source, this.engines);
-    this.advance();
-    this.parseBody(0, 'the file', () => {
-      if (!this.is(TokenType.IDENTIFIER) || !/^[A-Z]/.test(this.value())) {
-        throw this.error('A file holds blocks, each starting with its type, such as Project or Workflow(greet)');
-      }
-      const start = this.location();
-      const name = this.value();
-      this.advance();
-      nodes.push(this.parseBlock(name, start, 0));
-    });
+    // The body of the file starts at the end of a line, before its first.
+    this.currentToken = new Token(TokenType.NEW_LINE, '\n', 0, 0);
+    this.lastEnd = { line: 0, column: 0 };
+    this.errors = [];
+    this.incomplete = false;
+    this.parseBody(
+      0,
+      'the file',
+      () => {
+        if (!this.is(TokenType.IDENTIFIER) || !/^[A-Z]/.test(this.value())) {
+          throw this.error('A file holds blocks, each starting with its type, such as Project or Workflow(greet)');
+        }
+        const start = this.location();
+        const name = this.value();
+        this.advance();
+        nodes.push(this.parseBlock(name, start, 0));
+      },
+      undefined,
+    );
     return nodes;
+  }
+
+  // A syntax error as a diagnostic, over the token it is at.
+  private diagnosticOf(error: UnexpectedTokenException): Diagnostic {
+    const token = error.getToken();
+    const spans =
+      token.type !== TokenType.NEW_LINE && token.type !== TokenType.NULL && token.value !== null && token.value !== '';
+    return new Diagnostic('error', 'DSL_SYNTAX', error.reason, {
+      ...this.origin,
+      line: token.line,
+      column: token.cursor,
+      end: spans ? endOf(token) : undefined,
+    });
   }
 
   private location(): SourceLocation {
@@ -109,6 +188,11 @@ export class Parser {
       line: this.currentToken.line,
       column: this.currentToken.cursor,
     };
+  }
+
+  // A location from `start` to the end of the last token the parser moved past.
+  private span(start: SourceLocation): SourceLocation {
+    return { ...start, end: this.lastEnd };
   }
 
   private is(type: TokenType): boolean {
@@ -129,6 +213,9 @@ export class Parser {
   }
 
   private advance(): void {
+    if (!this.is(TokenType.NEW_LINE) && !this.is(TokenType.NULL)) {
+      this.lastEnd = endOf(this.currentToken);
+    }
     this.currentToken = this.tokenizer.getNextToken();
   }
 
@@ -136,12 +223,64 @@ export class Parser {
     return new UnexpectedTokenException(token, this.source, message);
   }
 
-  // An error for the current token, saying what a brace means today.
+  // An error for the current token, saying what a brace means today, or
+  // that a line or the file ends too soon, as one being written does.
   private unexpected(): UnexpectedTokenException {
     if (this.is(TokenType.BLOCK_OPEN) || this.is(TokenType.BLOCK_CLOSE)) {
       return this.error(NO_BRACES);
     }
+    if (this.is(TokenType.NEW_LINE)) {
+      return this.error('Unexpected end of the line');
+    }
+    if (this.is(TokenType.NULL)) {
+      return this.error('Unexpected end of the file');
+    }
     return new UnexpectedTokenException(this.currentToken, this.source);
+  }
+
+  // Records an entry that can't be read, and marks what holds it incomplete:
+  // `holder`, or the file, at its top.
+  private fail(error: unknown, holder: Holder | undefined): void {
+    if (!(error instanceof UnexpectedTokenException)) {
+      throw error;
+    }
+    this.errors.push(error);
+    if (holder === undefined) {
+      this.incomplete = true;
+    } else {
+      holder.incomplete = true;
+    }
+  }
+
+  // Moves to the first token of the next line that isn't blank, past the rest
+  // of the line the parser is at. A token that can't be read on the way, such
+  // as a string that isn't closed, is skipped with the rest of its line.
+  private skipLine(): void {
+    for (;;) {
+      try {
+        while (!this.is(TokenType.NEW_LINE) && !this.is(TokenType.NULL)) {
+          this.advance();
+        }
+        this.skipNewlines();
+        return;
+      } catch (error) {
+        if (!(error instanceof UnexpectedTokenException)) {
+          throw error;
+        }
+        this.tokenizer.skipLine();
+        this.currentToken = new Token(TokenType.NEW_LINE, '\n', error.getToken().line, 0);
+      }
+    }
+  }
+
+  // Moves past an entry that can't be read: the rest of its line, and the
+  // lines indented below it, to the next line indented no deeper than
+  // `indent`, where the body it is in goes on (DSL-101).
+  private recover(indent: number): void {
+    this.skipLine();
+    while (!this.is(TokenType.NULL) && this.currentToken.cursor > indent) {
+      this.skipLine();
+    }
   }
 
   private skipNewlines(): void {
@@ -181,48 +320,50 @@ export class Parser {
   }
 
   // Parses the entries at `indent`, each with `parseEntry`, up to the first
-  // line indented less, which is left for the body around it. A line indented
-  // more than the body's entries is an error.
-  private parseBody(indent: number, owner: string, parseEntry: () => void): void {
+  // line indented less, which is left for the body around it. An entry that
+  // can't be read, or a line indented more than the entries, is reported,
+  // `holder` is marked incomplete, and the body goes on at the next line
+  // indented no deeper than its entries (DSL-101).
+  private parseBody(indent: number, owner: string, parseEntry: () => void, holder: Holder | undefined): void {
     for (;;) {
-      this.skipNewlines();
-      if (this.is(TokenType.NULL)) {
-        return;
+      try {
+        this.skipNewlines();
+        if (this.is(TokenType.NULL)) {
+          return;
+        }
+        const column = this.column();
+        if (column < indent) {
+          return;
+        }
+        if (column > indent) {
+          throw this.error(
+            indent === 0
+              ? `This line is indented by ${column} spaces, but the entries of ${owner} start at column 1`
+              : `This line is indented by ${column} spaces, but the entries of ${owner} are indented by ${indent}`,
+          );
+        }
+        parseEntry();
+      } catch (error) {
+        this.fail(error, holder);
+        this.recover(indent);
       }
-      const column = this.column();
-      if (column < indent) {
-        return;
-      }
-      if (column > indent) {
-        throw this.error(
-          indent === 0
-            ? `This line is indented by ${column} spaces, but the entries of ${owner} start at column 1`
-            : `This line is indented by ${column} spaces, but the entries of ${owner} are indented by ${indent}`,
-        );
-      }
-      parseEntry();
     }
   }
 
-  // Parses what is indented below an entry at `indent`, one level deeper, and
-  // says whether there was anything. Called at the first token of the line
-  // after the entry.
-  private parseNested(indent: number, owner: string, parseEntry: () => void): boolean {
-    if (this.is(TokenType.NULL) || this.column() <= indent) {
+  // Parses what is indented below an entry at `indent`, as a body one level
+  // deeper, and says whether there was anything. Called at the first token of
+  // the line after the entry.
+  private parseNested(indent: number, owner: string, parseEntry: () => void, holder: Holder): boolean {
+    if (this.is(TokenType.NULL) || this.currentToken.cursor <= indent) {
       return false;
     }
-    if (this.column() !== indent + INDENT) {
-      throw this.error(
-        `This line is indented by ${this.column()} spaces, but the entries of ${owner} are indented by ${indent + INDENT}`,
-      );
-    }
-    this.parseBody(indent + INDENT, owner, parseEntry);
+    this.parseBody(indent + INDENT, owner, parseEntry, holder);
     return true;
   }
 
   // After a value written on its line, nothing may be indented below it.
   private expectNothingBelow(indent: number, name: string): void {
-    if (!this.is(TokenType.NULL) && this.column() > indent) {
+    if (!this.is(TokenType.NULL) && this.currentToken.cursor > indent) {
       throw this.error(
         `A value written after = has nothing below it: write ${name} alone on its line, with its entries below it, or leave out what is below it`,
       );
@@ -247,35 +388,52 @@ export class Parser {
   // A block: its header, `Type`, `Type(id)` or `Type(@id)`, optionally with
   // a type after a colon, as a schema block's `Params: string`, and its
   // entries below it. A block whose id is a reference may have no entries
-  // (DSL-105).
+  // (DSL-105). A header that can't be read is reported, and the block keeps
+  // what it could read of it, and its body.
   private parseBlock(typeName: string, start: SourceLocation, indent: number): Node {
-    let id: string | null = null;
-    let reference = false;
-    if (this.is(TokenType.PAREN_OPEN)) {
-      this.advance();
-      if (this.is(TokenType.ID_REFERENCE)) {
-        id = this.value().slice(1);
-        reference = true;
+    const node = Node.createInstance(typeName);
+    node.location = this.span(start);
+    try {
+      if (this.is(TokenType.PAREN_OPEN)) {
         this.advance();
-      } else {
-        id = this.parseId();
+        const idStart = this.location();
+        if (this.is(TokenType.ID_REFERENCE)) {
+          node.id = this.value().slice(1);
+          node.reference = true;
+          this.advance();
+          node.idLocation = { ...idStart, column: idStart.column + 1, end: this.lastEnd };
+        } else {
+          node.id = this.parseId();
+          node.idLocation = this.span(idStart);
+        }
+        if (!this.is(TokenType.PAREN_CLOSE)) {
+          const written = `${typeName}(${node.reference ? '@' : ''}${node.id})`;
+          throw this.error(`Expected ')' after the id, as in ${written}`);
+        }
+        this.advance();
       }
-      this.expect(TokenType.PAREN_CLOSE);
-      this.advance();
+      if (this.is(TokenType.COLON)) {
+        this.advance();
+        node.declaration = { optional: false, type: this.parseType(), defaultValue: undefined };
+      }
+      node.location = this.span(start);
+      this.finishLine();
+    } catch (error) {
+      this.fail(error, node);
+      node.location = this.span(start);
+      this.skipLine();
     }
-    const node = Node.createInstance(typeName, id);
-    node.location = start;
-    node.reference = reference;
-    if (this.is(TokenType.COLON)) {
-      this.advance();
-      node.declaration = { optional: false, type: this.parseType(), defaultValue: undefined };
-    }
-    this.finishLine();
-    const label = id === null ? typeName : `${typeName}(${reference ? '@' : ''}${id})`;
-    const entries = this.parseNested(indent, label, () => {
-      this.parseEntry(node, indent + INDENT);
-    });
-    node.hasBody = entries || !reference;
+    const label = node.id === null ? typeName : `${typeName}(${node.reference ? '@' : ''}${node.id})`;
+    const entries = this.parseNested(
+      indent,
+      label,
+      () => {
+        this.parseEntry(node, indent + INDENT);
+      },
+      node,
+    );
+    node.hasBody = entries || !node.reference;
+    node.end = this.lastEnd;
     return node;
   }
 
@@ -300,7 +458,7 @@ export class Parser {
     if (offset !== -1) {
       const { line, column } = this.positionAt(raw, offset);
       throw new UnexpectedTokenException(
-        new Token(TokenType.LITERAL_STRING, raw, line, column),
+        new Token(TokenType.LITERAL_STRING, '{{', line, column),
         this.source,
         'A key cannot contain an expression: write \\{{ for a literal {{',
       );
@@ -333,6 +491,7 @@ export class Parser {
     const name = this.value();
     const hyphenated = this.is(TokenType.IDENTIFIER_HYPHENATED);
     this.advance();
+    const named = this.span(start);
     if (hyphenated && !this.is(TokenType.COLON) && !this.is(TokenType.QUESTION)) {
       throw this.error(
         `'${name}' can't be a name here: a hyphen is only part of an id, a key of an object, or the name of a property (DSL-033)`,
@@ -343,15 +502,19 @@ export class Parser {
       if (!this.is(TokenType.LITERAL_STRING)) {
         throw this.error('An import names the file it brings in, as in import "./checkout.workflow.tess"');
       }
-      node.addChild(this.parseImport());
+      node.addChild(this.parseImport(start));
       this.finishLine();
       this.expectNothingBelow(indent, 'an import');
     } else if (this.is(TokenType.COLON) || this.is(TokenType.QUESTION)) {
       node.addChild(this.parseDeclaration(name, start, indent));
     } else if (this.is(TokenType.OPERATOR_ASSIGN)) {
       this.advance();
+      const valueStart = this.location();
       const value = this.parseValue();
-      node.addAttribute(new Attribute(name, value, start));
+      const attribute = new Attribute(name, value, this.span(start));
+      attribute.valueLocation = this.span(valueStart);
+      attribute.end = this.lastEnd;
+      node.addAttribute(attribute);
       this.finishLine();
       this.expectNothingBelow(indent, name);
     } else if (this.is(TokenType.PAREN_OPEN)) {
@@ -361,7 +524,9 @@ export class Parser {
         node.addChild(this.parseBlock(name, start, indent));
       } else {
         this.finishLine();
-        node.addAttribute(new Attribute(name, this.parseNestedValue(indent, name), start));
+        const attribute = new Attribute(name, this.parseNestedValue(indent, name), named);
+        attribute.end = this.lastEnd;
+        node.addAttribute(attribute);
       }
     } else if (this.is(TokenType.BLOCK_OPEN) || this.is(TokenType.LIST_OPEN)) {
       throw this.error(NO_BRACES);
@@ -393,13 +558,19 @@ export class Parser {
       this.advance();
       defaultValue = this.parseValue();
     }
-    this.finishLine();
     const node = Node.createInstance(key);
-    node.location = start;
+    node.location = this.span(start);
     node.declaration = { optional, type, defaultValue };
-    this.parseNested(indent, key, () => {
-      this.parseEntry(node, indent + INDENT);
-    });
+    this.finishLine();
+    this.parseNested(
+      indent,
+      key,
+      () => {
+        this.parseEntry(node, indent + INDENT);
+      },
+      node,
+    );
+    node.end = this.lastEnd;
     return node;
   }
 
@@ -408,24 +579,38 @@ export class Parser {
   // dash, as in `- id: integer`.
   private parseSchemaItem(indent: number): Node {
     const node = Node.createInstance('-');
-    node.location = this.location();
+    const start = this.location();
     node.item = true;
     this.startItem(indent);
+    node.location = this.span(start);
     const next = this.peekNext();
     const declares =
       (NAMES.includes(this.currentToken.type) || this.is(TokenType.LITERAL_STRING)) &&
       (next.type === TokenType.COLON || next.type === TokenType.QUESTION || next.type === TokenType.OPERATOR_ASSIGN);
     if (declares) {
-      this.parseBody(indent + INDENT, 'the item', () => {
-        this.parseEntry(node, indent + INDENT);
-      });
+      this.parseBody(
+        indent + INDENT,
+        'the item',
+        () => {
+          this.parseEntry(node, indent + INDENT);
+        },
+        node,
+      );
+      node.end = this.lastEnd;
       return node;
     }
     node.declaration = { optional: false, type: this.parseType(), defaultValue: undefined };
+    node.location = this.span(start);
     this.finishLine();
-    this.parseNested(indent, 'the item', () => {
-      this.parseEntry(node, indent + INDENT);
-    });
+    this.parseNested(
+      indent,
+      'the item',
+      () => {
+        this.parseEntry(node, indent + INDENT);
+      },
+      node,
+    );
+    node.end = this.lastEnd;
     return node;
   }
 
@@ -443,27 +628,37 @@ export class Parser {
   // below it; a list, whose entries are `-` items; or, with nothing below it,
   // an empty object.
   private parseNestedValue(indent: number, owner: string): ObjectValue | ListValue {
-    if (this.is(TokenType.NULL) || this.column() <= indent) {
+    if (this.is(TokenType.NULL) || this.currentToken.cursor <= indent) {
       return new ObjectValue([]);
     }
     if (this.is(TokenType.ITEM)) {
-      const items: AttributeValue[] = [];
-      this.parseNested(indent, owner, () => {
-        if (!this.is(TokenType.ITEM)) {
-          throw this.error(`${owner} is a list, so each of its entries is an item, starting with -`);
-        }
-        items.push(this.parseDataItem(indent + INDENT));
-      });
-      return new ListValue(items);
+      const list = new ListValue([]);
+      this.parseNested(
+        indent,
+        owner,
+        () => {
+          if (!this.is(TokenType.ITEM)) {
+            throw this.error(`${owner} is a list, so each of its entries is an item, starting with -`);
+          }
+          list.items.push(this.parseDataItem(indent + INDENT));
+        },
+        list,
+      );
+      return list;
     }
-    const entries: Attribute[] = [];
-    this.parseNested(indent, owner, () => {
-      if (this.is(TokenType.ITEM)) {
-        throw this.error(`${owner} is an object, so its entries are written as key = value, not as - items`);
-      }
-      entries.push(this.parseMember(indent + INDENT));
-    });
-    return new ObjectValue(entries);
+    const object = new ObjectValue([]);
+    this.parseNested(
+      indent,
+      owner,
+      () => {
+        if (this.is(TokenType.ITEM)) {
+          throw this.error(`${owner} is an object, so its entries are written as key = value, not as - items`);
+        }
+        object.entries.push(this.parseMember(indent + INDENT));
+      },
+      object,
+    );
+    return object;
   }
 
   // An entry of an object: `key = value`, or a key alone on its line with an
@@ -471,16 +666,23 @@ export class Parser {
   private parseMember(indent: number): Attribute {
     const start = this.location();
     const key = this.parseKey();
+    const named = this.span(start);
     if (this.is(TokenType.OPERATOR_ASSIGN)) {
       this.advance();
+      const valueStart = this.location();
       const value = this.parseValue();
+      const attribute = new Attribute(key, value, this.span(start));
+      attribute.valueLocation = this.span(valueStart);
+      attribute.end = this.lastEnd;
       this.finishLine();
       this.expectNothingBelow(indent, key);
-      return new Attribute(key, value, start);
+      return attribute;
     }
     if (this.is(TokenType.NEW_LINE) || this.is(TokenType.NULL)) {
       this.finishLine();
-      return new Attribute(key, this.parseNestedValue(indent, key), start);
+      const attribute = new Attribute(key, this.parseNestedValue(indent, key), named);
+      attribute.end = this.lastEnd;
+      return attribute;
     }
     if (this.is(TokenType.COLON)) {
       throw this.error(`In an object, write ${key} = value: a colon declares a property, which only a schema does`);
@@ -499,11 +701,16 @@ export class Parser {
       this.peekPastNewlines().cursor > indent + INDENT &&
       this.peekPastNewlines().type !== TokenType.NULL;
     if (keyLike && (next.type === TokenType.OPERATOR_ASSIGN || nested)) {
-      const entries: Attribute[] = [];
-      this.parseBody(indent + INDENT, 'the item', () => {
-        entries.push(this.parseMember(indent + INDENT));
-      });
-      return new ObjectValue(entries);
+      const object = new ObjectValue([]);
+      this.parseBody(
+        indent + INDENT,
+        'the item',
+        () => {
+          object.entries.push(this.parseMember(indent + INDENT));
+        },
+        object,
+      );
+      return object;
     }
     if (NAMES.includes(this.currentToken.type)) {
       throw this.error(`'${this.value()}' is not a value: quote a string, as in "${this.value()}"`);
@@ -533,7 +740,7 @@ export class Parser {
       }
       values.push(...atom.values);
       if (!this.is(TokenType.PIPE)) {
-        return { kind: 'enum', values, location };
+        return { kind: 'enum', values, location: this.span(location) };
       }
       this.advance();
       this.skipNewlines();
@@ -555,21 +762,22 @@ export class Parser {
         const values = this.parseType();
         this.expect(TokenType.PAREN_CLOSE);
         this.advance();
-        return { kind: 'map', values, location };
+        return { kind: 'map', values, location: this.span(location) };
       }
-      return { kind: 'word', name, location };
+      return { kind: 'word', name, location: this.span(location) };
     }
     if (this.is(TokenType.ID_REFERENCE)) {
-      const reference = new IdReference(this.value().slice(1), location);
+      const id = this.value().slice(1);
       this.advance();
-      return { kind: 'reference', reference, location };
+      const reference = new IdReference(id, this.span(location));
+      return { kind: 'reference', reference, location: this.span(location) };
     }
     if (this.is(TokenType.LIST_OPEN)) {
       this.advance();
       const items = this.parseType();
       this.expect(TokenType.LIST_CLOSE);
       this.advance();
-      return { kind: 'list', items, location };
+      return { kind: 'list', items, location: this.span(location) };
     }
     if (LITERALS.includes(this.currentToken.type)) {
       const raw = this.value();
@@ -577,16 +785,19 @@ export class Parser {
         throw this.error('A value of an enum cannot contain an expression');
       }
       this.advance();
-      return { kind: 'enum', values: [raw], location };
+      return { kind: 'enum', values: [raw], location: this.span(location) };
     }
     throw this.error('Expected a type, such as string, email, @address, [string] or "NL" | "DE"');
   }
 
-  private parseImport(): Node {
+  private parseImport(start: SourceLocation): Node {
     this.expect(TokenType.LITERAL_STRING);
     const path = this.value().slice(1, -1);
     this.advance();
-    return Node.createImport(path);
+    const node = Node.createImport(path);
+    node.location = this.span(start);
+    node.end = this.lastEnd;
+    return node;
   }
 
   private parseValue(): AttributeValue {
@@ -599,21 +810,23 @@ export class Parser {
     if (this.is(TokenType.PLACEHOLDER_ENV)) {
       const start = this.location();
       const { name, defaultValue } = this.parsePlaceholder();
-      return new EnvPlaceholder(name, defaultValue, start);
+      return new EnvPlaceholder(name, defaultValue, this.span(start));
     }
     if (this.is(TokenType.PLACEHOLDER_SECRET)) {
       const start = this.location();
-      return new SecretPlaceholder(this.parsePlaceholder().name, start);
+      const { name } = this.parsePlaceholder();
+      return new SecretPlaceholder(name, this.span(start));
     }
     if (this.is(TokenType.PLACEHOLDER_FILE)) {
       const start = this.location();
       const { source, path } = this.parseFilePlaceholder();
-      return new FilePlaceholder(path, start, source);
+      return new FilePlaceholder(path, this.span(start), source);
     }
     if (this.is(TokenType.ID_REFERENCE)) {
-      const reference = new IdReference(this.value().slice(1), this.location());
+      const start = this.location();
+      const id = this.value().slice(1);
       this.advance();
-      return reference;
+      return new IdReference(id, this.span(start));
     }
     if (this.is(TokenType.LIST_OPEN)) {
       return this.parseList();
@@ -652,16 +865,17 @@ export class Parser {
   }
 
   // `start` is where the expression begins, including any selector, `open`
-  // where its `{{` is, and `end` where its `}}` ends.
+  // where its `{{` is, and `end` where its `}}` ends, in the current token.
   private buildExpression(raw: string, engine: string | null, start: number, open: number, end: number): Expression {
     const inner = raw.slice(open + 2, end - 2);
     const source = inner.trim();
     const offset = open + 2 + inner.length - inner.trimStart().length;
-    this.checkExpression(raw, engine, source, offset);
-    return new Expression(source, engine, {
-      ...this.origin,
-      ...this.positionAt(raw, start),
-    });
+    return new Expression(
+      source,
+      engine,
+      { ...this.origin, ...this.positionAt(raw, start), end: this.positionAt(raw, end) },
+      this.positionAt(raw, offset),
+    );
   }
 
   private parseString(): string | Template {
@@ -709,52 +923,19 @@ export class Parser {
   private unterminatedTemplate(raw: string, offset: number): UnexpectedTokenException {
     const { line, column } = this.positionAt(raw, offset);
     return new UnexpectedTokenException(
-      new Token(TokenType.LITERAL_STRING, raw, line, column),
+      new Token(TokenType.LITERAL_STRING, '{{', line, column),
       this.source,
       'Unterminated expression in a string: write \\{{ for a literal {{',
     );
   }
 
   // Where `offset` in the current token's text falls in the script.
-  private positionAt(raw: string, offset: number): { line: number; column: number } {
+  private positionAt(raw: string, offset: number): Position {
     const before = raw.slice(0, offset).split(/\r\n|\r|\n/);
     return {
       line: this.currentToken.line + before.length - 1,
       column: before.length === 1 ? this.currentToken.cursor + offset : (before.at(-1)?.length ?? 0),
     };
-  }
-
-  private checkExpression(raw: string, selector: string | null, source: string, offset: number): void {
-    if (this.engines === undefined) {
-      return;
-    }
-    const name = selector ?? this.engines.default;
-    const engine = this.engines.engines[name];
-    if (engine === undefined) {
-      const available = Object.keys(this.engines.engines).join(', ');
-      throw new InvalidExpressionException(
-        this.currentToken,
-        this.source,
-        `Unknown expression engine '${name}'. Available: ${available}`,
-      );
-    }
-    const [error] = engine.check(source).errors;
-    if (error === undefined) {
-      return;
-    }
-
-    // The engine's position is relative to the expression's source.
-    const { line, column } = this.positionAt(raw, offset);
-    throw new InvalidExpressionException(
-      new Token(
-        TokenType.LITERAL_EXPRESSION,
-        raw,
-        line + error.line,
-        error.line === 0 ? column + error.column : error.column,
-      ),
-      this.source,
-      `Invalid expression: ${error.message}`,
-    );
   }
 
   // A placeholder's name and, for `%env(...)%`, its default (DSL-052). The
@@ -773,7 +954,11 @@ export class Parser {
     const offset = raw.indexOf(quoted, name.length);
     const fail = (at: number, message: string) => {
       const { line, column } = this.positionAt(raw, at);
-      return new UnexpectedTokenException(new Token(this.currentToken.type, raw, line, column), this.source, message);
+      return new UnexpectedTokenException(
+        new Token(this.currentToken.type, raw.slice(at, -2), line, column),
+        this.source,
+        message,
+      );
     };
     if (this.is(TokenType.PLACEHOLDER_SECRET)) {
       throw fail(offset, 'A secret cannot have a default: the default would put the secret in the script');
@@ -795,9 +980,10 @@ export class Parser {
     const quoted = match?.[2] ?? '""';
     const expression = unescapedExpressionStart(quoted);
     if (expression !== -1) {
-      const { line, column } = this.positionAt(raw, raw.indexOf(quoted) + expression);
+      const at = raw.indexOf(quoted) + expression;
+      const { line, column } = this.positionAt(raw, at);
       throw new UnexpectedTokenException(
-        new Token(this.currentToken.type, raw, line, column),
+        new Token(this.currentToken.type, '{{', line, column),
         this.source,
         'The path of a file cannot contain an expression: write \\{{ for a literal {{',
       );

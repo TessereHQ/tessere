@@ -23,13 +23,13 @@ The details of everything a script author uses: the `tessere` command, the scrip
 tessere <command> [arguments] [options]
 ```
 
-| Command      | Arguments                                                         | What it does                                                                                                                                     | Exit code                                                     |
-| ------------ | ----------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------- |
-| `validate`   | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                              | 0 if there are no errors, 1 otherwise                         |
-| `run`        | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                       | 0 after it stops, 1 if the script has errors or doesn't start |
-| `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                        | 0 if it was written, 1 if the script has errors               |
-| `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests) | 0 if every test passes, 1 otherwise                           |
-| `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions: see [Listing the components](#listing-the-components)    | 0, 1 if the distribution doesn't load                         |
+| Command      | Arguments                                                         | What it does                                                                                                                                                | Exit code                                                     |
+| ------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `validate`   | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                                         | 0 if there are no errors, 1 otherwise                         |
+| `run`        | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                                  | 0 after it stops, 1 if the script has errors or doesn't start |
+| `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                                   | 0 if it was written, 1 if the script has errors               |
+| `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests)            | 0 if every test passes, 1 otherwise                           |
+| `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions, or shows one: see [Listing the components](#listing-the-components) | 0, 1 if the distribution doesn't load                         |
 
 | Command option              | Commands                            | What it does                                                                                                                                                  |
 | --------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -37,6 +37,7 @@ tessere <command> [arguments] [options]
 | `--script`, `-s` `<file>`   | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
 | `--only` `<ids>`            | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
 | `--workers`, `-w` `<count>` | `run`                               | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
+| `--type` `<type>`           | `components`                        | Shows what one type is and what can be written in it, such as `--type HttpListener`, as the editor shows it over a block of it                                |
 | `--json`                    | `components`                        | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
 
 | Option            | What it does                                       |
@@ -99,6 +100,12 @@ data/shop.yaml          ┘
 ### Listing the components
 
 `tessere components` lists the blocks that scripts can use in the distribution, grouped by kind, such as `listener` or `connector`, each with its description, from the manifests of the distribution's components. A custom distribution lists its own components with the standard ones it includes.
+
+With `--type`, it shows one of them, as the VS Code extension shows it when you hold the pointer over a block of it: what it is and its package, what its parentheses take, such as its id, and tables of its children and its attributes, the required ones first, each marked `!` if it is required and `?` if it isn't, with what it takes and its description. A type nested in another, such as an HTTP listener's `Route`, can be named too:
+
+```bash
+./tessere components --type HttpListener
+```
 
 With `--json`, it prints the distribution's **export** instead: one JSON document holding everything needed to check a script against the distribution without running it. That is the distribution's name and version, the version of its DSL, the manifests of its components, its expression engines, and what `process` holds. The VS Code extension checks scripts with it. `tessere components` reads no `.env` file, so that the export is the same wherever it is made.
 

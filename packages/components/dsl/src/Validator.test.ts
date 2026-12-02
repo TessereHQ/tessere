@@ -4,7 +4,8 @@ import type { Manifest } from '@tessere/manifest';
 import type { Node } from './Node';
 import { Parser } from './Parser';
 import { ParserLoader } from './ParserLoader';
-import { Diagnostic, Validator } from './Validator';
+import { Diagnostic } from './Diagnostics';
+import { Validator } from './Validator';
 
 // Indents every line of a script's text by `by` spaces, so that it can be
 // put at a depth of a script, in the indented syntax (DSL-032).
@@ -313,8 +314,8 @@ ${indent(blocks, 8)}`;
       'main.tess': 'Project\n  Workflows\n    Workflow(w)\n      Steps\n        Step(a)\n        import "./a.tess"',
       'a.tess': 'Step(a)',
     };
-    const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
-    expect(validate(rootOf(nodes))).toMatchObject([
+    const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
+    expect(validate(rootOf([root].filter((node) => node !== undefined)))).toMatchObject([
       { code: 'DSL_DUPLICATE_ID', location: { file: 'a.tess', line: 0 } },
     ]);
   });
@@ -553,13 +554,14 @@ describe('source locations', () => {
       'main.tess': 'Project\n  Connectors\n    import "./a.tess"',
       'a.tess': 'Connector(c)\n  r = @missing',
     };
-    const nodes = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
-    const [diagnostic] = validate(rootOf(nodes));
+    const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
+    const [diagnostic] = validate(rootOf([root].filter((node) => node !== undefined)));
     expect(diagnostic?.location).toEqual({
       file: 'a.tess',
       importChain: ['main.tess'],
       line: 1,
       column: 6,
+      end: { line: 1, column: 14 },
     });
     expect(diagnostic?.toString()).toBe(
       "a.tess:2:7: error DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'missing'. Available: c\n  imported from main.tess",

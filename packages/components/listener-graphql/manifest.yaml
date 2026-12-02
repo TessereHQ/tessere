@@ -8,12 +8,13 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The port and path it serves GraphQL on, and the schema it serves.
           properties:
-            port: { type: integer, minimum: 1, maximum: 65535 }
-            path: { type: string, default: /graphql }
+            port: { type: integer, minimum: 1, maximum: 65535, description: 'The port to listen on.' }
+            path: { type: string, default: /graphql, description: 'The path GraphQL requests are sent to.' }
             schema: { type: string, description: Path to the GraphQL schema (SDL) file. }
           required: [port, schema]
           additionalProperties: false
@@ -21,6 +22,7 @@ types:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          description: The fields of the schema it resolves, and how it resolves each.
       required: [Config, Routes]
       additionalProperties: false
     construct:
@@ -33,17 +35,20 @@ types:
       Route:
         kind: route
         export: GraphqlRoute
+        description: Resolves one field of the schema's `Query`, `Mutation` or `Subscription` type with a handler.
         id: required
         schema:
           type: object
           properties:
-            # Resolves one field of the schema's Query, Mutation or Subscription type.
-            operation: { enum: [query, mutation, subscription] }
-            field: { type: string }
+            operation:
+              enum: [query, mutation, subscription]
+              description: Whether the field is one of the schema's `Query`, `Mutation` or `Subscription` type.
+            field: { type: string, description: 'The name of the field it resolves.' }
             Handler:
+              description: The handler that resolves the field, with `args` and `context` in scope.
               x-tessere: { component: { kind: handler }, scope: [args, context] }
-            # The value the field resolves to. Without it, the workflow result.
             data:
+              description: The value the field resolves to. Without it, the workflow's result.
               x-tessere: { expression: runtime, scope: [args, context, result] }
           required: [operation, field, Handler]
           additionalProperties: false

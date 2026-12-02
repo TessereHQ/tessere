@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ### Errors as you type
 
-The extension checks a script as you type, as `tessere validate` does, and shows each problem where it is, with its code, such as `DSL_UNKNOWN_ATTRIBUTE`, which links to its explanation. A file is checked as part of the scripts that import it, a test file as `tessere test` checks it, and a file that no script holds for its syntax only.
+The extension checks a script as you type, as `tessere validate` does, and underlines each problem over what it concerns, such as the entry, the value or the import, with its code, such as `DSL_UNKNOWN_ATTRIBUTE`, which links to its explanation. A syntax error doesn't hide the others: the rest of the script is checked all the same, and every problem shows at once. A block with a syntax error isn't also said to lack what it may have lost. A file is checked as part of the scripts that import it, a test file as `tessere test` checks it, and a file that no script holds for its syntax and its expressions only.
 
 It checks a script against the distribution of its project, so that an organization's own components are checked as the standard ones are. To find it, it takes the first of:
 
@@ -31,11 +31,34 @@ Other settings: `tessere.root`, a project root relative to the folder, as `--roo
 
 In a workspace you haven't trusted, the extension runs nothing that the workspace provides or names: it uses your own `tessere`, or the Standard Distribution built in.
 
+### Completion
+
+As you type, the extension offers what may be written where you are, from the manifests of the distribution that checks the script:
+
+- **On a new line in a block:** the entries it doesn't have yet, the required ones first, and the blocks of its kinds, such as the listeners, connectors and workflows a `Project` holds. Choosing a block writes its id's parentheses and its required entries below it: `Routes` writes its first `Route` with its `method`, `path` and `Handlers`.
+- **Below a collection,** such as `Routes`: the types it holds.
+- **After an attribute's `=`:** the values its schema allows, such as `"GET"` or `true`, its default, an `@` reference to each definition of the kind it refers to, the names of events, and `{{ }}` or `%env()%` where an expression or a placeholder may be written.
+- **After `Type(@`,** such as `Workflow(@`: the ids it can refer to.
+- **In `import "`:** the script files it can name.
+
+Each item's documentation is the hover's, shown when you select it. Completion works while the script has errors, since it reads where you are from the indentation of the lines above.
+
+### Navigation and quick fixes
+
+- **Go to Definition** (F12) on a reference, such as `@quote` or `Workflow(@quote)`, opens the block it refers to, in whichever file of the script it is; on the path of an `import` or of `%file(...)%`, `%json(...)%` or `%yaml(...)%`, it opens the file. Those paths are links too.
+- **Find All References** (Shift+F12) on an id, where it is defined or where it is referred to, lists every reference to it in the script.
+- **Quick fixes** (Ctrl+.) make the fixes the DSL suggests: the name, type, id or value that was meant, for one that differs by a letter or two, such as `Rotues` for `Routes`, or indenting an entry one level less when it is indented one level too deep.
+- **Highlighting** of the keys of objects that the grammar would read as blocks or strings is corrected by the language server.
+
+### Outline
+
+The Outline view, and the breadcrumbs above the editor, list the blocks of the file, each with those inside it and what it is, such as `HttpListener(api)` · `listener`, as far as the file can be read while you write it.
+
 ### Hover documentation
 
-Hold the pointer over a block's type, such as `HttpListener`, to see what it is and what can go below it: its description, its kind and package, and tables of its parameters, what it takes in parentheses, such as its id, of its children, with the form of each (child, collection, or blocks in its body), and of its attributes, each table with the required entries first. Each entry is marked `!` if it is required and `?` if it isn't, as in `port!` and `host?`, and described: what it takes, and what its manifest says of it. Over a child such as `Config`, the hover lists its attributes; over a collection such as `Routes`, the types it holds; and over an attribute such as `port`, its type, its limits and its default.
+Hold the pointer over a block's type, such as `HttpListener`, to see what it is and what can go below it: its description, its kind and package, and tables of its parameters, what it takes in parentheses, such as its id, of its children, with the form of each (child, collection, or blocks in its body), and of its attributes, each table with the required entries first. Each entry is marked `!` if it is required and `?` if it isn't, as in `port!` and `host?`, and described: what it takes, and what its manifest says of it. Over a child such as `Config`, the hover lists its attributes; over a collection such as `Routes`, the types it holds; over an attribute such as `port`, its type, its limits and its default; and over a reference such as `@check`, the definition it refers to, its description, and where it is, as a link that opens it there.
 
-The hover comes from the manifests of the distribution that checks the script, so a custom distribution's own components are documented as the standard ones are. It finds the block under the pointer from the indentation of the lines above, so it works while the script has errors, as it does while you type. It shows what a manifest's `description`s say, and many entries have none yet.
+The hover comes from the manifests of the distribution that checks the script, so a custom distribution's own components are documented as the standard ones are. It finds the block under the pointer from the indentation of the lines above, so it works while the script has errors, as it does while you type. It shows what a manifest's `description`s say, and the standard components describe every type and entry. `tessere components --type HttpListener` prints the same in a terminal.
 
 ### Highlighting
 

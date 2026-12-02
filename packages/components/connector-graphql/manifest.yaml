@@ -8,13 +8,19 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The connector's settings.
           properties:
-            endpoint: { type: string, format: uri, x-tessere: { expression: instantiation } }
+            endpoint:
+              type: string
+              format: uri
+              description: The URL of the GraphQL API it calls.
+              x-tessere: { expression: instantiation }
             headers:
               type: object
+              description: Header names and values to send with each request, such as `Authorization`.
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
             timeout:
               { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }

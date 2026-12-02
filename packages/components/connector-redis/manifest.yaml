@@ -8,13 +8,22 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
+          description: The connector's settings.
           properties:
-            url: { type: string, format: uri, x-tessere: { expression: instantiation } }
-            database: { type: integer, minimum: 0, default: 0 }
-            keyPrefix: { type: string }
+            url:
+              type: string
+              format: uri
+              description: The URL of the Redis server it connects to.
+              x-tessere: { expression: instantiation }
+            database:
+              type: integer
+              minimum: 0
+              default: 0
+              description: The number of the Redis database it uses.
+            keyPrefix: { type: string, description: 'Text put before every key it reads or writes.' }
             timeout:
               { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
           required: [url]

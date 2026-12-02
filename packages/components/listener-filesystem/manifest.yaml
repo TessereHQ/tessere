@@ -11,27 +11,33 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # Whether it watches anything. Every instance of a service that watches
-        # a shared directory sees every change, so a service on several
-        # instances can turn its listener off on all but one.
-        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
-        # The session mapping (EXC-004): the attributes of the session each
-        # change is handled in, from the change, such as
-        # file = {{ file.path }} below Session.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        enabled:
+          type: boolean
+          default: true
+          description: >-
+            Whether it watches anything. Every instance of a service that watches a shared directory sees every
+            change, so a service on several instances turns its listener off on all but one. A listener that is off
+            still needs its root, unless `createRoot` creates it.
+          x-tessere: { expression: instantiation }
+        # The session mapping (EXC-004).
         Session:
           type: object
+          description: >-
+            Values of your own for the session each change is handled in, such as `file = {{ file.path }}`. Every
+            record of the change's run holds them in its `session`, beside the `id`, which can't be one of them; one
+            that is undefined is left out.
           x-tessere: { expression: runtime, scope: [file] }
         Config:
           type: object
+          description: The directory it watches, and how it handles the changes in it.
           properties:
-            # The directory it watches, anywhere the author chooses, such as a
-            # mounted volume or /tmp: absolute, or relative to the directory
-            # the service runs in. It sees nothing outside it, and follows no
-            # link.
             root:
               type: string
               minLength: 1
+              description: >-
+                The directory it watches, anywhere on the host, such as a mounted volume or `/tmp`: absolute, or
+                relative to the directory the service runs in. It sees nothing outside it, and follows no link.
               x-tessere: { expression: instantiation }
             createRoot:
               type: boolean
@@ -68,12 +74,13 @@ types:
               x-tessere: { expression: instantiation }
           required: [root]
           additionalProperties: false
-        # What it reacts to: the first watcher, in order, that matches a change
-        # handles it.
         Watchers:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Watcher } } }
+          description: >-
+            The kinds of file it reacts to. The first watcher, in order, that matches a change handles it, and a
+            change that none matches is left out.
           x-tessere: { scope: [file, session] }
       required: [Config, Watchers]
       additionalProperties: false
@@ -91,7 +98,7 @@ types:
           type: object
           properties:
             watcher: { type: string }
-            path: { type: string, description: The file's path, relative to the root }
+            path: { type: string, description: "The file's path, relative to the root" }
             error: { type: string }
       run.started:
         level: debug
@@ -102,9 +109,9 @@ types:
           properties:
             watcher: { type: string }
             event: { enum: [created, changed, deleted] }
-            path: { type: string, description: The file's path, relative to the root }
-            workflow: { type: string, description: The workflow it runs, if it runs one }
-            agent: { type: string, description: The agent it runs, if it runs one }
+            path: { type: string, description: "The file's path, relative to the root" }
+            workflow: { type: string, description: 'The workflow it runs, if it runs one' }
+            agent: { type: string, description: 'The agent it runs, if it runs one' }
       run.completed:
         level: info
         message: A run for a file completed
@@ -181,86 +188,107 @@ types:
         - method: setWatchers
           args: [Watchers]
     types:
-      # Inside a FilesystemListener, "Watcher" means this type: one kind of file
-      # it reacts to.
+      # Inside a FilesystemListener, "Watcher" means this type.
       Watcher:
         kind: route
         export: Watcher
+        description: >-
+          One kind of file the listener reacts to: its patterns, the kinds of change it takes, and the workflow or agent
+          to run.
         id: required
         schema:
           type: object
           properties:
-            description: { type: string }
-            # Patterns of the files it matches, relative to the root: a file's
-            # path, such as "config/prices.yaml"; * for any name in one
-            # directory, as in "inbox/*.json"; ** for any number of
-            # directories, as in "inbox/**/*.csv"; "**" for any file; and ?,
-            # [abc] and {json,csv}. A name that starts with a dot is matched
-            # only by a pattern that names the dot. Checked when the service
-            # starts: none may be absolute or hold .. or \.
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
             paths:
               type: array
               minItems: 1
               items: { type: string, minLength: 1 }
-            # Patterns of the files it leaves out.
+              description: >-
+                Patterns of the files it matches, relative to the root, such as `inbox/*.json`. `*` stands for any
+                characters in a name, `**` for any number of directories, as in `inbox/**/*.csv`, or for any file
+                alone, `?` for one character, `[ab]` for one of those, and `{json,csv}` for either. A name that starts
+                with a dot is matched only by a pattern that names the dot, and a pattern that is absolute or holds `..`
+                or `\` stops the service when it starts.
             ignore:
               type: array
               items: { type: string, minLength: 1 }
-            # The kinds of change it takes.
+              description: Patterns of the files it leaves out, written as in `paths`, such as `inbox/drafts/**`.
             on:
               type: array
               minItems: 1
               items: { enum: [created, changed, deleted] }
               default: [created, changed]
-            # Whether the files it matches that are there when the listener
-            # starts are created changes, so that an inbox is handled after a
-            # restart.
-            existing: { type: boolean, default: false }
-            # Whether it matches anything.
-            enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
-            # The call it makes: of a workflow, or of an agent.
-            Workflow: { x-tessere: { component: { type: Workflow } } }
-            Agent: { x-tessere: { component: { type: Agent } } }
+              description: >-
+                The kinds of change it takes. A move is `deleted` at the old path and `created` at the new one, and an
+                editor's save is `changed`.
+            existing:
+              type: boolean
+              default: false
+              description: >-
+                Whether the files it matches that are there when the listener starts count as `created`, so that an
+                inbox is handled after a restart. It needs `created` in `on`.
+            enabled:
+              type: boolean
+              default: true
+              description: Whether it matches anything. A watcher that is off is still checked when the service starts.
+              x-tessere: { expression: instantiation }
+            Workflow:
+              description: >-
+                The workflow the watcher calls for each change it handles. A watcher has exactly one of `Workflow` and
+                `Agent`.
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              description: >-
+                The agent the watcher calls for each change it handles. A watcher has exactly one of `Workflow` and
+                `Agent`.
+              x-tessere: { component: { type: Agent } }
           required: [paths]
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent] }
         construct:
           args: [$id, description, paths, ignore, 'on', existing, enabled, Workflow, Agent]
         types:
-          # The call of a workflow, by a reference id: Workflow(@my-workflow).
-          # It is not the workflow itself. Its result is kept as workflow.
+          # Its result is kept as workflow.
           Workflow:
             kind: call
             export: WorkflowCall
+            description: >-
+              The call of a workflow, with the parameters to pass it, for each change the watcher handles. It is not the
+              workflow itself.
             id: { reference: workflow }
             schema:
               type: object
               properties:
-                # The parameters of what it calls, from the change and the
-                # session. As an object, its keys are checked against the Params
-                # schema of what the call runs; it can also be one expression,
-                # for parameters that are not an object.
                 params:
+                  description: >-
+                    The parameters to pass the workflow, from `file`, `session` and `config`, such as
+                    `path = {{ file.path }}` below it. Their names are checked against the workflow's `Params` when the
+                    script is validated. A change whose parameters can't be mapped, or aren't valid, ends with
+                    `run.rejected`.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
               args: [$id, params]
-          # The call of an agent, by a reference id: Agent(@my-agent). Its
-          # result is kept as agent.
+          # Its result is kept as agent.
           Agent:
             kind: call
             export: AgentCall
+            description: >-
+              The call of an agent, with the parameters to pass it, for each change the watcher handles. It is not the
+              agent itself.
             id: { reference: agent }
             schema:
               type: object
               properties:
-                # The parameters of what it calls, from the change and the
-                # session. As an object, its keys are checked against the Params
-                # schema of what the call runs; it can also be one expression,
-                # for parameters that are not an object.
                 params:
+                  description: >-
+                    The parameters to pass the agent, from `file`, `session` and `config`, such as
+                    `path = {{ file.path }}` below it. Their names are checked against the agent's `Params` when the
+                    script is validated. A change whose parameters can't be mapped, or aren't valid, ends with
+                    `run.rejected`.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }

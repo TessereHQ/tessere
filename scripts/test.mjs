@@ -44,7 +44,7 @@ const MINIMUM = 80;
 const EXEMPTIONS = {
   // The extension's entry points, extension.ts and serve.ts, run only in VS Code, which Jest can't
   // load; the modules they use are tested.
-  vscode: { statements: 67, branches: 60, functions: 66, lines: 67 },
+  vscode: { statements: 69, branches: 61, functions: 69, lines: 69 },
 };
 const reportDir = join(root, 'reports', 'coverage');
 

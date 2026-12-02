@@ -14,6 +14,7 @@ import {
   FilePlaceholder,
   IdReference,
   ListValue,
+  modelLocation,
   NodeKind,
   SecretPlaceholder,
   Template,
@@ -181,7 +182,7 @@ class Build {
       ...(node.id === null ? {} : { id: node.id }),
       attributes: {},
       children: {},
-      ...(node.location === null ? {} : { source: node.location }),
+      ...(node.location === null ? {} : { source: modelLocation(node.location) }),
     };
   }
 
@@ -356,7 +357,7 @@ class Build {
         name: value.name,
         ...(value.defaultValue === undefined ? {} : { default: value.defaultValue }),
         secret: false,
-        ...(value.location === null ? {} : { location: value.location }),
+        ...(value.location === null ? {} : { location: modelLocation(value.location) }),
       };
     }
     if (value instanceof FilePlaceholder) {
@@ -365,7 +366,7 @@ class Build {
         source: value.source,
         name: value.path,
         secret: false,
-        ...(value.location === null ? {} : { location: value.location }),
+        ...(value.location === null ? {} : { location: modelLocation(value.location) }),
       };
     }
     if (value instanceof SecretPlaceholder) {
@@ -374,7 +375,7 @@ class Build {
         source: 'secret',
         name: value.name,
         secret: true,
-        ...(value.location === null ? {} : { location: value.location }),
+        ...(value.location === null ? {} : { location: modelLocation(value.location) }),
       };
     }
     if (value instanceof ListValue) {
@@ -388,7 +389,7 @@ class Build {
       $__value__: 'expression',
       source: expression.source,
       engine: expression.engine ?? this.defaultEngine,
-      ...(expression.location === null ? {} : { location: expression.location }),
+      ...(expression.location === null ? {} : { location: modelLocation(expression.location) }),
     };
   }
 

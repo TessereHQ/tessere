@@ -36,7 +36,7 @@ import {
 import type { NamedSchemas } from './Schemas';
 import { TYPE_WORDS } from './Shapes';
 import { literalValue, plainValue } from './Values';
-import type { DiagnosticCode, DiagnosticSeverity } from './Validator';
+import type { DiagnosticCode, DiagnosticSeverity } from './Diagnostics';
 
 /** What checking schema blocks needs from the validation of the whole script. */
 export type SchemaHost<P> = {

@@ -9,9 +9,14 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # Lets a script turn the sink on or off per environment.
-        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        enabled:
+          type: boolean
+          default: true
+          description: >-
+            Whether the sink exports records, so that a script can turn it on or off per environment. While telemetry
+            is off, it exports nothing either way.
+          x-tessere: { expression: instantiation }
       additionalProperties: false
     construct:
       # The distribution's OpenTelemetry engine, from @tessere/telemetry-otel,

@@ -434,7 +434,7 @@ describe('entries', () => {
       'main.tess': project('Handlers\n  import "./a.tess"'),
       'a.tess': 'Handler(h)\n  Handler(i)',
     };
-    const [root] = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
+    const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     expect(validator.validate(rootOf(root)).map(({ message }) => message)).toEqual([
       "Handler has no 'Handler'. Available: flow, params",
     ]);
@@ -514,7 +514,7 @@ describe('entries', () => {
       'main.tess': project('Items\n  import "./a.tess"'),
       'a.tess': 'Item(a)\nItem(b)\nItem(c)',
     };
-    const [root] = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
+    const { root } = await new ParserLoader((path) => Promise.resolve(files[path] ?? '')).load('main.tess');
     expect(validator.validate(rootOf(root)).map(({ code }) => code)).toEqual(['DSL_INVALID_VALUE']);
   });
 });

@@ -15,30 +15,37 @@ types:
     schema:
       type: object
       properties:
-        description: { type: string }
-        # Whether it consumes anything. While it is off, its messages wait in
-        # Kafka, and are handled from where its group left off once it is on.
-        enabled: { type: boolean, default: true, x-tessere: { expression: instantiation } }
-        # The session mapping (EXC-004): the attributes of the session each
-        # message is handled in, from the message, such as
-        # correlationId = {{ message.headers["correlation-id"] }} below Session.
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        enabled:
+          type: boolean
+          default: true
+          description: >-
+            Whether it consumes anything. While it is off, its messages wait in Kafka, and are handled from where its
+            group left off once it is on.
+          x-tessere: { expression: instantiation }
+        # The session mapping (EXC-004).
         Session:
           type: object
+          description: >-
+            Values of your own for the session each message is handled in, such as
+            `correlationId = {{ message.headers["correlation-id"] }}`. Every record of the message's run holds them in
+            its `session`, beside the `id`, which can't be one of them; one that is undefined is left out.
           x-tessere: { expression: runtime, scope: [message] }
-        # Each value may be an expression evaluated when the service starts,
-        # such as brokers = {{ config.kafka.brokers }}. The settings from
-        # brokers to password are those of a KafkaConnector too.
         Config:
           type: object
+          description: >-
+            The listener's settings: the brokers, how it connects and signs in, the consumer group it joins, and how it
+            handles messages. Each can come from the project's config, as `brokers = {{ config.kafka.brokers }}`. Those
+            from `brokers` to `password` are a `KafkaConnector`'s too.
           properties:
-            # The brokers to start from, as host:port: a list, or one text with
-            # commas between them, as an environment variable such as
-            # KAFKA_BROKERS usually holds them.
             brokers:
               type: [array, string]
               minItems: 1
               minLength: 1
               items: { type: string, minLength: 1 }
+              description: >-
+                The brokers to start from, each as `host:port`: a list, or one text with commas between them, as an
+                environment variable such as `KAFKA_BROKERS` usually holds them. The client finds the others from them.
               x-tessere: { expression: instantiation }
             ssl:
               enum: [disable, require, verify]
@@ -62,8 +69,16 @@ types:
               enum: [plain, scram-sha-256, scram-sha-512]
               description: How it signs in, with user and password. Without it, it doesn't sign in.
               x-tessere: { expression: instantiation }
-            user: { type: string, x-tessere: { expression: instantiation } }
-            password: { type: string, x-tessere: { expression: instantiation } }
+            user:
+              type: string
+              description: The user it signs in as, with `sasl` and `password`.
+              x-tessere: { expression: instantiation }
+            password:
+              type: string
+              description: >-
+                The user's password, from a secret: `%secret(NAME)%` in the project's `Config`, read as
+                `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
             groupId:
               type: string
               minLength: 1
@@ -114,14 +129,15 @@ types:
               x-tessere: { expression: instantiation }
           required: [brokers, groupId]
           additionalProperties: false
-        # The topics it reads, and what it does with their messages. The first
-        # route of a message's topic whose condition holds takes it, so a
-        # route after one of the same topic without a condition never does
-        # (DSL-127). A message no route takes is skipped.
+        # The first match, per topic (DSL-127).
         Routes:
           type: array
           minItems: 1
           items: { x-tessere: { component: { type: Route } } }
+          description: >-
+            The topics it reads, and what it does with their messages. The first route of a message's topic whose
+            `condition` holds takes it, so a route after one of the same topic without a `condition` never does. A
+            message no route takes is skipped.
           x-tessere:
             scope: [message, session]
             firstMatch: { attribute: condition, per: topic }
@@ -157,8 +173,8 @@ types:
             topic: { type: string }
             partition: { type: integer }
             offset: { type: integer }
-            workflow: { type: string, description: The workflow it runs, if it runs one }
-            agent: { type: string, description: The agent it runs, if it runs one }
+            workflow: { type: string, description: 'The workflow it runs, if it runs one' }
+            agent: { type: string, description: 'The agent it runs, if it runs one' }
       message.skipped:
         level: debug
         message: No route took a message
@@ -225,7 +241,7 @@ types:
             reason: { enum: [format, condition, mapping, parameters] }
             problems: { type: array, description: "What can't be read or mapped, or what the workflow found wrong" }
             action: { enum: [stop, skip, dead-letter] }
-            deadLetter: { type: string, description: The topic it was sent to, for dead-letter }
+            deadLetter: { type: string, description: 'The topic it was sent to, for dead-letter' }
       message.failed:
         level: error
         message: The run of a message failed for the last time
@@ -245,7 +261,7 @@ types:
             reason: { enum: [workflow, agent] }
             attempts: { type: integer, description: How many times its workflow or agent ran }
             action: { enum: [skip, dead-letter] }
-            deadLetter: { type: string, description: The topic it was sent to, for dead-letter }
+            deadLetter: { type: string, description: 'The topic it was sent to, for dead-letter' }
             duration: { type: number, description: Milliseconds }
     # What a test sends the listener: one message, which it handles as one it
     # reads, without being started (IInjectable), running its workflow or
@@ -298,31 +314,44 @@ types:
         - method: setRoutes
           args: [Routes]
     types:
-      # Inside a KafkaListener, "Route" means this type: a topic it reads, and
-      # the workflow or agent it runs for each of the topic's messages it
-      # takes.
+      # Inside a KafkaListener, "Route" means this type.
       Route:
         kind: route
         export: KafkaRoute
+        description: A topic the listener reads, which of its messages to take, and the workflow or agent to run for each.
         id: required
         schema:
           type: object
           properties:
-            description: { type: string }
-            # The topic it reads, by its exact name. Evaluated when the service
-            # starts.
-            topic: { type: string, minLength: 1, x-tessere: { expression: instantiation } }
-            # Which messages of its topic it takes. Without it, every one that
-            # no route before it took.
-            condition: { x-tessere: { expression: runtime } }
-            # How the topic's values and keys are read. The routes of one topic
-            # read it alike.
-            format: { enum: [json, text, base64], default: json }
-            keyFormat: { enum: [json, text, base64], default: text }
-            # What happens to a message that can't be handled: retry it until
-            # its run completes, while its partition waits; give it up after
-            # retryCount retries; or send it to the deadLetter topic after them.
-            onFailure: { enum: [retry, skip, dead-letter], default: retry }
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            topic:
+              type: string
+              minLength: 1
+              description: The topic it reads, by its exact name.
+              x-tessere: { expression: instantiation }
+            condition:
+              description: >-
+                Which messages of its topic it takes, such as `{{ message.headers.type === "OrderPlaced" }}`. Without
+                it, it takes every one that no route before it took.
+              x-tessere: { expression: runtime }
+            format:
+              enum: [json, text, base64]
+              default: json
+              description: >-
+                How the topic's values are read: as JSON, as a text in UTF-8, or, for values that aren't text, as their
+                bytes in Base64. The routes of one topic read it alike.
+            keyFormat:
+              enum: [json, text, base64]
+              default: text
+              description: How the topic's keys are read, as `format` says for its values. The routes of one topic read them alike.
+            onFailure:
+              enum: [retry, skip, dead-letter]
+              default: retry
+              description: >-
+                What happens to a message whose run fails, or that can't be handled as it is. `retry` runs it again
+                until it completes, while its partition waits, and stops the partition at a message that can't be
+                handled. `skip` and `dead-letter` run it again up to `retryCount` times, then give it up, or send it to
+                the `deadLetter` topic, as they do at once with a message that can't be handled.
             retryDelay:
               type: integer
               minimum: 0
@@ -342,9 +371,12 @@ types:
               minLength: 1
               description: The topic to which dead-letter sends a message it gives up.
               x-tessere: { expression: instantiation }
-            # The call it makes: of a workflow, or of an agent.
-            Workflow: { x-tessere: { component: { type: Workflow } } }
-            Agent: { x-tessere: { component: { type: Agent } } }
+            Workflow:
+              description: The workflow the route calls for each message it takes. A route has exactly one of `Workflow` and `Agent`.
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              description: The agent the route calls for each message it takes. A route has exactly one of `Workflow` and `Agent`.
+              x-tessere: { component: { type: Agent } }
           required: [topic]
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent] }
@@ -366,40 +398,46 @@ types:
                 agent: Agent,
               }
         types:
-          # The call of a workflow, by a reference id: Workflow(@my-workflow).
-          # It is not the workflow itself. Its result is kept as workflow.
+          # Its result is kept as workflow.
           Workflow:
             kind: call
             export: WorkflowCall
+            description: >-
+              The call of a workflow, with the parameters to pass it, for each message the route takes. It is not the
+              workflow itself.
             id: { reference: workflow }
             schema:
               type: object
               properties:
-                # The parameters of what it calls, from the message and the
-                # session. As an object, its keys are checked against the Params
-                # schema of what the call runs; it can also be one expression,
-                # for parameters that are not an object.
                 params:
+                  description: >-
+                    The parameters to pass the workflow, from `message`, `session` and `config`, such as
+                    `orderId = {{ message.value.orderId }}` below it. Their names are checked against the workflow's
+                    `Params` when the script is validated. A message whose parameters can't be mapped, or aren't valid,
+                    is rejected.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
               args: [$id, params]
-          # The call of an agent, by a reference id: Agent(@my-agent). Its
-          # result is kept as agent.
+          # Its result is kept as agent.
           Agent:
             kind: call
             export: AgentCall
+            description: >-
+              The call of an agent, with the parameters to pass it, for each message the route takes. It is not the
+              agent itself.
             id: { reference: agent }
             schema:
               type: object
               properties:
-                # The parameters of what it calls, from the message and the
-                # session. As an object, its keys are checked against the Params
-                # schema of what the call runs; it can also be one expression,
-                # for parameters that are not an object.
                 params:
+                  description: >-
+                    The parameters to pass the agent, from `message`, `session` and `config`, such as
+                    `orderId = {{ message.value.orderId }}` below it. Their names are checked against the agent's
+                    `Params` when the script is validated. A message whose parameters can't be mapped, or aren't valid,
+                    is rejected.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }
