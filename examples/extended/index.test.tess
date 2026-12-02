@@ -712,7 +712,7 @@ TestSuite
           currency = "EUR"
 
   // A country the client didn't set reads as COUNTRY_UNSPECIFIED, which the
-  // workflow's Params refuse: the listener's own responder answers.
+  // route's first handler refuses, before shipping-cost runs.
   Test(a-quote-without-a-country-is-refused)
     Listener(@my-grpc-listener)
       event

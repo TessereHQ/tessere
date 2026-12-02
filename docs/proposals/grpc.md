@@ -188,11 +188,11 @@ A handler's `Responders` are tried in the order written, and the first whose `co
 
 ## 7. When a call can't be answered
 
-| Status             | When                                                                                                                                                                | Event               |
-| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- |
-| `UNIMPLEMENTED`    | No route serves the method (LSN-004)                                                                                                                                | `request.unmatched` |
-| `INVALID_ARGUMENT` | The request message can't be read, a handler's parameters can't be mapped, or its workflow or agent rejects them (LSN-009)                                          | `request.rejected`  |
-| `INTERNAL`         | A workflow or agent failed; a handler's `store` failed; no handler answers; a responder failed, or gave a body that doesn't fit; or a fault the script didn't cause | `request.failed`    |
+| Status             | When                                                                                                                                                                                                                                                                                 | Event               |
+| ------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------- |
+| `UNIMPLEMENTED`    | No route serves the method (LSN-004)                                                                                                                                                                                                                                                 | `request.unmatched` |
+| `INVALID_ARGUMENT` | The request message can't be read                                                                                                                                                                                                                                                    | `request.rejected`  |
+| `INTERNAL`         | A handler's parameters can't be mapped, or its workflow or agent rejects them, mistakes in the script (LSN-009); a workflow or agent failed; a handler's `store` failed; no handler answers; a responder failed, or gave a body that doesn't fit; or a fault the script didn't cause | `request.failed`    |
 
 Each is answered with its code, and a message that names only it, such as `Internal error`, never the error itself, which goes to the log (RSP-002). A call whose client goes away, or whose deadline passes, before it is answered, ends as `request.cancelled`: the run goes on to its end, since a run can't be cancelled yet (WF-007), but nothing is sent.
 
@@ -216,15 +216,15 @@ Each is answered with its code, and a message that names only it, such as `Inter
 - **Workers.** gRPC's clients keep one HTTP/2 connection open, which the cluster module gives to one worker: the manifest declares `workers: all`, as the HTTP listener's does, and the [workers proposal](workers.md#5-balance) says what that means for balance.
 - **Events**, none of which holds a message or metadata, and none of whose fields is public, since no client follows a run (RSP-004):
 
-| Event               | Level | When                                                                  | Data                                                                                                    |
-| ------------------- | ----- | --------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------- |
-| `session.unmapped`  | warn  | The session mapping failed                                            | `route`, `method`, `error`                                                                              |
-| `request.received`  | debug | A route took the call, before its handlers run                        | `route`, `method`                                                                                       |
-| `request.completed` | info  | A handler's responder answered                                        | `route`, `method`, `handler`, `workflow` or `agent`, `responder`, `code`, `duration`                    |
-| `request.unmatched` | info  | No route serves the method                                            | `method`, `responder`, `code`, `duration`                                                               |
-| `request.rejected`  | info  | `INVALID_ARGUMENT`                                                    | …, `reason`: `decoding`, `mapping` or `parameters`; `problems`                                          |
-| `request.failed`    | error | `INTERNAL`                                                            | …, `reason`: `workflow`, `agent`, `store`, `responder`, `response` or `internal`; `error` or `problems` |
-| `request.cancelled` | info  | The client went away, or the call's deadline passed, before an answer | `route`, `method`, `handler`, `workflow` or `agent`, `duration`                                         |
+| Event               | Level | When                                                                  | Data                                                                                                                             |
+| ------------------- | ----- | --------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | warn  | The session mapping failed                                            | `route`, `method`, `error`                                                                                                       |
+| `request.received`  | debug | A route took the call, before its handlers run                        | `route`, `method`                                                                                                                |
+| `request.completed` | info  | A handler's responder answered                                        | `route`, `method`, `handler`, `workflow` or `agent`, `responder`, `code`, `duration`                                             |
+| `request.unmatched` | info  | No route serves the method                                            | `method`, `responder`, `code`, `duration`                                                                                        |
+| `request.rejected`  | info  | `INVALID_ARGUMENT`                                                    | …, `reason`: `decoding`; `problems`                                                                                              |
+| `request.failed`    | error | `INTERNAL`                                                            | …, `reason`: `mapping`, `parameters`, `workflow`, `agent`, `store`, `responder`, `response` or `internal`; `error` or `problems` |
+| `request.cancelled` | info  | The client went away, or the call's deadline passed, before an answer | `route`, `method`, `handler`, `workflow` or `agent`, `duration`                                                                  |
 
 Each call that reaches the listener ends in exactly one of the last five. `handler` is the id of the handler that answered, or that was running, when it has one, and `workflow` or `agent` what that handler called.
 

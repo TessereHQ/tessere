@@ -556,16 +556,9 @@ describe('a request that does not match its operation', () => {
     expect(events.named('request.malformed')).toMatchObject([{ statusCode: 400 }]);
   });
 
-  it('gives the bad-request responder errors as undefined for parameters a workflow rejects', async () => {
-    let seen: unknown = 'not read';
-    const badRequest = responder({
-      id: 'bad-request',
-      body: (context) => {
-        seen = Object.hasOwn(context, 'errors') ? context.errors : 'missing';
-        return { title: 'The request is not valid' };
-      },
-    });
-    const { url } = await serve(ordersSpec(), ordersRoutes(), {
+  it('answers parameters a workflow rejects with 500, a mistake in the script, which bad-request does not replace', async () => {
+    const badRequest = responder({ id: 'bad-request', body: () => ({ title: 'The request is not valid' }) });
+    const { url, events } = await serve(ordersSpec(), ordersRoutes(), {
       responders: [badRequest],
       config: { checkResponses: false },
       workflow: () => {
@@ -573,9 +566,17 @@ describe('a request that does not match its operation', () => {
       },
     });
     const response = await postOrder(url, ORDER);
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ title: 'The request is not valid' });
-    expect(seen).toBeUndefined();
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(events.named('request.rejected')).toEqual([]);
+    expect(events.named('request.failed')).toMatchObject([
+      {
+        operation: 'createOrder',
+        reason: 'parameters',
+        problems: [{ path: 'body', code: 'type', message: 'body is wrong' }],
+        statusCode: 500,
+      },
+    ]);
   });
 
   it('is answered with 415 for a media type its operation does not take', async () => {

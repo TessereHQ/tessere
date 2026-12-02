@@ -185,35 +185,26 @@ types:
       request.rejected:
         level: info
         message: The call was rejected
-        description: >-
-          The request message can't be read, a handler can't map it to its workflow's parameters, or the parameters
-          are not valid, and it was answered INVALID_ARGUMENT.
+        description: The request message can't be read, and it was answered INVALID_ARGUMENT.
         data:
           type: object
           properties:
             route: { type: string }
             method: { type: string }
-            handler: { type: string, description: 'The handler whose call was rejected, if it has an id' }
-            workflow: { type: string }
-            agent: { type: string }
             responder: { type: string, description: 'The listener-level responder that answered, if one did' }
-            reason: { enum: [decoding, mapping, parameters] }
-            problems:
-              {
-                type: array,
-                items: { type: [string, object] },
-                description: "What can't be read or mapped, or what the workflow found wrong",
-              }
+            reason: { enum: [decoding] }
+            problems: { type: array, items: { type: string }, description: "What of the message can't be read" }
             code: { type: string }
             duration: { type: number, description: Milliseconds }
       request.failed:
         level: error
         message: The call failed
         description: >-
-          The call was answered INTERNAL: a handler's workflow or agent failed, its store failed, no handler answered,
-          a responder failed or gave a body that doesn't fit the method's response type, or something failed
-          unexpectedly, whose error is in the system log. The workflow or agent reports its own failure, in
-          workflow.failed or agent.failed.
+          The call was answered INTERNAL: a handler's parameters could not be mapped (mapping), or its workflow or
+          agent rejected them (parameters), which are mistakes in the script; a handler's workflow or agent failed,
+          its store failed, no handler answered, a responder failed or gave a body that doesn't fit the method's
+          response type, or something failed unexpectedly, whose error is in the system log. The workflow or agent
+          reports its own failure, in workflow.failed or agent.failed.
         data:
           type: object
           properties:
@@ -223,10 +214,14 @@ types:
             workflow: { type: string }
             agent: { type: string }
             responder: { type: string }
-            reason: { enum: [workflow, agent, store, responder, response, internal] }
+            reason: { enum: [mapping, parameters, workflow, agent, store, responder, response, internal] }
             error: { type: string }
             problems:
-              { type: array, items: { type: string }, description: "What of the body doesn't fit, for response" }
+              type: array
+              items: { type: [string, object] }
+              description: >-
+                For parameters, what the workflow or agent found wrong with them (WF-002, WF-045); for response, what
+                of the body doesn't fit.
             code: { type: string }
             duration: { type: number, description: Milliseconds }
       request.cancelled:

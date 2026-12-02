@@ -244,8 +244,8 @@ describe('a streaming call', () => {
     expect(await response.json()).toEqual({ answer: 'It costs €9.50.' });
   });
 
-  it('answers with the usual 400 when the run rejects its parameters before it starts', async () => {
-    const { url } = await serve((_progress, _framework, params) =>
+  it('answers with the usual 500, without a stream, when the run rejects its parameters before it starts', async () => {
+    const { url, events } = await serve((_progress, _framework, params) =>
       Promise.reject(
         new WorkflowParamsError('assistant', [
           { path: 'question', code: 'required', message: `question is required, not in ${JSON.stringify(params)}` },
@@ -253,8 +253,10 @@ describe('a streaming call', () => {
       ),
     );
     const response = await ask(url, {});
-    expect(response.status).toBe(400);
-    expect(await response.json()).toEqual({ message: 'Bad Request' });
+    expect(response.status).toBe(500);
+    expect(response.headers.get('content-type')).toContain('application/json');
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['request.received', 'request.failed']);
   });
 
   it("answers with a validator's response, without a stream or a run, when the request doesn't pass it", async () => {

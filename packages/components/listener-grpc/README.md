@@ -79,7 +79,7 @@ A message is written and read by the JSON names of its fields, such as `customer
 
 - **By the route of their method.** A method of a service the listener serves that no route serves is answered `UNIMPLEMENTED`, and so is a streaming method, which a route can't serve yet.
 - **By the route's handlers, in order**: the first responder of a handler whose `condition` holds answers, with its `code`, `OK` if it gives none, its `message`, its `body`, with `OK`, and its `metadata`, sent as headers with `OK`, and as trailers with another status. When none of a handler's responders answers, the next handler runs.
-- **Or by the listener itself**: `INVALID_ARGUMENT` for a request message it can't read, or parameters that a workflow refuses; `INTERNAL` for a run or a store that fails, or no handler answering. Its own answers name only their status, never what went wrong.
+- **Or by the listener itself**: `INVALID_ARGUMENT` for a request message it can't read; `INTERNAL` for parameters a handler can't map or that a workflow refuses, which are mistakes in the script, for a run or a store that fails, or for no handler answering. Its own answers name only their status, never what went wrong. To refuse a call whose values aren't valid, answer `INVALID_ARGUMENT` from a handler's responder, such as in a handler without a call, before the one that runs the workflow.
 
 When the service stops, the listener takes no more calls, and lets those in progress finish, for up to `drainTimeout`. The [Reference](../../../docs/reference.md#grpclistener) describes every entry, and what is checked when.
 
@@ -91,7 +91,7 @@ When the service stops, the listener takes no more calls, and lets those in prog
 | `request.received`  | debug | A route took a call                                                  |
 | `request.completed` | info  | A handler's responder answered, with any status                      |
 | `request.unmatched` | info  | No route serves the method: answered `UNIMPLEMENTED`                 |
-| `request.rejected`  | info  | Answered `INVALID_ARGUMENT`                                          |
+| `request.rejected`  | info  | The request message can't be read: answered `INVALID_ARGUMENT`       |
 | `request.failed`    | error | Answered `INTERNAL`                                                  |
 | `request.cancelled` | info  | The client went away, or the deadline passed, before it was answered |
 

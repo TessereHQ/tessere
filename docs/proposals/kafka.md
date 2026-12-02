@@ -196,7 +196,7 @@ What happens next is the route's `onFailure`:
   A message is committed only once the dead-letter topic has it. If sending it fails, its partition waits, and the listener tries again, with the route's delays, and writes each failure to the system log. A dead-lettered message leaves the order of its key: the messages with the same key after it are handled while it waits in the dead-letter topic.
 
 - **Delays are in milliseconds** (NFR-014): `retryDelay`, 1000 by default, and `maxRetryDelay`, 60000. `retryCount`, 3 by default, is for `skip` and `dead-letter`. A route that gives `retryCount` with `retry`, or `deadLetter` without `dead-letter`, stops the service from starting, as one that gives `dead-letter` without `deadLetter` does.
-- **A rejection is an error** here, where the HTTP listener's `request.rejected` is `info`. A message's parameters come from its producer, as a request's come from its client, but no producer learns that its message was rejected, while a client gets its `400`.
+- **A rejection is an error.** Parameters that can't be mapped, or that the workflow or agent rejects, are a mistake in the script, as they are for an HTTP listener, which answers them with 500 (LSN-009). A message that can't be read in its format is its producer's, but no producer learns that its message was rejected.
 - **A workflow that fails reports its error itself**, in `workflow.failed` (WF-041). The listener's events say which message it was, and what happens to it.
 
 ## 7. Order and concurrency

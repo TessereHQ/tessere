@@ -136,9 +136,17 @@ Project
 
         Handlers
           Handler(@request-id)
-          // An order without lines, or a line without a quantity, doesn't
-          // fit the workflow's Params: the listener answers
-          // INVALID_ARGUMENT, and runs no workflow.
+          // An order without lines, or a line without a quantity, is the
+          // client's mistake: this handler, which calls nothing, answers it
+          // INVALID_ARGUMENT, and no workflow runs. An order that passes
+          // gives the quote workflow what its Params require. Lines that
+          // didn't would be the script's mistake, answered INTERNAL.
+          Handler
+            Responders
+              Responder(no-lines)
+                condition = {{ request.lines.length === 0 || request.lines.some((line) => line.quantity < 1) }}
+                code = "INVALID_ARGUMENT"
+                message = "An order has lines, each with a quantity of at least 1"
           Handler
             Workflow(@quote)
               params
@@ -208,6 +216,24 @@ Project
 
         Handlers
           Handler
+            // The order a client may post. One without lines, or with a
+            // line without a quantity, is the client's mistake, answered
+            // with 400, and the catalogue isn't called.
+            Validators
+              Validator(order)
+                Body
+                  lines:
+                    minItems = 1
+                    - sku: string
+                      quantity: integer
+                        minimum = 1
+
+                Responder
+                  body
+                    code = "INVALID_ORDER"
+                    message = "An order has lines, each with a sku and a quantity of at least 1"
+                    errors = {{ errors }}
+
             Workflow(@price-order)
               params
                 lines = {{ request.body?.lines }}

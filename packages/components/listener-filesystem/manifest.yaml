@@ -84,9 +84,9 @@ types:
           x-tessere: { scope: [file, session] }
       required: [Config, Watchers]
       additionalProperties: false
-    # Each change ends in exactly one of run.completed, run.rejected and
-    # run.failed, so at info it gives at most one record. None of their fields
-    # is public: no client follows a run.
+    # Each change ends in exactly one of run.completed and run.failed, so at
+    # info it gives at most one record. None of their fields is public: no
+    # client follows a run.
     events:
       session.unmapped:
         level: warn
@@ -124,27 +124,13 @@ types:
             workflow: { type: string }
             agent: { type: string }
             duration: { type: number, description: Milliseconds }
-      run.rejected:
-        level: error
-        message: A run for a file was rejected
-        description: >-
-          The watcher's call could not map its parameters, or its workflow or agent rejected them. The parameters come
-          from the script and the change, so this is a mistake in the script.
-        data:
-          type: object
-          properties:
-            watcher: { type: string }
-            event: { enum: [created, changed, deleted] }
-            path: { type: string }
-            workflow: { type: string }
-            agent: { type: string }
-            reason: { enum: [mapping, parameters] }
-            problems: { type: array, description: "The mapping's error, or what the workflow found wrong" }
       run.failed:
         level: error
         message: A run for a file failed
         description: >-
-          The workflow or agent failed, and reports the error itself, in workflow.failed or agent.failed. With the
+          The watcher's call could not map its parameters (mapping), or its workflow or agent rejected them
+          (parameters): the parameters come from the script and the change, so these are mistakes in the script. Or
+          the workflow or agent failed, and reports the error itself, in workflow.failed or agent.failed. With the
           reason internal, something failed that the script did not cause, whose error is in the system log.
         data:
           type: object
@@ -154,8 +140,10 @@ types:
             path: { type: string }
             workflow: { type: string }
             agent: { type: string }
-            reason: { enum: [workflow, agent, internal] }
-            duration: { type: number, description: Milliseconds }
+            reason: { enum: [mapping, parameters, workflow, agent, internal] }
+            error: { type: string, description: "For the reason mapping, the mapping's error" }
+            problems: { type: array, description: 'For the reason parameters, what the workflow or agent found wrong' }
+            duration: { type: number, description: 'Milliseconds, for the reasons workflow and agent' }
     # What a test sends the listener: one change, which the first watcher
     # that handles it runs, without the listener being started or looking at
     # the files (IInjectable); and how its run ended.
@@ -179,7 +167,7 @@ types:
         properties:
           # The watcher that handled it. None for a change no watcher takes.
           watcher: { type: string }
-          outcome: { enum: [completed, rejected, failed] }
+          outcome: { enum: [completed, failed] }
           result: {}
         additionalProperties: false
     construct:
@@ -264,8 +252,8 @@ types:
                   description: >-
                     The parameters to pass the workflow, from `file`, `session` and `config`, such as
                     `path = {{ file.path }}` below it. Their names are checked against the workflow's `Params` when the
-                    script is validated. A change whose parameters can't be mapped, or aren't valid, ends with
-                    `run.rejected`.
+                    script is validated. A change whose parameters can't be mapped, or aren't valid, fails, as a
+                    mistake in the script.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }
@@ -287,8 +275,8 @@ types:
                   description: >-
                     The parameters to pass the agent, from `file`, `session` and `config`, such as
                     `path = {{ file.path }}` below it. Their names are checked against the agent's `Params` when the
-                    script is validated. A change whose parameters can't be mapped, or aren't valid, ends with
-                    `run.rejected`.
+                    script is validated. A change whose parameters can't be mapped, or aren't valid, fails, as a
+                    mistake in the script.
                   x-tessere:
                     expression: runtime
                     keysOf: { reference: $id, schema: Params }

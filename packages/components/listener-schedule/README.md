@@ -31,7 +31,7 @@ ScheduleListener(jobs)
           week = {{ schedule.date }}
 ```
 
-Nobody waits for a scheduled run, so there are no responders: how each run ended is written to the app log, as `run.completed`, `run.rejected`, `run.failed` or `run.skipped`. [examples/hello-schedule](../../../examples/hello-schedule/index.tess) is a small service to try.
+Nobody waits for a scheduled run, so there are no responders: how each run ended is written to the app log, as `run.completed`, `run.failed` or `run.skipped`. [examples/hello-schedule](../../../examples/hello-schedule/index.tess) is a small service to try.
 
 ## The listener
 
@@ -137,16 +137,15 @@ Workers are not instances: a service that runs on several workers, with `TESSERE
 
 ## Events
 
-| Event              | Level | When                                                                      |
-| ------------------ | ----- | ------------------------------------------------------------------------- |
-| `session.unmapped` | warn  | The `Session` failed, didn't give an object, or gave `id`                 |
-| `run.started`      | debug | A schedule was due, and its run starts                                    |
-| `run.completed`    | info  | The workflow or agent finished                                            |
-| `run.skipped`      | warn  | The schedule was due while its last run was still going                   |
-| `run.rejected`     | error | Its parameters couldn't be mapped, or the workflow or agent rejected them |
-| `run.failed`       | error | The workflow or agent failed                                              |
+| Event              | Level | When                                                                                                                               |
+| ------------------ | ----- | ---------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped` | warn  | The `Session` failed, didn't give an object, or gave `id`                                                                          |
+| `run.started`      | debug | A schedule was due, and its run starts                                                                                             |
+| `run.completed`    | info  | The workflow or agent finished                                                                                                     |
+| `run.skipped`      | warn  | The schedule was due while its last run was still going                                                                            |
+| `run.failed`       | error | Its parameters couldn't be mapped, or the workflow or agent rejected them, mistakes in the script; or the workflow or agent failed |
 
-Each time a schedule is due ends in exactly one of `run.completed`, `run.skipped`, `run.rejected` and `run.failed`. The [Reference](../../../docs/reference.md#schedulelistener-events) lists their data.
+Each time a schedule is due ends in exactly one of `run.completed`, `run.skipped` and `run.failed`. The [Reference](../../../docs/reference.md#schedulelistener-events) lists their data.
 
 ## Installation
 

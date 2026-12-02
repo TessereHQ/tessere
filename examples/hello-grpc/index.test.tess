@@ -115,7 +115,7 @@ TestSuite
           message = "The shop sells no kettle"
 
   Test(an-order-without-lines-is-refused)
-    description = "Its parameters don't hold, so the catalogue isn't called"
+    description = "The validator refuses it, so the catalogue isn't called"
 
     Listener(@api)
       event
@@ -127,6 +127,8 @@ TestSuite
     Expect
       reply
         statusCode = 400
+        body
+          code = "INVALID_ORDER"
 
   // The listener is sent one call, with its method, its request message and
   // its metadata: its route's handlers run, and the reply is the answer a
@@ -203,7 +205,7 @@ TestSuite
         message = "The shop sells no kettle"
 
   Test(the-catalogue-refuses-an-order-without-lines)
-    description = "The workflow's Params don't hold: INVALID_ARGUMENT, and nothing runs"
+    description = "A handler answers INVALID_ARGUMENT before the workflow runs"
 
     Listener(@catalog)
       event
@@ -216,7 +218,7 @@ TestSuite
     Expect
       reply
         code = "INVALID_ARGUMENT"
-        message = "Invalid argument"
+        message = "An order has lines, each with a quantity of at least 1"
 
   Test(the-catalogue-refuses-a-call-without-a-request-id)
     description = "The listener's request-id handler answers, before the route's own handler runs"

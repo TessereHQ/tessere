@@ -765,7 +765,9 @@ describe('an MCP client', () => {
     const ok = await post('/quote', { weight: 2, country: 'DE' });
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ cost: 9.5, currency: 'EUR' });
-    expect((await post('/quote', { weight: 0, country: 'DE' })).status).toBe(400);
+    // The script maps the body without checking it, so a weight the
+    // workflow's Params refuse is the script's mistake (LSN-009).
+    expect((await post('/quote', { weight: 0, country: 'DE' })).status).toBe(500);
   });
 
   it("answers through its agent, which uses the other server's tools", async () => {
@@ -1238,7 +1240,7 @@ describe('the steps of a workflow', () => {
       '/login?user=ada': [200, { id: 's-ada', token: 's3cret-call', note: null }],
       '/login?user=mallory': [200, { blocked: true, token: 's3cret-halt' }],
       // The script gave the agent its question, so the request is not at
-      // fault: it fails, where a rejected request is answered with a 400.
+      // fault: parameters the script gives are its own mistake (LSN-009).
       '/ask': [500, { message: 'Internal Server Error' }],
     });
 

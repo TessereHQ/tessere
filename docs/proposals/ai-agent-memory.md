@@ -235,7 +235,7 @@ Project
 
 What happens on the second question of a conversation:
 
-1. A gateway in front of the service has authenticated the customer, and set `x-customer-id: c-42`. The listener's `Session` reads it. The route maps it, the conversation's id from the path and the question into the agent's parameters. A request without the header has no `customerId`, and gets a 400 before the agent starts (LSN-009).
+1. A gateway in front of the service has authenticated the customer, and set `x-customer-id: c-42`. The listener's `Session` reads it. The route maps it, the conversation's id from the path and the question into the agent's parameters. A request without the header is refused by a validator of the handler, with 400, before the agent starts: parameters the agent rejects would be the script's mistake (LSN-009).
 2. The agent evaluates its key, `["c-42", "9b2e…"]`, and loads the conversation that `shipping-assistant` keeps under it in `chats`. The conversation holds two messages: the first question, "What does it cost to send a 2 kg parcel to Germany?", and its answer, `{"answer":"It costs €9.50."}`. The agent emits `conversation.loaded`.
 3. **Turn 1.** Claude gets the instructions, those two messages and the new question, "And to France?". It knows from the conversation that the parcel weighs 2 kg, and calls `shipping-cost` with `{ "weight": 2, "country": "FR" }`, which gives `{ "cost": 11, "currency": "EUR" }`.
 4. **Turn 2.** Claude answers `{ "answer": "To France it costs €11.00." }`, which matches the `Result`.

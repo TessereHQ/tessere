@@ -607,7 +607,7 @@ Each listener type declares in its manifest what a test sends it and what it rep
 | Listener type                        | `event`                                                                                                                                                        | `reply`                                                                       |
 | ------------------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------- |
 | `HttpListener` and `OpenApiListener` | `method`, `path`, `query`, `headers` and `body`. An object or a list is sent as JSON, unless `headers` give another `content-type`.                            | `statusCode`, `headers` and `body`, parsed when it is JSON                    |
-| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due                                                                                         | `outcome`: `completed`, `rejected` or `failed`; and `result`                  |
+| `ScheduleListener`                   | `schedule`, the id of one of its schedules, and `time`, when it is due                                                                                         | `outcome`: `completed` or `failed`; and `result`                              |
 | `FilesystemListener`                 | `event` (`created`, `changed` or `deleted`), `path`, relative to the root, and, unless it was deleted, `size` and `modified`; `time`, when the change was seen | `watcher`, the id of the watcher that handled it, if any; `outcome`; `result` |
 | `McpListener`                        | `tool`, `arguments` and `headers`                                                                                                                              | `content`, `structuredContent` and `isError`                                  |
 
@@ -729,7 +729,7 @@ tessere test --path test --script src/index.tess --root .
 - `--root` is that of `tessere validate` (CLI-001), for every script; the search for a test file's script doesn't go above it.
 - `--only <ids>` runs only the tests with those ids, separated by commas, and every test of the suites with those ids, at any depth.
 
-The report names each file by the description of its suite, then its path, and each test under the suites that hold it, indented one step for each, and after each file the script it was checked against, if the files were checked against more than one. The results go to stdout and the system log to stderr (CLI-008). `tessere test` exits with 0 when every test passes, and with 1 otherwise, including when the script or a test file has a problem, so that it can run in CI. Here three of the tests of the extended example run, and `creates-the-resource` fails, as it does without its `x-request-id` header: `validate-request-id` rejects its parameters, so the route answers with its `bad-request` responder, and `my-workflow` is never called. The `params` of `validate-auth-header` are empty in its event, since its `Params` mark `auth` sensitive:
+The report names each file by the description of its suite, then its path, and each test under the suites that hold it, indented one step for each, and after each file the script it was checked against, if the files were checked against more than one. The results go to stdout and the system log to stderr (CLI-008). `tessere test` exits with 0 when every test passes, and with 1 otherwise, including when the script or a test file has a problem, so that it can run in CI. Here three of the tests of the extended example run, and `creates-the-resource` fails, as it does without its `x-request-id` header: the handler `validate-request-id` answers with 400, and `my-workflow` is never called. The `params` of `validate-auth-header` are empty in its event, since its `Params` mark `auth` sensitive:
 
 ```text
 $ tessere test --path index.test.tess --only quotes-a-parcel,france-weight-limit,creates-the-resource
@@ -738,13 +738,15 @@ The shop's workflows, agents and listeners (index.test.tess)
   ✓ france-weight-limit: A parcel to France weighs at most 20 kg
   ✗ creates-the-resource
       reply.statusCode: expected 200, got 400 (index.test.tess:381)
-      reply.body.message: expected "Successfully updated", got undefined (index.test.tess:381)
+      reply.body.message: expected "Successfully updated", got "Request requires a valid x-request-id header" (index.test.tess:381)
       The call 1 of the mock of @my-workflow must be made 1 time, but was made 0 times (index.test.tess:362)
       The app log of the run:
         debug request.received     The request was received {"route":"my-http-route","method":"POST","path":"/api/v1/resource"}
         debug workflow.started     The workflow started [validate-auth-header] {"params":{}}
         debug workflow.completed   The workflow completed [validate-auth-header] {"result":true,"duration":0.1}
-        info  request.rejected     The request was rejected {"route":"my-http-route","handler":"validate-request-id","workflow":"validate-request-id","reason":"parameters","proble…
+        debug workflow.started     The workflow started [validate-request-id] {"params":""}
+        debug workflow.completed   The workflow completed [validate-request-id] {"result":false,"duration":0.1}
+        info  request.completed    The request was answered {"route":"my-http-route","handler":"validate-request-id","workflow":"validate-request-id","method":"POST","path":"/api/…
 
 1 file, 3 tests: 2 passed, 1 failed
 ```

@@ -511,9 +511,11 @@ Project
           validators converted.
         - Execute the workflow which will add the workflow object (the result of the
           workflow) to the execution context. This will override any existing workflow object
-          from a previous workflow execution. If the workflow rejects its params, the
-          request is answered with 400 (the bad-request responder, below), and if it fails,
-          with 500, without trying the handler's responders.
+          from a previous workflow execution. If the handler can't map its params, or the
+          workflow rejects them, the script has a mistake: the handler must give the
+          workflow what it requires. The request is then answered with 500, as when the
+          workflow fails, without trying the handler's responders. A check of the request
+          itself is a validator's, above, which answers the client with 400.
         - Evaluate the handler's store, if any, and add what it gives to vars.
         - Execute each responder in the list of responders by evaluating the condition of
           each responder. If the condition evaluates to true then that repsonder is the
@@ -585,16 +587,18 @@ Project
 
       Handler(validate-request-id)
         Workflow(@validate-request-id)
-          params = {{ request.headers['x-request-id'] }}
+          // The workflow requires a string. A request may have no
+          // x-request-id header, or repeat it, so the handler makes sure it
+          // gives one: a workflow that rejects its params is a mistake in the
+          // script, answered with 500, not the client's.
+          params = {{ String(request.headers['x-request-id'] ?? '') }}
 
         Responders
           Responder
             // Keep in mind that we have just run a different workflow. The
             // result of this workflow will override any existing workflow state
-            // on the execution context. Without an x-request-id header, the
-            // workflow rejects its params, which are then undefined rather
-            // than a string, so the request is answered by bad-request (below)
-            // instead of this responder.
+            // on the execution context. A request without a valid
+            // x-request-id header gets false, and this response.
             condition = {{ !workflow }}
             statusCode = 400
             body
@@ -678,7 +682,7 @@ Project
 
       // This is an example of a reusable responder. As bad-request is also the
       // id of the listener's own 400, it overrides that too: for a body that is
-      // not valid JSON, and for params a workflow rejects.
+      // not valid JSON.
       Responder(bad-request)
         statusCode = 400
         headers
@@ -703,6 +707,24 @@ Project
           Handler(@validate-request-id)
 
           Handler
+            // What this API accepts from a client: a body that doesn't fit is
+            // the client's mistake, answered with 400 and what is wrong. The
+            // Params of my-workflow say what the workflow requires of the
+            // script, which gives it the values of a body that passes. Were
+            // they to differ, that would be the script's mistake, answered
+            // with 500.
+            Validators
+              Validator(valid-resource)
+                Body
+                  firstname: string
+                  lastname?: string
+                  email: email
+
+                Responder
+                  body
+                    message = "There was a problem with the request"
+                    errors = {{ errors }}
+
             Workflow(@my-workflow)
               params
                 firstname = {{ request.body?.firstname }}
@@ -985,8 +1007,10 @@ Project
       turns the list into an organization's format, such as RFC 9457
       Problem Details, as here. A oneOf is explained by the alternative the
       client meant, which its discriminator names, not by the problems of
-      every alternative. errors is undefined for a 400 that has another
-      cause, such as parameters a workflow rejects.
+      every alternative. errors is undefined where a handler's responder
+      refers to this one, as Responder(@bad-request). Parameters a workflow
+      rejects are no 400: the handler gave them, so they are a mistake in the
+      script, answered with 500.
       */
       Responder(bad-request)
         headers
@@ -1044,6 +1068,24 @@ Project
 
       Route(quoteShipping)
         Handlers
+          // The document checks the parcel's weight and country, but can't
+          // say that a parcel to France weighs at most 20 kg, a rule of
+          // shipping-cost's Params. This handler, which calls nothing,
+          // answers such a request, the client's mistake, before the
+          // workflow runs: parameters the workflow rejects would be the
+          // script's mistake, answered with 500.
+          Handler
+            Responders
+              Responder(too-heavy)
+                condition = {{ request.body.parcel.country === "FR" && request.body.parcel.weight > 20 }}
+                statusCode = 400
+                headers
+                  content-type = "application/problem+json"
+                body
+                  type = "https://example.com/problems/invalid-request"
+                  title = "A parcel to France weighs at most 20 kg"
+                  status = 400
+
           Handler
             Workflow(@shipping-cost)
               params
@@ -1102,12 +1144,13 @@ Project
           Responder(@unauthenticated)
 
     // Responders that replace the answers the listener gives itself, by
-    // their ids: invalid-argument, unimplemented and internal. A handler
-    // reuses any other by its id, as Responder(@unauthenticated).
+    // their ids: invalid-argument, for a request message that can't be
+    // read, unimplemented and internal. A handler reuses any other by its
+    // id, as Responder(@unauthenticated).
     Responders
       // It keeps the code INVALID_ARGUMENT, and gives a message of its own.
       Responder(invalid-argument)
-        message = "Give the parcel's weight, in kilograms, and a country the shop ships to"
+        message = "The request isn't a shop.v1.QuoteRequest"
 
       Responder(unauthenticated)
         condition = {{ !vars.authorized }}
@@ -1120,9 +1163,23 @@ Project
 
         Handlers
           Handler(@check-token)
-          // A call whose parameters don't fit the workflow's Params, such
-          // as a country the client didn't set, COUNTRY_UNSPECIFIED, is
-          // answered INVALID_ARGUMENT, and runs no workflow.
+          // A call that doesn't give what shipping-cost's Params require,
+          // such as a country the client didn't set, COUNTRY_UNSPECIFIED,
+          // is the client's mistake. This handler, which calls nothing,
+          // answers it INVALID_ARGUMENT, and no workflow runs. A call that
+          // passes gives the workflow what it requires: parameters it
+          // rejects would be the script's mistake, answered INTERNAL.
+          Handler
+            Responders
+              Responder(no-parcel)
+                condition = {{ !(request.weight > 0) || !["NL", "DE", "FR"].includes(request.country) }}
+                code = "INVALID_ARGUMENT"
+                message = "Give the parcel's weight, in kilograms, and a country the shop ships to"
+              Responder(too-heavy)
+                condition = {{ request.country === "FR" && request.weight > 20 }}
+                code = "INVALID_ARGUMENT"
+                message = "A parcel to France weighs at most 20 kg"
+
           Handler
             Workflow(@shipping-cost)
               params
@@ -1176,8 +1233,9 @@ Project
   // `cron` and `timezone`; `time`, when the run was due, in UTC; and
   // `date`, the day it was due in the schedule's time zone. Nobody waits
   // for an answer, so there are no responders: how each run ended is in
-  // the app log, as run.completed, run.rejected, run.failed or
-  // run.skipped.
+  // the app log, as run.completed, run.failed or run.skipped. Parameters
+  // that can't be mapped, or that the workflow rejects, are a mistake in
+  // the script, and fail the run.
   ScheduleListener(jobs)
     description = "Jobs that run on a timetable"
 
@@ -1259,7 +1317,7 @@ Project
   // `name`, `dir`, `ext`, and, unless it was deleted, `size` and
   // `modified`; and `time`, when the change was seen. As for schedules,
   // nobody waits for an answer: how each run ended is in the app log, as
-  // run.completed, run.rejected or run.failed.
+  // run.completed or run.failed.
   FilesystemListener(drop-box)
     description = "Files that partners drop, and collect"
 

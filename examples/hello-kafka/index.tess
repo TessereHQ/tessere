@@ -85,6 +85,27 @@ Project
 
         Handlers
           Handler
+            // The order a client may post. One that doesn't fit is the
+            // client's mistake, answered with 400 and what is wrong, and
+            // nothing is posted. One that fits gives place-order what its
+            // Params require.
+            Validators
+              Validator(order)
+                Body
+                  orderId: string
+                    minLength = 1
+                  customer: string
+                  items:
+                    minItems = 1
+                    - sku: string
+                      quantity: integer
+                        minimum = 1
+
+                Responder
+                  body
+                    message = "The order is not valid"
+                    errors = {{ errors }}
+
             Workflow(@place-order)
               params
                 orderId = {{ request.body?.orderId }}

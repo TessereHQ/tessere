@@ -78,8 +78,9 @@ export interface IWorkflow {
 }
 
 /**
- * The parameters a workflow was started with are not valid (WF-002). A listener
- * rejects the event that produced them, as LSN-009 requires.
+ * The parameters a workflow was started with are not valid (WF-002). Those a
+ * listener maps from an event are a mistake in the script, not in the event,
+ * which the listener reports as a failure of the script (LSN-009).
  */
 export class WorkflowParamsError extends DomainError {
   readonly code = 'WORKFLOW_INVALID_PARAMS';

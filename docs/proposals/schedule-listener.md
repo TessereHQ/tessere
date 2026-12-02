@@ -29,7 +29,7 @@ The proposal adds:
 
 - **`ScheduleListener`**: a listener whose `Schedules` are its timetable, as the lines of a crontab are. Each is a cron expression, with an optional time zone, and the workflow or agent to run when it is due, as `Workflow(@id)` or `Agent(@id)` with its `params`.
 - **What a run reads**: each time a schedule is due is handled in an execution of its own, as a request is, with `schedule` in scope: its id, and when the run was due, as `time` and `date`. A workflow can't read the clock, so this is how it learns which day or hour it is about.
-- **Outcomes as events**: nobody waits for a scheduled run, so how each one ended is an event in the app log: `run.completed`, `run.rejected`, `run.failed` or `run.skipped`.
+- **Outcomes as events**: nobody waits for a scheduled run, so how each one ended is an event in the app log: `run.completed`, `run.failed` or `run.skipped`.
 - **A service that stays up**: `tessere run` keeps running until it is stopped, even when no listener holds anything open, as a disabled schedule listener doesn't.
 
 Core and the runtime don't change: `ListenerContext` gives a listener all it needs, and nothing in it assumes a listener replies to anyone.
@@ -136,16 +136,15 @@ Each field takes `*`, lists (`1,15`), ranges (`MON-FRI`) and steps (`*/15`). The
 - **Each time** is handled in an execution of its own (LSN-007). The listener reports a failed session mapping first, as `session.unmapped`; skips the time if it must; maps the call's `params`; runs the workflow or agent through the workflow resolver; and keeps its result as `workflow` or `agent`.
 - **Events**, at most one of `info` or above for each time. None is public, since no client follows a scheduled run:
 
-| Event              | Level | When                                                                      | Data                                                                                               |
-| ------------------ | ----- | ------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
-| `session.unmapped` | warn  | The session mapping failed, didn't give an object, or gave `id`           | `schedule`, `error`. Comes first                                                                   |
-| `run.started`      | debug | A schedule was due, and its run starts                                    | `schedule`, `workflow` or `agent`, `time`, `delay`                                                 |
-| `run.completed`    | info  | The workflow or agent finished                                            | `schedule`, `workflow` or `agent`, `time`, `duration`                                              |
-| `run.skipped`      | warn  | The schedule was due while its last run was still going                   | `schedule`, `time`                                                                                 |
-| `run.rejected`     | error | The parameters couldn't be mapped, or the workflow or agent rejected them | `schedule`, `workflow` or `agent`, `time`, `reason`: `mapping` or `parameters`; `problems`         |
-| `run.failed`       | error | The workflow or agent failed, or something the script didn't cause        | `schedule`, `workflow` or `agent`, `time`; `reason`: `workflow`, `agent` or `internal`; `duration` |
+| Event              | Level | When                                                                                                                                          | Data                                                                                                                                                                                                          |
+| ------------------ | ----- | --------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped` | warn  | The session mapping failed, didn't give an object, or gave `id`                                                                               | `schedule`, `error`. Comes first                                                                                                                                                                              |
+| `run.started`      | debug | A schedule was due, and its run starts                                                                                                        | `schedule`, `workflow` or `agent`, `time`, `delay`                                                                                                                                                            |
+| `run.completed`    | info  | The workflow or agent finished                                                                                                                | `schedule`, `workflow` or `agent`, `time`, `duration`                                                                                                                                                         |
+| `run.skipped`      | warn  | The schedule was due while its last run was still going                                                                                       | `schedule`, `time`                                                                                                                                                                                            |
+| `run.failed`       | error | The parameters couldn't be mapped, or the workflow or agent rejected them; the workflow or agent failed; or something the script didn't cause | `schedule`, `workflow` or `agent`, `time`; `reason`: `mapping`, `parameters`, `workflow`, `agent` or `internal`; `error`, for `mapping`; `problems`, for `parameters`; `duration`, for `workflow` and `agent` |
 
-A workflow that fails reports its error itself, in `workflow.failed`; the listener's event says which schedule it was. With the reason `internal`, the error is in the system log, as for the HTTP listener's `request.failed`.
+Parameters that can't be mapped, or that the workflow or agent rejects, are the script's mistake, since they come from the script and its config (LSN-009); the workflow hasn't started, so the listener's event says what is wrong. A workflow that fails reports its error itself, in `workflow.failed`; the listener's event says which schedule it was. With the reason `internal`, the error is in the system log, as for the HTTP listener's `request.failed`.
 
 ## 6. More than one instance
 
@@ -195,7 +194,7 @@ Timetable (croner) ──next time──> ScheduleListener ──execute({ sched
 - **A parser of our own.** No dependency, but daylight saving time, `L`, `W` and `#`, and how a day of month and a day of week combine are where cron implementations differ, and where they break. Croner is small and follows Vixie cron.
 - **Other libraries.** `cron-parser` computes times as croner does, but depends on Luxon. `node-cron` runs its own timers, and doesn't compute times for others.
 - **The name `CronListener`.** The familiar word, but it names the notation rather than what the listener does, and leaves no room for times that are not cron expressions (section 11). The specification already proposed `listener-schedule`.
-- **`run.rejected` at `info`**, as the HTTP listener's `request.rejected` is. A request's parameters come from a client, so rejecting them is the client's problem. A schedule's come from the script and its config, so a rejection is the script's mistake, and an error.
+- **`run.rejected`**, an outcome of its own for parameters that can't be mapped or are rejected, as the first draft had it. A schedule's parameters come from the script and its config, so they are the script's mistake, as the parameters an HTTP listener's handler gives are (LSN-009), and the run fails: `run.failed`, with the reason `mapping` or `parameters`, says what is wrong.
 
 ## 10. Phases
 

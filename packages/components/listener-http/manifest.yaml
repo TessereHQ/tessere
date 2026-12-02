@@ -158,24 +158,19 @@ types:
       request.rejected:
         level: info
         message: The request was rejected
-        description: >-
-          A validator of a handler refused the request, and its responder answered it. Or a handler cannot map the
-          request to its workflow's parameters, or the parameters are not valid, and it is answered with a 400.
+        description: A validator of a handler refused the request, and its responder answered it.
         data:
           type: object
           properties:
             route: { type: string }
             handler: { type: string }
             validator: { type: string, description: 'The validator that refused the request, if it has an id' }
-            workflow: { type: string }
-            agent: { type: string }
             responder:
               type: string
               description: The validator's responder, or the listener-level responder that answered, if it has an id
-            reason: { enum: [validation, mapping, parameters] }
-            # For the reason validation, each problem's in, name, path, code
-            # and message; for the others, a sentence.
-            problems: { type: array, items: { type: [string, object] } }
+            reason: { enum: [validation] }
+            # Each problem's in, name, path, code and message.
+            problems: { type: array, items: { type: object } }
             method: { type: string }
             path: { type: string }
             statusCode: { type: integer }
@@ -184,20 +179,24 @@ types:
         level: error
         message: The request failed
         description: >-
-          The request was answered with a 500: a validator's condition could not be evaluated, a workflow, an agent or
-          a store failed, no handler answered, a responder failed, or something failed unexpectedly, whose error is in
-          the system log.
+          The request was answered with a 500: a handler's parameters could not be mapped (mapping), or its workflow or
+          agent rejected them (parameters), which are mistakes in the script; a validator's condition could not be
+          evaluated, a workflow, an agent or a store failed, no handler answered, a responder failed, or something
+          failed unexpectedly, whose error is in the system log.
         data:
           type: object
           properties:
             route: { type: string }
             handler: { type: string }
             validator: { type: string }
-            reason: { enum: [validator, workflow, agent, store, responder, internal] }
+            reason: { enum: [mapping, parameters, validator, workflow, agent, store, responder, internal] }
             workflow: { type: string }
             agent: { type: string }
             responder: { type: string }
             error: { type: string }
+            # For the reason parameters, what the workflow or agent found wrong
+            # with them (WF-002, WF-045).
+            problems: { type: array, items: { type: object } }
             streamed: { type: boolean, description: 'Whether the response was a stream of events, ended by this one' }
             method: { type: string }
             path: { type: string }

@@ -657,7 +657,9 @@ Result
 
 `tessere validate` reports a type or a keyword the language doesn't have, or a keyword that belongs to another type, such as `maxLength` on a number. The [Reference](reference.md#schemas) lists every type, keyword and format.
 
-The workflow checks its parameters before it runs any step, and applies their defaults. Parameters that don't match are rejected, and an HTTP listener answers 400. The client gets `{"message":"Bad Request"}`, not what was wrong: the problems are in the log, in the event `request.rejected`. To answer a client with them, check the request with a validator, whose responder reads `errors` ([Validators](#validators)). When the workflow ends, it checks its result the same way. A result that doesn't match is a mistake in the script, so the listener answers 500.
+The workflow checks its parameters before it runs any step, and applies their defaults. `Params` are the workflow's requirements of whoever calls it: the script. Parameters that don't match are a mistake in the script, not in the client's request, so the workflow rejects them, and an HTTP listener answers 500, as it does when a workflow fails. The client gets `{"message":"Internal Server Error"}`. The problems are in the log, in the event `request.failed`, with the reason `parameters`, so that you can fix the script. Write tests that send the handler the requests it will get ([Testing scripts](#testing-scripts)), so that you find such a mistake before your clients do.
+
+A workflow knows nothing about HTTP, so its `Params` don't check a request. Check what a client sends with a validator of the handler, which answers 400 with what is wrong ([Validators](#validators)), before the handler maps the request to the workflow's parameters. When the workflow ends, it checks its result the same way as its parameters. A result that doesn't match is a mistake in the script too, so the listener answers 500.
 
 `Result` can also give a `resolver`, which builds the result from `params` and `state` once the steps have run, as in `resolver = {{ ({ accepted: state.stock >= params.quantity }) }}`. Without one, the result is the value of the last step that produced one; a skipped step doesn't count, and if no step produced one, the result is `null`. A workflow can have a resolver and no steps at all.
 
@@ -928,7 +930,7 @@ A route's `Handlers` run in order. A handler calls a workflow with `Workflow(@id
 
 The handler then proceeds as follows:
 
-1. If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or if the workflow rejects the parameters, the listener answers 400.
+1. If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or if the workflow rejects the parameters, the script has a mistake, and the listener answers 500. The log's `request.failed` says what is wrong, with the reason `mapping` or `parameters`. Make sure of what a request holds with a [validator](#validators) first.
 2. If the workflow fails, the listener answers 500.
 3. Otherwise the workflow's result becomes `workflow`. The handler's `store`, if it has one, then adds its values to `vars`, and the handler tries its [responders](#responders).
 4. If none of the responders matches, the next handler runs.
@@ -1133,11 +1135,12 @@ In some cases the listener answers on its own, with a body such as `{ "message":
 
 | Status | When                                                                                                                          |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------- |
-| 400    | The body is JSON that isn't valid, or is empty; or a handler can't build valid parameters for its workflow                    |
+| 400    | The body is JSON that isn't valid, or is empty                                                                                |
 | 404    | No route matches the request                                                                                                  |
 | 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes                                  |
 | 413    | The request body is larger than 1 MiB                                                                                         |
 | 415    | The request has a body whose `Content-Type` is neither `application/json` nor `text/plain`                                    |
+| 500    | A handler can't build valid parameters for its workflow, a mistake in the script                                              |
 | 500    | A workflow, an agent or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers |
 
 The HTTP server refuses a few requests before the listener sees them, in a form of its own and without a record in the log: a path that isn't validly encoded (400), a path parameter longer than 100 characters (414), and headers over 16 KiB (431).
@@ -1252,7 +1255,7 @@ Responder(bad-request)
     errors = {{ (errors ?? []).map(e => ({ pointer: e.pointer, detail: e.problems.map(p => p.message).join('; ') })) }}
 ```
 
-`errors` is undefined for a 400 that has another cause, such as parameters a workflow rejects, hence `errors ?? []`.
+`errors` is undefined where a handler's own responder refers to `Responder(@bad-request)`, hence `errors ?? []`. Parameters that a handler can't map, or that a workflow rejects, aren't a 400: they are a mistake in the script, answered with 500, as in [Parameters and result](#parameters-and-result). The document is what checks a request.
 
 ### Checked responses
 
@@ -1449,7 +1452,7 @@ Before each call, the connector checks:
 - the body: that one the operation requires is there, and that it matches its schema;
 - that a list's items don't hold the character the document separates them with, such as a `,`: such a value is refused rather than sent as two.
 
-A request that doesn't match is never sent. The step fails, and so the workflow, with the code `OPENAPI_INVALID_REQUEST` and a message that says what is wrong, such as `quantity must be at least 1`. The log has the same, as a `call.rejected` event. A workflow can't catch a step that fails, so when its values come from a caller, check them in the workflow's own `Params` first: a caller's mistake is then answered as theirs, with a 400, rather than as a failure.
+A request that doesn't match is never sent. The step fails, and so the workflow, with the code `OPENAPI_INVALID_REQUEST` and a message that says what is wrong, such as `quantity must be at least 1`. The log has the same, as a `call.rejected` event. A workflow can't catch a step that fails, so when its values come from a client, check them before the workflow runs, with a [validator](#validators) of the handler that calls it: a client's mistake is then answered as theirs, with a 400, rather than as a failure.
 
 Three things are not checked, and are good to know:
 
@@ -1543,7 +1546,7 @@ When the service stops, the listener lets the runs in flight finish for up to `C
 
 ### Outcomes of runs
 
-Nobody waits for a scheduled run, so there is no responder. Instead, each run's outcome is written to the app log, as `run.completed`, `run.rejected`, `run.failed` or `run.skipped` ([ScheduleListener events](reference.md#schedulelistener-events)). A rejected run is an error, since its parameters come from your script: check its `problems`. Point your alerting at `run.failed` and `run.rejected`.
+Nobody waits for a scheduled run, so there is no responder. Instead, each run's outcome is written to the app log, as `run.completed`, `run.failed` or `run.skipped` ([ScheduleListener events](reference.md#schedulelistener-events)). Parameters that can't be mapped, or that the workflow rejects, fail the run too, since they come from your script: its `run.failed` has the reason `mapping` and the `error`, or `parameters` and the `problems`. A test of the schedule finds such a mistake before it runs ([Testing scripts](#testing-scripts)). Point your alerting at `run.failed`.
 
 ### Running schedules on several instances
 
@@ -1638,7 +1641,7 @@ How changes are handled:
 - **Don't write where you watch.** A workflow that writes into the paths of its own watcher starts itself again. Watch `inbox/`, and write to `outbox/`.
 - **Network shares** mounted over NFS or SMB, and directories that Docker Desktop shares from your machine, often send no notifications of changes. Set `Config.poll = 1000` to look at the files every second instead.
 
-As with a schedule, nobody waits for the run, so each change ends with an event in the app log: `run.completed`, `run.rejected` or `run.failed` ([FilesystemListener events](reference.md#filesystemlistener-events)).
+As with a schedule, nobody waits for the run, so each change ends with an event in the app log: `run.completed` or `run.failed` ([FilesystemListener events](reference.md#filesystemlistener-events)). As for a schedule, parameters that can't be mapped, or that the workflow rejects, are a mistake in your script, and fail the run.
 
 ### Reading and writing files
 
@@ -1698,7 +1701,7 @@ At `debug`, the workflow's log holds what a step stored, a file's `content` incl
 
 ### The root and its sandbox
 
-A path is relative to the root, and can never leave it. A path that is absolute, such as `/etc/passwd`, that goes up out of the root with `..`, or that leads out of the root through a link fails the step with `FS_OUTSIDE_ROOT`. A path with any other `..` part, or with a `\`, is refused as an invalid path (`FS_INVALID_REQUEST`). The app log records every refusal as `call.refused`, at `warn`. So it is safe to build a path from a name that comes from a request, a file or a model. Check the name in the workflow's `Params` too, such as with a `pattern`, so that a mistake is answered with 400 rather than 500.
+A path is relative to the root, and can never leave it. A path that is absolute, such as `/etc/passwd`, that goes up out of the root with `..`, or that leads out of the root through a link fails the step with `FS_OUTSIDE_ROOT`. A path with any other `..` part, or with a `\`, is refused as an invalid path (`FS_INVALID_REQUEST`). The app log records every refusal as `call.refused`, at `warn`. So it is safe to build a path from a name that comes from a request, a file or a model. Check a name that a client sends with a [validator](#validators) too, such as with a `pattern`, so that a mistake is answered with 400 rather than 500.
 
 The root must exist when the service starts, so that a mistake in a mounted path stops the service, rather than files being written inside the container. For a directory the service owns, such as one under `/tmp`, `createRoot = true` creates the root instead. `readOnly = true` makes a connector that can only read, list and inspect.
 
@@ -2565,7 +2568,7 @@ The client receives these events, in this order:
 
 Once the stream has started, the HTTP status is 200 whatever follows: the `result` event holds the status the responders gave. If the run fails, the last event is `error` instead of `result`, with the response the listener gives, such as a 500. An agent with a `Result` whose answer doesn't have its shape sends `retry` before it tries again. While nothing happens, the stream sends a comment, `: keep-alive`, which clients ignore.
 
-A client that doesn't ask for a stream, such as `curl` without the header, gets the JSON response as before, so one route serves both. A request rejected before the agent starts, such as one with invalid parameters, is answered with the usual 400.
+A client that doesn't ask for a stream, such as `curl` without the header, gets the JSON response as before, so one route serves both. A request answered before the agent starts gets the usual response, without a stream: a 400 from a validator, or a 500 for parameters the agent rejects.
 
 Nothing about the run itself is sent unless you name it. `events` lists the events a client may see, such as an agent's `tool.started`, or a workflow's `step.completed`, which makes a `Workflow(@id)` call worth streaming too. A `*` stands for one word, as in `tool.*`. An event is sent with only the fields of its data that are safe to show, such as a tool's name or a duration, and never with parameters, results or error messages. The [Reference](reference.md#events) marks them. `tessere validate` reports a name that no block declares.
 
@@ -2979,18 +2982,18 @@ What helps today:
 
 ## Troubleshooting
 
-| What you see                                                                                             | What to do                                                                                                                                                                                               |
-| -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                                        | Check the id. The message lists the ids that are available                                                                                                                                               |
-| `DSL_UNKNOWN_ATTRIBUTE: Responder has no 'statuscode'`                                                   | Check the name and its case. The message lists what the block accepts                                                                                                                                    |
-| `DSL_UNKNOWN_NAME`                                                                                       | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter                                                                            |
-| `DSL_UNKNOWN_CONFIG_KEY`                                                                                 | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                                                                                    |
-| `The environment variable 'X', read at ..., is not set`                                                  | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                                                                                     |
-| `Config.port must be an integer, not 'abc'`                                                              | A value, often from an environment variable, doesn't fit what the block expects                                                                                                                          |
-| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use`                      | Stop the other service on that port, or set another port                                                                                                                                                 |
-| Requests get 400                                                                                         | The app log's `request.rejected` record says why, in its `reason` and `problems`, such as a parameter that is missing or of the wrong type, and names the validator that refused the request, if one did |
-| Requests get 500                                                                                         | The app log's `request.failed` record gives the `reason`: the workflow failed, no responder matched, or something failed unexpectedly                                                                    |
-| A `call.failed` record with `The body of a request whose content-type is 'application/xml' must be text` | A connector step's body is an object, but its content type is for text. Build the text, such as with a template, or send JSON                                                                            |
+| What you see                                                                                             | What to do                                                                                                                                                                                                                                    |
+| -------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `DSL_UNRESOLVED_REFERENCE: Nothing is defined with the id 'gret'`                                        | Check the id. The message lists the ids that are available                                                                                                                                                                                    |
+| `DSL_UNKNOWN_ATTRIBUTE: Responder has no 'statuscode'`                                                   | Check the name and its case. The message lists what the block accepts                                                                                                                                                                         |
+| `DSL_UNKNOWN_NAME`                                                                                       | The expression reads a name that isn't in scope there, such as `request` in a step. Pass what a workflow needs as a parameter                                                                                                                 |
+| `DSL_UNKNOWN_CONFIG_KEY`                                                                                 | Define the key in `Config`. In `Config` itself, define it above the key that reads it                                                                                                                                                         |
+| `The environment variable 'X', read at ..., is not set`                                                  | Set the variable, in the environment or in `.env`, or give the placeholder a default                                                                                                                                                          |
+| `Config.port must be an integer, not 'abc'`                                                              | A value, often from an environment variable, doesn't fit what the block expects                                                                                                                                                               |
+| `The HTTP listener 'api' cannot listen on 0.0.0.0:8080: ... address already in use`                      | Stop the other service on that port, or set another port                                                                                                                                                                                      |
+| Requests get 400                                                                                         | The app log's `request.rejected` record names the validator that refused the request, if it has an id, and says why in its `problems`, such as a value that is missing or of the wrong type                                                   |
+| Requests get 500                                                                                         | The app log's `request.failed` record gives the `reason`: `mapping` or `parameters` for a handler whose parameters don't fit its workflow, with what is wrong; or the workflow failed, no responder matched, or something failed unexpectedly |
+| A `call.failed` record with `The body of a request whose content-type is 'application/xml' must be text` | A connector step's body is an object, but its content type is for text. Build the text, such as with a template, or send JSON                                                                                                                 |
 
 The Reference lists [every diagnostic code](reference.md#diagnostics).
 

@@ -76,7 +76,7 @@ TestSuite
           messageId = "m-42"
 
   Test(an-order-without-items-is-refused)
-    description = "Its parameters don't hold, so nothing is sent"
+    description = "The validator refuses it, so nothing is sent"
 
     Listener(@api)
       event
@@ -90,6 +90,8 @@ TestSuite
     Expect
       reply
         statusCode = 400
+        body
+          message = "The order is not valid"
 
   Test(a-raw-order-is-sent-as-text)
     description = "The body is sent as it is, not as JSON"

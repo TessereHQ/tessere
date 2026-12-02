@@ -194,8 +194,7 @@ OpenApiListener(orders-api)
 
   Responders
     // Answers a request the document doesn't allow, in the organization's
-    // own format: here RFC 9457, Problem Details. errors is undefined for a
-    // 400 that has another cause, such as parameters a workflow rejects.
+    // own format: here RFC 9457, Problem Details.
     Responder(bad-request)
       headers
         content-type = "application/problem+json"
@@ -382,7 +381,7 @@ The rules that give it:
 
 - **The `Content-Type`** that the operation doesn't take is reported in the same form: `{ "in": "header", "name": "content-type", "path": "", "pointer": "/content-type", "problems": [{ "code": "contentType", "message": "content-type must be one of application/json", "allowed": ["application/json"] }] }`.
 
-`errors` is a value of the execution, which the listener-level responders read. It is undefined for a response that has another cause, such as a workflow that rejects its parameters, whose problems have another form (section 15).
+`errors` is a value of the execution, which the listener-level responders read. It is undefined for a response that has another cause. Parameters a workflow rejects aren't one: they are a mistake in the script, answered with 500 (LSN-009).
 
 ## 7. Responses the listener gives itself
 
@@ -534,7 +533,7 @@ Libraries considered for the errors, and not taken: [`@hyperjump/json-schema-err
 
 - **Checking operations when the script is validated.** `tessere validate` can't say that a route's operation isn't in the document, since the DSL doesn't read data files' contents, nor run components' code (CORE-017). An option of `x-tessere` that says where in an attribute's data a block's ids must be found would let it, without the DSL knowing OpenAPI, if the DSL kept the data it reads.
 - **Routes outside the document**, such as `/health` or `/metrics`. Today they need an `HttpListener` on another port, or the document has to describe them.
-- **The same errors for parameters a workflow rejects.** A `WorkflowParamsError` holds the schema language's problems, or the errors of rules, in another form, so `errors` is undefined for it. The HTTP listener's 400 is to present them once error handling is designed ([OQ-12](../../SPEC.md#oq-12-workflow-outcomes-and-errors)); the form of section 6 could be that design's.
+- **The same errors for parameters a workflow rejects.** _Settled_: parameters a handler maps, and its workflow rejects, are a mistake in the script, answered with 500, not a 400 to present to the client (LSN-009). The document checks a request.
 - **Documents in several files.** It needs a value that is a file of the project rather than its data, so that its `$ref`s are read relative to it, both by `tessere validate` and when the service starts, and by `tessere bundle` (DSL-125).
 - **Bodies of other media types**: `application/x-www-form-urlencoded`, `multipart/form-data` and files.
 - **A mode of `checkResponses` that warns**, sending a response that doesn't match with a warning rather than a 500, such as for a staging environment that other teams use.

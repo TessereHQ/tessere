@@ -196,9 +196,10 @@ describe('a route that runs a workflow', () => {
     expect(ok.status).toBe(200);
     expect(await ok.json()).toEqual({ message: 'Hello, Ada!' });
 
-    // The workflow rejects the missing parameter (LSN-009).
-    expect((await post({})).status).toBe(400);
-    expect((await post({ name: 42 })).status).toBe(400);
+    // The workflow rejects the missing parameter: the script maps the request
+    // without checking it, a mistake of the script (LSN-009).
+    expect((await post({})).status).toBe(500);
+    expect((await post({ name: 42 })).status).toBe(500);
   });
 
   it('builds the project the script describes', async () => {
@@ -802,12 +803,14 @@ describe('Runtime.start', () => {
     const quoted = await fetch(`http://127.0.0.1:${port}/quote?country=nl`);
     expect([quoted.status, await quoted.json()]).toEqual([200, { country: 'NL', price: 10 }]);
 
-    // The client's parameters are wrong: the quote workflow rejects them.
+    // The request has no country, which the handler maps without checking:
+    // the quote workflow rejects its parameters, the script's mistake, as
+    // parameters a listener maps are (LSN-009).
     const rejected = await fetch(`http://127.0.0.1:${port}/quote`);
-    expect(rejected.status).toBe(400);
+    expect(rejected.status).toBe(500);
 
-    // The client's parameters are right, but quote passes lookup a code it
-    // rejects: the script is at fault, so the request fails.
+    // quote passes lookup a code it rejects: the script is at fault, so the
+    // request fails, as quote's step does.
     const failed = await fetch(`http://127.0.0.1:${port}/quote?country=nl&code=nld`);
     expect(failed.status).toBe(500);
   });

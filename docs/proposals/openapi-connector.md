@@ -145,7 +145,7 @@ One entry for each value that is wrong, in the order path, query, headers, cooki
 | `OPENAPI_UNSUPPORTED_OPERATION` | The connector can't call the operation: no media type of its body can be sent, or a schema of it can't be compiled |
 | `OPENAPI_CALL_FAILED`           | The request was sent and got no answer, after the retries                                                          |
 
-A step that fails fails its workflow: a workflow can't catch a failed step yet (WF-030). For a request a client made, an HTTP listener then answers 500, not 400, though the mistake may be the client's. Until workflows have outcomes of their own ([OQ-12](../../SPEC.md#oq-12-workflow-outcomes-and-errors)), a workflow checks what a caller gives it in its own `Params`, whose problems are answered with a 400 (LSN-009).
+A step that fails fails its workflow: a workflow can't catch a failed step yet (WF-030). For a request a client made, an HTTP listener then answers 500, not 400, though the mistake may be the client's. Until workflows have outcomes of their own ([OQ-12](../../SPEC.md#oq-12-workflow-outcomes-and-errors)), a handler checks what a client gives with its validators, which answer with a 400, before the workflow runs. A workflow's own `Params` are what it requires of the script, whose mistakes are answered with 500 (LSN-009).
 
 ## 6. The connector
 

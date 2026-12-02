@@ -84,7 +84,7 @@ A route's `Handlers` run in order. A handler calls one workflow with `Workflow(@
 | `headers`  | The headers, with lower-case names, such as `request.headers["content-type"]`. |
 | `body`     | The body: parsed JSON, plain text, or `null` when there is none.               |
 
-A handler written in the listener's `Handlers`, with an id, runs only where a route refers to it, as `Handler(@check-token)`. If a workflow rejects its parameters, the request is answered with 400, and if it fails, with 500, without trying that handler's responders.
+A handler written in the listener's `Handlers`, with an id, runs only where a route refers to it, as `Handler(@check-token)`. If a handler can't map its parameters, or its workflow rejects them, or fails, the request is answered with 500, without trying that handler's responders. Parameters that don't fit the workflow are a mistake in the script, not in the request: check the request with [validators](#validators), which answer the client with 400.
 
 ### Responders
 
@@ -97,7 +97,7 @@ After a handler's workflow finishes, its `Responders` are tried from top to bott
 | `headers`    | none    | Response headers, such as `x-request-source = "tessere"` below it. |
 | `body`       | none    | The body. Objects and lists are sent as JSON, text as plain text.  |
 
-The listener answers some requests itself: 404 when no route matches, 405 when a route matches the path with another method, 400 for a body it can't read or parameters a workflow rejects, and 500 when something fails. Each response has only `{ "message": "Not Found" }` and the like as its body. To answer with your own, give the listener a responder with the response's id: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the status:
+The listener answers some requests itself: 404 when no route matches, 405 when a route matches the path with another method, 400 for a body it can't read, and 500 when something fails. Each response has only `{ "message": "Not Found" }` and the like as its body. To answer with your own, give the listener a responder with the response's id: `bad-request`, `not-found`, `method-not-allowed`, `payload-too-large`, `unsupported-media-type` or `internal-server-error`. Without a `statusCode` of its own, it keeps the status:
 
 ```text
 HttpListener(customer-api)
@@ -177,12 +177,13 @@ Every record of the request holds these values in its `session`, beside the `id`
 
 The listener answers on its own in these cases, with a body such as `{ "message": "Not Found" }`, unless one of its responders replaces the response (see [Responders](#responders)). The details go to the log, never to the caller:
 
-| Status | When                                                                                                                                      |
-| ------ | ----------------------------------------------------------------------------------------------------------------------------------------- |
-| 404    | No route matches the request.                                                                                                             |
-| 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes.                                             |
-| 400    | The body isn't valid JSON, or a handler can't build its workflow's parameters, or the workflow rejects them, for example a missing field. |
-| 500    | A workflow or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers.                      |
+| Status | When                                                                                                                                 |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| 404    | No route matches the request.                                                                                                        |
+| 405    | A route matches the path, with another method. The `Allow` header lists the methods it takes.                                        |
+| 400    | The body isn't valid JSON.                                                                                                           |
+| 500    | A handler can't build its workflow's parameters, or the workflow rejects them, for example a missing field: a mistake in the script. |
+| 500    | A workflow or a `store` fails, a responder fails, a validator's condition can't be evaluated, or no handler answers.                 |
 
 ### Streaming
 
