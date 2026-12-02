@@ -1,7 +1,7 @@
 {
   "name": "@tessere/connector-grpc",
   "version": "0.1.0",
-  "description": "gRPC connector component for Tessere.",
+  "description": "gRPC connector component for Tessere: calls the unary methods of a gRPC service, as its .proto files declare them.",
   "keywords": [
     "tessere",
     "microservices",
@@ -43,5 +43,9 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/grpc": "^0"
   }
 }

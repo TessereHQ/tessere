@@ -91,6 +91,10 @@ Project
       brokers = %env(AMQP_BROKERS, "localhost:5671")%
       user = %env(AMQP_USER, "my-service")%
       password = %secret(AMQP_PASSWORD)%
+    // Where the warehouse's stock service is, and the token it takes.
+    stock_service
+      address = %env(STOCK_SERVICE_ADDRESS, "stock.internal:443")%
+      token = %secret(STOCK_SERVICE_TOKEN)%
 
   // This is where an end-user can configure the application logger: from which
   // level it is written, how each record is written, and where to. Without this
@@ -438,6 +442,48 @@ Project
       // Milliseconds connecting, and each send until the broker settles it,
       // may take, 30000 if not given.
       timeout = 10_000
+
+    /*
+    GrpcConnector calls the unary methods of one service of a gRPC server,
+    as its .proto files declare them. A ConnectorStep's options name the
+    method, and give the request message, by the JSON names of its fields,
+    such as countedAt for counted_at, and metadata of the call's own. The
+    step stores the server's answer, whatever its status, so that the
+    workflow decides what a status means: the status as code, such as OK or
+    NOT_FOUND, its message as message, the response message as body, null
+    with any status but OK, and the response's metadata as metadata. Only a
+    call that gets no answer fails the step: GRPC_UNAVAILABLE, when the
+    server can't be reached, GRPC_DEADLINE_EXCEEDED, when the call takes
+    longer than its timeout, and GRPC_CANCELLED, when the service stops. No
+    message or metadata is in its events.
+    */
+  GrpcConnector(my-stock-service)
+    description = "The warehouse's stock levels, over gRPC"
+
+    Config
+      // host:port, or a target that gRPC resolves, such as
+      // dns:///stock.internal:443.
+      address = {{ config.stock_service.address }}
+      // The text of the .proto files, read when the script is: one, or a
+      // list, for a file that imports others. Protocol Buffers' own, such as
+      // google/protobuf/timestamp.proto, are always there.
+      proto = %file("proto/stock.proto")%
+      // The service it calls, with its package.
+      service = "stock.v1.Inventory"
+      // TLS is on unless tls = false, with the server's certificate checked
+      // against the authorities Node.js trusts, or tlsCa. tlsCert and tlsKey
+      // give the client's own, for a server that asks for one.
+      // Metadata for every call, such as a credential.
+      metadata
+        authorization = {{ "Bearer " + config.stock_service.token }}
+      // Milliseconds each call may take, its deadline, which the server
+      // sees too: 30000 if not given.
+      timeout = 5_000
+      // A call that ends UNAVAILABLE is tried again, up to retryCount times,
+      // 2 if not given, after retryDelay milliseconds, 200 if not given,
+      // doubled for each retry: only for a method that the .proto marks
+      // safe to repeat, with idempotency_level.
+      retryCount = 3
 
   // Everything that applies to connectors also applies to listeners.
   /*
@@ -1008,13 +1054,87 @@ Project
               Responder
                 body = {{ workflow }}
 
-  // An example of a different type of listener.
+  // The GrpcListener serves the unary methods of gRPC services, as .proto
+  // files declare them, and runs a workflow or agent for each call. Each
+  // Route serves one method, as <package>.<Service>/<Method>; a method of a
+  // service it serves that no route serves is answered UNIMPLEMENTED. Each
+  // call is handled in an execution of its own, with its request message
+  // as `request`, by the JSON names of its fields, and its metadata as
+  // `metadata`, by lower-case name. A route's handlers run in order until
+  // one answers, as an HttpListener's do, and a responder answers with a
+  // status `code` and its `message`, or, with OK, the response message as
+  // `body`.
   GrpcListener(my-grpc-listener)
-    description = "A listener for gRPC requests"
+    description = "Shipping quotes over gRPC"
 
     Config
       port = 50051
-      service_name = "my_service"
+      proto = %file("proto/shipping.proto")%
+      // Milliseconds the calls in progress get to finish when the service
+      // stops, 10000 if not given.
+      drainTimeout = 5_000
+      // gRPC's health service, which Kubernetes' probes ask, is served
+      // unless health = false; server reflection, with which tools such as
+      // grpcurl list the services, only with reflection = true. tlsCert and
+      // tlsKey serve TLS, and tlsCa with requireClientCert mutual TLS.
+      reflection = true
+
+    // The session of each call, from its metadata.
+    Session
+      requestId = {{ metadata["x-request-id"] }}
+
+    // Reusable handlers, which run only where a route refers to one by its
+    // id, as Handler(@check-token). This one checks the call's bearer
+    // token, as the HttpListener's validate-auth-header checks a request's,
+    // and keeps the outcome in vars, with its store, for its responders and
+    // the handlers after it. When no responder answers, the next handler of
+    // the route runs.
+    Handlers
+      Handler(check-token)
+        Workflow(@validate-auth-header)
+          params
+            auth = {{ metadata.authorization }}
+
+        store
+          authorized = {{ workflow }}
+
+        Responders
+          Responder(@unauthenticated)
+
+    // Responders that replace the answers the listener gives itself, by
+    // their ids: invalid-argument, unimplemented and internal. A handler
+    // reuses any other by its id, as Responder(@unauthenticated).
+    Responders
+      // It keeps the code INVALID_ARGUMENT, and gives a message of its own.
+      Responder(invalid-argument)
+        message = "Give the parcel's weight, in kilograms, and a country the shop ships to"
+
+      Responder(unauthenticated)
+        condition = {{ !vars.authorized }}
+        code = "UNAUTHENTICATED"
+        message = "Give a bearer token, in the authorization metadata"
+
+    Routes
+      Route(quote-shipping)
+        method = "shop.v1.Shipping/Quote"
+
+        Handlers
+          Handler(@check-token)
+          // A call whose parameters don't fit the workflow's Params, such
+          // as a country the client didn't set, COUNTRY_UNSPECIFIED, is
+          // answered INVALID_ARGUMENT, and runs no workflow.
+          Handler
+            Workflow(@shipping-cost)
+              params
+                weight = {{ request.weight }}
+                country = {{ request.country }}
+
+            // Tried in order: the first whose condition holds, or that has
+            // none, answers. Its code is OK if it gives none, and its body,
+            // the response message, must fit the method's response type.
+            Responders
+              Responder
+                body = {{ workflow }}
 
   // The McpListener lets agents elsewhere, such as Claude or ChatGPT, use
   // workflows and agents of this project as tools, over the Model Context
@@ -1913,6 +2033,58 @@ Project
           // of 0 would be refused here, before the warehouse is called.
           body
             quantity = {{ params.quantity }}
+
+  // How many of a product the warehouse has, as its stock service says.
+  Workflow(stock-level)
+    description = "How many of a product the warehouse has"
+
+    Params
+      sku: string
+        minLength = 1
+
+    Result
+      sku: string
+      available: integer
+      countedAt: date-time
+        nullable = true
+        description = "When the warehouse counted it: null for a product it doesn't stock"
+
+      resolver = {{
+        const stock = state.stock.body
+        return { sku: stock.sku, available: Number(stock.available), countedAt: stock.countedAt }
+      }}
+
+    Steps
+      ConnectorStep(stock)
+        connector = @my-stock-service
+        options
+          // A method of the connector's service.
+          method = "GetStock"
+          // The request message, checked against GetStockRequest before
+          // anything is sent.
+          body
+            sku = {{ params.sku }}
+          // Metadata of this call, with the connector's: its names replace
+          // the connector's.
+          metadata
+            x-caller = "stock-level"
+
+      // The stock service answers NOT_FOUND for a product the warehouse
+      // doesn't stock, of which it has none: the step stores that answer, as
+      // any status the service answers with, and the workflow ends here,
+      // with a result of its own.
+      HaltStep(not-stocked)
+        condition = {{ state.stock.code === "NOT_FOUND" }}
+        resolver = {{ ({ sku: params.sku, available: 0, countedAt: null }) }}
+
+      // Any status but OK and NOT_FOUND is a mistake, which fails the
+      // workflow as an internal error.
+      AssertStep(answered)
+        condition = {{ state.stock.code === "OK" }}
+        message = "The stock service must answer OK or NOT_FOUND"
+        data
+          code = {{ state.stock.code }}
+          message = {{ state.stock.message }}
 
   Workflow(shipping-report)
     description = "Sends the report of a day's shipments"

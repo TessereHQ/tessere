@@ -29,6 +29,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Working with a database](#working-with-a-database)
 - [Working with Kafka](#working-with-kafka)
 - [Working with AMQP brokers](#working-with-amqp-brokers)
+- [Working with gRPC](#working-with-grpc)
 - [Agents](#agents)
 - [Testing scripts](#testing-scripts)
 
@@ -505,43 +506,46 @@ The [Reference](reference.md#blocks) says which attributes take an expression, a
 
 An expression can read only the names that are in scope where it is written. `config` is in scope everywhere:
 
-| Where                                                                   | Names                                                       |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------- |
-| The project's `Config`                                                  | `config`, with the keys above the expression                |
-| Values evaluated when the service starts, such as a listener's `Config` | `config`                                                    |
-| An HTTP listener's `Session`                                            | `config`, `request`                                         |
-| An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
-| The `Responder` of a validator                                          | The same, and `errors`                                      |
-| The `Events` of a handler's `Stream`                                    | The handler's names, and `event`                            |
-| An OpenAPI listener's own `Responders`                                  | The handlers' names, and `errors`                           |
-| A schedule listener's `Session`                                         | `config`, `schedule`                                        |
-| A schedule listener's schedules                                         | `config`, `schedule`, `session`                             |
-| A filesystem listener's `Session`                                       | `config`, `file`                                            |
-| A filesystem listener's watchers                                        | `config`, `file`, `session`                                 |
-| An MCP listener's `Session`                                             | `config`, `request`                                         |
-| An MCP listener's tools                                                 | `config`, `request`, `session`                              |
-| A workflow's `Steps` and `Result`                                       | `config`, `params`, `state`                                 |
-| The `Rules` of a `Params` block                                         | `config`, `params`                                          |
-| An agent's `prompt` and `messages`, and the `params` of its tools       | `config`, `params`                                          |
-| The `Logger`'s `layout`                                                 | `config`, `log`, `session`, `workflow`, `vars`              |
+| Where                                                                   | Names                                                                   |
+| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| The project's `Config`                                                  | `config`, with the keys above the expression                            |
+| Values evaluated when the service starts, such as a listener's `Config` | `config`                                                                |
+| An HTTP listener's `Session`                                            | `config`, `request`                                                     |
+| An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars`             |
+| The `Responder` of a validator                                          | The same, and `errors`                                                  |
+| The `Events` of a handler's `Stream`                                    | The handler's names, and `event`                                        |
+| An OpenAPI listener's own `Responders`                                  | The handlers' names, and `errors`                                       |
+| A schedule listener's `Session`                                         | `config`, `schedule`                                                    |
+| A schedule listener's schedules                                         | `config`, `schedule`, `session`                                         |
+| A filesystem listener's `Session`                                       | `config`, `file`                                                        |
+| A filesystem listener's watchers                                        | `config`, `file`, `session`                                             |
+| An MCP listener's `Session`                                             | `config`, `request`                                                     |
+| An MCP listener's tools                                                 | `config`, `request`, `session`                                          |
+| A gRPC listener's `Session`                                             | `config`, `request`, `metadata`                                         |
+| A gRPC listener's handlers, their calls and responders                  | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars` |
+| A workflow's `Steps` and `Result`                                       | `config`, `params`, `state`                                             |
+| The `Rules` of a `Params` block                                         | `config`, `params`                                                      |
+| An agent's `prompt` and `messages`, and the `params` of its tools       | `config`, `params`                                                      |
+| The `Logger`'s `layout`                                                 | `config`, `log`, `session`, `workflow`, `vars`                          |
 
 Each name holds this:
 
-| Name       | What it holds                                                                                                                                    |
-| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `config`   | The project's `Config`: every key, by name                                                                                                       |
-| `request`  | The incoming request ([The request](#the-request) describes an HTTP request)                                                                     |
-| `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records)) |
-| `workflow` | The result of the last workflow a handler ran                                                                                                    |
-| `agent`    | The result of the last agent a handler ran                                                                                                       |
-| `vars`     | What handlers stored with `store`                                                                                                                |
-| `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                        |
-| `event`    | The event a stream is about to send ([Streaming a run to a client](#streaming-a-run-to-a-client))                                                |
-| `schedule` | The schedule that is due, and when ([What a run knows](#what-a-run-knows))                                                                       |
-| `file`     | The file that changed, and how ([Reacting to files](#reacting-to-files))                                                                         |
-| `params`   | A workflow's or an agent's parameters, with defaults applied                                                                                     |
-| `state`    | The values of the steps that have run so far, by step id                                                                                         |
-| `log`      | The record a layout is writing, with `log.workflow`, the workflow and step it belongs to                                                         |
+| Name       | What it holds                                                                                                                                              |
+| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`   | The project's `Config`: every key, by name                                                                                                                 |
+| `request`  | The incoming request ([The request](#the-request) describes an HTTP request), or a gRPC call's request message ([Messages as values](#messages-as-values)) |
+| `metadata` | A gRPC call's metadata, by lower-case name ([Serving methods](#serving-methods))                                                                           |
+| `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records))           |
+| `workflow` | The result of the last workflow a handler ran                                                                                                              |
+| `agent`    | The result of the last agent a handler ran                                                                                                                 |
+| `vars`     | What handlers stored with `store`                                                                                                                          |
+| `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                                  |
+| `event`    | The event a stream is about to send ([Streaming a run to a client](#streaming-a-run-to-a-client))                                                          |
+| `schedule` | The schedule that is due, and when ([What a run knows](#what-a-run-knows))                                                                                 |
+| `file`     | The file that changed, and how ([Reacting to files](#reacting-to-files))                                                                                   |
+| `params`   | A workflow's or an agent's parameters, with defaults applied                                                                                               |
+| `state`    | The values of the steps that have run so far, by step id                                                                                                   |
+| `log`      | The record a layout is writing, with `log.workflow`, the workflow and step it belongs to                                                                   |
 
 `tessere validate` reports an expression that uses any other name. The names are read-only: an expression can't change them. A test file has names of its own, such as `fixtures` and `result`: see [Testing Tessere scripts](testing.md). The [Reference](reference.md#names-in-scope) lists every place.
 
@@ -845,7 +849,7 @@ The steps inside a bundle belong to it: the steps after it read `state.profile`,
 
 If a step fails, for example because its expression throws or its connector can't reach the other system, the workflow stops and fails. The HTTP listener answers 500, without details, and the app log records which step failed, and why, with an error code where there is one ([Errors of a workflow](reference.md#errors-of-a-workflow)).
 
-A workflow can't catch a failure or try a step again, and has no time limit of its own. Retries belong to the connector ([Retrying calls](#retrying-calls)). For a failure you expect, have the step give it as a value, such as an HTTP status, and act on it with a `condition` or a `HaltStep`. A `DelayStep` holds its run, and the caller, for as long as it waits, also while the service is stopping, so keep delays short. To find a mistake before a request does, test the workflow, or one step of it ([Testing a workflow](testing.md#testing-a-workflow)).
+A workflow can't catch a failure or try a step again, and has no time limit of its own. Retries belong to the connector ([Retrying calls](#retrying-calls)). For a failure you expect, have the step give it as a value, as a connector gives the status of a response, such as an HTTP status of 404 or a gRPC status of `NOT_FOUND`, and act on it with a `condition` or a `HaltStep`. A `DelayStep` holds its run, and the caller, for as long as it waits, also while the service is stopping, so keep delays short. To find a mistake before a request does, test the workflow, or one step of it ([Testing a workflow](testing.md#testing-a-workflow)).
 
 > **Not available yet.** Choosing one of several steps, loops, handling errors within a workflow, and durable workflows that survive a restart are planned.
 
@@ -861,9 +865,10 @@ A **listener** receives requests from outside and starts workflows. This section
 | `FilesystemListener` | A file is created, changed or deleted                            | [Working with files](#working-with-files)                                         |
 | `KafkaListener`      | A message arrives on a Kafka topic                               | [Working with Kafka](#working-with-kafka)                                         |
 | `AmqpListener`       | A message arrives on a queue of an AMQP broker, such as RabbitMQ | [Working with AMQP brokers](#working-with-amqp-brokers)                           |
+| `GrpcListener`       | A call of a method of a gRPC service arrives                     | [Working with gRPC](#working-with-grpc)                                           |
 | `McpListener`        | An agent elsewhere calls a tool                                  | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
-> **Not available yet.** Listeners for other protocols, such as gRPC and GraphQL, are planned. Their packages exist, but don't work yet.
+> **Not available yet.** Listeners for other protocols, such as GraphQL, are planned. Their packages exist, but don't work yet.
 
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
@@ -1274,7 +1279,7 @@ The [Reference](reference.md#openapilistener) says which parts of a document the
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has eight:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has ten:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
@@ -1285,6 +1290,7 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
 - `KafkaConnector` sends messages to Kafka topics ([Working with Kafka](#working-with-kafka)).
 - `AmqpConnector` sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ ([Working with AMQP brokers](#working-with-amqp-brokers)).
+- `GrpcConnector` calls the methods of gRPC services ([Working with gRPC](#working-with-grpc)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
@@ -2214,6 +2220,240 @@ To test a workflow that sends messages, mock its connector. To test a route, sen
 ### Reading queues on several instances
 
 Every instance of a service runs its `AmqpListener`, and so does every one of its [workers](#running-on-several-workers). Each is a consumer of the same queues, so the broker shares their messages between them: unlike a schedule or a watched directory, nothing needs turning off.
+
+## Working with gRPC
+
+[gRPC](https://grpc.io) calls the methods of services across a network, as functions are called in code. A service and its methods are declared in a `.proto` file, in the language of [Protocol Buffers](https://protobuf.dev), with the **messages** each method takes and gives: a method takes one request message and gives one response message, or a **status**, such as `NOT_FOUND`, with a message for people. Both ends work from the same `.proto` file, so a call that doesn't fit it is refused before it is sent.
+
+```proto
+syntax = "proto3";
+
+package shop.v1;
+
+service Catalog {
+  rpc GetProduct(GetProductRequest) returns (Product);
+}
+
+message GetProductRequest {
+  string sku = 1;
+}
+
+message Product {
+  string sku = 1;
+  string name = 2;
+  int64 price_cents = 3;
+}
+```
+
+Two blocks speak gRPC: a `GrpcListener` serves the methods of services, and runs a workflow for each call, and a `GrpcConnector` calls the methods of a service for workflows. Both read the `.proto` file when the script is read, with `%file(...)%`:
+
+```text
+GrpcListener(catalog)
+  Config
+    port = {{ Number(config.grpc_port) }}
+    proto = %file("catalog.proto")%
+
+  Routes
+    Route(get-product)
+      method = "shop.v1.Catalog/GetProduct"
+
+      Handlers
+        Handler
+          Workflow(@find-product)
+            params
+              sku = {{ request.sku }}
+
+          Responders
+            Responder(not-found)
+              condition = {{ workflow.product === null }}
+              code = "NOT_FOUND"
+              message = {{ `The shop sells no ${request.sku}` }}
+            Responder(found)
+              body = {{ workflow.product }}
+
+GrpcConnector(catalog-client)
+  Config
+    address = {{ config.catalog_address }}
+    proto = %file("catalog.proto")%
+    service = "shop.v1.Catalog"
+```
+
+To try them, run [examples/hello-grpc](../examples/hello-grpc/index.tess). Its listener serves the catalogue, and its HTTP routes call it through its connector, so that the service calls itself and needs nothing else. Its listener serves reflection, so that [grpcurl](https://github.com/fullstorydev/grpcurl) can call it too, and refuses a call without a request id, with a handler of its own that every route runs first.
+
+> The gRPC listener and connector are drafts, described in [the proposal](proposals/grpc.md). They serve and call **unary** methods, which take one message and give one. Streaming methods, which take or give a stream of messages, are not available yet: a listener answers them `UNIMPLEMENTED`, and a connector's step that calls one fails.
+
+### Messages as values
+
+A message is a value of the script, an object, by the JSON names of its fields: `price_cents` is `priceCents`. A listener's handlers read the request message as `request`, such as `request.sku`, and a responder gives the response message as its `body`; a connector's step gives its request message as `body`, and stores the response message as `body`. Values follow [Protocol Buffers' JSON mapping](https://protobuf.dev/programming-guides/json/), so a few aren't what JavaScript would make of them:
+
+- **64-bit integers**, such as `int64 price_cents`, are texts, such as `"650"`, so that none loses its precision. Read one with `Number(…)` when it is small enough to calculate with, as a price in cents is. A number is accepted when one is written.
+- **Enums** are the names of their values, such as `"NL"`.
+- **`bytes`** are texts in Base64.
+- **`google.protobuf.Timestamp`** is a time in RFC 3339, such as `"2026-12-02T10:00:00Z"`, and `Duration` seconds, such as `"1.5s"`.
+- **Every field is there** when a message is read: a field the sender didn't set has its default, `0`, `""`, `false` or `[]`, and a message that wasn't set is `null`. So a client that leaves out a required value sends `""` or `0`: give the workflow's `Params` the rules that refuse it, such as `minLength = 1`.
+
+A message to send is checked against its type before it is sent: a field the type doesn't have, or a value of the wrong kind, is refused, with the path of each problem, such as `body.lines[0].quantity`. [Messages of gRPC calls](reference.md#messages-of-grpc-calls) in the Reference has every type.
+
+### Serving methods
+
+A `GrpcListener` listens on its `port`, and serves the services declared in its `proto`, one route for each method: a route's `method` names it as `<package>.<Service>/<Method>`. A method of a service it serves that no route serves is answered `UNIMPLEMENTED`. Each call is handled in an execution of its own, as an HTTP request is, with these in scope:
+
+- `request`: the request message.
+- `metadata`: the call's metadata, gRPC's headers, by lower-case name, such as `metadata["x-request-id"]`.
+- `session`, `workflow`, `agent` and `vars`, as for an HTTP request.
+
+A route's `Handlers` answer its calls, as an HTTP route's do ([Handlers](#handlers)): each runs its workflow or agent, with `params` from the call, and the first of its `Responders` whose `condition` holds, or that has none, answers. When none of a handler's responders answers, the next handler runs. A responder answers `OK`, with its `body` as the response message, unless it gives another `code`, with a `message` for the client:
+
+```text
+Responders
+  Responder(unknown)
+    condition = {{ workflow.unknown.length > 0 }}
+    code = "FAILED_PRECONDITION"
+    message = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+  Responder(quoted)
+    body
+      totalCents = {{ workflow.totalCents }}
+      currency = "EUR"
+    metadata
+      x-served-by = "catalog"
+```
+
+A `body` must fit the method's response type, and gRPC sends one only with `OK`. `metadata` is sent as the response's headers with `OK`, and as its trailers with another status. Choose a status as gRPC's documents describe them ([Status codes of gRPC](reference.md#status-codes-of-grpc)): `NOT_FOUND` for what doesn't exist, `FAILED_PRECONDITION` for a system not in the state the call needs, `ALREADY_EXISTS`, `PERMISSION_DENIED`, and so on.
+
+The listener answers some calls itself, with a message that names only the status:
+
+- **`INVALID_ARGUMENT`**, `Invalid argument`, to a call whose request message can't be read, or whose parameters can't be mapped, or don't fit the workflow's `Params`. Nothing runs.
+- **`UNIMPLEMENTED`**, `Method not implemented`, to a call of a method that no route serves.
+- **`INTERNAL`**, `Internal error`, to a call whose workflow or `store` failed, that no handler answered, or whose responder gave a body that doesn't fit.
+
+What went wrong is in the app log, never in the answer. A responder of the listener, in its own `Responders`, replaces one of these answers, named by its id: `invalid-argument`, `unimplemented` or `internal`. It keeps the status unless it gives a `code`:
+
+```text
+GrpcListener(catalog)
+  …
+  Responders
+    Responder(invalid-argument)
+      message = "Give the product's SKU"
+```
+
+A `Session` adds attributes to the session of each call, from `request` and `metadata`, as an HTTP listener's does from the request: `requestId = {{ metadata["x-request-id"] }}` puts the caller's id of the call in every record of it. Each call ends with an event in the app log, `request.completed`, `request.unmatched`, `request.rejected`, `request.failed` or `request.cancelled`, with the status it was answered with ([GrpcListener events](reference.md#grpclistener-events)).
+
+When the service stops, the listener takes no more calls, and lets those in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, after which it cancels them. A call whose client goes away, or whose deadline passes, gets no answer, and ends as `request.cancelled`; its workflow still runs to its end.
+
+### Checking calls with handlers
+
+A check that every route needs, such as a caller's token, is a handler of the listener, in its own `Handlers`, with an id. It runs only where a route refers to it, as `Handler(@check-token)`, before the route's own handler, and answers a call that doesn't pass; one that does goes on to the next handler. Its `store` keeps what the handlers after it need in `vars`, and a responder of the listener with an id of your own, such as `unauthenticated`, is one that handlers reuse, as `Responder(@unauthenticated)`:
+
+```text
+GrpcListener(catalog)
+  …
+  Handlers
+    Handler(check-token)
+      Workflow(@check-token)
+        params
+          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
+
+      // What the handlers after this one need, kept in vars.
+      store
+        customerId = {{ workflow.customerId }}
+
+      Responders
+        Responder(@unauthenticated)
+
+  Responders
+    Responder(unauthenticated)
+      condition = {{ !vars.customerId }}
+      code = "UNAUTHENTICATED"
+      message = "A valid bearer token is required"
+
+  Routes
+    Route(get-product)
+      method = "shop.v1.Catalog/GetProduct"
+
+      Handlers
+        Handler(@check-token)
+        Handler
+          Workflow(@find-product)
+            params
+              sku = {{ request.sku }}
+              customerId = {{ vars.customerId }}
+
+          Responders
+            Responder
+              body = {{ workflow.product }}
+```
+
+A handler that only checks the call, without a workflow, has only `Responders`, such as one that refuses a call without a request id with `condition = {{ !metadata["x-request-id"] }}` and `code = "INVALID_ARGUMENT"`. The `.proto` already checks every request message, so a gRPC handler has no validators.
+
+### Health, reflection and TLS
+
+- **Health.** The listener serves [gRPC's health service](https://github.com/grpc/grpc/blob/master/doc/health-checking.md), which says `SERVING` while the listener is started, and `NOT_SERVING` once it stops. Kubernetes' gRPC probes ask it: `grpc: { port: 50051 }` in a probe. `health = false` turns it off.
+- **Reflection.** With `reflection = true`, the listener describes the services it serves, so that tools such as grpcurl and Postman can call them without the `.proto`. It describes them to whoever can reach the port, so it is off by default: turn it on where the port isn't public, or the contract is.
+- **TLS.** With `tlsCert` and `tlsKey`, the listener serves TLS, as a gRPC server across a network should. With `tlsCa` and `requireClientCert = true` too, it takes only clients with a certificate that `tlsCa` signed: mutual TLS. Read the certificates from files, as `%file("certs/server.pem")%`, and the key from a secret, in the project's `Config`, as `grpc_tls_key = %secret(GRPC_TLS_KEY)%`.
+
+```text
+GrpcListener(catalog)
+  Config
+    port = 50051
+    proto = %file("catalog.proto")%
+    tlsCert = %file("certs/server.pem")%
+    tlsKey = {{ config.grpc_tls_key }}
+    tlsCa = %file("certs/clients-ca.pem")%
+    requireClientCert = true
+```
+
+### Calling methods
+
+A `GrpcConnector` calls the methods of one `service`, at its `address`, as `host:port`. A `ConnectorStep` names the `method`, and gives the request message as `body`:
+
+```text
+ConnectorStep(product)
+  connector = @catalog-client
+  options
+    method = "GetProduct"
+    body
+      sku = {{ params.sku }}
+    metadata
+      x-request-id = {{ params.requestId }}
+    timeout = 2000
+```
+
+The step stores the server's answer, whatever its status: `code`, the status, such as `OK` or `NOT_FOUND`; `message`, the status's message; `body`, the response message, with `OK`, and `null` with any other status; and `metadata`, the response's metadata. So a later step reads `state.product.body.name`. A status other than `OK` doesn't fail the step, any more than an HTTP response with status 404 does: the workflow decides what it means. Here, a product the catalogue doesn't have gives the result `{ product: null }`, and any other status is an internal error:
+
+```text
+Workflow(show-product)
+  …
+  Result
+    product:
+      nullable = true
+      name: string
+    resolver = {{ state.product.code === "OK" ? { product: { name: state.product.body.name } } : { product: null } }}
+
+  Steps
+    ConnectorStep(product)
+      …
+
+    // The catalogue answers OK, or NOT_FOUND for a product it doesn't have.
+    AssertStep(answered)
+      condition = {{ ["OK", "NOT_FOUND"].includes(state.product.code) }}
+      message = "The catalogue must answer OK or NOT_FOUND"
+      data
+        code = {{ state.product.code }}
+```
+
+Only a call that gets no answer fails the step: with `GRPC_UNAVAILABLE` when the server can't be reached, after the retries there are; `GRPC_DEADLINE_EXCEEDED` when its deadline passes; and `GRPC_CANCELLED` when the service stops while it's going.
+
+- **Metadata.** `Config.metadata` is sent with every call, such as a token: `authorization = {{ "Bearer " + config.catalog_token }}`. A step's `metadata` adds to it, and replaces the connector's of the same names.
+- **Deadlines.** Each call has a deadline, `Config.timeout` milliseconds, 30000 by default, or the step's own `timeout`, which the server sees too: a call that takes longer fails with `GRPC_DEADLINE_EXCEEDED`.
+- **Retries.** A call that ends `UNAVAILABLE`, when the server couldn't take it, is tried again, up to `Config.retryCount` times, 2 by default, but only of a method that its `.proto` marks safe to call twice, with `option idempotency_level = NO_SIDE_EFFECTS;`, or `IDEMPOTENT`. Any other call is never tried again, since whether the server did what it asked isn't known.
+- **TLS** is on unless `tls = false`, with the server's certificate checked against the authorities Node.js trusts, or `tlsCa`. `tls = false` suits a server on the same host or a private network only, since metadata, often a credential, go unencrypted. `tlsCert` and `tlsKey` give the connector a certificate of its own, for a server that asks for one.
+- **Connecting.** The connector connects when the first call needs it, and again when the connection is lost. With `verify = true`, it connects when the service starts, and a server it can't reach stops the start.
+
+To test a workflow that calls a service, mock its connector: a mock's `Call` gives the `response` the step stores, its `code`, `OK` if you leave it out, `message`, `body` and `metadata`, such as `code = "NOT_FOUND"` for a product the service doesn't have; or an `error` with a code, such as `GRPC_UNAVAILABLE`, for a call that gets no answer. To test a route, send its listener a call, with its `method`, `body` and `metadata`, and check the answer, its `code`, `message` and `body`, without a port ([Testing a listener](testing.md#testing-a-listener)).
+
+### Serving gRPC on several instances
+
+Every instance of a service runs its `GrpcListener`, and so does every one of its [workers](#running-on-several-workers), each connection reaching one of them, as for HTTP. A gRPC client keeps its connection open, and sends all its calls on it, so they all reach the worker and the instance that its connection reached. A load balancer that shares out connections, rather than calls, leaves a busy client on one instance: use one that knows HTTP/2, and shares out calls, or have the clients balance their calls, as gRPC's clients can.
 
 ## Agents
 

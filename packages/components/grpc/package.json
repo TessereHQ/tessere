@@ -1,0 +1,50 @@
+{
+  "name": "@tessere/grpc",
+  "version": "0.1.0",
+  "description": "gRPC for Tessere's gRPC listener and connector: services from .proto files, messages as values, credentials, status codes and failures.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "grpc",
+    "protobuf"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/grpc#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/grpc"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@grpc/grpc-js": "^1.14.7",
+    "@grpc/proto-loader": "^0.8.1",
+    "@grpc/reflection": "^1.0.4",
+    "@tessere/core": "^0",
+    "protobufjs": "^7.6.6"
+  }
+}

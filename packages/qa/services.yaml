@@ -41,6 +41,8 @@ components:
   - '@tessere/listener-kafka'
   - '@tessere/connector-amqp'
   - '@tessere/listener-amqp'
+  - '@tessere/connector-grpc'
+  - '@tessere/listener-grpc'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

@@ -1,0 +1,233 @@
+// The tests of index.tess: tessere test --path examples/hello-grpc runs them.
+// They need no network. The HTTP API's connector is replaced by a mock,
+// whose calls say what each step must send, and what the catalogue answers:
+// a step whose request no call matches fails, and so does its test. The
+// listener is sent calls as a client would make them, without listening.
+TestSuite
+  description = "The shop's catalogue over gRPC, and the HTTP API that calls it"
+
+  Mocks
+    Connector(@catalog-client)
+      // A request is an example: an object checks only the keys it gives.
+      Call(tea)
+        request
+          method = "GetProduct"
+          body
+            sku = "tea"
+        response
+          body
+            sku = "tea"
+            name = "Earl Grey, 100 g"
+            priceCents = "650"
+
+      Call(quote)
+        request
+          method = "Quote"
+        response
+          body
+            totalCents = "1300"
+            currency = "EUR"
+
+  Test(a-product-is-shown)
+    description = "The API asks the catalogue for the product, and gives its price in euros"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/tea"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          sku = "tea"
+          name = "Earl Grey, 100 g"
+          price = 6.5
+
+  Test(an-order-is-priced)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "tea"
+              quantity = 2
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          total = 13
+          currency = "EUR"
+
+  // The catalogue's NOT_FOUND is its answer, which the step stores: the
+  // test's own call gives it as its response, with its code and message,
+  // and is tried before the suite's.
+  Test(a-product-the-shop-does-not-sell-is-not-found)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            method = "GetProduct"
+            body
+              sku = "kettle"
+          response
+            code = "NOT_FOUND"
+            message = "The shop sells no kettle"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/kettle"
+
+    Expect
+      reply
+        statusCode = 404
+        body
+          code = "NOT_FOUND"
+          message = "Product with SKU kettle not found"
+
+  Test(an-order-of-what-the-shop-does-not-sell-is-refused)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            method = "Quote"
+          response
+            code = "FAILED_PRECONDITION"
+            message = "The shop sells no kettle"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "kettle"
+              quantity = 1
+
+    Expect
+      reply
+        statusCode = 422
+        body
+          code = "NOT_SOLD"
+          message = "The shop sells no kettle"
+
+  Test(an-order-without-lines-is-refused)
+    description = "Its parameters don't hold, so the catalogue isn't called"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines = []
+
+    Expect
+      reply
+        statusCode = 400
+
+  // The listener is sent one call, with its method, its request message and
+  // its metadata: its route's handlers run, and the reply is the answer a
+  // client would get, its code, and its message or its response message.
+  // Each call needs a request id, in its metadata.
+  Test(the-catalogue-gives-a-product)
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/GetProduct"
+        body
+          sku = "tea"
+        metadata
+          x-request-id = "r-1"
+
+    // An int64, such as priceCents, is read as a text.
+    Expect
+      reply
+        code = "OK"
+        body
+          sku = "tea"
+          name = "Earl Grey, 100 g"
+          priceCents = "650"
+
+  Test(the-catalogue-sells-no-kettle)
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/GetProduct"
+        body
+          sku = "kettle"
+        metadata
+          x-request-id = "r-2"
+
+    Expect
+      reply
+        code = "NOT_FOUND"
+        message = "The shop sells no kettle"
+
+  Test(the-catalogue-quotes-an-order)
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/Quote"
+        body
+          lines
+            - sku = "tea"
+              quantity = 2
+            - sku = "pot"
+              quantity = 1
+        metadata
+          x-request-id = "r-3"
+
+    Expect
+      reply
+        code = "OK"
+        body
+          totalCents = "3700"
+          currency = "EUR"
+
+  Test(the-catalogue-refuses-what-it-does-not-sell)
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/Quote"
+        body
+          lines
+            - sku = "tea"
+              quantity = 1
+            - sku = "kettle"
+              quantity = 1
+        metadata
+          x-request-id = "r-4"
+
+    Expect
+      reply
+        code = "FAILED_PRECONDITION"
+        message = "The shop sells no kettle"
+
+  Test(the-catalogue-refuses-an-order-without-lines)
+    description = "The workflow's Params don't hold: INVALID_ARGUMENT, and nothing runs"
+
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/Quote"
+        body
+          lines = []
+        metadata
+          x-request-id = "r-5"
+
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "Invalid argument"
+
+  Test(the-catalogue-refuses-a-call-without-a-request-id)
+    description = "The listener's request-id handler answers, before the route's own handler runs"
+
+    Listener(@catalog)
+      event
+        method = "shop.v1.Catalog/GetProduct"
+        body
+          sku = "tea"
+
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "The call has no x-request-id metadata"

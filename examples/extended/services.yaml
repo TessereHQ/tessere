@@ -7,8 +7,8 @@
 # how it is constructed, is declared in the manifest.yaml of the component's own
 # package, such as packages/components/listener-http/manifest.yaml.
 #
-# This distribution adds the gRPC and OpenAPI listeners and the Splunk sink to
-# the components of the Standard Distribution (packages/tessere/services.yaml).
+# This distribution adds the Splunk sink to the components of the Standard
+# Distribution (packages/tessere/services.yaml).
 
 # The type of a script's root block.
 root: Project
@@ -31,6 +31,8 @@ components:
   - '@tessere/connector-filesystem'
   - '@tessere/connector-kafka'
   - '@tessere/connector-amqp'
+  - '@tessere/connector-grpc'
+  - '@tessere/connector-mcp'
   - '@tessere/listener-http'
   - '@tessere/listener-grpc'
   - '@tessere/listener-openapi'

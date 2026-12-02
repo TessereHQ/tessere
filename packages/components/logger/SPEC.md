@@ -286,6 +286,13 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `call.completed` | debug | The broker has the step's messages                           | `address`, `messageId` of the first message, `count`, `duration` |
 | `call.failed`    | warn  | A step's send failed, or the broker didn't settle it in time | `address`, `code`, `condition`, `error`, `duration`              |
 
+**`GrpcConnector`** (`@tessere/connector-grpc`), a draft of [the gRPC proposal](../../../docs/proposals/grpc.md). One for each step that calls. Each names the `method`, as the step does. None holds a message or metadata.
+
+| Event            | Level | When                                                                          | Data                                                                    |
+| ---------------- | ----- | ----------------------------------------------------------------------------- | ----------------------------------------------------------------------- |
+| `call.completed` | debug | The server answered the call, with any status (CONN-009)                      | `method`, `code`, the status, `attempts` when more than one, `duration` |
+| `call.failed`    | warn  | The call got no answer, or its request couldn't be made, or its response read | `method`, `code`, `status`, `error`, `duration`                         |
+
 **`Agent`** (`@tessere/agent`). An agent's own events are named for agents; the workflows it calls as tools emit their own.
 
 | Event               | Level | When                                                                                                                   | Data                                                             |
@@ -363,11 +370,23 @@ The reasons a request fails: `validator`, a validator's condition could not be e
 | `message.rejected`  | error | It can't be handled as it is: a mistake in the script, or a message it can't take      | `reason`: `format`, `condition`, `mapping` or `parameters`; `problems`; `action`: `reject` or `skip` |
 | `message.failed`    | error | Its workflow or agent failed for the last time, under `reject` or `skip`               | `reason`: `workflow` or `agent`; `attempts`; `action`; `duration`                                    |
 
+**`GrpcListener`** (`@tessere/listener-grpc`), a draft of [the gRPC proposal](../../../docs/proposals/grpc.md). Each call that reaches it ends in exactly one of `request.completed`, `request.unmatched`, `request.rejected`, `request.failed` and `request.cancelled`, with its `duration`, and, but for `request.cancelled`, its `code`, the status it was answered with. All of them carry `method`, and those of a call a route serves `route`, and, but for `request.received`, `handler`, if it has an id, and `workflow` or `agent`, what that handler called. None holds a message or metadata, and none of their fields is public: no client follows the run. Calls of the health service and of reflection give none.
+
+| Event               | Level | When                                                                       | Further data                                                                                                      |
+| ------------------- | ----- | -------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | warn  | The session mapping failed, did not give an object, or gave `id` (EXC-004) | `error`. Emitted first                                                                                            |
+| `request.received`  | debug | A route took the call, before its handlers run                             |                                                                                                                   |
+| `request.completed` | info  | A handler's responder answered, with any status                            | `responder`                                                                                                       |
+| `request.unmatched` | info  | No route serves the method: answered `UNIMPLEMENTED`                       | `responder`, when the listener's answered                                                                         |
+| `request.rejected`  | info  | Answered `INVALID_ARGUMENT`                                                | `reason`: `decoding`, `mapping` or `parameters`; `problems`; `responder`                                          |
+| `request.failed`    | error | Answered `INTERNAL`                                                        | `reason`: `workflow`, `agent`, `store`, `responder`, `response` or `internal`; `error` or `problems`; `responder` |
+| `request.cancelled` | info  | The client went away, or the deadline passed, before it was answered       |                                                                                                                   |
+
 A client that follows a run (RSP-004) sees an event only where the script names it, and only with the fields its manifest marks public: the component SPECs list them. `request.completed` and `request.failed` carry `streamed: true` for a request answered with a stream. The HTTP listener's events name an agent a handler called as `agent`, beside `workflow`, and `request.failed` has the reason `agent` for an agent that failed.
 
 `Project`, `Config`, `Route`, `Handler`, `HttpResponder`, `AgentStep`, `PromptStep`, the other step types and the sinks emit no events of their own.
 
-What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`. The AMQP listener and connector add their connection, lost and restored, the links the broker detached and attached again, and, for the listener, the error behind a `message.retried` with reason `internal`.
+What stays in the system log, from what components write today: the service and its listeners starting and stopping, a port that cannot be opened, requests closed and scheduled runs still going after the drain timeout, a listener that fails to stop, a sink that fails, and the error behind a `request.failed` with reason `internal`. The Kafka listener adds the partitions the group assigns and revokes, offsets it could not commit, dead letters it could not send, what Kafka's client reports, and the error behind a `message.retried` with reason `internal`. The AMQP listener and connector add their connection, lost and restored, the links the broker detached and attached again, and, for the listener, the error behind a `message.retried` with reason `internal`. The gRPC listener adds the services it serves when it starts, calls cancelled after the drain timeout, and the error behind a `request.failed` with reason `internal`; the gRPC connector, a warning when it sends its metadata unencrypted.
 
 ## 7. App log
 

@@ -19,6 +19,9 @@
       "path": "../components/connector-filesystem"
     },
     {
+      "path": "../components/connector-grpc"
+    },
+    {
       "path": "../components/connector-http"
     },
     {
@@ -52,10 +55,16 @@
       "path": "../components/expression-mustache"
     },
     {
+      "path": "../components/grpc"
+    },
+    {
       "path": "../components/listener-amqp"
     },
     {
       "path": "../components/listener-filesystem"
+    },
+    {
+      "path": "../components/listener-grpc"
     },
     {
       "path": "../components/listener-http"

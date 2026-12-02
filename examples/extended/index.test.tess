@@ -28,6 +28,7 @@ TestSuite
     MONGODB_URI = "mongodb://unused"
     KAFKA_PASSWORD = "unused"
     AMQP_PASSWORD = "unused"
+    STOCK_SERVICE_TOKEN = "unused"
     // A directory that doesn't exist: the filesystem listener is never
     // started, so it never looks.
     FILES_ROOT = "/tmp/tessere-tests-never-read"
@@ -618,6 +619,129 @@ TestSuite
         route = "order-returned"
         outcome = "failed"
         action = "requeue"
+
+  // A workflow that calls a gRPC service: the mock's call is an example of
+  // what the step sends, its method, request message and metadata, and its
+  // response what the service answers, the response message as body, which
+  // is checked against what the GrpcConnector declares.
+  Test(reads-the-stock-level)
+    Mocks
+      Connector(@my-stock-service)
+        Call
+          times = 1
+          request
+            method = "GetStock"
+            body
+              sku = "green-tea"
+          response
+            body
+              sku = "green-tea"
+              available = "12"
+              countedAt = "2026-12-01T06:00:00Z"
+
+    Workflow(@stock-level)
+      params
+        sku = "green-tea"
+
+    Expect
+      result
+        sku = "green-tea"
+        available = 12
+        countedAt = "2026-12-01T06:00:00Z"
+
+  // A status other than OK is the service's answer, which the step stores:
+  // the mock's call gives it as its response, with its code and message.
+  Test(a-product-the-warehouse-does-not-stock)
+    Mocks
+      Connector(@my-stock-service)
+        Call
+          response
+            code = "NOT_FOUND"
+            message = "No such product"
+
+    Workflow(@stock-level)
+      params
+        sku = "kettle"
+
+    Expect
+      result
+        sku = "kettle"
+        available = 0
+        countedAt = null
+
+  // A call that gets no answer, as from a service that can't be reached,
+  // fails its step: the mock's call gives the error, with the connector's
+  // code for it.
+  Test(the-stock-service-cannot-be-reached)
+    Mocks
+      Connector(@my-stock-service)
+        Call
+          error
+            code = "GRPC_UNAVAILABLE"
+            message = "No connection established"
+
+    Workflow(@stock-level)
+      params
+        sku = "green-tea"
+
+    Expect
+      outcome = "failed"
+      error
+        code = "GRPC_UNAVAILABLE"
+
+  // A gRPC listener: the test sends it one call, with its method, its
+  // request message and its metadata, and the reply is the answer a client
+  // would get: its code, and its message, or, with OK, its response
+  // message. Nothing listens, so no port is opened.
+  Test(quotes-shipping-over-grpc)
+    Listener(@my-grpc-listener)
+      event
+        method = "shop.v1.Shipping/Quote"
+        body
+          weight = 2
+          country = "NL"
+        metadata
+          x-request-id = "r-1"
+          authorization = "Bearer 0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    Expect
+      reply
+        code = "OK"
+        body
+          cost = 6.5
+          currency = "EUR"
+
+  // A country the client didn't set reads as COUNTRY_UNSPECIFIED, which the
+  // workflow's Params refuse: the listener's own responder answers.
+  Test(a-quote-without-a-country-is-refused)
+    Listener(@my-grpc-listener)
+      event
+        method = "shop.v1.Shipping/Quote"
+        body
+          weight = 2
+        metadata
+          authorization = "Bearer 0f8fad5b-d9cb-469f-a165-70867728950e"
+
+    Expect
+      reply
+        code = "INVALID_ARGUMENT"
+        message = "Give the parcel's weight, in kilograms, and a country the shop ships to"
+
+  // The route's first handler, the listener's check-token, answers a call
+  // without a bearer token, with the listener's responder, before the
+  // route's own handler runs.
+  Test(a-quote-without-a-token-is-refused)
+    Listener(@my-grpc-listener)
+      event
+        method = "shop.v1.Shipping/Quote"
+        body
+          weight = 2
+          country = "NL"
+
+    Expect
+      reply
+        code = "UNAUTHENTICATED"
+        message = "Give a bearer token, in the authorization metadata"
 
   // A schedule: the params it gives the workflow it runs, from the day it
   // was due.

@@ -327,7 +327,7 @@ The path can also be a [data URL](https://www.rfc-editor.org/rfc/rfc2397), which
 | `Connector(@id)` in an agent's `Tools` or in `Mocks`                                                                                    | A connector                                                                                                                                                              |
 | `Model(@id)` in `Mocks`                                                                                                                 | A model                                                                                                                                                                  |
 | `Listener(@id)` in a test                                                                                                               | A listener                                                                                                                                                               |
-| `Handler(@id)`, `Validator(@id)`, `Responder(@id)` in an HTTP or OpenAPI listener                                                       | The listener's own handler, validator or responder with that id: not a definition of the project, but a block of the listener's `Handlers`, `Validators` or `Responders` |
+| `Handler(@id)`, `Validator(@id)`, `Responder(@id)` in an HTTP, OpenAPI or gRPC listener                                                 | The listener's own handler, validator or responder with that id: not a definition of the project, but a block of the listener's `Handlers`, `Validators` or `Responders` |
 
 A reference gives the block itself: every reference to a block, and the block, are the same instance. A reference can point to a definition written further down, or in another file. It is a value of its own: it can't be written inside an expression or a string. A reference to nothing, or to a definition of another kind, is `DSL_UNRESOLVED_REFERENCE`, which lists the ids that fit; a plain value where a reference is expected is `DSL_INVALID_VALUE`; a reference where none is taken is `DSL_NOT_ALLOWED`.
 
@@ -395,6 +395,8 @@ Every expression is checked when you validate, and compiled when the service sta
 | A `ScheduleListener`'s `Schedules`                                                       | `config`, `schedule`, `session`                                               |
 | A `FilesystemListener`'s `Session`                                                       | `config`, `file`                                                              |
 | A `FilesystemListener`'s `Watchers`                                                      | `config`, `file`, `session`                                                   |
+| A `GrpcListener`'s `Session`                                                             | `config`, `request`, `metadata`                                               |
+| A `GrpcListener`'s `Handlers`, `Responders` and `Routes`                                 | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars`       |
 | A workflow's `Steps` and `Result`                                                        | `config`, `params`, `state`                                                   |
 | The `Rules` of a workflow's or an agent's `Params`                                       | `config`, `params`                                                            |
 | An agent's `prompt` and `messages`, and the `params` of its `Tools`                      | `config`, `params`                                                            |
@@ -405,24 +407,25 @@ Every expression is checked when you validate, and compiled when the service sta
 | A mock of a workflow or an agent: a `Call`'s `condition` and `result`                    | `config`, `params`, `fixtures`                                                |
 | A mock of a model: a `Reply`'s `condition`                                               | `config`, `request`, `fixtures`                                               |
 
-| Name                                           | What it is                                                                                                                                        |
-| ---------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`                                       | The project's `Config`: every key, by name                                                                                                        |
-| `process`                                      | What the distribution gives about the process that runs the service, such as `process.cpus` ([Config](#process))                                  |
-| `request`                                      | The incoming request ([Route](#route) describes an HTTP request); in a mock, the request it is called with                                        |
-| `schedule`                                     | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                                                                        |
-| `file`                                         | The file that changed, and how ([FilesystemListener](#filesystemlistener))                                                                        |
-| `session`                                      | The request's session: its `id`, and what the listener's `Session` gave                                                                           |
-| `workflow`                                     | The result of the last workflow a handler of this request ran; undefined before the first                                                         |
-| `agent`                                        | The result of the last agent a handler of this request ran; undefined before the first. A workflow's run doesn't change it                        |
-| `vars`                                         | What the handlers of this request stored with `store`; an empty object before the first                                                           |
-| `errors`                                       | What a [Validator](#validator)'s parts, or an `OpenApiListener`'s document, found wrong with the request; undefined when a `condition` refused it |
-| `event`                                        | The event a [Stream](#stream) or a `Progress` is about to send, for an [Event](#event) block                                                      |
-| `params`                                       | The workflow's or the agent's parameters, with defaults applied; in a mock, the parameters it is called with                                      |
-| `state`                                        | The value of each step that has run so far, under the step's id ([What each step stores](#what-each-step-stores))                                 |
-| `log`                                          | The log record being written, with `log.workflow`, the workflow and step it belongs to ([Logger](#logger))                                        |
-| `fixtures`                                     | A test's [fixtures](testing.md#fixtures): those of its file, its suites and itself, by name                                                       |
-| `outcome`, `result`, `value`, `reply`, `error` | What a test's call gave ([Expect](#expect))                                                                                                       |
+| Name                                           | What it is                                                                                                                                                                   |
+| ---------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`                                       | The project's `Config`: every key, by name                                                                                                                                   |
+| `process`                                      | What the distribution gives about the process that runs the service, such as `process.cpus` ([Config](#process))                                                             |
+| `request`                                      | The incoming request ([Route](#route) describes an HTTP request), or a gRPC call's request message ([GrpcListener](#grpclistener)); in a mock, the request it is called with |
+| `metadata`                                     | A gRPC call's metadata, by lower-case name ([GrpcListener](#grpclistener))                                                                                                   |
+| `schedule`                                     | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                                                                                                   |
+| `file`                                         | The file that changed, and how ([FilesystemListener](#filesystemlistener))                                                                                                   |
+| `session`                                      | The request's session: its `id`, and what the listener's `Session` gave                                                                                                      |
+| `workflow`                                     | The result of the last workflow a handler of this request ran; undefined before the first                                                                                    |
+| `agent`                                        | The result of the last agent a handler of this request ran; undefined before the first. A workflow's run doesn't change it                                                   |
+| `vars`                                         | What the handlers of this request stored with `store`; an empty object before the first                                                                                      |
+| `errors`                                       | What a [Validator](#validator)'s parts, or an `OpenApiListener`'s document, found wrong with the request; undefined when a `condition` refused it                            |
+| `event`                                        | The event a [Stream](#stream) or a `Progress` is about to send, for an [Event](#event) block                                                                                 |
+| `params`                                       | The workflow's or the agent's parameters, with defaults applied; in a mock, the parameters it is called with                                                                 |
+| `state`                                        | The value of each step that has run so far, under the step's id ([What each step stores](#what-each-step-stores))                                                            |
+| `log`                                          | The log record being written, with `log.workflow`, the workflow and step it belongs to ([Logger](#logger))                                                                   |
+| `fixtures`                                     | A test's [fixtures](testing.md#fixtures): those of its file, its suites and itself, by name                                                                                  |
+| `outcome`, `result`, `value`, `reply`, `error` | What a test's call gave ([Expect](#expect))                                                                                                                                  |
 
 The names are read-only ([JavaScript](#javascript) says what that means). Three mistakes are found when you validate:
 
@@ -951,6 +954,11 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [AmqpListener](#amqplistener)                                                                                                | `@tessere/listener-amqp`                                  | `Project`                                                                             | Required                                                       |
 | [Route](#routes-of-an-amqplistener)                                                                                          | `@tessere/listener-amqp`                                  | `AmqpListener.Routes`                                                                 | Required                                                       |
 | `Workflow(@id)`, `Agent(@id)`: an AMQP route's [call](#routes-of-an-amqplistener)                                            | `@tessere/listener-amqp`                                  | An `AmqpListener`'s `Route`                                                           | A reference: the workflow or agent it calls                    |
+| [GrpcListener](#grpclistener)                                                                                                | `@tessere/listener-grpc`                                  | `Project`                                                                             | Required                                                       |
+| [Route](#routes-of-a-grpclistener)                                                                                           | `@tessere/listener-grpc`                                  | `GrpcListener.Routes`                                                                 | Required                                                       |
+| [Handler](#handlers-of-a-grpclistener)                                                                                       | `@tessere/listener-grpc`                                  | `GrpcListener.Handlers`, a `GrpcListener`'s `Route.Handlers`                          | Required in the listener's `Handlers`, optional in a route     |
+| `Workflow(@id)`, `Agent(@id)`: a gRPC handler's [call](#handlers-of-a-grpclistener)                                          | `@tessere/listener-grpc`                                  | A `GrpcListener`'s `Handler`                                                          | A reference: the workflow or agent it calls                    |
+| [Responder](#responders-of-a-grpclistener)                                                                                   | `@tessere/listener-grpc`                                  | `GrpcListener.Responders`, a `GrpcListener`'s `Handler.Responders`                    | Required in the listener's `Responders`, optional in a handler |
 | [HttpConnector](#httpconnector)                                                                                              | `@tessere/connector-http`                                 | `Project`                                                                             | Required                                                       |
 | [OpenApiConnector](#openapiconnector)                                                                                        | `@tessere/connector-openapi`                              | `Project`                                                                             | Required                                                       |
 | [McpConnector](#mcpconnector)                                                                                                | `@tessere/connector-mcp`                                  | `Project`                                                                             | Required                                                       |
@@ -962,6 +970,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Query](#queries-of-a-mongodbconnector)                                                                                      | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                                            | Required                                                       |
 | [KafkaConnector](#kafkaconnector)                                                                                            | `@tessere/connector-kafka`                                | `Project`                                                                             | Required                                                       |
 | [AmqpConnector](#amqpconnector)                                                                                              | `@tessere/connector-amqp`                                 | `Project`                                                                             | Required                                                       |
+| [GrpcConnector](#grpcconnector)                                                                                              | `@tessere/connector-grpc`                                 | `Project`                                                                             | Required                                                       |
 | [Workflow](#workflow)                                                                                                        | `@tessere/workflow`                                       | `Project`                                                                             | Required                                                       |
 | [DataStep](#datastep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
 | [HaltStep](#haltstep)                                                                                                        | `@tessere/workflow`                                       | `Workflow.Steps`, `BundleStep.Steps`                                                  | Required                                                       |
@@ -3136,6 +3145,167 @@ What an address means is the broker's, so a script names addresses as its broker
 
 RabbitMQ needs its names percent-encoded in an address: the routing key `order/123` is `/exchanges/shop/order%2F123`. An address can come from [Config](#config), as `address = {{ config.amqp.orders }}`, so that one script runs on more than one broker.
 
+### GrpcConnector
+
+Calls the unary methods of one service of a [gRPC](https://grpc.io) server, as its `.proto` files declare them, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/grpc.md). [Manifest](../packages/components/connector-grpc/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute        | Value                                                                                                                                                                             | Required | Default   | Expression |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `address`        | String: the server, as `host:port`, or any target gRPC takes, such as `dns:///stock.internal:443`                                                                                 | Yes      |           | At start   |
+| `proto`          | The text of the service's `.proto` file, read with `%file("stock.proto")%`, or a list of them, for a file that imports others ([Messages of gRPC calls](#messages-of-grpc-calls)) | Yes      |           | —          |
+| `service`        | String: the service it calls, with its package, such as `stock.v1.Inventory`                                                                                                      | Yes      |           | At start   |
+| `tls`            | Boolean: whether it connects with TLS, checking the server's certificate                                                                                                          |          | `true`    | At start   |
+| `tlsCa`          | The certificate of the authority to trust, in PEM. Without it, the authorities Node.js trusts                                                                                     |          |           | At start   |
+| `tlsCert`        | The client's certificate, in PEM, with `tlsKey`, for a server that asks for one                                                                                                   |          |           | At start   |
+| `tlsKey`         | The private key of `tlsCert`, in PEM, from a secret: `%secret(NAME)%`                                                                                                             |          |           | At start   |
+| `serverName`     | String: the name the server's certificate must hold, in place of the address's host, and the authority each call names                                                            |          |           | At start   |
+| `metadata`       | An object: metadata for every call, by name ([Metadata of gRPC calls](#metadata-of-grpc-calls)), such as `authorization = {{ "Bearer " + config.stock.token }}`                   |          |           | At start   |
+| `timeout`        | Integer, milliseconds, 1 or more: each call's deadline, which the server sees too                                                                                                 |          | `30000`   | At start   |
+| `retryCount`     | Integer, 0 or more: how many times a call that ended `UNAVAILABLE` is tried again, of a method that is safe to repeat (below)                                                     |          | `2`       | At start   |
+| `retryDelay`     | Integer, milliseconds, 0 or more, before the first retry; each retry after it waits twice as long as the one before                                                               |          | `200`     | At start   |
+| `maxMessageSize` | Integer, bytes, 1 or more: the largest response message it takes                                                                                                                  |          | `4194304` | At start   |
+| `verify`         | Boolean: whether it connects when the service starts, so that a server it can't reach within `timeout` stops it. Without it, the first call connects                              |          | `false`   | At start   |
+
+A [ConnectorStep](#connectorstep)'s `options`, each of which may be an expression, evaluated each time the step runs:
+
+| Field      | Value                                                                                                                                   | Required |
+| ---------- | --------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `method`   | String: the name of a unary method of the connector's service, such as `GetStock`                                                       | Yes      |
+| `body`     | The request message, by the JSON names of its fields ([Messages of gRPC calls](#messages-of-grpc-calls)). Without it, the empty message |          |
+| `metadata` | An object: metadata for this call, whose names replace the connector's                                                                  |          |
+| `timeout`  | Integer, milliseconds, 1 or more: this call's deadline, in place of the connector's                                                     |          |
+
+It stores the server's answer, whatever its status:
+
+| Field      | Value                                                                                                                 |
+| ---------- | --------------------------------------------------------------------------------------------------------------------- |
+| `code`     | The status the call ended with, such as `"OK"` or `"NOT_FOUND"` ([Status codes of gRPC](#status-codes-of-grpc))       |
+| `message`  | The status's message, as the server gave it with a status other than `OK`. `""` with `OK`                             |
+| `body`     | With `OK`, the response message, by the JSON names of its fields. `null` with any other status                        |
+| `metadata` | The response's headers and trailers, together, by lower-case name ([Metadata of gRPC calls](#metadata-of-grpc-calls)) |
+
+```text
+GrpcConnector(stock)
+  Config
+    address = {{ config.stock.address }}
+    proto = %file("stock.proto")%
+    service = "stock.v1.Inventory"
+    metadata
+      authorization = {{ "Bearer " + config.stock.token }}
+
+Workflow(stock-level)
+  …
+  Steps
+    ConnectorStep(stock)
+      connector = @stock
+      options
+        method = "GetStock"
+        body
+          sku = {{ params.sku }}
+        timeout = 2000
+```
+
+- **The request** is checked against the method's request type before anything is sent: a field the type doesn't have, or a value of the wrong kind, fails the step with `GRPC_INVALID_REQUEST`, naming each problem by its path, such as `body.items[0].quantity`, and never the value. So does a method the service doesn't have, whose error lists those it has, and a streaming method.
+- **A status other than `OK`**, such as `NOT_FOUND`, is the server's answer, as an HTTP response with status 404 is, and doesn't fail the step: the step stores it, with `body = null`, so that the workflow decides what it means, with a [condition](#conditions-on-steps) on `state.stock.code`, or in its `Result`'s `resolver` (CONN-009).
+- **No answer.** A call that ends `UNAVAILABLE`, when the server can't be reached or the connection drops, `DEADLINE_EXCEEDED`, when its deadline passes, or `CANCELLED`, when the service stops while it's going, got no answer, and fails the step with `GRPC_` and the status's name, and a message that names the connector and the method, with the status's message. The error holds the status's name as `status` too. A server that answers with one of these statuses itself is taken the same way.
+- **Retries.** A call that ends `UNAVAILABLE`, which says that the server didn't take it, is tried again, up to `retryCount` times, but only of a method that the `.proto` marks safe to repeat, with `option idempotency_level = IDEMPOTENT` or `NO_SIDE_EFFECTS`. No other status is tried again, and no call of another method, since whether the server did what it asked isn't known. Each attempt has its own deadline.
+- **The trace.** With [telemetry](#telemetry) on, each call carries the trace of its step on, in its metadata `traceparent` and `tracestate`, which take the place of any that the step or the connector gives. A [GrpcListener](#grpclistener) that serves the call continues the trace.
+- **The channel** connects when the first call needs it, or when the service starts, with `verify`, and again when it is lost. When the service stops, the connector closes it, and the calls still going fail with `GRPC_CANCELLED`.
+- **TLS** is on unless `tls = false`, with the server's certificate checked against `tlsCa`, or the authorities Node.js trusts, and against the address's host, or `serverName`. Without it, metadata travel unencrypted: a connector with `metadata` of its own, often a credential, and `tls = false` says so with a warning in the system log when the service starts.
+- **Streaming methods** are not available yet: a step that names one fails with `GRPC_INVALID_REQUEST`.
+
+The error a step fails with has one of these codes. Its message names the connector and the method, never a message, metadata or a setting such as a token.
+
+| Code                     | When                                                                                                                   |
+| ------------------------ | ---------------------------------------------------------------------------------------------------------------------- |
+| `GRPC_INVALID_REQUEST`   | The `options` aren't a call it can make, such as a `body` that doesn't fit the method's request type. Nothing was sent |
+| `GRPC_UNAVAILABLE`       | The server couldn't be reached, or the connection dropped, after the retries there are                                 |
+| `GRPC_DEADLINE_EXCEEDED` | The call's deadline passed                                                                                             |
+| `GRPC_CANCELLED`         | The service stopped while the call was going                                                                           |
+| `GRPC_INVALID_RESPONSE`  | The response isn't a message of the method's response type                                                             |
+| `GRPC_UNKNOWN`           | Anything else                                                                                                          |
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                   | How it shows                                                                                                                                                              |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tessere validate`      | A missing id, `address`, `proto` or `service`; an expression in `proto`; an unknown entry or field of `options`; a literal of the wrong type or out of range, such as `timeout = 0`; `options` without `method` | `DSL_` diagnostics                                                                                                                                                        |
+| When the service starts | `.proto` files that can't be read, or that don't declare `service`; metadata that can't be sent; TLS settings that don't go together                                                                            | `Cannot build GrpcConnector 'stock' at index.tess:4:3: GrpcConnector 'stock': the .proto files declare no service 'stock.v1.Inventry'. They declare 'stock.v1.Inventory'` |
+|                         | With `verify`, a server it can't reach within `timeout`                                                                                                                                                         | `Cannot build GrpcConnector 'stock' at index.tess:4:3: GrpcConnector 'stock' can't connect to stock.internal:443 within 30000 ms: …`                                      |
+| When a step runs        | `options` that can't be sent, a method the service doesn't have, and a call that gets no answer                                                                                                                 | The step fails with one of the codes above                                                                                                                                |
+
+Its events are in [GrpcConnector events](#grpcconnector-events).
+
+#### Messages of gRPC calls
+
+A [GrpcListener](#grpclistener) and a [GrpcConnector](#grpcconnector) read their services from `.proto` files, which `proto` holds as text, as `%file("orders.proto")%` reads one, and never as an expression, so that they are the same on every start. A file that imports others takes them all, as a list: `proto = [%file("orders.proto")%, %file("common.proto")%]`. An `import` finds what it imports by the types it names, not by the file's name, so the files' names don't matter. Protocol Buffers' own files, such as `google/protobuf/timestamp.proto`, are always there.
+
+A message is a value of the script, as [Protocol Buffers' JSON mapping for proto3](https://protobuf.dev/programming-guides/json/) has it: what a listener's `request` holds and a responder's `body` gives, and what a connector's step sends as `body` and stores as `body`.
+
+| Field                                              | Value                                                                                                                                                                                              |
+| -------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| A message                                          | An object, by the JSON names of its fields: their `json_name`, or their names in lower camel case, such as `customerId` for `customer_id`. Writing takes the names as the `.proto` writes them too |
+| `string`, `bool`                                   | A text, a boolean                                                                                                                                                                                  |
+| `int32`, `uint32`, `sint32`, `fixed32`, `sfixed32` | A number                                                                                                                                                                                           |
+| `int64`, `uint64`, `sint64`, `fixed64`, `sfixed64` | A text of its digits, such as `"650"`, so that none loses its precision: `Number(…)` reads one that is small enough. Written from such a text, or from a number that is a safe integer             |
+| `float`, `double`                                  | A number, or `"NaN"`, `"Infinity"` or `"-Infinity"`. Written from a text of a number too                                                                                                           |
+| `bytes`                                            | A text in Base64                                                                                                                                                                                   |
+| An enum                                            | The name of its value, such as `"NL"`. A number that names none of its values is read as the number                                                                                                |
+| `repeated`                                         | A list                                                                                                                                                                                             |
+| `map<…>`                                           | An object, whose keys are texts, also those of integers and booleans                                                                                                                               |
+| `google.protobuf.Timestamp`                        | A time in RFC 3339, such as `"2026-12-02T10:00:00Z"`                                                                                                                                               |
+| `google.protobuf.Duration`                         | Seconds, such as `"1.5s"`                                                                                                                                                                          |
+| `google.protobuf.Struct`, `Value`, `ListValue`     | An object, any value, a list                                                                                                                                                                       |
+| A wrapper, such as `google.protobuf.StringValue`   | The value it wraps, or `null`                                                                                                                                                                      |
+| `google.protobuf.Empty`                            | `{}`                                                                                                                                                                                               |
+| `google.protobuf.FieldMask`                        | Its paths in lower camel case, with commas between them                                                                                                                                            |
+| `google.protobuf.Any`                              | `{ typeUrl, value }`, its value in Base64                                                                                                                                                          |
+
+- **Reading gives every field**: one that wasn't set as its default, `0`, `""`, `false`, its enum's first value, `[]` or `{}`, and a message that wasn't set as `null`. A field of a `oneof`, or one marked `optional`, is there only when it was set, and a `oneof` gives the JSON name of its field that is set under its own name, such as `payment: "card"`, which writing takes too.
+- **Writing is strict.** A field the type doesn't have, a value of the wrong kind, an integer out of its type's range, bytes that aren't Base64, a name that isn't one of the enum's, two fields of one `oneof`, and `null` in a list or as a map's value are refused, each problem with its path, such as `body.items[0].quantity`, and what it is, such as `a text`, never the value. `null` leaves a field unset; `undefined` and `null` as the whole message give the empty message.
+
+#### Metadata of gRPC calls
+
+Metadata are a call's headers: names and values that a client sends with its request, and a server with its response. A [GrpcListener](#grpclistener) reads a call's as `metadata`, and a [GrpcConnector](#grpcconnector) stores a response's as `metadata`, by lower-case name: a text, or a list of texts for a name given more than once. A name that ends in `-bin` holds bytes, in Base64. gRPC's own, whose names start with `grpc-`, and HTTP/2's, such as `content-type`, `te`, `user-agent` and `host`, are left out.
+
+Metadata to send, a connector's, a step's or a responder's, are an object of names and values. A name is letters, digits, `-`, `_` and `.`, and is sent in lower case; gRPC's own, whose names start with `grpc-`, and HTTP/2's, such as `content-type` and `te`, are refused, since gRPC sets them. A value is a text, or a list of texts, in printable ASCII; under a name that ends in `-bin`, bytes in Base64. `null` and `undefined` leave the name out.
+
+#### Status codes of gRPC
+
+A gRPC call ends with a status: `OK`, or one of sixteen that say what went wrong. A [GrpcListener](#grpclistener)'s responder answers with one, by name, as its `code`, and a [GrpcConnector](#grpcconnector)'s step stores the one its call ended with, as `code`, or fails with `GRPC_` and its name for `CANCELLED`, `DEADLINE_EXCEEDED` and `UNAVAILABLE`, which mean that the call got no answer.
+
+| Number | Name                  | Means                                                                                   |
+| ------ | --------------------- | --------------------------------------------------------------------------------------- |
+| 0      | `OK`                  | The call succeeded                                                                      |
+| 1      | `CANCELLED`           | The caller cancelled it                                                                 |
+| 2      | `UNKNOWN`             | An error that no other status says                                                      |
+| 3      | `INVALID_ARGUMENT`    | The request is wrong, whatever the state of the system                                  |
+| 4      | `DEADLINE_EXCEEDED`   | Its deadline passed before it ended                                                     |
+| 5      | `NOT_FOUND`           | What it asks for doesn't exist                                                          |
+| 6      | `ALREADY_EXISTS`      | What it would create exists                                                             |
+| 7      | `PERMISSION_DENIED`   | The caller may not do it                                                                |
+| 8      | `RESOURCE_EXHAUSTED`  | A quota or a limit is used up, such as the size of a message                            |
+| 9      | `FAILED_PRECONDITION` | The system isn't in the state the call needs, such as a product out of stock            |
+| 10     | `ABORTED`             | A conflict, such as with another call, stopped it: it can be tried again from the start |
+| 11     | `OUT_OF_RANGE`        | It asks for something past an end, such as a page after the last                        |
+| 12     | `UNIMPLEMENTED`       | The server doesn't serve the method                                                     |
+| 13     | `INTERNAL`            | The server failed                                                                       |
+| 14     | `UNAVAILABLE`         | The server can't take the call now: it can be tried again                               |
+| 15     | `DATA_LOSS`           | Data was lost or corrupted                                                              |
+| 16     | `UNAUTHENTICATED`     | The caller didn't say who it is, in a way the server takes                              |
+
+`UNKNOWN`, `DEADLINE_EXCEEDED`, `UNIMPLEMENTED`, `INTERNAL`, `UNAVAILABLE` and `DATA_LOSS` are the server's errors, as OpenTelemetry counts them, and fail the listener's span; the others are the caller's to handle.
+
 ### Workflow
 
 A named, ordered list of steps that takes parameters and returns a result. It takes an id, which handlers, steps, schedules, watchers, tools and tests refer to. [A workflow at a glance](#a-workflow-at-a-glance) shows every entry of a workflow and of each step in its place. [Manifest](../packages/components/workflow/manifest.yaml)
@@ -4509,249 +4679,6 @@ What happens next is the route's `onFailure`:
 - **A fault the script didn't cause**, such as an execution that can't be started, is written to the system log with its error, and reported as a `message.retried` with the reason `internal`. Whatever the route's `onFailure`, the message is handled again from the start after the route's delays, and its partition waits, so that no commit passes it.
 - **A rejection is an error** here, where the HTTP listener's `request.rejected` is `info`: a message's parameters come from its producer, as a request's come from its client, but no producer learns that its message was rejected, while a client gets its `400`.
 
-### TestSuite
-
-The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. A draft, described in [the proposal](proposals/testing.md). [Manifest](../packages/components/test/manifest.yaml)
-
-| Entry                         | Value                                                                                                                                                                                       | Required | Default | Expression |
-| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
-| `description`                 | String. The file's suite's is shown in the report before its path                                                                                                                           |          |         | —          |
-| `env`                         | Strings, by name: the environment variables and secrets the script's placeholders read, the only ones they read. A nested suite's replace those of the suites around it with the same names |          |         | —          |
-| `fixtures`                    | Values by name, literals or files, that the tests of the suite read as `fixtures.<name>`, at any depth. A nested suite's replace those of the suites around it with the same names          |          |         | —          |
-| `Mocks`                       | [Mocks](#mocks) for every test of the suite, at any depth, which add to those around it                                                                                                     |          |         | —          |
-| `Test` and `TestSuite` blocks | [Test](#test) blocks, and suites nested in it, written directly in `TestSuite`, each with an id, in the order they run                                                                      | Yes      |         | —          |
-
-### Test
-
-One test: a call, and what it must give. It takes an id, unique in its file.
-
-| Entry                                            | Value                                                                                                            | Required         | Default | Expression |
-| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------- | ------- | ---------- |
-| `description`                                    | String                                                                                                           |                  |         | —          |
-| `env`                                            | Strings, by name, which replace those of the suites around it with the same names                                |                  |         | —          |
-| `fixtures`                                       | Values by name, which replace those of the suites around it with the same names                                  |                  |         | —          |
-| `Mocks`                                          | [Mocks](#mocks) of its own, whose calls are tried before those of the suites around it, for the same definitions |                  |         | —          |
-| `Workflow(@id)`, `Agent(@id)` or `Listener(@id)` | Its call: see below                                                                                              | Yes, exactly one |         |            |
-| `Expect`                                         | [Expect](#expect): what the call must give. Without it, the call must complete                                   |                  |         |            |
-
-| Call            | Entry    | Value                                                                                                                               | Expression |
-| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `Workflow(@id)` | `params` | The workflow's parameters, checked against its `Params`                                                                             | At start   |
-|                 | `step`   | String: the id of one of its steps, at any depth, to run that step only                                                             | —          |
-|                 | `state`  | The values the steps before `step` would have stored, by their ids                                                                  | At start   |
-| `Agent(@id)`    | `params` | The agent's parameters, checked against its `Params`                                                                                | At start   |
-| `Listener(@id)` | `event`  | Required: the event, of the shape its listener type takes, checked against it ([Testing a listener](testing.md#testing-a-listener)) | At start   |
-
-Every connector and model of the script is replaced in a test, by its mock, or by one that refuses every call; the script's `Logger` is replaced, and no listener starts. Only what the test uses is built.
-
-### Expect
-
-What a test's call must give. Each value is an example: an object checks only the keys it gives, a list its length and each entry, and any other value must be equal.
-
-| Entry          | Value                                                                                                   | Expression |
-| -------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
-| `outcome`      | `completed`, `rejected` or `failed`, and for a step `skipped` or `halted`. `completed` if not given     | —          |
-| `result`       | A workflow's or an agent's result, or a halting step's                                                  | At start   |
-| `value`        | A step's value                                                                                          | At start   |
-| `state`        | The values of the steps that ran, by their ids                                                          | At start   |
-| `reply`        | A listener's reply                                                                                      | At start   |
-| `error`        | The error the call ended with: its `message`, its `code`, and its other fields, such as `problems`      | At start   |
-| `that`         | Boolean: must give `true`. Reads `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
-| `Check` blocks | [Check](#check) blocks, written directly in `Expect`                                                    | —          |
-
-### Check
-
-Compares one value of what a test's call gave with matchers, each of which must hold. It takes an optional id, which names it in the report.
-
-| Entry                                                              | Value                                                                                            | Expression |
-| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------- |
-| `value`                                                            | Required: the value, from `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
-| `equals`                                                           | Equal to it entirely                                                                             | At start   |
-| `like`                                                             | Matches it as an example                                                                         | At start   |
-| `oneOf`                                                            | List: equal to one of its values                                                                 | At start   |
-| `greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual` | Number                                                                                           | At start   |
-| `closeTo`, `tolerance`                                             | Numbers: differs by less than `tolerance`, 0.005 if not given                                    | At start   |
-| `length`                                                           | Integer: the entries of a list, or the characters of a text                                      | At start   |
-| `contains`                                                         | A list's entry, matched as an example, or a text's part                                          | At start   |
-| `matches`                                                          | String: a regular expression that must match the whole text                                      | At start   |
-| `startsWith`, `endsWith`                                           | String                                                                                           | At start   |
-| `type`                                                             | `string`, `number`, `integer`, `boolean`, `object`, `array` or `null`                            | At start   |
-| `defined`                                                          | Boolean: `true` for anything but `undefined`, `false` for `undefined`                            | At start   |
-| `not`                                                              | Matchers, none of which may hold                                                                 | —          |
-
-A matcher given a value of another type fails rather than converts it.
-
-### Mocks
-
-The definitions of the script that a test replaces, by their ids, written directly in `Mocks`.
-
-| Mock             | Entries                                                                                                               |
-| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `Connector(@id)` | `Call` blocks; `tools`, for a connector that offers tools: each with its `name`, `description` and `input`; `replace` |
-| `Workflow(@id)`  | `Call` blocks; `replace`                                                                                              |
-| `Agent(@id)`     | `Call` blocks; `replace`                                                                                              |
-| `Model(@id)`     | `Reply` blocks, one for each time the model is asked, in order                                                        |
-
-A `Call` takes an optional id. Calls are tried in order, and the first that matches, and isn't used up, answers. For the same definition, a test's calls are tried first, then those of each suite around it, from the innermost out, and the file's last. A mock of a connector, a workflow or an agent that says `replace = true` replaces the mocks of the same definition around it instead; a mock of a model always does, since its replies are one conversation. A mock's other entries, such as a connector's `tools`, replace those around it.
-
-| `Call` of a connector | Value                                                                                                   | Expression |
-| --------------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
-| `times`               | Integer: how many times it must be made. Any number of times, none included, if not given               | —          |
-| `request`             | An example of the requests it answers, checked against the connector's request, with every key optional | At start   |
-| `condition`           | Boolean: whether it answers a request. Reads `request`                                                  | Per call   |
-| `response`            | What the connector gives, checked against its response, with its defaults. Reads `request`              | Per call   |
-| `error`               | Instead of a `response`: `message`, and `code` and other fields, which the call fails with              | At start   |
-
-| `Call` of a workflow or an agent | Value                                                                                 | Expression |
-| -------------------------------- | ------------------------------------------------------------------------------------- | ---------- |
-| `times`                          | As for a connector                                                                    | —          |
-| `params`                         | An example of the params it answers, checked against the `Params` of what it replaces | At start   |
-| `condition`                      | Boolean. Reads `params`                                                               | Per call   |
-| `result`                         | What it gives, checked against the `Result` of what it replaces. Reads `params`       | Per call   |
-| `error`                          | Instead of a `result`, as for a connector                                             | At start   |
-
-| `Reply` of a model | Value                                                                                                                | Expression |
-| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------- |
-| `condition`        | Boolean: whether the request, `request`, is as the test expects. A reply whose condition gives `false` fails the run | Per call   |
-| `text`             | String: the model's text                                                                                             | At start   |
-| `answer`           | An answer of the shape of the asker's `Result`, given as structured output                                           | At start   |
-| `calls`            | The tools it asks for: each `tool`, its name, and `input`                                                            | At start   |
-| `stop`             | `max_tokens` or `refusal`                                                                                            | —          |
-| `usage`            | `input` and `output`: the tokens it counts                                                                           | —          |
-
-Every expression of a mock, at start or per call, also reads `fixtures`. A connector that no mock names refuses every call, and so does a model. A mock's failures, a request nothing answers, a call made fewer or more times than `times`, a reply left unused, fail the test.
-
-### Blocks not in the Standard Distribution yet
-
-These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
-
-| Package                      | Blocks                          |
-| ---------------------------- | ------------------------------- |
-| `@tessere/listener-grpc`     | `GrpcListener`, `GrpcResponder` |
-| `@tessere/listener-graphql`  | `GraphqlListener`               |
-| `@tessere/listener-postgres` | `PostgresListener`              |
-| `@tessere/listener-mongodb`  | `MongodbListener`               |
-| `@tessere/connector-grpc`    | `GrpcConnector`                 |
-| `@tessere/connector-graphql` | `GraphqlConnector`              |
-| `@tessere/connector-redis`   | `RedisConnector`                |
-| `@tessere/sink-splunk`       | `SplunkSink`                    |
-
-## Log records
-
-A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:
-
-| Field       | What it holds                                                                                                                                                      |
-| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `timestamp` | When the record was written, ISO 8601 in UTC                                                                                                                       |
-| `level`     | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`                                                                                                               |
-| `stream`    | `system`, the system log, or `app`, the app log                                                                                                                    |
-| `message`   | A message for people                                                                                                                                               |
-| `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details                                       |
-| `component` | The id of the block that reported the record, if known                                                                                                             |
-| `session`   | The request the record belongs to: `id`, which is unique to the request, and beside it what the listener's `Session` gave                                          |
-| `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                                                              |
-| `trace`     | While [telemetry](#telemetry) is on, the trace of the code that wrote the record: its `id`, the `spanId` of the span that was current, and whether it is `sampled` |
-
-A field that doesn't apply is left out, such as `workflow` outside a workflow.
-
-An app record's level is its event's ([Events](#events)). It is written if that level is at or above the level that applies where the event was emitted, which is the first of:
-
-1. the `logLevel` of the step that is running;
-2. the `logLevel` of the workflow;
-3. the `Logger` block's `level`;
-4. the system log's level, `LOG_LEVEL`.
-
-App records go to the `Logger` block's `Sinks`, or without them to the system log's. System records go to the sinks the distribution sets, from `LOG_LEVEL`; a script can't change them.
-
-A `Logger`'s [layout](#logger) replaces these fields by its own, for app records.
-
-## Events
-
-The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component. A client that follows a run, through a [Stream](#stream) or a `Progress` block, gets an event only where the script names it, and only with its **public** fields, marked in bold below; the others are only logged.
-
-### HttpListener events
-
-A request that matches a route first gives `request.received`. Every request the listener handles then ends in exactly one of the outcomes below it. All outcomes have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets. `workflow` stands for `agent` where the handler called an agent.
-
-| Event                 | Level   | When                                                                                                       | Further data                                                                                                                                                                          |
-| --------------------- | ------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `session.unmapped`    | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                                       | `route`, if the request matches one; `method`, `path`, `error`. Comes first. No `statusCode` or `duration`                                                                            |
-| `request.received`    | `debug` | A request matched a route, before its handlers run                                                         | `route`. No `statusCode` or `duration`                                                                                                                                                |
-| `request.completed`   | `info`  | A handler's responder answered the request                                                                 | `route`; `handler` and `responder`, if they have ids; `workflow` or `agent`, what that handler called, if it called one                                                               |
-| `request.unmatched`   | `info`  | No route matches the path (404), or only with another method (405)                                         | `allow`, the list of methods, for a 405; `responder`, if one replaced the response. No `route`                                                                                        |
-| `request.malformed`   | `info`  | The body can't be read: not valid JSON (400), too large (413) or of a type the listener doesn't read (415) | `error`; `responder`, if one replaced the response. No `route`                                                                                                                        |
-| `request.rejected`    | `info`  | A validator refused the request, or a handler can't give its workflow or agent valid parameters (400)      | `route`; `handler`, `validator` and `responder`, if they have ids; `workflow` or `agent`, except for `validation`; `reason`: `validation`, `mapping` or `parameters`; `problems`      |
-| `request.failed`      | `error` | The request was answered with a 500                                                                        | `reason`: `validator`, `workflow`, `agent`, `store`, `responder` or `internal`; and as far as they apply `route`, `handler`, `validator`, `workflow` or `agent`, `responder`, `error` |
-| `request.cancelled`   | `info`  | The client of a stream went away before its run ended; reported when the run has ended                     | `route`, `handler`, `workflow` or `agent`. No `statusCode`                                                                                                                            |
-| `stream.event.failed` | `warn`  | An expression of a `Stream`'s `Event` block failed; nothing was sent for that event                        | `route`; `form`, the block's id; `event`, the event's name; `error`. No `statusCode` or `duration`                                                                                    |
-
-`request.completed`, `request.rejected` and `request.failed` have `streamed: true` when the response had started as a stream.
-
-For `request.rejected`: with reason `validation`, a [Validator](#validator) refused the request and its responder answered, with the status it chose. With the other reasons, the request was answered with 400. `problems` is, for the reason `validation`, each problem's `in`, `name`, `path`, `code` and `message`, and empty when it was the validator's `condition` that didn't hold; for `mapping`, one sentence, the error of the `params` expression; for `parameters`, the problems the workflow or agent found, each with `path`, `code` and `message`, such as `{ "path": "wait", "code": "type", "message": "wait must be an integer" }`.
-
-For `request.failed`: with reason `validator`, a validator's `condition` couldn't be evaluated, and `validator` and `error` say which and why. With reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. The exception is a rule of its `Params` that can't be evaluated: the workflow hasn't started then, and nothing reports the error ([Rules](#rules)). With reason `agent`, `agent` names the agent, which reports the error itself, in `agent.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log. It has no `route` when the failure happened while the response was sent.
-
-### OpenApiListener events
-
-The [HttpListener events](#httplistener-events), each with `operation`, the operationId, beside `route`. `path` is the path as requested, so it includes the `basePath`. The differences per request:
-
-| Event               | Level   | When                                                                                         | Further data                                                                                                                                                                       |
-| ------------------- | ------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `request.rejected`  | `info`  | The request doesn't match its operation (400, or 415 for its media type)                     | `route`, `operation`; `reason`: `validation`; `problems`, each with `in`, `name`, `path`, `code` and `message`; `responder`, if `bad-request` or `unsupported-media-type` answered |
-| `request.unmatched` | `info`  | Also: the request is for an operation that no route implements (501)                         | `operation`, if it has an operationId, and no `route`; `responder`, if `not-implemented` answered. Its `request.received` has no `route` either                                    |
-| `request.malformed` | `info`  | The body can't be read (400, `Malformed request body`), or is too large (413)                | `error`. No `route` or `operation`                                                                                                                                                 |
-| `response.invalid`  | `error` | A responder's response doesn't match the document; the request was answered with 500 instead | `route`, `operation`; `handler`, `workflow` or `agent`, and `responder`, if they have ids; `status`, the status of the response that was refused; `problems`; `statusCode`, 500    |
-
-`request.rejected` keeps the reasons `mapping` and `parameters` of an `HttpListener`. No event has `validator`, and `request.failed` never has the reason `validator`.
-
-When the service starts, before the listener listens, in this order: the warnings, in the order of the document's paths, then `operations.checked`:
-
-| Event                     | Level  | When                                                                                   | Data                                                                                                                                                                                                                                                                        |
-| ------------------------- | ------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `operation.unsupported`   | `warn` | An operation's method is `HEAD`, `OPTIONS` or `TRACE`, which isn't served              | `operation`, if it has an operationId; `method`, `path`                                                                                                                                                                                                                     |
-| `operation.unsupported`   | `warn` | An operation's request body documents media types other than JSON and `text/plain`     | `operation`, `method`, `path`; `mediaTypes`, those it doesn't read, which are answered with 415                                                                                                                                                                             |
-| `operation.unimplemented` | `warn` | No route implements an operation the listener serves                                   | `operation`; or `method` and `path` for one without an operationId, which no route can implement                                                                                                                                                                            |
-| `response.unanswered`     | `warn` | No responder of a route gives a response its operation documents, other than `default` | `route`, `operation`; `status`, the documented response in lower case, such as `404` or `4xx`; `builtIn: true` and `responder`, when only the listener's own response gives it, without the body the document describes: the id a listener-level responder needs to give it |
-| `operations.checked`      | `info` | The document was read, and the script matches it                                       | `operations`, all those of the document; `routes`; `unimplemented`, the operations it serves that have no route                                                                                                                                                             |
-
-### Workflow events
-
-The workflow emits its own events and those of its steps. Each record has the workflow's id as its `component`, and `workflow`, with the workflow's `id` and, for a step's event, its `stepId`. `duration` is in milliseconds, to a tenth. A run gives them in this order:
-
-- `workflow.started`; then, for each step in turn, `step.skipped`, or `step.started` and `step.completed`; then `workflow.completed`, also when a `HaltStep` ended the run.
-- A step that fails gives `step.failed` in place of `step.completed`, and `workflow.failed` follows. A step whose condition fails gives `step.failed` without a `step.started`.
-- The steps of a [BundleStep](#bundlestep) come between the bundle's `step.started` and its `step.completed`, in any order for a concurrent one. A bundle around a step that failed emits `step.failed` too.
-- A [WorkflowStep](#workflowstep) has the other workflow's events, under that workflow's id, between its own.
-- A workflow that rejects its parameters hasn't started, and emits nothing: its caller's event says so.
-
-| Event                | Level   | When                                                                                            | Data                                                                                                                                                                                                                                                                              |
-| -------------------- | ------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `workflow.started`   | `debug` | The workflow started                                                                            | `params`, with defaults applied                                                                                                                                                                                                                                                   |
-| `workflow.completed` | `debug` | The workflow gave its result, a halt's too                                                      | `result`, **`duration`**                                                                                                                                                                                                                                                          |
-| `workflow.failed`    | `error` | The workflow failed                                                                             | **`step`**, the innermost step that failed, if one did; `error`, with its `message` and, if it has one, its **`code`** ([Errors of a workflow](#errors-of-a-workflow)); **`duration`**                                                                                            |
-| `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type                                                                                                                                                                                                                                                       |
-| `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it stored, left out for a step that stores nothing, without what a `Result` marks `sensitive`: the step's own, the workflow's for a step that ended it, and that of the workflow or the agent the step ran; **`duration`**; **`halted`**, if it ended the workflow |
-| `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its `message` and, if it has one, its **`code`**; **`duration`**                                                                                                                                                                                                    |
-| `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                                                                                                                                                                       |
-
-### Agent events
-
-| Event               | Level | Data                                                                                                                   |
-| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------- |
-| `agent.started`     | debug | `params`                                                                                                               |
-| `agent.completed`   | debug | `result`, **`turns`**, **`duration`**                                                                                  |
-| `agent.failed`      | error | `error`, with its **`code`** and `message`; **`duration`**                                                             |
-| `agent.cancelled`   | info  | **`duration`**: nobody follows the run any more, as when a streaming client went away, or the run that called it ended |
-| `turn.completed`    | debug | **`turn`**, **`stop`**, **`tools`**, **`duration`**                                                                    |
-| `tool.started`      | debug | **`tool`**, **`turn`**                                                                                                 |
-| `tool.completed`    | debug | **`tool`**, **`turn`**, **`duration`**                                                                                 |
-| `tool.failed`       | warn  | **`tool`**, **`turn`**, `error`, **`duration`**                                                                        |
-| `message.generated` | trace | `turn`, `text`, `calls`                                                                                                |
-
-### Model events
-
-Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
-
 ### AmqpListener
 
 Consumes the messages of queues on a broker that speaks [AMQP 1.0](https://docs.oasis-open.org/amqp/core/v1.0/os/amqp-core-overview-v1.0-os.html), such as RabbitMQ 4, ActiveMQ Classic or ActiveMQ Artemis, and runs a workflow or agent for each. It takes an id. A draft, described in [the proposal](proposals/amqp.md). [Manifest](../packages/components/listener-amqp/manifest.yaml)
@@ -4893,6 +4820,474 @@ What happens next is the route's `onFailure`:
 - **A fault the script didn't cause**, such as an execution that can't be started, is written to the system log with its error, and reported as a `message.retried` with the reason `internal`. Whatever the route's `onFailure`, the message is handled again from the start after the route's delays, while the listener holds it.
 - **A rejection is an error** here, where the HTTP listener's `request.rejected` is `info`: a message's parameters come from its publisher, as a request's come from its client, but no publisher learns that its message was rejected, while a client gets its `400`.
 
+### GrpcListener
+
+Serves the unary methods of [gRPC](https://grpc.io) services, as their `.proto` files declare them, and runs a workflow or agent for each call. It takes an id. A draft, described in [the proposal](proposals/grpc.md). [Manifest](../packages/components/listener-grpc/manifest.yaml)
+
+| Entry                      | Value                                                                                                                                                                                               | Required | Default   | Expression |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------- | ---------- |
+| `description`              | String                                                                                                                                                                                              |          |           | —          |
+| `Session`                  | Attributes of each call's session, from `request` and `metadata`                                                                                                                                    |          |           | Per call   |
+| `Config`                   | The listener's settings, below                                                                                                                                                                      | Yes      |           | At start   |
+| `Config.port`              | Integer, 1 to 65535: the port it listens on                                                                                                                                                         | Yes      |           | At start   |
+| `Config.host`              | String: the address it listens on, such as `127.0.0.1` to take calls only from this machine                                                                                                         |          | `0.0.0.0` | At start   |
+| `Config.proto`             | The text of the `.proto` file that declares the services, read with `%file("orders.proto")%`, or a list of them, for a file that imports others ([Messages of gRPC calls](#messages-of-grpc-calls)) | Yes      |           | —          |
+| `Config.drainTimeout`      | Integer, milliseconds, 0 or more: how long the calls in progress get to finish when the service stops, after which they are cancelled                                                               |          | `10000`   | At start   |
+| `Config.maxMessageSize`    | Integer, bytes, 1 or more: the largest request message it takes. A larger one is answered `RESOURCE_EXHAUSTED`                                                                                      |          | `4194304` | At start   |
+| `Config.health`            | Boolean: whether it serves gRPC's health service (below)                                                                                                                                            |          | `true`    | At start   |
+| `Config.reflection`        | Boolean: whether it serves server reflection (below)                                                                                                                                                |          | `false`   | At start   |
+| `Config.tlsCert`           | Its certificate chain, in PEM, with `tlsKey`, to serve TLS. Without them, it serves without TLS                                                                                                     |          |           | At start   |
+| `Config.tlsKey`            | The private key of `tlsCert`, in PEM, from a secret: `%secret(NAME)%`                                                                                                                               |          |           | At start   |
+| `Config.tlsCa`             | The certificate of the authority whose client certificates it takes, in PEM                                                                                                                         |          |           | At start   |
+| `Config.requireClientCert` | Boolean: whether a client must show a certificate that `tlsCa` signed: mutual TLS                                                                                                                   |          | `false`   | At start   |
+| `Handlers`                 | [Handler](#handlers-of-a-grpclistener) blocks, each with an id, which run only where a route refers to one, as `Handler(@id)`                                                                       |          |           | Per call   |
+| `Responders`               | [Responders](#responders-of-a-grpclistener), each with an id, that replace the answers the listener gives itself, or that handlers reuse, as `Responder(@id)`                                       |          |           | Per call   |
+| `Routes`                   | [Route](#routes-of-a-grpclistener) blocks: the methods it serves, one each                                                                                                                          | Yes      |           | Per call   |
+
+It serves the services of which a route serves a method, and every method of them: one that no route serves, such as a streaming one, is answered `UNIMPLEMENTED`. A call of a service it doesn't serve is answered `UNIMPLEMENTED` by gRPC itself, and gives no event.
+
+Each call is handled in an execution of its own, as a request is, with these in scope:
+
+| Name       | Value                                                                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request`  | The request message, by the JSON names of its fields, such as `request.customerId` for `customer_id` ([Messages of gRPC calls](#messages-of-grpc-calls)) |
+| `metadata` | The call's metadata, by lower-case name, such as `metadata["x-request-id"]` ([Metadata of gRPC calls](#metadata-of-grpc-calls))                          |
+
+`Session` adds attributes to the session of each call, as an [HttpListener](#httplistener)'s does for a request, from `config`, `request` and `metadata`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the call is still handled. Every record of the call holds the session.
+
+A call is answered by its route's [handlers](#handlers-of-a-grpclistener), which run in order until one answers, as an [HttpListener](#httplistener)'s do. Their expressions read `config`, `request`, `metadata` and `session`, and `vars`, what the handlers before them kept, and `workflow` or `agent`, the result of the last workflow or agent a handler called. A handler of the listener's `Handlers` runs where a route refers to it, as `Handler(@check-token)` below, so that several routes check their calls the same way.
+
+```text
+GrpcListener(orders)
+  Config
+    port = {{ Number(config.grpc_port) }}
+    proto = %file("orders.proto")%
+
+  Session
+    requestId = {{ metadata["x-request-id"] }}
+
+  Handlers
+    Handler(check-token)
+      Workflow(@check-token)
+        params
+          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
+
+      Responders
+        Responder(unauthenticated)
+          condition = {{ !workflow.valid }}
+          code = "UNAUTHENTICATED"
+          message = "A valid bearer token is required"
+
+  Routes
+    Route(place-order)
+      method = "shop.v1.Orders/PlaceOrder"
+
+      Handlers
+        Handler(@check-token)
+        Handler
+          Workflow(@place-order)
+            params
+              customerId = {{ request.customerId }}
+              items = {{ request.items }}
+
+          Responders
+            Responder(out-of-stock)
+              condition = {{ workflow.outOfStock.length > 0 }}
+              code = "FAILED_PRECONDITION"
+              message = {{ `Out of stock: ${workflow.outOfStock.join(", ")}` }}
+            Responder(placed)
+              body
+                orderId = {{ workflow.orderId }}
+```
+
+- **Health.** With `health`, it serves [gRPC's health service](https://github.com/grpc/grpc/blob/master/doc/health-checking.md), `grpc.health.v1.Health`, which Kubernetes' gRPC probes ask. It says `SERVING` for the whole server, the service `""`, and for each service it serves, while it is started, and `NOT_SERVING` once it stops; it answers `NOT_FOUND` for any other service.
+- **Reflection.** With `reflection`, it serves [server reflection](https://github.com/grpc/grpc/blob/master/doc/server-reflection.md), `v1` and `v1alpha`, with which tools such as [grpcurl](https://github.com/fullstorydev/grpcurl) and Postman list its services, and call them, without the `.proto` files. It describes only the services it serves, but to whoever can reach the port, so it is off by default.
+- **TLS.** With `tlsCert` and `tlsKey`, it serves TLS, and nothing else. With `tlsCa` too, it asks each client for a certificate that `tlsCa` signed, and with `requireClientCert`, it refuses a client without one: mutual TLS.
+- **Workers.** Every [worker](#running-on-several-workers) of a service runs the listener, and each connection reaches one of them. Nothing is kept between calls.
+- **Deadlines.** A call whose client goes away, or whose deadline passes, before it is answered, ends as `request.cancelled`, and nothing is sent. Its run goes on to its end, since a run can't be cancelled yet.
+- **Stopping.** When the service stops, the listener says `NOT_SERVING` to the health service, takes no more calls, and lets those in progress finish, for up to `drainTimeout`, after which it cancels them.
+- **Streaming methods** are not available yet: a route can't serve one.
+
+Calls of the health service and of reflection aren't executions, and give no event.
+
+What is checked when:
+
+| When                    | What stops it                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                      | How it shows                                                                                                                                                                                                                      |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `tessere validate`      | A missing id, `port`, `proto` or `Routes`; an expression in `proto`; an unknown entry; a literal of the wrong type, out of range, or not among the values an entry takes, such as a `method` that isn't `<package>.<Service>/<Method>` or a `code` gRPC doesn't have; a route without `Handlers`; a handler with both a workflow and an agent; a handler or responder of the listener without an id, or two with one id; a `Handler(@id)` or `Responder(@id)` that names none of the listener's; `params` that aren't the `Params` of what is called; an expression that reads a name not in scope | `DSL_` diagnostics. A responder after one without a `condition`, which can never answer, is a `DSL_NO_EFFECT` warning                                                                                                             |
+| When the service starts | `.proto` files that can't be read; a route's `method` that they don't declare, or that is streaming; two routes of one method; a responder with a `body` and a `code` other than `OK`; TLS settings that don't go together                                                                                                                                                                                                                                                                                                                                                                         | `Cannot build GrpcListener 'orders' at index.tess:10:3: GrpcListener 'orders', route 'place': the .proto files declare no method 'shop.v1.Orders/PlaceOrdr'. They declare 'shop.v1.Orders/PlaceOrder', 'shop.v1.Orders/GetOrder'` |
+|                         | A port it can't listen on                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                          | `GrpcListener 'orders' can't listen on 0.0.0.0:50051: …`                                                                                                                                                                          |
+
+The listener writes these records to the system log:
+
+| Level   | Message                                                          | Data                                                              |
+| ------- | ---------------------------------------------------------------- | ----------------------------------------------------------------- |
+| `info`  | `The gRPC listener started`                                      | `listener`, `host`, `port`, `services`; `tls`, when it serves TLS |
+| `warn`  | `Calls still in progress were cancelled after the drain timeout` | `listener`, `drainTimeout`                                        |
+| `error` | `A gRPC call failed unexpectedly`                                | `listener`, `route`, `method`, `error`, `stack`                   |
+| `info`  | `The gRPC listener stopped`                                      | `listener`                                                        |
+
+#### Routes of a GrpcListener
+
+A method a [GrpcListener](#grpclistener) serves, and the handlers that answer its calls. It takes an id.
+
+| Entry         | Value                                                                                                                                                    | Required          | Default | Expression |
+| ------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- | ------- | ---------- |
+| `description` | String                                                                                                                                                   |                   |         | —          |
+| `method`      | String: the method, as `<package>.<Service>/<Method>`, such as `shop.v1.Orders/PlaceOrder`: a unary method of a service of the listener's `.proto` files | Yes               |         | —          |
+| `Handlers`    | [Handler](#handlers-of-a-grpclistener) blocks, run in order until one answers; `Handler(@id)` runs the listener's handler with that id                   | Yes, at least one |         | Per call   |
+
+A call of a route's method ends in one of these ways, each with its event ([GrpcListener events](#grpclistener-events)):
+
+| What happens                                        | Answer             | Event                                                                 |
+| --------------------------------------------------- | ------------------ | --------------------------------------------------------------------- |
+| A handler's responder answers                       | Its own            | `request.completed`, whatever its code                                |
+| The request message can't be read                   | `INVALID_ARGUMENT` | `request.rejected`, reason `decoding`                                 |
+| A handler's `params` can't be mapped                | `INVALID_ARGUMENT` | `request.rejected`, reason `mapping`                                  |
+| Its workflow or agent rejects them                  | `INVALID_ARGUMENT` | `request.rejected`, reason `parameters`                               |
+| Its workflow or agent fails                         | `INTERNAL`         | `request.failed`, reason `workflow` or `agent`                        |
+| Its `store` fails, or gives no object               | `INTERNAL`         | `request.failed`, reason `store`                                      |
+| No handler answers, or a responder fails            | `INTERNAL`         | `request.failed`, reason `responder`                                  |
+| A responder's `body` or `metadata` doesn't fit      | `INTERNAL`         | `request.failed`, reason `response`                                   |
+| Something fails that the script didn't cause        | `INTERNAL`         | `request.failed`, reason `internal`, with the error in the system log |
+| The client goes away, or the deadline passes, first | Nothing is sent    | `request.cancelled`                                                   |
+
+The listener's own answers name only their status, as `Invalid argument`, `Internal error`, and `Method not implemented` for a method no route serves, never what went wrong, which is in the event. A responder of the listener can replace each ([Responders of a GrpcListener](#responders-of-a-grpclistener)).
+
+#### Handlers of a GrpcListener
+
+One step of answering a call, as an [HttpListener](#handler)'s handler is, without `Validators`: the `.proto` checks every request message. It calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the call's [events](#grpclistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered.
+
+| Attribute | Value                                                                                      | Expression |
+| --------- | ------------------------------------------------------------------------------------------ | ---------- |
+| `store`   | An object: values to add to `vars`, for the handler's responders and the handlers after it | Per call   |
+
+| Entry        | Holds                                                                                                                        | Required               |
+| ------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow`                                | At most one of the two |
+| `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`                                        | At most one of the two |
+| `Responders` | [Responder](#responders-of-a-grpclistener) blocks, tried in order; `Responder(@id)` is the listener's responder with that id |                        |
+
+A call's `params` are checked as those of an [HttpListener's handler](#handler) are, against the `Params` of what it calls, and so is what the handler's own `Responders` read of its result. A handler does three things in this order, and each reads what the ones before it left:
+
+1. Its call. `params` is evaluated, the workflow or agent runs, and its result becomes `workflow` or `agent`, replacing the last one of that kind. To keep a result when a later handler makes a call of the same kind, `store` it.
+2. Its `store`. Each key it gives is added to `vars`, replacing a key of that name. A key whose value is undefined is left out; `null` is kept.
+3. Its `Responders`, in order, which read `vars` with what this handler stored.
+
+A `store` that fails, or that doesn't give an object, ends the call `INTERNAL` (`request.failed`, reason `store`), without trying the responders. A handler without `Responders`, or none of whose responders answers, hands the call to the next handler. When the last handler doesn't answer, the call is answered `INTERNAL` (`request.failed`, reason `responder`). A handler without a call only runs its `store` and tries its responders, such as one that refuses a call without a request id.
+
+A handler of the listener can keep what the route's own handler needs, and answer with a responder of the listener that other handlers reuse:
+
+```text
+GrpcListener(orders)
+  …
+  Handlers
+    Handler(check-token)
+      Workflow(@check-token)
+        params
+          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
+
+      store
+        customerId = {{ workflow.customerId }}
+
+      Responders
+        Responder(@unauthenticated)
+
+  Responders
+    Responder(unauthenticated)
+      condition = {{ !vars.customerId }}
+      code = "UNAUTHENTICATED"
+      message = "A valid bearer token is required"
+
+  Routes
+    Route(place-order)
+      method = "shop.v1.Orders/PlaceOrder"
+
+      Handlers
+        Handler(@check-token)
+        Handler
+          Workflow(@place-order)
+            params
+              customerId = {{ vars.customerId }}
+              items = {{ request.items }}
+
+          Responders
+            Responder
+              body
+                orderId = {{ workflow.orderId }}
+```
+
+#### Responders of a GrpcListener
+
+The answer to a call, given when its `condition` holds. In a [handler](#handlers-of-a-grpclistener)'s `Responders`, its id is optional; in the listener's own, it is required: it names the answer it replaces, or is how a handler reuses it, as `Responder(@id)`.
+
+| Entry       | Value                                                                                                                                                                                                                                     | Required | Default                                       | Expression |
+| ----------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------------------- | ---------- |
+| `condition` | `true` or `false`: whether it answers. Without it, it always does                                                                                                                                                                         |          |                                               | Per call   |
+| `code`      | The status it answers with, by name, such as `NOT_FOUND` ([Status codes of gRPC](#status-codes-of-grpc))                                                                                                                                  |          | `OK`, or the status of the answer it replaces | —          |
+| `message`   | String: the status message, which a client sees beside a status other than `OK`                                                                                                                                                           |          |                                               | Per call   |
+| `body`      | The response message, with `OK`: by the JSON names of its fields, such as `orderId = {{ workflow.orderId }}` below it, or one expression for all of it. It must fit the method's response type. gRPC sends no message with another status |          | The empty message                             | Per call   |
+| `metadata`  | An object of texts: metadata to send, by name, as the response's headers with `OK`, and as its trailers with another status ([Metadata of gRPC calls](#metadata-of-grpc-calls))                                                           |          |                                               | Per call   |
+
+A responder of the listener whose id is one of these replaces the answer the listener gives itself; a handler reuses any other, such as `unauthenticated` in the example above, as `Responder(@id)`:
+
+| Id                 | Replaces                                                                                                                      |
+| ------------------ | ----------------------------------------------------------------------------------------------------------------------------- |
+| `invalid-argument` | `INVALID_ARGUMENT`, `Invalid argument`: the request message can't be read, or the parameters can't be mapped, or are rejected |
+| `unimplemented`    | `UNIMPLEMENTED`, `Method not implemented`: no route serves the method                                                         |
+| `internal`         | `INTERNAL`, `Internal error`: a run or a store failed, no handler answered, or something failed that the script didn't cause  |
+
+One answers when its `condition` holds, or it has none, with its own `code`, or the one it replaces; otherwise the listener's own answer stands. One that fails, or whose answer doesn't fit, leaves the plain `INTERNAL`, with `request.failed` and its id. It reads what a handler's responders read, but `workflow`, `agent` and `vars` only once the handlers gave them.
+
+```text
+GrpcListener(orders)
+  …
+  Responders
+    Responder(invalid-argument)
+      message = "Give the order's customer, and an item or more"
+```
+
+### TestSuite
+
+The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. A draft, described in [the proposal](proposals/testing.md). [Manifest](../packages/components/test/manifest.yaml)
+
+| Entry                         | Value                                                                                                                                                                                       | Required | Default | Expression |
+| ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |
+| `description`                 | String. The file's suite's is shown in the report before its path                                                                                                                           |          |         | —          |
+| `env`                         | Strings, by name: the environment variables and secrets the script's placeholders read, the only ones they read. A nested suite's replace those of the suites around it with the same names |          |         | —          |
+| `fixtures`                    | Values by name, literals or files, that the tests of the suite read as `fixtures.<name>`, at any depth. A nested suite's replace those of the suites around it with the same names          |          |         | —          |
+| `Mocks`                       | [Mocks](#mocks) for every test of the suite, at any depth, which add to those around it                                                                                                     |          |         | —          |
+| `Test` and `TestSuite` blocks | [Test](#test) blocks, and suites nested in it, written directly in `TestSuite`, each with an id, in the order they run                                                                      | Yes      |         | —          |
+
+### Test
+
+One test: a call, and what it must give. It takes an id, unique in its file.
+
+| Entry                                            | Value                                                                                                            | Required         | Default | Expression |
+| ------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------- | ---------------- | ------- | ---------- |
+| `description`                                    | String                                                                                                           |                  |         | —          |
+| `env`                                            | Strings, by name, which replace those of the suites around it with the same names                                |                  |         | —          |
+| `fixtures`                                       | Values by name, which replace those of the suites around it with the same names                                  |                  |         | —          |
+| `Mocks`                                          | [Mocks](#mocks) of its own, whose calls are tried before those of the suites around it, for the same definitions |                  |         | —          |
+| `Workflow(@id)`, `Agent(@id)` or `Listener(@id)` | Its call: see below                                                                                              | Yes, exactly one |         |            |
+| `Expect`                                         | [Expect](#expect): what the call must give. Without it, the call must complete                                   |                  |         |            |
+
+| Call            | Entry    | Value                                                                                                                               | Expression |
+| --------------- | -------- | ----------------------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `Workflow(@id)` | `params` | The workflow's parameters, checked against its `Params`                                                                             | At start   |
+|                 | `step`   | String: the id of one of its steps, at any depth, to run that step only                                                             | —          |
+|                 | `state`  | The values the steps before `step` would have stored, by their ids                                                                  | At start   |
+| `Agent(@id)`    | `params` | The agent's parameters, checked against its `Params`                                                                                | At start   |
+| `Listener(@id)` | `event`  | Required: the event, of the shape its listener type takes, checked against it ([Testing a listener](testing.md#testing-a-listener)) | At start   |
+
+Every connector and model of the script is replaced in a test, by its mock, or by one that refuses every call; the script's `Logger` is replaced, and no listener starts. Only what the test uses is built.
+
+### Expect
+
+What a test's call must give. Each value is an example: an object checks only the keys it gives, a list its length and each entry, and any other value must be equal.
+
+| Entry          | Value                                                                                                   | Expression |
+| -------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
+| `outcome`      | `completed`, `rejected` or `failed`, and for a step `skipped` or `halted`. `completed` if not given     | —          |
+| `result`       | A workflow's or an agent's result, or a halting step's                                                  | At start   |
+| `value`        | A step's value                                                                                          | At start   |
+| `state`        | The values of the steps that ran, by their ids                                                          | At start   |
+| `reply`        | A listener's reply                                                                                      | At start   |
+| `error`        | The error the call ended with: its `message`, its `code`, and its other fields, such as `problems`      | At start   |
+| `that`         | Boolean: must give `true`. Reads `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
+| `Check` blocks | [Check](#check) blocks, written directly in `Expect`                                                    | —          |
+
+### Check
+
+Compares one value of what a test's call gave with matchers, each of which must hold. It takes an optional id, which names it in the report.
+
+| Entry                                                              | Value                                                                                            | Expression |
+| ------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------ | ---------- |
+| `value`                                                            | Required: the value, from `outcome`, `result`, `value`, `state`, `reply`, `error` and `fixtures` | Per test   |
+| `equals`                                                           | Equal to it entirely                                                                             | At start   |
+| `like`                                                             | Matches it as an example                                                                         | At start   |
+| `oneOf`                                                            | List: equal to one of its values                                                                 | At start   |
+| `greaterThan`, `greaterThanOrEqual`, `lessThan`, `lessThanOrEqual` | Number                                                                                           | At start   |
+| `closeTo`, `tolerance`                                             | Numbers: differs by less than `tolerance`, 0.005 if not given                                    | At start   |
+| `length`                                                           | Integer: the entries of a list, or the characters of a text                                      | At start   |
+| `contains`                                                         | A list's entry, matched as an example, or a text's part                                          | At start   |
+| `matches`                                                          | String: a regular expression that must match the whole text                                      | At start   |
+| `startsWith`, `endsWith`                                           | String                                                                                           | At start   |
+| `type`                                                             | `string`, `number`, `integer`, `boolean`, `object`, `array` or `null`                            | At start   |
+| `defined`                                                          | Boolean: `true` for anything but `undefined`, `false` for `undefined`                            | At start   |
+| `not`                                                              | Matchers, none of which may hold                                                                 | —          |
+
+A matcher given a value of another type fails rather than converts it.
+
+### Mocks
+
+The definitions of the script that a test replaces, by their ids, written directly in `Mocks`.
+
+| Mock             | Entries                                                                                                               |
+| ---------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `Connector(@id)` | `Call` blocks; `tools`, for a connector that offers tools: each with its `name`, `description` and `input`; `replace` |
+| `Workflow(@id)`  | `Call` blocks; `replace`                                                                                              |
+| `Agent(@id)`     | `Call` blocks; `replace`                                                                                              |
+| `Model(@id)`     | `Reply` blocks, one for each time the model is asked, in order                                                        |
+
+A `Call` takes an optional id. Calls are tried in order, and the first that matches, and isn't used up, answers. For the same definition, a test's calls are tried first, then those of each suite around it, from the innermost out, and the file's last. A mock of a connector, a workflow or an agent that says `replace = true` replaces the mocks of the same definition around it instead; a mock of a model always does, since its replies are one conversation. A mock's other entries, such as a connector's `tools`, replace those around it.
+
+| `Call` of a connector | Value                                                                                                   | Expression |
+| --------------------- | ------------------------------------------------------------------------------------------------------- | ---------- |
+| `times`               | Integer: how many times it must be made. Any number of times, none included, if not given               | —          |
+| `request`             | An example of the requests it answers, checked against the connector's request, with every key optional | At start   |
+| `condition`           | Boolean: whether it answers a request. Reads `request`                                                  | Per call   |
+| `response`            | What the connector gives, checked against its response, with its defaults. Reads `request`              | Per call   |
+| `error`               | Instead of a `response`: `message`, and `code` and other fields, which the call fails with              | At start   |
+
+| `Call` of a workflow or an agent | Value                                                                                 | Expression |
+| -------------------------------- | ------------------------------------------------------------------------------------- | ---------- |
+| `times`                          | As for a connector                                                                    | —          |
+| `params`                         | An example of the params it answers, checked against the `Params` of what it replaces | At start   |
+| `condition`                      | Boolean. Reads `params`                                                               | Per call   |
+| `result`                         | What it gives, checked against the `Result` of what it replaces. Reads `params`       | Per call   |
+| `error`                          | Instead of a `result`, as for a connector                                             | At start   |
+
+| `Reply` of a model | Value                                                                                                                | Expression |
+| ------------------ | -------------------------------------------------------------------------------------------------------------------- | ---------- |
+| `condition`        | Boolean: whether the request, `request`, is as the test expects. A reply whose condition gives `false` fails the run | Per call   |
+| `text`             | String: the model's text                                                                                             | At start   |
+| `answer`           | An answer of the shape of the asker's `Result`, given as structured output                                           | At start   |
+| `calls`            | The tools it asks for: each `tool`, its name, and `input`                                                            | At start   |
+| `stop`             | `max_tokens` or `refusal`                                                                                            | —          |
+| `usage`            | `input` and `output`: the tokens it counts                                                                           | —          |
+
+Every expression of a mock, at start or per call, also reads `fixtures`. A connector that no mock names refuses every call, and so does a model. A mock's failures, a request nothing answers, a call made fewer or more times than `times`, a reply left unused, fail the test.
+
+### Blocks not in the Standard Distribution yet
+
+These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
+
+| Package                      | Blocks             |
+| ---------------------------- | ------------------ |
+| `@tessere/listener-graphql`  | `GraphqlListener`  |
+| `@tessere/listener-postgres` | `PostgresListener` |
+| `@tessere/listener-mongodb`  | `MongodbListener`  |
+| `@tessere/connector-graphql` | `GraphqlConnector` |
+| `@tessere/connector-redis`   | `RedisConnector`   |
+| `@tessere/sink-splunk`       | `SplunkSink`       |
+
+## Log records
+
+A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:
+
+| Field       | What it holds                                                                                                                                                      |
+| ----------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `timestamp` | When the record was written, ISO 8601 in UTC                                                                                                                       |
+| `level`     | `TRACE`, `DEBUG`, `INFO`, `WARN`, `ERROR` or `FATAL`                                                                                                               |
+| `stream`    | `system`, the system log, or `app`, the app log                                                                                                                    |
+| `message`   | A message for people                                                                                                                                               |
+| `event`     | For an app record: the event's `name`, the `type` that declares it, and its `data`, if any. For a system record: its details                                       |
+| `component` | The id of the block that reported the record, if known                                                                                                             |
+| `session`   | The request the record belongs to: `id`, which is unique to the request, and beside it what the listener's `Session` gave                                          |
+| `workflow`  | The workflow the record belongs to: its `id`, and `stepId`, the step that was running                                                                              |
+| `trace`     | While [telemetry](#telemetry) is on, the trace of the code that wrote the record: its `id`, the `spanId` of the span that was current, and whether it is `sampled` |
+
+A field that doesn't apply is left out, such as `workflow` outside a workflow.
+
+An app record's level is its event's ([Events](#events)). It is written if that level is at or above the level that applies where the event was emitted, which is the first of:
+
+1. the `logLevel` of the step that is running;
+2. the `logLevel` of the workflow;
+3. the `Logger` block's `level`;
+4. the system log's level, `LOG_LEVEL`.
+
+App records go to the `Logger` block's `Sinks`, or without them to the system log's. System records go to the sinks the distribution sets, from `LOG_LEVEL`; a script can't change them.
+
+A `Logger`'s [layout](#logger) replaces these fields by its own, for app records.
+
+## Events
+
+The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component. A client that follows a run, through a [Stream](#stream) or a `Progress` block, gets an event only where the script names it, and only with its **public** fields, marked in bold below; the others are only logged.
+
+### HttpListener events
+
+A request that matches a route first gives `request.received`. Every request the listener handles then ends in exactly one of the outcomes below it. All outcomes have `method`, `path`, `statusCode`, and `duration`, in milliseconds. The path is without its query string, which can hold secrets. `workflow` stands for `agent` where the handler called an agent.
+
+| Event                 | Level   | When                                                                                                       | Further data                                                                                                                                                                          |
+| --------------------- | ------- | ---------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`    | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`                                       | `route`, if the request matches one; `method`, `path`, `error`. Comes first. No `statusCode` or `duration`                                                                            |
+| `request.received`    | `debug` | A request matched a route, before its handlers run                                                         | `route`. No `statusCode` or `duration`                                                                                                                                                |
+| `request.completed`   | `info`  | A handler's responder answered the request                                                                 | `route`; `handler` and `responder`, if they have ids; `workflow` or `agent`, what that handler called, if it called one                                                               |
+| `request.unmatched`   | `info`  | No route matches the path (404), or only with another method (405)                                         | `allow`, the list of methods, for a 405; `responder`, if one replaced the response. No `route`                                                                                        |
+| `request.malformed`   | `info`  | The body can't be read: not valid JSON (400), too large (413) or of a type the listener doesn't read (415) | `error`; `responder`, if one replaced the response. No `route`                                                                                                                        |
+| `request.rejected`    | `info`  | A validator refused the request, or a handler can't give its workflow or agent valid parameters (400)      | `route`; `handler`, `validator` and `responder`, if they have ids; `workflow` or `agent`, except for `validation`; `reason`: `validation`, `mapping` or `parameters`; `problems`      |
+| `request.failed`      | `error` | The request was answered with a 500                                                                        | `reason`: `validator`, `workflow`, `agent`, `store`, `responder` or `internal`; and as far as they apply `route`, `handler`, `validator`, `workflow` or `agent`, `responder`, `error` |
+| `request.cancelled`   | `info`  | The client of a stream went away before its run ended; reported when the run has ended                     | `route`, `handler`, `workflow` or `agent`. No `statusCode`                                                                                                                            |
+| `stream.event.failed` | `warn`  | An expression of a `Stream`'s `Event` block failed; nothing was sent for that event                        | `route`; `form`, the block's id; `event`, the event's name; `error`. No `statusCode` or `duration`                                                                                    |
+
+`request.completed`, `request.rejected` and `request.failed` have `streamed: true` when the response had started as a stream.
+
+For `request.rejected`: with reason `validation`, a [Validator](#validator) refused the request and its responder answered, with the status it chose. With the other reasons, the request was answered with 400. `problems` is, for the reason `validation`, each problem's `in`, `name`, `path`, `code` and `message`, and empty when it was the validator's `condition` that didn't hold; for `mapping`, one sentence, the error of the `params` expression; for `parameters`, the problems the workflow or agent found, each with `path`, `code` and `message`, such as `{ "path": "wait", "code": "type", "message": "wait must be an integer" }`.
+
+For `request.failed`: with reason `validator`, a validator's `condition` couldn't be evaluated, and `validator` and `error` say which and why. With reason `workflow`, `workflow` names the workflow, which reports the error itself, in `workflow.failed`. The exception is a rule of its `Params` that can't be evaluated: the workflow hasn't started then, and nothing reports the error ([Rules](#rules)). With reason `agent`, `agent` names the agent, which reports the error itself, in `agent.failed`. With reason `store`, a handler's `store` failed, and `error` says why. With reason `responder`, no handler answered, or a responder failed, and `responder` and `error` say which and why. With reason `internal`, something failed that the script didn't cause, and the error is in the system log. It has no `route` when the failure happened while the response was sent.
+
+### OpenApiListener events
+
+The [HttpListener events](#httplistener-events), each with `operation`, the operationId, beside `route`. `path` is the path as requested, so it includes the `basePath`. The differences per request:
+
+| Event               | Level   | When                                                                                         | Further data                                                                                                                                                                       |
+| ------------------- | ------- | -------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `request.rejected`  | `info`  | The request doesn't match its operation (400, or 415 for its media type)                     | `route`, `operation`; `reason`: `validation`; `problems`, each with `in`, `name`, `path`, `code` and `message`; `responder`, if `bad-request` or `unsupported-media-type` answered |
+| `request.unmatched` | `info`  | Also: the request is for an operation that no route implements (501)                         | `operation`, if it has an operationId, and no `route`; `responder`, if `not-implemented` answered. Its `request.received` has no `route` either                                    |
+| `request.malformed` | `info`  | The body can't be read (400, `Malformed request body`), or is too large (413)                | `error`. No `route` or `operation`                                                                                                                                                 |
+| `response.invalid`  | `error` | A responder's response doesn't match the document; the request was answered with 500 instead | `route`, `operation`; `handler`, `workflow` or `agent`, and `responder`, if they have ids; `status`, the status of the response that was refused; `problems`; `statusCode`, 500    |
+
+`request.rejected` keeps the reasons `mapping` and `parameters` of an `HttpListener`. No event has `validator`, and `request.failed` never has the reason `validator`.
+
+When the service starts, before the listener listens, in this order: the warnings, in the order of the document's paths, then `operations.checked`:
+
+| Event                     | Level  | When                                                                                   | Data                                                                                                                                                                                                                                                                        |
+| ------------------------- | ------ | -------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `operation.unsupported`   | `warn` | An operation's method is `HEAD`, `OPTIONS` or `TRACE`, which isn't served              | `operation`, if it has an operationId; `method`, `path`                                                                                                                                                                                                                     |
+| `operation.unsupported`   | `warn` | An operation's request body documents media types other than JSON and `text/plain`     | `operation`, `method`, `path`; `mediaTypes`, those it doesn't read, which are answered with 415                                                                                                                                                                             |
+| `operation.unimplemented` | `warn` | No route implements an operation the listener serves                                   | `operation`; or `method` and `path` for one without an operationId, which no route can implement                                                                                                                                                                            |
+| `response.unanswered`     | `warn` | No responder of a route gives a response its operation documents, other than `default` | `route`, `operation`; `status`, the documented response in lower case, such as `404` or `4xx`; `builtIn: true` and `responder`, when only the listener's own response gives it, without the body the document describes: the id a listener-level responder needs to give it |
+| `operations.checked`      | `info` | The document was read, and the script matches it                                       | `operations`, all those of the document; `routes`; `unimplemented`, the operations it serves that have no route                                                                                                                                                             |
+
+### Workflow events
+
+The workflow emits its own events and those of its steps. Each record has the workflow's id as its `component`, and `workflow`, with the workflow's `id` and, for a step's event, its `stepId`. `duration` is in milliseconds, to a tenth. A run gives them in this order:
+
+- `workflow.started`; then, for each step in turn, `step.skipped`, or `step.started` and `step.completed`; then `workflow.completed`, also when a `HaltStep` ended the run.
+- A step that fails gives `step.failed` in place of `step.completed`, and `workflow.failed` follows. A step whose condition fails gives `step.failed` without a `step.started`.
+- The steps of a [BundleStep](#bundlestep) come between the bundle's `step.started` and its `step.completed`, in any order for a concurrent one. A bundle around a step that failed emits `step.failed` too.
+- A [WorkflowStep](#workflowstep) has the other workflow's events, under that workflow's id, between its own.
+- A workflow that rejects its parameters hasn't started, and emits nothing: its caller's event says so.
+
+| Event                | Level   | When                                                                                            | Data                                                                                                                                                                                                                                                                              |
+| -------------------- | ------- | ----------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `workflow.started`   | `debug` | The workflow started                                                                            | `params`, with defaults applied                                                                                                                                                                                                                                                   |
+| `workflow.completed` | `debug` | The workflow gave its result, a halt's too                                                      | `result`, **`duration`**                                                                                                                                                                                                                                                          |
+| `workflow.failed`    | `error` | The workflow failed                                                                             | **`step`**, the innermost step that failed, if one did; `error`, with its `message` and, if it has one, its **`code`** ([Errors of a workflow](#errors-of-a-workflow)); **`duration`**                                                                                            |
+| `step.started`       | `debug` | A step started                                                                                  | **`type`**, the step's type                                                                                                                                                                                                                                                       |
+| `step.completed`     | `debug` | A step ended                                                                                    | `output`, what it stored, left out for a step that stores nothing, without what a `Result` marks `sensitive`: the step's own, the workflow's for a step that ended it, and that of the workflow or the agent the step ran; **`duration`**; **`halted`**, if it ended the workflow |
+| `step.failed`        | `warn`  | A step failed                                                                                   | `error`, with its `message` and, if it has one, its **`code`**; **`duration`**                                                                                                                                                                                                    |
+| `step.skipped`       | `debug` | A step's condition gave `false`, so it didn't run. It has no `step.started` or `step.completed` | **`type`**, the step's type                                                                                                                                                                                                                                                       |
+
+### Agent events
+
+| Event               | Level | Data                                                                                                                   |
+| ------------------- | ----- | ---------------------------------------------------------------------------------------------------------------------- |
+| `agent.started`     | debug | `params`                                                                                                               |
+| `agent.completed`   | debug | `result`, **`turns`**, **`duration`**                                                                                  |
+| `agent.failed`      | error | `error`, with its **`code`** and `message`; **`duration`**                                                             |
+| `agent.cancelled`   | info  | **`duration`**: nobody follows the run any more, as when a streaming client went away, or the run that called it ended |
+| `turn.completed`    | debug | **`turn`**, **`stop`**, **`tools`**, **`duration`**                                                                    |
+| `tool.started`      | debug | **`tool`**, **`turn`**                                                                                                 |
+| `tool.completed`    | debug | **`tool`**, **`turn`**, **`duration`**                                                                                 |
+| `tool.failed`       | warn  | **`tool`**, **`turn`**, `error`, **`duration`**                                                                        |
+| `message.generated` | trace | `turn`, `text`, `calls`                                                                                                |
+
+### Model events
+
+Every model type, such as `AnthropicModel`, `OpenAIModel` and `BedrockModel`, emits `call.completed` (debug), with **`model`**, **`stop`**, **`tokens`** (`input`, `output`, `cached`) and **`duration`**, and `call.failed` (warn), with `model`, `error` and `duration`.
+
 ### McpListener events
 
 A call of a tool ends in exactly one of `tool.completed`, `tool.rejected` and `tool.failed`. The other requests, such as `initialize` and `tools/list`, emit no event. None of the fields is public.
@@ -4968,6 +5363,22 @@ Each message ends in exactly one of `message.unmatched`, `message.completed`, `m
 | `message.failed`    | `error` | Its workflow or agent failed for the last time, under `reject` or `skip`                             | `reason`: `workflow` or `agent`; `attempts`; `action`: `reject` or `skip`; `duration`                                             |
 
 A workflow or agent that fails reports its own error, in `workflow.failed` or `agent.failed`: the listener's events say which message it was, and what happens to it. With the reason `internal`, the error is in the system log. `problems` is a list: for `format`, `condition` and `mapping`, one string, the error; for `parameters`, what the workflow found wrong, each with a `path` and a `message`.
+
+### GrpcListener events
+
+Each call that reaches the listener ends in exactly one of `request.completed`, `request.unmatched`, `request.rejected`, `request.failed` and `request.cancelled`, with its `duration`, in milliseconds, from when it arrived, and, but for `request.cancelled`, its `code`, the name of the status it was answered with. All of them have `method`, as `<package>.<Service>/<Method>`, and those of a call a route serves have `route`. But for `request.received`, which comes before any handler runs, those have `handler`, the id of the handler that answered, or that was running, if it has one, and `workflow` or `agent`, what that handler called, if it called one. `responder` is the id of the responder that answered, if it has one. None holds a message or metadata, and none is public: no client follows a run.
+
+| Event               | Level   | When                                                                                                   | Further data                                                                                                                                                                                                                                   |
+| ------------------- | ------- | ------------------------------------------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `session.unmapped`  | `warn`  | The listener's `Session` failed, didn't give an object, or gave `id`. The call is handled all the same | `error`. Comes first                                                                                                                                                                                                                           |
+| `request.received`  | `debug` | A route took the call, before its handlers run                                                         |                                                                                                                                                                                                                                                |
+| `request.completed` | `info`  | A handler's responder answered, with any status                                                        | `handler` and `responder`, if they have ids; `workflow` or `agent`; `code`, `duration`                                                                                                                                                         |
+| `request.unmatched` | `info`  | No route serves the method, and it was answered `UNIMPLEMENTED`                                        | `responder`, `code`, `duration`                                                                                                                                                                                                                |
+| `request.rejected`  | `info`  | It was answered `INVALID_ARGUMENT`                                                                     | `reason`: `decoding`, `mapping` or `parameters`; `problems`; `handler`, `workflow` or `agent`, but for `decoding`; `responder`, `code`, `duration`                                                                                             |
+| `request.failed`    | `error` | It was answered `INTERNAL`                                                                             | `reason`: `workflow`, `agent`, `store`, `responder`, `response` or `internal`; `error`, when a store or a responder failed; `problems`, for `response`; as far as they apply `handler`, `workflow` or `agent`, `responder`; `code`, `duration` |
+| `request.cancelled` | `info`  | The client went away, or the deadline passed, before it was answered. Nothing was sent                 | `handler`, `workflow` or `agent`, of the handler that was running; `duration`                                                                                                                                                                  |
+
+A workflow or agent that fails reports its own error, in `workflow.failed` or `agent.failed`; with the reason `internal`, the error is in the system log. `problems` is a list: for `decoding` and `response`, what doesn't fit, each with its path; for `mapping`, one string, the error; for `parameters`, what the workflow found wrong, each with a `path` and a `message`. A call of the health service, of reflection, or of a service the listener doesn't serve, which gRPC answers itself, gives no event.
 
 ### AssertStep events
 
@@ -5111,6 +5522,15 @@ One for each step that sends. None holds a body, a property or an annotation.
 | `call.completed` | `debug` | The broker has the step's messages                           | `address`; `messageId`, of the first message; `count`, how many the step sent; `duration`                                     |
 | `call.failed`    | `warn`  | A step's send failed, or the broker didn't settle it in time | `address`, `code`, `condition`: AMQP's name for what went wrong, such as `amqp:not-found`, if it has one; `error`; `duration` |
 
+### GrpcConnector events
+
+One for each step that calls, with `method`, as the step names it, and `duration`, in milliseconds, from the first attempt, with the waits between attempts. None holds a message or metadata.
+
+| Event            | Level   | When                                                                          | Data                                                                                                                                        |
+| ---------------- | ------- | ----------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------- |
+| `call.completed` | `debug` | The server answered the call, with any status                                 | `code`, the status it ended with, such as `OK` or `NOT_FOUND`; `attempts`, how many times it was called, when more than once                |
+| `call.failed`    | `warn`  | The call got no answer, or its request couldn't be made, or its response read | `code`, the connector's, such as `GRPC_UNAVAILABLE`; `status`, the status it ended with, such as `UNAVAILABLE`, when it was called; `error` |
+
 The other blocks of the Standard Distribution emit no events of their own.
 
 ## Telemetry
@@ -5147,6 +5567,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [FilesystemListener](#filesystemlistener)                                                     | A run, `watch <id>` for its watcher, which starts a trace of its own                                                     | Internal |
 | [KafkaListener](#kafkalistener)                                                               | A message a route took, `process <topic>`, which continues the trace its producer sent                                   | Consumer |
 | [AmqpListener](#amqplistener)                                                                 | A message a route took, `process <address>`, which continues the trace its publisher sent                                | Consumer |
+| [GrpcListener](#grpclistener)                                                                 | A call, named for its method, `shop.v1.Orders/PlaceOrder`, which continues the trace its caller sent                     | Server   |
 | [Workflow](#workflow)                                                                         | A run, `workflow <id>`, and each step that runs, `step <id>`, with `code.file.path` and `code.line.number`               | Internal |
 | [Agent](#agent)                                                                               | A run, `invoke_agent <id>`, and each tool it calls, `execute_tool <tool>`                                                | Internal |
 | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel), [BedrockModel](#bedrockmodel) | A call, `chat <model>`, with the tokens it used                                                                          | Client   |
@@ -5157,8 +5578,9 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
 | [KafkaConnector](#kafkaconnector)                                                             | Each step's send, `send <topic>`                                                                                         | Producer |
 | [AmqpConnector](#amqpconnector)                                                               | Each step's send, `send <address>`                                                                                       | Producer |
+| [GrpcConnector](#grpcconnector)                                                               | Each attempt of a call, named for its method, `stock.v1.Inventory/GetStock`                                              | Client   |
 
-Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't. A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, and a Kafka message that of its `traceparent` header. The HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call, and the KafkaConnector in the headers of each message it sends. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
+Every span carries `tessere.component.type` and, for a block with an id, `tessere.component.id`. A span that failed has the status of an error and `error.type`, the error's code; a request answered with a 5xx fails its span, one answered with a 4xx doesn't, and a gRPC call fails it with a status that is the server's error ([Status codes of gRPC](#status-codes-of-grpc)). A request continues the trace of its `traceparent` header, or for an MCP request of the `traceparent` in its `_meta`, a Kafka message that of its `traceparent` header, and a gRPC call that of its `traceparent` metadata. The HttpConnector, OpenApiConnector and McpConnector carry the trace on to the systems they call, the KafkaConnector in the headers of each message it sends, and the GrpcConnector in the metadata of each call. The attributes of each span, and the conventions it follows, are in its component's SPEC. Those of agents, models and MCP follow conventions of OpenTelemetry's that are still in development, and may change with them.
 
 ### Metrics
 
@@ -5177,6 +5599,7 @@ Every span carries `tessere.component.type` and, for a block with an id, `tesser
 | `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
 | `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                 | `s`                         |
 | `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                      | `s`, `{message}`            |
+| `rpc.server.call.duration`, `rpc.client.call.duration`                  | Calls to a GrpcListener, and a GrpcConnector's attempts, with their status                      | `s`                         |
 | `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
 
 Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, addresses, status codes and outcomes, never a session or a value of a request.
