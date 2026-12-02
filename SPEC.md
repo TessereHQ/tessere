@@ -121,6 +121,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/openapi`                 | `packages/components/openapi`                 | Components        |
 | `@tessere/listener-openapi`        | `packages/components/listener-openapi`        | Components        |
 | `@tessere/listener-graphql`        | `packages/components/listener-graphql`        | Components        |
+| `@tessere/grpc`                    | `packages/components/grpc`                    | Components        |
 | `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
 | `@tessere/kafka`                   | `packages/components/kafka`                   | Components        |
 | `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
@@ -375,6 +376,7 @@ Durability is a property of the workflow implementation. Core defines no durabil
 A connector performs operations against another system on a workflow's behalf. A Connector step (WF-010) calls it.
 
 - **CONN-001** (MUST) A connector MUST perform one operation per `do(request)` call and return a response or raise an error.
+- **CONN-009** (MUST) A connector MUST give the step the response it gets to a call, whatever outcome the response reports, such as an HTTP status of 404 or 500, a gRPC status of `NOT_FOUND`, or an MCP tool's result that reports a failure, so that the workflow, not the connector, decides what the outcome means, for example with a step's `condition`. It MUST fail the step only when the call gets no response: the system can't be reached, the connection drops, or the call takes longer than its timeout (CONN-002), after any retries (CONN-003); or when it can't make the request, or can't read the response. A system that refuses an operation with an error rather than respond to it, such as a database that refuses a statement, or a broker a message, fails the step too. A connector's SPEC MUST say what its response holds, and which outcomes, if any, it takes as no response, as a gRPC connector does `UNAVAILABLE`.
 - **CONN-002** (MUST) A connector MUST support a configurable timeout per operation.
 - **CONN-003** (SHOULD) A connector SHOULD support configurable retries with backoff for errors it classifies as transient. Retries MUST be off by default for operations that are not idempotent.
 - **CONN-004** (MUST) Connector configuration MUST support references to environment variables and secrets instead of literal values for credentials ([Appendix C](#appendix-c-security)).
@@ -395,6 +397,8 @@ A draft of the MongoDB connector, `MongodbConnector`, whose documents of each op
 A draft of the Kafka connector, `KafkaConnector`, whose steps send messages to topics, each written in a step's `options` with its topic, and which writes each message once, in order, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka listener, and the [connector-kafka SPEC](packages/components/connector-kafka/SPEC.md) says what is implemented.
 
 A draft of the AMQP connector, `AmqpConnector`, whose steps send messages to the addresses of brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, each written in a step's `options` with its address, and which completes a step once the broker has accepted each message, is in [the AMQP proposal](docs/proposals/amqp.md), with the AMQP listener, and the [connector-amqp SPEC](packages/components/connector-amqp/SPEC.md) says what is implemented.
+
+A draft of the gRPC connector, `GrpcConnector`, which calls the unary methods of one service of a gRPC server, as its `.proto` files declare them, each call written in a step's `options` with its method and its request message, which is checked against the method's request type before anything is sent, which gives a step the server's answer whatever its status (CONN-009), and which tries a call again only when it ended `UNAVAILABLE`, and only of a method that the `.proto` marks safe to repeat, is in [the gRPC proposal](docs/proposals/grpc.md), with the gRPC listener, and the [connector-grpc SPEC](packages/components/connector-grpc/SPEC.md) says what is implemented.
 
 ### 3.4 Listeners
 
@@ -444,6 +448,8 @@ A draft of the filesystem listener, `FilesystemListener`, which starts workflows
 A draft of the Kafka listener, `KafkaListener`, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka connector and `@tessere/kafka`, which both build on. The listener is a member of a consumer group, whose routes run a workflow or agent for each message of their topics. It commits a message only once its handling has ended, and retries one that fails until it completes, unless its route skips it or moves it to a dead-letter topic. The [listener-kafka SPEC](packages/components/listener-kafka/SPEC.md) says what is implemented, and the [kafka SPEC](packages/components/kafka/SPEC.md) what the two share.
 
 A draft of the AMQP listener, `AmqpListener`, is in [the AMQP proposal](docs/proposals/amqp.md), with the AMQP connector and `@tessere/amqp`, which both build on. The listener is a consumer of queues on brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, whose routes run a workflow or agent for each message of their addresses. It settles a message only once its handling has ended, and retries one that fails until it completes, unless its route hands it back to the broker, rejects it for the broker to dead-letter, or skips it. The [listener-amqp SPEC](packages/components/listener-amqp/SPEC.md) says what is implemented, and the [amqp SPEC](packages/components/amqp/SPEC.md) what the two share.
+
+A draft of the gRPC listener, `GrpcListener`, is in [the gRPC proposal](docs/proposals/grpc.md), with the gRPC connector and `@tessere/grpc`, which both build on. The listener serves the unary methods of the services that `.proto` files declare, one route for each method, whose handlers run for each call as an HTTP route's do, each with its workflow or agent and its responders, which answer with a status, and with `OK` a response message that must fit the method's response type. It serves gRPC's health service, and server reflection when asked, over TLS, with mutual TLS, when it is given a certificate. The [listener-grpc SPEC](packages/components/listener-grpc/SPEC.md) says what is implemented, and the [grpc SPEC](packages/components/grpc/SPEC.md) what the two share.
 
 ### 3.5 DSL and CLI
 
@@ -866,7 +872,7 @@ A workflow is protocol-agnostic (WF-009), but a listener often has to respond di
 
 Related: whether outcomes are also how sub-workflows report to their callers (WF-005), and how durable workflows that reply early (RSP-003) report their final outcome.
 
-_Partly resolved for HTTP:_ an HTTP handler's responders have conditions on the result, read as `workflow`, so a result with an outcome field, such as `status`, already selects a response (LHTTP-012). A workflow that fails, or rejects its parameters, still gets the listener's default response, which a script can replace (LHTTP-015), but not one per kind of failure.
+_Partly resolved for HTTP:_ an HTTP handler's responders have conditions on the result, read as `workflow`, so a result with an outcome field, such as `status`, already selects a response (LHTTP-012). A connector gives a step the response to a call whatever outcome it reports (CONN-009), so such a field can come from a call's outcome, such as an HTTP status of 404 or a gRPC status of `NOT_FOUND`. A workflow that fails, or rejects its parameters, still gets the listener's default response, which a script can replace (LHTTP-015), but not one per kind of failure.
 
 ### OQ-13. Shared abstractions and base classes in Core
 

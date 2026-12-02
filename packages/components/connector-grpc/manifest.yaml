@@ -1,9 +1,12 @@
 # Manifest of @tessere/connector-grpc: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/grpc.md, a draft; SPEC.md says what is
+# implemented.
 types:
   GrpcConnector:
     kind: connector
     export: GrpcConnector
-    description: Calls gRPC services.
+    description: Calls the unary methods of one service of a gRPC server.
     id: required
     schema:
       type: object
@@ -11,25 +14,197 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
-          description: The connector's settings.
+          description: >-
+            The connector's settings: the server, its service, and how it connects. Each can come from the project's
+            config, as `address = {{ config.inventory.address }}`.
           properties:
             address:
-              {
-                type: string,
-                x-tessere: { expression: instantiation },
-                description: 'Host and port, such as api.example.com:443.',
-              }
-            proto: { type: string, description: Path to the service's .proto file. }
-            service: { type: string, description: 'The service it calls, as the `.proto` file names it.' }
-            tls: { type: boolean, default: true, description: 'Whether it connects with TLS.' }
+              type: string
+              minLength: 1
+              description: 'The server, as `host:port`, or any target gRPC takes, such as `dns:///orders.internal:443`.'
+              x-tessere: { expression: instantiation }
+            # Never an expression, so that it is the same on every start.
+            proto:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The text of the service's `.proto` file, read with `%file("inventory.proto")%`, or a list of them,
+                for a file that imports others. Protocol Buffers' own files, such as `google/protobuf/timestamp.proto`,
+                are always there.
+            service:
+              type: string
+              minLength: 1
+              description: 'The service it calls, with its package, such as `stock.v1.Inventory`.'
+              x-tessere: { expression: instantiation }
+            tls:
+              type: boolean
+              default: true
+              description: >-
+                Whether it connects with TLS, checking the server's certificate against `tlsCa`, or the authorities
+                Node.js trusts. Turn it off only for a server on the same host or network.
+              x-tessere: { expression: instantiation }
+            tlsCa:
+              type: string
+              description: The certificate of the authority to trust, in PEM. Without it, those Node.js trusts.
+              x-tessere: { expression: instantiation }
+            tlsCert:
+              type: string
+              description: The client's certificate, in PEM, for a server that asks for one.
+              x-tessere: { expression: instantiation }
+            tlsKey:
+              type: string
+              description: 'The key of tlsCert, in PEM, from a secret: `%secret(NAME)%`.'
+              x-tessere: { expression: instantiation }
+            serverName:
+              type: string
+              minLength: 1
+              description: "The name to check the server's certificate against, in place of the address's host."
+              x-tessere: { expression: instantiation }
+            metadata:
+              type: object
+              description: >-
+                Metadata for every call, by name, such as `authorization = {{ "Bearer " + config.inventory.token }}`.
+                A name that ends in `-bin` takes the Base64 of its bytes.
+              x-tessere: { expression: instantiation }
             timeout:
-              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds each call may take, its deadline, which the server sees too.
+              x-tessere: { expression: instantiation }
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 2
+              description: >-
+                Retries of a call that ended UNAVAILABLE, only for methods that the .proto marks
+                `idempotency_level = IDEMPOTENT` or `NO_SIDE_EFFECTS`. Other methods are never tried again.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 200
+              description: Milliseconds before the first retry, doubled for each retry after it.
+              x-tessere: { expression: instantiation }
+            maxMessageSize:
+              type: integer
+              minimum: 1
+              default: 4194304
+              description: The largest response message it takes, in bytes.
+              x-tessere: { expression: instantiation }
+            verify:
+              type: boolean
+              default: false
+              description: >-
+                Whether it connects when the service starts, so that a server it can't reach stops the start. Without
+                it, the first call connects.
+              x-tessere: { expression: instantiation }
           required: [address, proto, service]
           additionalProperties: false
       required: [Config]
       additionalProperties: false
-    # What a ConnectorStep gives the connector, in its options (CONN-008):
-    # nothing yet, until the connector is designed.
-    request: { type: object, additionalProperties: false }
+    # What a ConnectorStep gives the connector, in its options (CONN-008).
+    request:
+      type: object
+      properties:
+        method:
+          type: string
+          minLength: 1
+          description: "The name of a unary method of the connector's service, such as `Reserve`."
+          x-tessere: { expression: runtime }
+        body:
+          description: >-
+            The request message, by the JSON names of its fields, such as `orderId` for `order_id`. It must fit the
+            method's request type: a field it doesn't have, or a value of the wrong kind, fails the step before
+            anything is sent. Without it, the empty message.
+          x-tessere: { expression: runtime }
+        metadata:
+          type: object
+          description: Metadata for this call, by name, which replaces the connector's of the same names.
+          x-tessere: { expression: runtime }
+        timeout:
+          type: integer
+          minimum: 1
+          description: Milliseconds this call may take, in place of the connector's timeout.
+          x-tessere: { expression: runtime }
+      required: [method]
+      additionalProperties: false
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. The server's answer, whatever its status
+    # (CONN-009). A call that gets no answer, UNAVAILABLE, DEADLINE_EXCEEDED or
+    # CANCELLED, fails the step instead, so no response holds those.
+    response:
+      type: object
+      properties:
+        code:
+          type: string
+          enum:
+            - OK
+            - UNKNOWN
+            - INVALID_ARGUMENT
+            - NOT_FOUND
+            - ALREADY_EXISTS
+            - PERMISSION_DENIED
+            - RESOURCE_EXHAUSTED
+            - FAILED_PRECONDITION
+            - ABORTED
+            - OUT_OF_RANGE
+            - UNIMPLEMENTED
+            - INTERNAL
+            - DATA_LOSS
+            - UNAUTHENTICATED
+          description: The status the call ended with, such as OK or NOT_FOUND.
+          default: OK
+        message:
+          type: string
+          description: "The status's message, as the server gave it with a status other than OK: empty with OK."
+          default: ''
+        body:
+          description: >-
+            With OK, the response message, by the JSON names of its fields, or the JSON form of a well-known type,
+            such as a text for `google.protobuf.Timestamp`. Null with any other status.
+          default: null
+        metadata:
+          type: object
+          description: "The response's headers and trailers, by lower-case name: a text, or a list of texts."
+          additionalProperties: { type: [string, array], items: { type: string } }
+          default: {}
+      additionalProperties: false
+    # One event for each step that calls. None holds a message or metadata.
+    events:
+      call.completed:
+        level: debug
+        message: A gRPC call was answered
+        description: The server answered, with any status, which the step stores.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            code: { type: string, description: 'The status it ended with, such as OK or NOT_FOUND' }
+            attempts: { type: integer, description: 'How many times it was called, when more than once' }
+            duration: { type: number, description: Milliseconds }
+      call.failed:
+        level: warn
+        message: A gRPC call failed
+        description: >-
+          The call got no answer: the server couldn't be reached, or the connection dropped (UNAVAILABLE), the call
+          took longer than its timeout (DEADLINE_EXCEEDED), or it was cancelled (CANCELLED). Or its request couldn't
+          be made, or its response message couldn't be read.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            code: { type: string, description: "The connector's code, such as GRPC_UNAVAILABLE" }
+            status:
+              {
+                type: string,
+                description: 'The status the call ended with, such as UNAVAILABLE, when it ended with one',
+              }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry }]
+      calls:
+        - method: connect

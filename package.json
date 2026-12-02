@@ -71,6 +71,7 @@
     "unrs-resolver": false,
     "fsevents": false,
     "@confluentinc/kafka-javascript": true,
-    "@vscode/vsce-sign": false
+    "@vscode/vsce-sign": false,
+    "protobufjs": false
   }
 }

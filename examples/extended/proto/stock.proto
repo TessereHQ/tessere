@@ -1,0 +1,29 @@
+// The warehouse's stock service, which the GrpcConnector of index.tess calls.
+syntax = "proto3";
+
+package stock.v1;
+
+import "google/protobuf/timestamp.proto";
+
+service Inventory {
+  // How many of a product the warehouse has. NOT_FOUND for one it doesn't
+  // stock.
+  rpc GetStock(GetStockRequest) returns (Stock) {
+    // Safe to call again: the connector tries it again when the server was
+    // UNAVAILABLE.
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message GetStockRequest {
+  string sku = 1;
+}
+
+message Stock {
+  string sku = 1;
+  // A script reads an int64 as a text, such as "12", so that none loses
+  // its precision.
+  int64 available = 2;
+  // And a Timestamp as a time in RFC 3339, such as "2026-12-02T10:00:00Z".
+  google.protobuf.Timestamp counted_at = 3;
+}

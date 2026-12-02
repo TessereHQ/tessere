@@ -1,0 +1,23 @@
+### A product, which the API asks the catalogue for over gRPC
+GET http://localhost:8080/products/tea
+
+### A product the shop doesn't sell: the catalogue answers NOT_FOUND, which the step stores, and the API answers 404
+GET http://localhost:8080/products/kettle
+
+### What an order costs
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "tea", "quantity": 2 }, { "sku": "pot", "quantity": 1 }] }
+
+### An order of something the shop doesn't sell: the catalogue answers FAILED_PRECONDITION, and the API 422
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "kettle", "quantity": 1 }] }
+
+### An order without lines: 400, and the catalogue isn't called
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [] }

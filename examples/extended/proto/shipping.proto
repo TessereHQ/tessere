@@ -1,0 +1,32 @@
+// The shipping quotes that the GrpcListener of index.tess serves.
+syntax = "proto3";
+
+package shop.v1;
+
+service Shipping {
+  // What shipping a parcel costs. INVALID_ARGUMENT for a parcel without a
+  // weight, or to a country the shop doesn't ship to.
+  rpc Quote(QuoteRequest) returns (ShippingQuote) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+// A script reads an enum's value by its name, such as "NL", and the value
+// a client didn't set as the first, COUNTRY_UNSPECIFIED.
+enum Country {
+  COUNTRY_UNSPECIFIED = 0;
+  NL = 1;
+  DE = 2;
+  FR = 3;
+}
+
+message QuoteRequest {
+  // In kilograms.
+  double weight = 1;
+  Country country = 2;
+}
+
+message ShippingQuote {
+  double cost = 1;
+  string currency = 2;
+}

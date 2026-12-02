@@ -1,0 +1,375 @@
+/*
+The smallest service with gRPC: a GrpcListener that serves the shop's
+catalogue, shop.v1.Catalog, as catalog.proto declares it, and an HTTP API
+whose requests call the catalogue through a GrpcConnector. The service calls
+itself, so that it needs nothing else to run: in a real system, the
+connector would call another service.
+
+  GET  /products/{sku}  calls GetProduct, and answers with the product
+  POST /quotes          calls Quote, with the lines of an order, and answers
+                        with its total
+
+Run the service:
+  tessere run --script examples/hello-grpc/index.tess
+
+And try it, or use the REST Client script in this directory:
+  curl localhost:8080/products/tea
+  curl -X POST localhost:8080/quotes -H 'content-type: application/json' -d '{"lines": [{"sku": "tea", "quantity": 2}, {"sku": "pot", "quantity": 1}]}'
+
+A product the shop doesn't sell, as in curl localhost:8080/products/kettle,
+is answered 404: the catalogue answers NOT_FOUND, which the step that called
+it stores, as it does any status the catalogue answers with, so that the
+workflow decides what it means. An order of something the shop doesn't sell
+is answered 422 the same way, from the catalogue's FAILED_PRECONDITION.
+
+The listener serves reflection, so that grpcurl (https://github.com/fullstorydev/grpcurl)
+can list its services, and call them, without catalog.proto. Each call needs
+a request id, in its x-request-id metadata:
+  grpcurl -plaintext localhost:50051 list
+  grpcurl -plaintext -H 'x-request-id: r-1' -d '{"sku": "tea"}' localhost:50051 shop.v1.Catalog/GetProduct
+  grpcurl -plaintext -H 'x-request-id: r-2' -d '{"sku": "kettle"}' localhost:50051 shop.v1.Catalog/GetProduct
+  grpcurl -plaintext -H 'x-request-id: r-3' -d '{"lines": []}' localhost:50051 shop.v1.Catalog/Quote
+  grpcurl -plaintext -d '{"sku": "tea"}' localhost:50051 shop.v1.Catalog/GetProduct
+  grpcurl -plaintext localhost:50051 grpc.health.v1.Health/Check
+
+The call without a request id is answered INVALID_ARGUMENT. Listing the
+services and the health check are gRPC's own, which need none.
+
+The terminal shows what happens to each call: the listener's records, such as
+"The call was answered", with its code, and, with APP_LOG_LEVEL=debug, the
+connector's records of each call it makes.
+*/
+Project
+  title = "Hello, gRPC"
+
+  Config
+    port = %env(PORT, "8080")%
+    grpc_port = %env(GRPC_PORT, "50051")%
+    // Where the catalogue is: by default, this service's own listener.
+    catalog_address = %env(CATALOG_ADDRESS, "localhost:50051")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // What the shop sells, by SKU, with prices in cents.
+    products
+      tea
+        name = "Earl Grey, 100 g"
+        priceCents = 650
+      pot
+        name = "Teapot"
+        priceCents = 2400
+      mug
+        name = "Mug"
+        priceCents = 900
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listeners, the workflows and the connector do. None of their records
+  // holds a message or metadata.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Serves shop.v1.Catalog. Each call is handled in an execution of its own,
+  // with its request message as request, by the JSON names of its fields,
+  // such as request.sku, and its metadata as metadata. The handlers of its
+  // method's route run in order, as an HTTP route's do, until the first
+  // responder of one whose condition holds answers. A method no route
+  // serves is answered UNIMPLEMENTED.
+  GrpcListener(catalog)
+    description = "The shop's catalogue"
+
+    Config
+      port = {{ Number(config.grpc_port) }}
+      proto = %file("catalog.proto")%
+      // So that grpcurl and Postman can list the services, and call them,
+      // without the .proto. It shows the services to whoever can reach the
+      // port, so it is off by default. gRPC's health service, for
+      // Kubernetes' probes, is on by default.
+      reflection = true
+
+    // The id the caller gives each call, so that the app log's records of
+    // the call hold it.
+    Session
+      requestId = {{ metadata["x-request-id"] }}
+
+    // A handler of the listener runs only where a route refers to it, as
+    // Handler(@request-id), so that every route can check calls the same
+    // way. This one calls nothing: it refuses a call without a request id,
+    // and when its responder's condition doesn't hold, the next handler of
+    // the route runs.
+    Handlers
+      Handler(request-id)
+        Responders
+          Responder(missing)
+            condition = {{ !metadata["x-request-id"] }}
+            code = "INVALID_ARGUMENT"
+            message = "The call has no x-request-id metadata"
+
+    Routes
+      Route(get-product)
+        method = "shop.v1.Catalog/GetProduct"
+
+        Handlers
+          Handler(@request-id)
+          Handler
+            Workflow(@find-product)
+              params
+                sku = {{ request.sku }}
+
+            // A responder with a code other than OK answers with that status
+            // and its message, which the client sees; without one, with the
+            // response message, its body, which must fit the method's
+            // response type.
+            Responders
+              Responder(not-found)
+                condition = {{ workflow.product === null }}
+                code = "NOT_FOUND"
+                message = {{ `The shop sells no ${request.sku}` }}
+              Responder(found)
+                body = {{ workflow.product }}
+
+      Route(quote)
+        method = "shop.v1.Catalog/Quote"
+
+        Handlers
+          Handler(@request-id)
+          // An order without lines, or a line without a quantity, doesn't
+          // fit the workflow's Params: the listener answers
+          // INVALID_ARGUMENT, and runs no workflow.
+          Handler
+            Workflow(@quote)
+              params
+                lines = {{ request.lines }}
+
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.unknown.length > 0 }}
+                code = "FAILED_PRECONDITION"
+                message = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+              Responder(quoted)
+                body
+                  totalCents = {{ workflow.totalCents }}
+                  currency = "EUR"
+
+  // Calls the catalogue. A step names the method, and gives the request
+  // message, in its options, by the JSON names of its fields. It stores the
+  // catalogue's answer, whatever its status: the status as code, such as OK
+  // or NOT_FOUND, its message as message, the response message as body,
+  // null with any status but OK, and the response's metadata as metadata.
+  // Only a call that gets no answer fails the step, such as one to a
+  // catalogue that can't be reached, with GRPC_UNAVAILABLE.
+  GrpcConnector(catalog-client)
+    description = "The shop's catalogue, as the HTTP API calls it"
+
+    Config
+      address = {{ config.catalog_address }}
+      // The listener serves without TLS, which suits a service that calls
+      // itself. Across a network, serve TLS, with the listener's tlsCert and
+      // tlsKey, and leave tls on here, the default.
+      tls = false
+      proto = %file("catalog.proto")%
+      service = "shop.v1.Catalog"
+      timeout = 5000
+
+  HttpListener(api)
+    Config
+      port = {{ Number(config.port) }}
+
+    Routes
+      Route(product)
+        method = "GET"
+        path = "/products/{sku}"
+
+        Handlers
+          Handler
+            Workflow(@show-product)
+              params
+                sku = {{ request.params.sku }}
+                requestId = {{ session.id }}
+
+            Responders
+              Responder(not-found)
+                condition = {{ !workflow.isFound }}
+                statusCode = 404
+                body
+                  code = "NOT_FOUND"
+                  message = {{ `Product with SKU ${workflow.sku} not found` }}
+
+              Responder(ok)
+                statusCode = 200
+                body = {{ workflow }}
+
+      Route(quote)
+        method = "POST"
+        path = "/quotes"
+
+        Handlers
+          Handler
+            Workflow(@price-order)
+              params
+                lines = {{ request.body?.lines }}
+                requestId = {{ session.id }}
+
+            Responders
+              Responder(not-sold)
+                condition = {{ !workflow.isQuoted }}
+                statusCode = 422
+                body
+                  code = "NOT_SOLD"
+                  message = {{ workflow.message }}
+
+              Responder(ok)
+                statusCode = 200
+                body
+                  total = {{ workflow.total }}
+                  currency = {{ workflow.currency }}
+
+  // What the listener runs for GetProduct. A workflow knows nothing of gRPC,
+  // so an HTTP route could run it just as well.
+  Workflow(find-product)
+    description = "A product the shop sells, by its SKU, or null"
+
+    Params
+      sku: string
+
+    Result
+      product:
+        nullable = true
+        sku: string
+        name: string
+        priceCents: integer
+
+    Steps
+      DataStep(found)
+        resolver = {{
+          const sold = Object.keys(config.products).includes(params.sku)
+          return { product: sold ? { sku: params.sku, ...config.products[params.sku] } : null }
+        }}
+
+  // What the listener runs for Quote.
+  Workflow(quote)
+    description = "What an order costs, and the products of it the shop doesn't sell"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      totalCents: integer
+      unknown: [string]
+
+    Steps
+      DataStep(quoted)
+        resolver = {{
+          const skus = Object.keys(config.products)
+          return {
+            totalCents: params.lines
+              .filter((line) => skus.includes(line.sku))
+              .reduce((total, line) => total + config.products[line.sku].priceCents * line.quantity, 0),
+            unknown: params.lines.filter((line) => !skus.includes(line.sku)).map((line) => line.sku)
+          }
+        }}
+
+  // What GET /products/{sku} runs: it calls the catalogue for the product.
+  Workflow(show-product)
+    description = "Shows a product, as the catalogue gives it"
+
+    Params
+      sku: string
+        minLength = 1
+      requestId: string
+
+    Result
+      isFound: boolean
+      sku: string
+      name?: string
+      price?: number
+        description = "Euros"
+
+      resolver = {{
+        const isFound = state.product.code !== 'NOT_FOUND';
+
+        if (!isFound) {
+          return {
+            isFound,
+            sku: params.sku,
+          }
+        }
+
+        return {
+          isFound,
+          sku: state.product.body.sku,
+          name: state.product.body.name,
+          price: Number(state.product.body.priceCents) / 100
+        }      
+      }}
+
+    Steps
+      // The request's session id goes with the call, as metadata, which the
+      // listener requires, so that its session holds it too.
+      ConnectorStep(product)
+        connector = @catalog-client
+        options
+          method = "GetProduct"
+          body
+            sku = {{ params.sku }}
+          metadata
+            x-request-id = {{ params.requestId }}
+
+      LogStep(show-product)
+        level = "info"
+        message = "Product show completed"
+        data = {{ state.product }}
+
+  // What POST /quotes runs: it asks the catalogue what an order costs. The
+  // catalogue answers FAILED_PRECONDITION for an order of something the shop
+  // doesn't sell, which the step stores, as any status the catalogue answers
+  // with: the result says so, with the catalogue's message.
+  Workflow(price-order)
+    description = "What an order costs, as the catalogue quotes it"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+      requestId: string
+
+    Result
+      isQuoted: boolean
+      total?: number
+      currency?: string
+      message?: string
+        description = "Why the catalogue didn't quote the order"
+
+      resolver = {{
+        if (state.quote.code === "FAILED_PRECONDITION") {
+          return { isQuoted: false, message: state.quote.message }
+        }
+        return { isQuoted: true, total: Number(state.quote.body.totalCents) / 100, currency: state.quote.body.currency }
+      }}
+
+    Steps
+      ConnectorStep(quote)
+        connector = @catalog-client
+        options
+          method = "Quote"
+          body
+            lines = {{ params.lines }}
+          metadata
+            x-request-id = {{ params.requestId }}
+
+      // Any status but OK and FAILED_PRECONDITION is a mistake, which fails
+      // the workflow as an internal error.
+      AssertStep(answered)
+        condition = {{ ["OK", "FAILED_PRECONDITION"].includes(state.quote.code) }}
+        message = "The catalogue must answer OK or FAILED_PRECONDITION"
+        data
+          code = {{ state.quote.code }}

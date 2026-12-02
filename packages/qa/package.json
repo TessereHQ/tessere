@@ -31,6 +31,7 @@
     "@tessere/config": "^0",
     "@tessere/connector-amqp": "^0",
     "@tessere/connector-filesystem": "^0",
+    "@tessere/connector-grpc": "^0",
     "@tessere/connector-http": "^0",
     "@tessere/connector-kafka": "^0",
     "@tessere/connector-mcp": "^0",
@@ -43,6 +44,7 @@
     "@tessere/expression-mustache": "^0",
     "@tessere/listener-amqp": "^0",
     "@tessere/listener-filesystem": "^0",
+    "@tessere/listener-grpc": "^0",
     "@tessere/listener-http": "^0",
     "@tessere/listener-kafka": "^0",
     "@tessere/listener-mcp": "^0",
@@ -64,6 +66,7 @@
     "@confluentinc/kafka-javascript": "^1.11.0",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",
+    "@tessere/grpc": "^0",
     "rhea": "^3.0.5"
   }
 }

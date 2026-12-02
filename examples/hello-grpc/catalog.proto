@@ -1,0 +1,48 @@
+// The shop's catalogue, which the GrpcListener of index.tess serves, and its
+// GrpcConnector calls. The listener and the connector read this file, with
+// %file("catalog.proto")%, so that a call is checked against it at both ends.
+syntax = "proto3";
+
+package shop.v1;
+
+// The products the shop sells, and what an order of them costs.
+service Catalog {
+  // A product, by its SKU: NOT_FOUND for one the shop doesn't sell.
+  rpc GetProduct(GetProductRequest) returns (Product) {
+    // Safe to call again, so that the connector tries it again when the
+    // server was UNAVAILABLE.
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+
+  // What an order costs: FAILED_PRECONDITION for a product the shop doesn't
+  // sell, and INVALID_ARGUMENT for an order without lines.
+  rpc Quote(QuoteRequest) returns (QuoteReply) {
+    option idempotency_level = NO_SIDE_EFFECTS;
+  }
+}
+
+message GetProductRequest {
+  string sku = 1;
+}
+
+message Product {
+  string sku = 1;
+  string name = 2;
+  // In cents, so that no price is rounded. A script reads an int64 as a
+  // text, such as "650", so that none loses its precision.
+  int64 price_cents = 3;
+}
+
+message QuoteRequest {
+  repeated Line lines = 1;
+}
+
+message Line {
+  string sku = 1;
+  int32 quantity = 2;
+}
+
+message QuoteReply {
+  int64 total_cents = 1;
+  string currency = 2;
+}

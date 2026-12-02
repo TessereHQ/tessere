@@ -1,0 +1,1219 @@
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  ListenerContext,
+  LogInput,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import type { ClientTlsSettings, MetadataEntries } from '@tessere/grpc';
+import { GrpcClient, GrpcServer, loadProtos } from '@tessere/grpc';
+import type { GrpcHandlerOptions } from './GrpcHandler';
+import { GrpcHandler } from './GrpcHandler';
+import type { GrpcListenerConfig } from './GrpcListener';
+import { GrpcListener } from './GrpcListener';
+import type { GrpcResponderOptions } from './GrpcResponder';
+import { GrpcResponder } from './GrpcResponder';
+import { GrpcRoute } from './GrpcRoute';
+import { AgentCall, WorkflowCall } from './WorkflowCall';
+
+// The listener serves on a free port, and a gRPC client of the test's own
+// calls it (NFR-017), so that grpc-js runs on both ends as it does in a
+// service. The runtime is a stand-in, which starts executions as it does.
+
+// A test authority, and the server's and a client's certificates it signed,
+// for localhost and 127.0.0.1, valid until 2126.
+const CA = `-----BEGIN CERTIFICATE-----
+MIIBijCCATGgAwIBAgIUOIk0op2ffqKwPhBdgL9IKK5AkkIwCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPVGVzc2VyZSBUZXN0IENBMCAXDTI2MTIwMjAzNTczMFoYDzIx
+MjYxMTA4MDM1NzMwWjAaMRgwFgYDVQQDDA9UZXNzZXJlIFRlc3QgQ0EwWTATBgcq
+hkjOPQIBBggqhkjOPQMBBwNCAASBuGlN14h+ISHpmKT9hWFol5XVvcQIQcVcmqDE
+Nel1+gC57UZbteFn51PbXWVHZ1go9BGV70ehx+Lx3Yz0cZQlo1MwUTAdBgNVHQ4E
+FgQUfw7E4NLGJpP+inLe1jM286HGlyswHwYDVR0jBBgwFoAUfw7E4NLGJpP+inLe
+1jM286HGlyswDwYDVR0TAQH/BAUwAwEB/zAKBggqhkjOPQQDAgNHADBEAiB3Y3DY
+pvW2VeoDep4Ca6rZPRvpErNk4sPO+jrL/Btl0AIgGghuCFMouiGGODUwzT0JRWOc
+3O8LPn5yQlczD33WCg8=
+-----END CERTIFICATE-----`;
+const SERVER_CERT = `-----BEGIN CERTIFICATE-----
+MIIBpDCCAUugAwIBAgIUA2iA74yhlI6zTN9gjyZWcIGi1MswCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPVGVzc2VyZSBUZXN0IENBMCAXDTI2MTIwMjAzNTczMFoYDzIx
+MjYxMTA4MDM1NzMwWjAUMRIwEAYDVQQDDAlsb2NhbGhvc3QwWTATBgcqhkjOPQIB
+BggqhkjOPQMBBwNCAARGdgajKzyDajTAKjOeKNjfDamt14ENfsU52pQ3sXu3eaLL
+hhguqzgZDTcvYAd+Eg8cQOBQWltl6h3S3ay9XXzio3MwcTAaBgNVHREEEzARggls
+b2NhbGhvc3SHBH8AAAEwEwYDVR0lBAwwCgYIKwYBBQUHAwEwHQYDVR0OBBYEFDOx
+8Pm8Dw8pVaEae+wz5iUp3Hg/MB8GA1UdIwQYMBaAFH8OxODSxiaT/opy3tYzNvOh
+xpcrMAoGCCqGSM49BAMCA0cAMEQCIDenINj/waWq7legqV0c9XpnXPS+bEHMBYH8
+dJqSorxjAiB6HIgAip5SeqNyk/TBSf2ihOcxKZ9fvm922IVcGdwhew==
+-----END CERTIFICATE-----`;
+const SERVER_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgBjmbX6rnGrlyaDR8
+L7RByhdAHw46C2g4c4ZK4vPEi4ShRANCAARGdgajKzyDajTAKjOeKNjfDamt14EN
+fsU52pQ3sXu3eaLLhhguqzgZDTcvYAd+Eg8cQOBQWltl6h3S3ay9XXzi
+-----END PRIVATE KEY-----`;
+const CLIENT_CERT = `-----BEGIN CERTIFICATE-----
+MIIBjTCCATSgAwIBAgIUeNI2gz5AYBMG7JBtZu3bqYe23M0wCgYIKoZIzj0EAwIw
+GjEYMBYGA1UEAwwPVGVzc2VyZSBUZXN0IENBMCAXDTI2MTIwMjAzNTczMFoYDzIx
+MjYxMTA4MDM1NzMwWjAZMRcwFQYDVQQDDA50ZXNzZXJlLWNsaWVudDBZMBMGByqG
+SM49AgEGCCqGSM49AwEHA0IABKdPb3uEHoVXEOa23sez4lAUaZ7T8IxIzbwmHpeC
+bNYyC121qp2A/QCDbc61YmfyU9P59axsO7O4m/6i4QsOzlujVzBVMBMGA1UdJQQM
+MAoGCCsGAQUFBwMCMB0GA1UdDgQWBBRS2Tm9/Xtds+yJcYwZ6J4btPoeXzAfBgNV
+HSMEGDAWgBR/DsTg0sYmk/6Kct7WMzbzocaXKzAKBggqhkjOPQQDAgNHADBEAiAQ
+seTEz5a5/LTXl+4wjcQ5k8MJUyhl6OyXk+XuhhzBxQIgaBVxDnit9UUegEdFmM/f
+Q3rLp6KbjuH+uxvpsF7/SMg=
+-----END CERTIFICATE-----`;
+const CLIENT_KEY = `-----BEGIN PRIVATE KEY-----
+MIGHAgEAMBMGByqGSM49AgEGCCqGSM49AwEHBG0wawIBAQQgq1JcamhbVM33QUla
+u6GbN1py9mpePyTI8MAgz3rOvk6hRANCAASnT297hB6FVxDmtt7Hs+JQFGme0/CM
+SM28Jh6XgmzWMgtdtaqdgP0Ag23OtWJn8lPT+fWsbDuzuJv+ouELDs5b
+-----END PRIVATE KEY-----`;
+
+const PROTO = `
+syntax = "proto3";
+package shop.v1;
+
+import "google/protobuf/timestamp.proto";
+
+enum OrderStatus {
+  ORDER_STATUS_UNSPECIFIED = 0;
+  ORDER_STATUS_PLACED = 1;
+}
+
+message Item {
+  string sku = 1;
+  int32 quantity = 2;
+}
+
+message PlaceOrderRequest {
+  string customer_id = 1;
+  repeated Item items = 2;
+}
+
+message Order {
+  string order_id = 1;
+  OrderStatus status = 2;
+  google.protobuf.Timestamp placed_at = 3;
+}
+
+message GetOrderRequest {
+  string order_id = 1;
+}
+
+service Orders {
+  rpc PlaceOrder(PlaceOrderRequest) returns (Order);
+  rpc GetOrder(GetOrderRequest) returns (Order);
+  rpc CancelOrder(GetOrderRequest) returns (Order);
+  rpc WatchOrders(GetOrderRequest) returns (stream Order);
+}
+
+service Admin {
+  rpc Reset(GetOrderRequest) returns (GetOrderRequest);
+}
+`;
+
+const HEALTH_PROTO = `
+syntax = "proto3";
+package grpc.health.v1;
+message HealthCheckRequest { string service = 1; }
+message HealthCheckResponse {
+  enum ServingStatus { UNKNOWN = 0; SERVING = 1; NOT_SERVING = 2; SERVICE_UNKNOWN = 3; }
+  ServingStatus status = 1;
+}
+service Health {
+  rpc Check(HealthCheckRequest) returns (HealthCheckResponse);
+}
+`;
+
+const schema = loadProtos(PROTO, 'The test');
+const check = loadProtos(HEALTH_PROTO, 'The test').method('grpc.health.v1.Health/Check', 'The test');
+
+class Events implements IEventEmitter {
+  readonly emitted: { name: string; data: Record<string, unknown> }[] = [];
+  emit(name: string, data?: LogInput): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+type Run = { values: Record<string, unknown> };
+
+// Executions as the runtime starts them: with the call's values, and the
+// session the mapping gives. With `brokenStore`, an execution can't keep a
+// result: a fault the script did not cause.
+function contextOf(resolve: WorkflowResolver, brokenStore = false): ListenerContext & { runs: Run[] } {
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${String(runs.length + 1)}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session } };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => ({ ...run.values }),
+      set: (name, value) => {
+        if (brokenStore) {
+          throw new Error('The store is gone');
+        }
+        run.values[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+function resolverOf(answer: (id: string, params: WorkflowRequest) => Promise<unknown>) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+// A run-time expression, as the script's compiled ones are.
+const expr = (fn: (values: Record<string, unknown>) => unknown): IResolver => ({
+  resolve: (context) => Promise.resolve().then(() => fn(context)),
+});
+const failing = (message: string): IResolver => ({ resolve: () => Promise.reject(new Error(message)) });
+
+type Values = Record<string, Record<string, unknown>>;
+
+const placeOrder = (): WorkflowCall =>
+  new WorkflowCall(
+    'place-order',
+    expr((values) => {
+      const { request, metadata, config, session } = values as Values;
+      return {
+        customerId: request?.customerId,
+        items: request?.items,
+        requestId: metadata?.['x-request-id'],
+        region: config?.region,
+        session: session?.id,
+      };
+    }),
+  );
+
+const placed = (options: GrpcResponderOptions = {}): GrpcResponder =>
+  new GrpcResponder({
+    id: 'placed',
+    body: expr((values) => ({
+      orderId: (values as Values).workflow?.orderId,
+      status: 'ORDER_STATUS_PLACED',
+      placedAt: '2026-12-02T10:00:00Z',
+    })),
+    metadata: expr(() => ({ 'x-served-by': 'orders-1' })),
+    ...options,
+  });
+
+const outOfStock = (): GrpcResponder =>
+  new GrpcResponder({
+    id: 'out-of-stock',
+    condition: expr((values) => (values as Values).workflow?.outOfStock === true),
+    code: 'FAILED_PRECONDITION',
+    message: expr(() => 'Some items are out of stock'),
+    metadata: expr(() => ({ 'x-retry': 'never' })),
+  });
+
+// A route with one handler, which calls what `call` says, if anything, and
+// answers with `responders`.
+const routeOf = (
+  id: string,
+  method: string,
+  responders: GrpcResponder[],
+  call: Omit<GrpcHandlerOptions, 'responders'> = {},
+): GrpcRoute => new GrpcRoute(id, method, [new GrpcHandler({ ...call, responders })]);
+
+const placeRoute = (
+  responders: GrpcResponder[] = [outOfStock(), placed()],
+  call: WorkflowCall | undefined = placeOrder(),
+): GrpcRoute => routeOf('place', 'shop.v1.Orders/PlaceOrder', responders, { workflow: call });
+
+const getRoute = (): GrpcRoute =>
+  routeOf('get', 'shop.v1.Orders/GetOrder', [
+    new GrpcResponder({
+      id: 'missing',
+      code: 'NOT_FOUND',
+      message: expr((values) => `No order ${String((values as Values).request?.orderId)}`),
+    }),
+  ]);
+
+let events: Events;
+let records: [string, string, Record<string, unknown> | undefined][];
+let telemetry: RecordingTelemetry;
+let started: GrpcListener[];
+let clients: GrpcClient[];
+
+function logger(): ILogger {
+  const log = (level: string) => (message: string, event?: unknown) => {
+    records.push([level, message, event as Record<string, unknown> | undefined]);
+  };
+  return {
+    trace: log('trace'),
+    debug: log('debug'),
+    info: log('info'),
+    warn: log('warn'),
+    error: log('error'),
+    fatal: log('fatal'),
+  };
+}
+
+beforeEach(() => {
+  events = new Events();
+  records = [];
+  telemetry = new RecordingTelemetry();
+  started = [];
+  clients = [];
+});
+
+afterEach(async () => {
+  for (const client of clients) {
+    client.close();
+  }
+  for (const listener of started) {
+    await listener.stop();
+  }
+});
+
+function listenerOf(
+  config: Partial<GrpcListenerConfig> = {},
+  routes: GrpcRoute[] = [placeRoute(), getRoute()],
+  options: { responders?: GrpcResponder[]; session?: IResolver } = {},
+): GrpcListener {
+  const listener = new GrpcListener(
+    'orders',
+    { port: 0, host: '127.0.0.1', proto: PROTO, drainTimeout: 1_000, ...config },
+    logger(),
+    events,
+    { description: 'The shop', session: options.session, telemetry: telemetry.handle('GrpcListener', 'orders') },
+  );
+  listener.setResponders(options.responders);
+  listener.setRoutes(routes);
+  started.push(listener);
+  return listener;
+}
+
+// Starts the listener, and gives a client of the port it listens on.
+async function startOf(
+  listener: GrpcListener,
+  context: ListenerContext,
+  tls: ClientTlsSettings = { tls: false },
+): Promise<GrpcClient> {
+  await listener.start(context);
+  const port = records.filter(([, message]) => message === 'The gRPC listener started').at(-1)?.[2]?.port;
+  const client = new GrpcClient({ address: `localhost:${String(port)}`, what: 'The test client', tls });
+  clients.push(client);
+  return client;
+}
+
+// Calls a method, with a request message as a value, and gives the
+// response message as a value.
+async function call(
+  client: GrpcClient,
+  name: string,
+  body: unknown = {},
+  metadata: MetadataEntries = [],
+  timeout = 5_000,
+): Promise<{ body: unknown; metadata: unknown }> {
+  const method = schema.method(name, 'The test');
+  const reply = await client.call(method, method.requestType.encode(body), metadata, timeout);
+  return { body: method.responseType.decode(reply.bytes), metadata: reply.metadata };
+}
+
+const ORDER = { customerId: 'c-1', items: [{ sku: 'tea', quantity: 2 }] };
+
+describe('GrpcListener', () => {
+  it('has its id, type, description, config and routes', () => {
+    const listener = listenerOf({ reflection: true });
+    expect([listener.getId(), listener.getType(), listener.getDescription()]).toEqual([
+      'orders',
+      'GrpcListener',
+      'The shop',
+    ]);
+    expect(listener.getConfig()).toMatchObject({ port: 0, reflection: true });
+    expect(listener.getRoutes().map((route) => route.getId())).toEqual(['place', 'get']);
+  });
+
+  it.each([
+    [{ port: -1 }, "GrpcListener 'orders': port must be a whole number from 1 to 65535, or 0 for any free port"],
+    [{ port: 1.5 }, 'port must be a whole number'],
+    [{ drainTimeout: -1 }, "GrpcListener 'orders': drainTimeout must be a whole number, 0 or more"],
+    [{ maxMessageSize: 0 }, "GrpcListener 'orders': maxMessageSize must be a whole number, 1 or more"],
+    [{ tlsCert: 'x' }, 'tlsCert and tlsKey go together'],
+    [{ requireClientCert: true }, 'need tlsCert and tlsKey'],
+    [{ proto: 42 }, "GrpcListener 'orders': proto must be the text of a .proto file"],
+    [{ proto: 'service {' }, "GrpcListener 'orders': The .proto file can't be read"],
+  ])('refuses the config %j', (config, message) => {
+    expect(() => listenerOf(config as Partial<GrpcListenerConfig>)).toThrow(message);
+  });
+
+  it.each([
+    [
+      [routeOf('x', 'shop.v1.Orders/Nope', [placed()])],
+      "GrpcListener 'orders', route 'x': the .proto files declare no method 'shop.v1.Orders/Nope'. They declare 'shop.v1.Orders/PlaceOrder'",
+    ],
+    [
+      [routeOf('watch', 'shop.v1.Orders/WatchOrders', [placed()])],
+      "GrpcListener 'orders', route 'watch': shop.v1.Orders/WatchOrders is a server-streaming method, which the listener can't serve yet",
+    ],
+    [
+      [placeRoute(), routeOf('again', '/shop.v1.Orders/PlaceOrder', [placed()])],
+      "GrpcListener 'orders': the routes 'place' and 'again' both serve shop.v1.Orders/PlaceOrder",
+    ],
+    [[placeRoute(), placeRoute()], "GrpcListener 'orders' has two routes with the id 'place'"],
+  ])('refuses routes that serve no unary method, or the same one twice: %#', (routes, message) => {
+    expect(() => listenerOf({}, routes)).toThrow(message);
+  });
+
+  it.each([
+    [
+      [new GrpcResponder({})],
+      "GrpcListener 'orders': a responder of the listener needs an id, which names the answer it replaces, or by which handlers reuse it",
+    ],
+    [
+      [new GrpcResponder({ id: 'internal' }), new GrpcResponder({ id: 'internal' })],
+      "GrpcListener 'orders' has two responders with the id 'internal'",
+    ],
+    [
+      [new GrpcResponder({ id: 'denied' }), new GrpcResponder({ id: 'denied' })],
+      "GrpcListener 'orders' has two responders with the id 'denied'",
+    ],
+  ])('refuses responders of the listener without an id, or two with the same id: %#', (responders, message) => {
+    expect(() => listenerOf({}, undefined, { responders })).toThrow(message);
+  });
+
+  it('answers a call with the workflow its route calls, and the first responder whose condition holds', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1', outOfStock: false }));
+    const context = contextOf(resolve);
+    const client = await startOf(listenerOf(), context);
+
+    const reply = await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-request-id', 'r-1']]);
+
+    expect(reply).toEqual({
+      body: { orderId: 'o-1', status: 'ORDER_STATUS_PLACED', placedAt: '2026-12-02T10:00:00Z' },
+      metadata: { 'x-served-by': 'orders-1' },
+    });
+    expect(calls).toEqual([
+      [
+        'place-order',
+        { customerId: 'c-1', items: [{ sku: 'tea', quantity: 2 }], requestId: 'r-1', region: 'eu', session: 's1' },
+      ],
+    ]);
+    expect(context.runs[0]?.values).toMatchObject({
+      request: ORDER,
+      metadata: { 'x-request-id': 'r-1' },
+      workflow: { orderId: 'o-1' },
+    });
+    expect(events.emitted).toEqual([
+      { name: 'request.received', data: { route: 'place', method: 'shop.v1.Orders/PlaceOrder' } },
+      {
+        name: 'request.completed',
+        data: {
+          route: 'place',
+          method: 'shop.v1.Orders/PlaceOrder',
+          workflow: 'place-order',
+          responder: 'placed',
+          code: 'OK',
+          duration: expect.any(Number),
+        },
+      },
+    ]);
+  });
+
+  it('answers with the status, message and trailers of a responder that sets a code', async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ outOfStock: true }));
+    const listener = listenerOf();
+    const client = await startOf(listener, contextOf(resolve));
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+      code: 'GRPC_FAILED_PRECONDITION',
+      message: 'The test client: shop.v1.Orders/PlaceOrder ended with FAILED_PRECONDITION: Some items are out of stock',
+    });
+    expect(events.data('request.completed')).toEqual([
+      expect.objectContaining({ responder: 'out-of-stock', code: 'FAILED_PRECONDITION' }),
+    ]);
+    expect(await listener.inject(contextOf(resolve), { method: 'shop.v1.Orders/PlaceOrder', body: ORDER })).toEqual({
+      code: 'FAILED_PRECONDITION',
+      message: 'Some items are out of stock',
+      metadata: { 'x-retry': 'never' },
+    });
+  });
+
+  it('answers with its responders alone a route that calls nothing', async () => {
+    const client = await startOf(listenerOf(), contextOf(resolverOf(() => Promise.reject(new Error('no'))).resolve));
+    await expect(call(client, 'shop.v1.Orders/GetOrder', { orderId: 'o-9' })).rejects.toMatchObject({
+      code: 'GRPC_NOT_FOUND',
+      message: expect.stringContaining('NOT_FOUND: No order o-9'),
+    });
+    expect(events.names()).toEqual(['request.received', 'request.completed']);
+    expect(events.data('request.received')).toEqual([{ route: 'get', method: 'shop.v1.Orders/GetOrder' }]);
+  });
+
+  it('calls an agent, whose result is kept as agent', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-2' }));
+    const route = routeOf(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [new GrpcResponder({ body: expr((values) => ({ orderId: (values as Values).agent?.orderId })) })],
+      {
+        agent: new AgentCall(
+          'clerk',
+          expr((values) => ({ customerId: (values as Values).request?.customerId })),
+        ),
+      },
+    );
+    const client = await startOf(listenerOf({}, [route]), contextOf(resolve));
+    expect((await call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).body).toMatchObject({ orderId: 'o-2' });
+    expect(calls).toEqual([['clerk', { customerId: 'c-1' }]]);
+    expect(events.data('request.completed')).toEqual([expect.objectContaining({ agent: 'clerk' })]);
+  });
+
+  it('answers UNIMPLEMENTED a method of a service it serves that no route serves, and lets gRPC answer the others', async () => {
+    const client = await startOf(listenerOf(), contextOf(resolverOf(() => Promise.resolve({})).resolve));
+
+    await expect(call(client, 'shop.v1.Orders/CancelOrder', { orderId: 'o-1' })).rejects.toMatchObject({
+      code: 'GRPC_UNIMPLEMENTED',
+      message: expect.stringContaining('UNIMPLEMENTED: Method not implemented'),
+    });
+    expect(events.emitted).toEqual([
+      {
+        name: 'request.unmatched',
+        data: { method: 'shop.v1.Orders/CancelOrder', code: 'UNIMPLEMENTED', duration: expect.any(Number) },
+      },
+    ]);
+
+    await expect(call(client, 'shop.v1.Admin/Reset', { orderId: 'o-1' })).rejects.toMatchObject({
+      code: 'GRPC_UNIMPLEMENTED',
+    });
+    expect(events.emitted).toHaveLength(1);
+  });
+
+  it('answers INVALID_ARGUMENT a request message it cannot read, and runs nothing', async () => {
+    const { calls, resolve } = resolverOf(() => Promise.resolve({}));
+    const client = await startOf(listenerOf(), contextOf(resolve));
+    const method = schema.method('shop.v1.Orders/PlaceOrder', 'The test');
+
+    await expect(client.call(method, new Uint8Array([0x0a, 0xff]), [], 5_000)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_ARGUMENT',
+      message: expect.stringContaining('INVALID_ARGUMENT: Invalid argument'),
+    });
+    expect(calls).toEqual([]);
+    expect(events.data('request.rejected')).toEqual([
+      {
+        route: 'place',
+        method: 'shop.v1.Orders/PlaceOrder',
+        reason: 'decoding',
+        problems: [expect.stringContaining("the bytes aren't a shop.v1.PlaceOrderRequest")],
+        code: 'INVALID_ARGUMENT',
+        duration: expect.any(Number),
+      },
+    ]);
+  });
+
+  it('answers INVALID_ARGUMENT a call whose parameters cannot be mapped, or that the workflow rejects', async () => {
+    const mapping = routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], {
+      workflow: new WorkflowCall('place-order', failing('request.items is not a list')),
+    });
+    const { resolve } = resolverOf(() =>
+      Promise.reject(new WorkflowParamsError('get-order', [{ path: '/orderId', message: 'orderId is required' }])),
+    );
+    const rejecting = routeOf('get', 'shop.v1.Orders/GetOrder', [placed()], {
+      workflow: new WorkflowCall('get-order', undefined),
+    });
+    const client = await startOf(listenerOf({}, [mapping, rejecting]), contextOf(resolve));
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_ARGUMENT',
+    });
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({ code: 'GRPC_INVALID_ARGUMENT' });
+    expect(events.data('request.rejected')).toEqual([
+      expect.objectContaining({ route: 'place', reason: 'mapping', problems: ['request.items is not a list'] }),
+      expect.objectContaining({
+        route: 'get',
+        reason: 'parameters',
+        problems: [{ path: '/orderId', message: 'orderId is required' }],
+      }),
+    ]);
+  });
+
+  it('answers INTERNAL, naming only the status, when the workflow fails, no responder answers, or one fails', async () => {
+    const routes = [
+      routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], { workflow: placeOrder() }),
+      routeOf('get', 'shop.v1.Orders/GetOrder', [new GrpcResponder({ id: 'never', condition: expr(() => false) })]),
+      routeOf('cancel', 'shop.v1.Orders/CancelOrder', [
+        new GrpcResponder({ id: 'broken', message: failing('no message') }),
+      ]),
+    ];
+    const { resolve } = resolverOf(() => Promise.reject(new Error('The database is down')));
+    const client = await startOf(listenerOf({}, routes), contextOf(resolve));
+
+    for (const name of ['shop.v1.Orders/PlaceOrder', 'shop.v1.Orders/GetOrder', 'shop.v1.Orders/CancelOrder']) {
+      await expect(call(client, name, {})).rejects.toMatchObject({
+        code: 'GRPC_INTERNAL',
+        message: expect.stringMatching(/INTERNAL: Internal error$/),
+      });
+    }
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({ route: 'place', workflow: 'place-order', reason: 'workflow', code: 'INTERNAL' }),
+      expect.objectContaining({ route: 'get', reason: 'responder', code: 'INTERNAL' }),
+      expect.objectContaining({ route: 'cancel', responder: 'broken', reason: 'responder', error: 'no message' }),
+    ]);
+    expect(JSON.stringify(events.emitted)).not.toContain('The database is down');
+  });
+
+  it("answers INTERNAL a body that doesn't fit the method's response type, saying what doesn't", async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const wrong = new GrpcResponder({ id: 'wrong', body: expr(() => ({ orderId: 7, total: 3 })) });
+    const client = await startOf(listenerOf({}, [placeRoute([wrong])]), contextOf(resolve));
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({ code: 'GRPC_INTERNAL' });
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({
+        responder: 'wrong',
+        reason: 'response',
+        problems: ['body.orderId must be a text, not a number', "body.total isn't a field of shop.v1.Order"],
+      }),
+    ]);
+  });
+
+  it("answers INTERNAL when something the script didn't cause fails, and logs its error", async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const client = await startOf(listenerOf(), contextOf(resolve, true));
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({ code: 'GRPC_INTERNAL' });
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({ route: 'place', reason: 'internal', code: 'INTERNAL' }),
+    ]);
+    expect(records.filter(([level]) => level === 'error')).toEqual([
+      [
+        'error',
+        'A gRPC call failed unexpectedly',
+        expect.objectContaining({
+          listener: 'orders',
+          route: 'place',
+          error: 'The store is gone',
+          stack: expect.any(String),
+        }),
+      ],
+    ]);
+  });
+
+  it('answers with the responders of the listener in place of its own answers, where their condition holds', async () => {
+    const responders = [
+      new GrpcResponder({
+        id: 'invalid-argument',
+        message: expr((values) => `Check your request ${String((values as Values).session?.id)}`),
+        metadata: expr(() => ({ 'x-help': 'docs' })),
+      }),
+      new GrpcResponder({ id: 'unimplemented', code: 'NOT_FOUND', message: expr(() => 'No such method') }),
+      new GrpcResponder({ id: 'internal', condition: expr(() => false), message: expr(() => 'Never') }),
+    ];
+    const mapping = routeOf('place', 'shop.v1.Orders/PlaceOrder', [placed()], {
+      workflow: new WorkflowCall('place-order', failing('no items')),
+    });
+    const broken = routeOf('get', 'shop.v1.Orders/GetOrder', [new GrpcResponder({ condition: expr(() => false) })]);
+    const listener = listenerOf({}, [mapping, broken], { responders });
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+    const client = await startOf(listener, context);
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+      code: 'GRPC_INVALID_ARGUMENT',
+      message: expect.stringContaining('INVALID_ARGUMENT: Check your request s1'),
+    });
+    await expect(call(client, 'shop.v1.Orders/CancelOrder', {})).rejects.toMatchObject({
+      code: 'GRPC_NOT_FOUND',
+      message: expect.stringContaining('NOT_FOUND: No such method'),
+    });
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({
+      message: expect.stringContaining('INTERNAL: Internal error'),
+    });
+    expect(events.data('request.rejected')).toEqual([
+      expect.objectContaining({ responder: 'invalid-argument', code: 'INVALID_ARGUMENT' }),
+    ]);
+    expect(events.data('request.unmatched')).toEqual([
+      expect.objectContaining({ responder: 'unimplemented', code: 'NOT_FOUND' }),
+    ]);
+    expect(events.data('request.failed')).toEqual([expect.not.objectContaining({ responder: 'internal' })]);
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/PlaceOrder', body: ORDER })).toEqual({
+      code: 'INVALID_ARGUMENT',
+      message: 'Check your request s4',
+      metadata: { 'x-help': 'docs' },
+    });
+  });
+
+  it('gives its own answer, as a failure, when a responder of the listener fails', async () => {
+    const responders = [
+      new GrpcResponder({ id: 'unimplemented', message: failing('no text') }),
+      new GrpcResponder({ id: 'internal', code: 'OK', body: expr(() => ({ nope: 1 })) }),
+    ];
+    const broken = routeOf('get', 'shop.v1.Orders/GetOrder', [new GrpcResponder({ condition: expr(() => false) })]);
+    const listener = listenerOf({}, [broken], { responders });
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder' })).toEqual({
+      code: 'INTERNAL',
+      message: 'Internal error',
+      metadata: {},
+    });
+    expect(await listener.inject(context, { method: 'shop.v1.Orders/GetOrder' })).toEqual({
+      code: 'INTERNAL',
+      message: 'Internal error',
+      metadata: {},
+    });
+    expect(events.data('request.failed')).toEqual([
+      expect.objectContaining({ responder: 'unimplemented', reason: 'responder', error: 'no text' }),
+      expect.objectContaining({
+        responder: 'internal',
+        reason: 'response',
+        problems: ["body.nope isn't a field of shop.v1.Order"],
+      }),
+    ]);
+  });
+
+  describe('handlers', () => {
+    // Refuses a caller that the metadata names as blocked, and keeps the
+    // caller in vars for the handlers after it: a check that runs before the
+    // route's own handler, as a token's would.
+    const denied = (): GrpcResponder =>
+      new GrpcResponder({
+        id: 'denied',
+        condition: expr((values) => (values as Values).metadata?.['x-caller'] === 'blocked'),
+        code: 'PERMISSION_DENIED',
+        message: expr(() => 'Not for you'),
+      });
+    const caller = (responder = denied()): GrpcHandler =>
+      new GrpcHandler({
+        id: 'caller',
+        store: expr((values) => ({ caller: (values as Values).metadata?.['x-caller'] ?? 'anonymous' })),
+        responders: [responder],
+      });
+    const placeHandler = (): GrpcHandler =>
+      new GrpcHandler({
+        workflow: new WorkflowCall(
+          'place-order',
+          expr((values) => ({
+            customerId: (values as Values).request?.customerId,
+            caller: (values as Values).vars?.caller,
+          })),
+        ),
+        responders: [
+          new GrpcResponder({
+            id: 'placed',
+            body: expr((values) => ({ orderId: (values as Values).workflow?.orderId })),
+            metadata: expr((values) => ({ 'x-caller': String((values as Values).vars?.caller) })),
+          }),
+        ],
+      });
+
+    it('runs them in order until one answers, each seeing what those before it kept in vars', async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-5' }));
+      const route = new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [caller(), placeHandler()]);
+      const context = contextOf(resolve);
+      const client = await startOf(listenerOf({}, [route]), context);
+
+      expect(await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-caller', 'c-9']])).toEqual({
+        body: expect.objectContaining({ orderId: 'o-5' }),
+        metadata: { 'x-caller': 'c-9' },
+      });
+      expect(await call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).toMatchObject({
+        metadata: { 'x-caller': 'anonymous' },
+      });
+      expect(calls).toEqual([
+        ['place-order', { customerId: 'c-1', caller: 'c-9' }],
+        ['place-order', { customerId: 'c-1', caller: 'anonymous' }],
+      ]);
+      expect(context.runs[0]?.values.vars).toEqual({ caller: 'c-9' });
+      expect(events.data('request.completed')).toEqual([
+        {
+          route: 'place',
+          method: 'shop.v1.Orders/PlaceOrder',
+          workflow: 'place-order',
+          responder: 'placed',
+          code: 'OK',
+          duration: expect.any(Number),
+        },
+        expect.objectContaining({ responder: 'placed' }),
+      ]);
+    });
+
+    it("answers with a handler's responder, and runs nothing after it", async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-5' }));
+      const route = new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [caller(), placeHandler()]);
+      const client = await startOf(listenerOf({}, [route]), contextOf(resolve));
+
+      await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-caller', 'blocked']])).rejects.toMatchObject({
+        code: 'GRPC_PERMISSION_DENIED',
+        message: expect.stringContaining('PERMISSION_DENIED: Not for you'),
+      });
+      expect(calls).toEqual([]);
+      expect(events.emitted).toEqual([
+        { name: 'request.received', data: { route: 'place', method: 'shop.v1.Orders/PlaceOrder' } },
+        {
+          name: 'request.completed',
+          data: {
+            route: 'place',
+            method: 'shop.v1.Orders/PlaceOrder',
+            handler: 'caller',
+            responder: 'denied',
+            code: 'PERMISSION_DENIED',
+            duration: expect.any(Number),
+          },
+        },
+      ]);
+      expect(telemetry.spans).toEqual([
+        expect.objectContaining({
+          attributes: expect.objectContaining({ 'tessere.handler.id': 'caller', 'rpc.grpc.status_code': 7 }),
+        }),
+      ]);
+    });
+
+    it('reuses a responder of the listener that replaces nothing, and a handler, in several routes', async () => {
+      const responder = denied();
+      const shared = caller(responder);
+      const routes = [
+        new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [shared, placeHandler()]),
+        new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [
+          shared,
+          new GrpcHandler({ responders: [new GrpcResponder({ body: expr(() => ({ orderId: 'o-1' })) })] }),
+        ]),
+      ];
+      const listener = listenerOf({}, routes, { responders: [responder] });
+      const context = contextOf(resolverOf(() => Promise.resolve({ orderId: 'o-5' })).resolve);
+      const blocked = { 'x-caller': 'blocked' };
+
+      for (const method of ['shop.v1.Orders/PlaceOrder', 'shop.v1.Orders/GetOrder']) {
+        expect(await listener.inject(context, { method, metadata: blocked })).toEqual({
+          code: 'PERMISSION_DENIED',
+          message: 'Not for you',
+          metadata: {},
+        });
+      }
+      // It replaces none of the listener's own answers.
+      expect(await listener.inject(context, { method: 'shop.v1.Orders/CancelOrder', metadata: blocked })).toEqual({
+        code: 'UNIMPLEMENTED',
+        message: 'Method not implemented',
+        metadata: {},
+      });
+    });
+
+    it('keeps the values a store gives over those kept before, leaving out those that are undefined', async () => {
+      const keep = (id: string, values: Record<string, unknown>): GrpcHandler =>
+        new GrpcHandler({ id, store: expr(() => values) });
+      const route = new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [
+        keep('first', { tier: 'gold', region: 'eu', note: 'kept' }),
+        keep('second', { tier: 'silver', region: undefined, none: null }),
+        new GrpcHandler({
+          responders: [
+            new GrpcResponder({
+              body: expr((values) => ({ orderId: JSON.stringify((values as Values).vars) })),
+            }),
+          ],
+        }),
+      ]);
+      const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+      const reply = await listenerOf({}, [route]).inject(context, { method: 'shop.v1.Orders/GetOrder' });
+      expect(JSON.parse((reply.body as { orderId: string }).orderId)).toEqual({
+        tier: 'silver',
+        region: 'eu',
+        note: 'kept',
+        none: null,
+      });
+    });
+
+    it("answers INTERNAL when a handler's store fails or gives no object, without trying its responders", async () => {
+      const always = new GrpcResponder({ id: 'never-tried', body: expr(() => ({})) });
+      const routes = [
+        new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [
+          new GrpcHandler({ id: 'keep', store: failing('no customer'), responders: [always] }),
+        ]),
+        new GrpcRoute('cancel', 'shop.v1.Orders/CancelOrder', [
+          new GrpcHandler({ store: expr(() => 'tea'), responders: [always] }),
+        ]),
+      ];
+      const listener = listenerOf({}, routes);
+      const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+
+      for (const method of ['shop.v1.Orders/GetOrder', 'shop.v1.Orders/CancelOrder']) {
+        expect(await listener.inject(context, { method })).toEqual({
+          code: 'INTERNAL',
+          message: 'Internal error',
+          metadata: {},
+        });
+      }
+      expect(events.data('request.failed')).toEqual([
+        expect.objectContaining({ route: 'get', handler: 'keep', reason: 'store', error: 'no customer' }),
+        expect.objectContaining({
+          route: 'cancel',
+          reason: 'store',
+          error: 'The store of a handler must give an object',
+        }),
+      ]);
+      expect(events.data('request.completed')).toEqual([]);
+    });
+
+    it('answers INTERNAL a call that no handler answers, naming no handler', async () => {
+      const route = new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [
+        caller(),
+        new GrpcHandler({ id: 'silent', responders: [new GrpcResponder({ condition: expr(() => false) })] }),
+      ]);
+      const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+      expect(await listenerOf({}, [route]).inject(context, { method: 'shop.v1.Orders/GetOrder' })).toMatchObject({
+        code: 'INTERNAL',
+      });
+      expect(events.data('request.failed')).toEqual([
+        {
+          route: 'get',
+          method: 'shop.v1.Orders/GetOrder',
+          reason: 'responder',
+          code: 'INTERNAL',
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+  });
+
+  it('maps a session from the call, and reports a mapping that fails', async () => {
+    const session = expr((values) => {
+      const metadata = (values as Values).metadata ?? {};
+      if (metadata['x-request-id'] === undefined) {
+        throw new Error('no request id');
+      }
+      return { requestId: metadata['x-request-id'], customer: (values as Values).request?.customerId };
+    });
+    const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const route = placeRoute(
+      undefined,
+      new WorkflowCall(
+        'place-order',
+        expr((values) => ({ session: values.session })),
+      ),
+    );
+    const client = await startOf(listenerOf({}, [route], { session }), contextOf(resolve));
+
+    await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['x-request-id', 'r-7']]);
+    await call(client, 'shop.v1.Orders/PlaceOrder', ORDER);
+
+    expect(calls.map(([, params]) => params)).toEqual([
+      { session: { id: 's1', requestId: 'r-7', customer: 'c-1' } },
+      { session: { id: 's2' } },
+    ]);
+    expect(events.names()).toEqual([
+      'request.received',
+      'request.completed',
+      'session.unmapped',
+      'request.received',
+      'request.completed',
+    ]);
+    expect(events.data('session.unmapped')).toEqual([
+      { route: 'place', method: 'shop.v1.Orders/PlaceOrder', error: 'no request id' },
+    ]);
+  });
+
+  it("records a server span for each call, which continues the caller's trace, and its duration", async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const client = await startOf(listenerOf(), contextOf(resolve));
+    const traceId = '0af7651916cd43dd8448eb211c80319c';
+
+    await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [['traceparent', `00-${traceId}-b7ad6b7169203331-01`]]);
+    await expect(call(client, 'shop.v1.Orders/GetOrder', {})).rejects.toMatchObject({ code: 'GRPC_NOT_FOUND' });
+    await expect(call(client, 'shop.v1.Orders/CancelOrder', {})).rejects.toMatchObject({
+      code: 'GRPC_UNIMPLEMENTED',
+    });
+
+    expect(telemetry.spans).toEqual([
+      expect.objectContaining({
+        name: 'shop.v1.Orders/PlaceOrder',
+        kind: 'server',
+        traceId,
+        parentSpanId: 'b7ad6b7169203331',
+        remoteParent: true,
+        attributes: expect.objectContaining({
+          'rpc.system': 'grpc',
+          'rpc.service': 'shop.v1.Orders',
+          'rpc.method': 'PlaceOrder',
+          'rpc.grpc.status_code': 0,
+          'server.port': expect.any(Number),
+          'tessere.session.id': 's1',
+          'tessere.route.id': 'place',
+        }),
+        failure: undefined,
+      }),
+      // NOT_FOUND is the client's to handle: the server didn't fail.
+      expect.objectContaining({
+        attributes: expect.objectContaining({ 'rpc.grpc.status_code': 5 }),
+        failure: undefined,
+      }),
+      expect.objectContaining({
+        attributes: expect.objectContaining({ 'rpc.grpc.status_code': 12 }),
+        failure: { type: 'UNIMPLEMENTED' },
+      }),
+    ]);
+    expect(telemetry.spans.every((span) => span.endTime !== undefined)).toBe(true);
+    expect(telemetry.measurements.map((measurement) => [measurement.instrument, measurement.attributes])).toEqual([
+      ['rpc.server.call.duration', expect.objectContaining({ 'rpc.method': 'PlaceOrder', 'rpc.grpc.status_code': 0 })],
+      ['rpc.server.call.duration', expect.not.objectContaining({ 'error.type': expect.anything() })],
+      ['rpc.server.call.duration', expect.objectContaining({ 'error.type': 'UNIMPLEMENTED' })],
+    ]);
+  });
+
+  it('sends nothing to a client that went away, and says so', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const { resolve } = resolverOf(
+      () =>
+        new Promise((resolve_) => {
+          finish = resolve_;
+        }),
+    );
+    const client = await startOf(listenerOf(), contextOf(resolve));
+
+    await expect(call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [], 100)).rejects.toMatchObject({
+      code: 'GRPC_DEADLINE_EXCEEDED',
+    });
+    // The server sees the deadline pass a moment after the client does.
+    await new Promise((resolve_) => setTimeout(resolve_, 200));
+    finish({ orderId: 'late' });
+    await new Promise((resolve_) => setTimeout(resolve_, 50));
+    expect(events.names()).toEqual(['request.received', 'request.cancelled']);
+    expect(events.data('request.cancelled')).toEqual([
+      { route: 'place', method: 'shop.v1.Orders/PlaceOrder', workflow: 'place-order', duration: expect.any(Number) },
+    ]);
+  });
+
+  it("serves gRPC's health service while it is started, unless told not to", async () => {
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+    const client = await startOf(listenerOf(), context);
+    for (const service of ['', 'shop.v1.Orders']) {
+      const reply = await client.call(check, check.requestType.encode({ service }), [], 5_000);
+      expect(check.responseType.decode(reply.bytes)).toEqual({ status: 'SERVING' });
+    }
+    await expect(
+      client.call(check, check.requestType.encode({ service: 'shop.v1.Admin' }), [], 5_000),
+    ).rejects.toMatchObject({ code: 'GRPC_NOT_FOUND' });
+    expect(events.emitted).toEqual([]);
+
+    const without = await startOf(listenerOf({ health: false }), context);
+    await expect(without.call(check, check.requestType.encode({ service: '' }), [], 5_000)).rejects.toMatchObject({
+      code: 'GRPC_UNIMPLEMENTED',
+    });
+  });
+
+  it('serves reflection of the services it serves, only when told to', async () => {
+    const serveReflection = jest.spyOn(GrpcServer.prototype, 'serveReflection');
+    try {
+      const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+      await startOf(listenerOf(), context);
+      expect(serveReflection).not.toHaveBeenCalled();
+      await startOf(listenerOf({ reflection: true }), context);
+      expect(serveReflection).toHaveBeenCalledWith(expect.anything(), ['shop.v1.Orders']);
+    } finally {
+      serveReflection.mockRestore();
+    }
+  });
+
+  it('serves TLS, and takes only the clients whose certificate its authority signed, with requireClientCert', async () => {
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-tls' }));
+    const listener = listenerOf({ tlsCert: SERVER_CERT, tlsKey: SERVER_KEY, tlsCa: CA, requireClientCert: true });
+    const client = await startOf(listener, contextOf(resolve), { tlsCa: CA, tlsCert: CLIENT_CERT, tlsKey: CLIENT_KEY });
+    expect((await call(client, 'shop.v1.Orders/PlaceOrder', ORDER)).body).toMatchObject({ orderId: 'o-tls' });
+    expect(records.find(([, message]) => message === 'The gRPC listener started')?.[2]).toMatchObject({ tls: true });
+
+    const port = records.find(([, message]) => message === 'The gRPC listener started')?.[2]?.port;
+    const stranger = new GrpcClient({ address: `localhost:${String(port)}`, what: 'A stranger', tls: { tlsCa: CA } });
+    clients.push(stranger);
+    await expect(call(stranger, 'shop.v1.Orders/PlaceOrder', ORDER)).rejects.toMatchObject({
+      code: 'GRPC_UNAVAILABLE',
+    });
+  });
+
+  it('logs when it starts and stops, and refuses to start twice', async () => {
+    const listener = listenerOf();
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+    await startOf(listener, context);
+    await expect(listener.start(context)).rejects.toThrow("GrpcListener 'orders' is already started");
+    await listener.stop();
+    await listener.stop();
+    expect(records.map(([level, message, data]) => [level, message, data])).toEqual([
+      [
+        'info',
+        'The gRPC listener started',
+        { listener: 'orders', host: '127.0.0.1', port: expect.any(Number), services: ['shop.v1.Orders'] },
+      ],
+      ['info', 'The gRPC listener stopped', { listener: 'orders' }],
+    ]);
+  });
+
+  it('fails to start, naming the address, on a port it cannot listen on, and leaves nothing running', async () => {
+    const context = contextOf(resolverOf(() => Promise.resolve({})).resolve);
+    await startOf(listenerOf(), context);
+    const port = records[0]?.[2]?.port as number;
+    const second = listenerOf({ port });
+    await expect(second.start(context)).rejects.toThrow(
+      `GrpcListener 'orders' can't listen on 127.0.0.1:${String(port)}`,
+    );
+    await second.stop();
+    expect(records.filter(([, message]) => message === 'The gRPC listener stopped')).toEqual([]);
+  });
+
+  it('lets the calls in progress finish when it stops, and cancels them after the drain timeout', async () => {
+    let finish: (value: unknown) => void = () => undefined;
+    const { resolve } = resolverOf(
+      () =>
+        new Promise((resolve_) => {
+          finish = resolve_;
+        }),
+    );
+    const listener = listenerOf({ drainTimeout: 5_000 });
+    const client = await startOf(listener, contextOf(resolve));
+    const pending = call(client, 'shop.v1.Orders/PlaceOrder', ORDER);
+    await new Promise((resolve_) => setTimeout(resolve_, 50));
+    const stopping = listener.stop();
+    finish({ orderId: 'o-drained' });
+    expect((await pending).body).toMatchObject({ orderId: 'o-drained' });
+    await stopping;
+    expect(records.filter(([level]) => level === 'warn')).toEqual([]);
+
+    const slow = listenerOf({ drainTimeout: 50 });
+    const slowClient = await startOf(slow, contextOf(resolverOf(() => new Promise(() => undefined)).resolve));
+    const abandoned = call(slowClient, 'shop.v1.Orders/PlaceOrder', ORDER);
+    await new Promise((resolve_) => setTimeout(resolve_, 50));
+    await slow.stop();
+    await expect(abandoned).rejects.toMatchObject({ status: expect.stringMatching(/CANCELLED|UNAVAILABLE/) });
+    expect(records.filter(([level]) => level === 'warn')).toEqual([
+      [
+        'warn',
+        'Calls still in progress were cancelled after the drain timeout',
+        { listener: 'orders', drainTimeout: 50 },
+      ],
+    ]);
+  });
+
+  describe('inject', () => {
+    it('handles a call as one it receives, without listening, and gives its answer', async () => {
+      const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-3' }));
+      const listener = listenerOf();
+      const reply = await listener.inject(contextOf(resolve), {
+        method: 'shop.v1.Orders/PlaceOrder',
+        body: ORDER,
+        metadata: { 'x-request-id': 'r-1', 'x-tags': ['a', 'b'] },
+      });
+      expect(reply).toEqual({
+        code: 'OK',
+        body: { orderId: 'o-3', status: 'ORDER_STATUS_PLACED', placedAt: '2026-12-02T10:00:00Z' },
+        metadata: { 'x-served-by': 'orders-1' },
+      });
+      expect(events.names()).toEqual(['request.received', 'request.completed']);
+      expect(await listener.inject(contextOf(resolve), { method: 'shop.v1.Orders/CancelOrder' })).toEqual({
+        code: 'UNIMPLEMENTED',
+        message: 'Method not implemented',
+        metadata: {},
+      });
+      expect(await listener.inject(contextOf(resolve), { method: 'shop.v1.Orders/WatchOrders' })).toMatchObject({
+        code: 'UNIMPLEMENTED',
+      });
+    });
+
+    it.each([
+      [undefined, 'takes a call with its method'],
+      [{ body: {} }, 'takes a call with its method'],
+      [{ method: 'shop.v1.Orders/Nope' }, "the .proto files declare no method 'shop.v1.Orders/Nope'"],
+      [{ method: 'shop.v1.Admin/Reset' }, "GrpcListener 'orders' doesn't serve shop.v1.Admin"],
+      [
+        { method: 'shop.v1.Orders/PlaceOrder', body: { items: 'tea' } },
+        "GrpcListener 'orders' can't send the call: body.items must be a list, not a text",
+      ],
+      [
+        { method: 'shop.v1.Orders/PlaceOrder', metadata: { 'grpc-status': '0' } },
+        "can't send the call: metadata.grpc-status: grpc-status is gRPC's own",
+      ],
+    ])('refuses %j', async (event, message) => {
+      const listener = listenerOf();
+      await expect(listener.inject(contextOf(resolverOf(() => Promise.resolve({})).resolve), event)).rejects.toThrow(
+        message,
+      );
+    });
+  });
+});
+
+describe('GrpcRoute', () => {
+  it.each([
+    ['PlaceOrder', [new GrpcHandler()], "The route 'r': method must be <package>.<Service>/<Method>"],
+    ['shop.v1.Orders/PlaceOrder', [], "The route 'r' has no handlers: a route answers with one or more"],
+  ])('refuses %s with %#', (method, handlers, message) => {
+    expect(() => new GrpcRoute('r', method, handlers)).toThrow(message);
+  });
+
+  it('has its id, description and handlers', () => {
+    const handlers = [new GrpcHandler()];
+    const route = new GrpcRoute('r', 'shop.v1.Orders/PlaceOrder', handlers, { description: 'Places orders' });
+    expect([route.getId(), route.getDescription(), route.getHandlers()]).toEqual(['r', 'Places orders', handlers]);
+  });
+});
+
+describe('GrpcHandler', () => {
+  it.each([
+    ['h', "The handler 'h' calls a workflow and an agent: a handler calls at most one"],
+    [undefined, 'A handler calls a workflow and an agent'],
+  ])('refuses one with the id %s that calls a workflow and an agent', (id, message) => {
+    expect(() => new GrpcHandler({ id, workflow: placeOrder(), agent: new AgentCall('clerk', undefined) })).toThrow(
+      message,
+    );
+  });
+
+  it('has its id, call and responders, or none', () => {
+    const call = placeOrder();
+    const responders = [placed()];
+    const handler = new GrpcHandler({ id: 'h', workflow: call, responders });
+    expect([handler.getId(), handler.getCall(), handler.getResponders()]).toEqual(['h', call, responders]);
+    const agent = new AgentCall('clerk', undefined);
+    expect(new GrpcHandler({ agent }).getCall()).toBe(agent);
+    const empty = new GrpcHandler();
+    expect([empty.getId(), empty.getCall(), empty.getResponders()]).toEqual([undefined, undefined, []]);
+  });
+
+  it('gives what its store keeps, and refuses one that is not an object', async () => {
+    expect(await new GrpcHandler().getStore({})).toBeUndefined();
+    expect(await new GrpcHandler({ store: expr(() => ({ a: 1 })) }).getStore({})).toEqual({ a: 1 });
+    for (const value of [null, 'tea', [1]]) {
+      await expect(new GrpcHandler({ id: 'h', store: expr(() => value) }).getStore({})).rejects.toThrow(
+        "The store of the handler 'h' must give an object",
+      );
+    }
+  });
+});
+
+describe('GrpcResponder', () => {
+  it.each([
+    [{ code: 'NOPE' }, 'A responder: code must be one of OK, CANCELLED'],
+    [{ id: 'x', code: 'NOT_FOUND', body: expr(() => ({})) }, "The responder 'x' gives a body with the code NOT_FOUND"],
+  ])('refuses %j', (options, message) => {
+    expect(() => new GrpcResponder(options as GrpcResponderOptions)).toThrow(message);
+  });
+
+  it('answers with the status it replaces when it sets none, and refuses a message that is not a text', async () => {
+    const responder = new GrpcResponder({ message: expr(() => 'Try later') });
+    expect(responder.getCode()).toBeUndefined();
+    expect(await responder.respond({}, 'UNAVAILABLE')).toEqual({ status: 'UNAVAILABLE', message: 'Try later' });
+    await expect(new GrpcResponder({ id: 'n', message: expr(() => 42) }).respond({})).rejects.toThrow(
+      "The message of the responder 'n' must be a text",
+    );
+    await expect(new GrpcResponder({ message: expr(() => 42) }).respond({})).rejects.toThrow(
+      'The message of a responder must be a text',
+    );
+  });
+});

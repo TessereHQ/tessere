@@ -1,32 +1,282 @@
 # Manifest of @tessere/listener-grpc: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/grpc.md, a draft; SPEC.md says what is
+# implemented.
 types:
   GrpcListener:
     kind: listener
     export: GrpcListener
-    description: Receives gRPC calls and routes them to workflows.
+    description: Serves the unary methods of gRPC services, and runs a workflow or agent for each call.
     id: required
+    # It runs in every worker of a service that runs on several: each
+    # connection reaches one of them, and nothing is kept between calls.
+    workers: all
     schema:
       type: object
       properties:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # The session mapping (EXC-004).
+        Session:
+          type: object
+          description: >-
+            Values of your own for the session each call is handled in, such as
+            `requestId = {{ metadata["x-request-id"] }}`. Every record of the call holds them in its `session`, beside
+            the `id`, which can't be one of them; one that is undefined is left out. They read the call as it came in,
+            before anything else runs.
+          x-tessere: { expression: runtime, scope: [request, metadata] }
         Config:
           type: object
-          description: The port it listens on, and the service it serves.
+          description: >-
+            The listener's settings: where it listens, the services it serves, and how. Each can come from the
+            project's config, as `port = {{ Number(config.grpc.port) }}`.
           properties:
-            port: { type: integer, minimum: 1, maximum: 65535, description: 'The port to listen on.' }
-            service_name: { type: string, description: 'The name of the gRPC service it serves.' }
-            proto: { type: string, description: Path to the service's .proto file. }
-          required: [port, service_name]
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: The port to listen on.
+              x-tessere: { expression: instantiation }
+            host:
+              type: string
+              default: '0.0.0.0'
+              description: The address to listen on, such as `127.0.0.1` to take calls only from this machine.
+              x-tessere: { expression: instantiation }
+            # Never an expression, so that it is the same on every start.
+            proto:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The text of the `.proto` file that declares the services, read with `%file("orders.proto")%`, or a
+                list of them, for a file that imports others. Protocol Buffers' own files, such as
+                `google/protobuf/timestamp.proto`, are always there.
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: >-
+                Milliseconds the calls in progress get to finish when the service stops, after which they are
+                cancelled.
+              x-tessere: { expression: instantiation }
+            maxMessageSize:
+              type: integer
+              minimum: 1
+              default: 4194304
+              description: The largest request message it takes, in bytes. A larger one is answered RESOURCE_EXHAUSTED.
+              x-tessere: { expression: instantiation }
+            health:
+              type: boolean
+              default: true
+              description: >-
+                Whether it serves gRPC's health service, `grpc.health.v1.Health`, which says SERVING for the services
+                it serves while it is started, as Kubernetes' gRPC probes ask.
+              x-tessere: { expression: instantiation }
+            reflection:
+              type: boolean
+              default: false
+              description: >-
+                Whether it serves server reflection, with which tools such as `grpcurl` list its services and call them
+                without the `.proto`. It shows the services' contract to whoever can reach the port.
+              x-tessere: { expression: instantiation }
+            tlsCert:
+              type: string
+              description: Its certificate chain, in PEM, to serve TLS, with `tlsKey`. Without them, it serves without TLS.
+              x-tessere: { expression: instantiation }
+            tlsKey:
+              type: string
+              description: 'The key of tlsCert, in PEM, from a secret: `%secret(NAME)%`.'
+              x-tessere: { expression: instantiation }
+            tlsCa:
+              type: string
+              description: The certificate of the authority whose client certificates it takes, in PEM, for requireClientCert.
+              x-tessere: { expression: instantiation }
+            requireClientCert:
+              type: boolean
+              default: false
+              description: 'Whether a client must show a certificate that tlsCa signed: mutual TLS.'
+              x-tessere: { expression: instantiation }
+          required: [port, proto]
           additionalProperties: false
+        # Routes refer to them, as an HttpListener's do to its own.
+        Handlers:
+          type: array
+          description: >-
+            Reusable handlers for the listener, such as one that checks a call's token, which run only where a route
+            refers to one, as `Handler(@my-handler)`.
+          items: { x-tessere: { component: { type: Handler }, id: required } }
+          x-tessere: { scope: [request, metadata, session, workflow, agent, vars] }
+        # The ids that replace the listener's own answers are BUILT_IN_RESPONSES's.
+        Responders:
+          type: array
+          description: >-
+            Responders that replace the answers the listener gives itself, or that handlers reuse. One whose id is
+            `invalid-argument`, `unimplemented` or `internal` replaces that answer, with its status unless it sets a
+            `code` of its own; a handler reuses any other as `Responder(@my-responder)`.
+          items: { x-tessere: { component: { type: Responder }, id: required } }
+          x-tessere: { scope: [request, metadata, session, workflow, agent, vars] }
+        # One route per method (LSN-003).
         Routes:
           type: array
+          minItems: 1
+          description: >-
+            The methods it serves, one per route. It serves the services of which a route serves a method: a method of
+            one of them that no route serves is answered UNIMPLEMENTED.
           items: { x-tessere: { component: { type: Route } } }
-          description: The methods of the service it serves, and how it answers each.
-      required: [Config]
+          x-tessere: { scope: [request, metadata, session, workflow, agent, vars] }
+      required: [Config, Routes]
       additionalProperties: false
+    # Each call that reaches the listener ends in exactly one of
+    # request.completed, request.unmatched, request.rejected, request.failed
+    # and request.cancelled, each with its duration. None holds a message or
+    # metadata, which are the call's data, and none of their fields is public:
+    # no client follows a run. Calls of the health service and of reflection
+    # are not executions, and give none.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a call
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the runtime sets. The call is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            error: { type: string }
+      request.received:
+        level: debug
+        message: The call was received
+        description: A route took the call, before anything else happens.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string, description: 'The method, as <package>.<Service>/<Method>' }
+      request.completed:
+        level: info
+        message: The call was answered
+        description: A responder of one of the route's handlers answered the call, with any status.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            handler: { type: string, description: 'The handler that answered, if it has an id' }
+            workflow: { type: string, description: 'The workflow that handler calls, if it calls one' }
+            agent: { type: string, description: 'The agent that handler calls, if it calls one' }
+            responder: { type: string, description: 'The responder that answered, if it has an id' }
+            code: { type: string, description: "The status's name, such as OK or NOT_FOUND" }
+            duration: { type: number, description: Milliseconds }
+      request.unmatched:
+        level: info
+        message: No route serves the method
+        description: >-
+          The call is of a method of a service the listener serves, which no route serves, and was answered
+          UNIMPLEMENTED. A call of a service the listener doesn't serve is answered by gRPC itself, and gives no event.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            responder: { type: string, description: 'The listener-level responder that answered, if one did' }
+            code: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.rejected:
+        level: info
+        message: The call was rejected
+        description: >-
+          The request message can't be read, a handler can't map it to its workflow's parameters, or the parameters
+          are not valid, and it was answered INVALID_ARGUMENT.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            handler: { type: string, description: 'The handler whose call was rejected, if it has an id' }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string, description: 'The listener-level responder that answered, if one did' }
+            reason: { enum: [decoding, mapping, parameters] }
+            problems:
+              {
+                type: array,
+                items: { type: [string, object] },
+                description: "What can't be read or mapped, or what the workflow found wrong",
+              }
+            code: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.failed:
+        level: error
+        message: The call failed
+        description: >-
+          The call was answered INTERNAL: a handler's workflow or agent failed, its store failed, no handler answered,
+          a responder failed or gave a body that doesn't fit the method's response type, or something failed
+          unexpectedly, whose error is in the system log. The workflow or agent reports its own failure, in
+          workflow.failed or agent.failed.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            handler: { type: string, description: 'The handler that was running, if it has an id' }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string }
+            reason: { enum: [workflow, agent, store, responder, response, internal] }
+            error: { type: string }
+            problems:
+              { type: array, items: { type: string }, description: "What of the body doesn't fit, for response" }
+            code: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.cancelled:
+        level: info
+        message: The client went away
+        description: >-
+          The client cancelled the call, or its deadline passed, before it was answered. Its run went on to its end,
+          but nothing was sent.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            method: { type: string }
+            handler: { type: string, description: 'The handler that would have answered, if it has an id' }
+            workflow: { type: string }
+            agent: { type: string }
+            duration: { type: number, description: Milliseconds }
+    # What a test sends the listener, which handles it as a call it receives,
+    # without listening (IInjectable), and the answer it gives.
+    inject:
+      event:
+        type: object
+        properties:
+          # The method, as <package>.<Service>/<Method>, of a service it serves.
+          method: { type: string, minLength: 1 }
+          # The request message, as a value, which must fit the method's
+          # request type. The empty message if not given.
+          body: {}
+          metadata:
+            type: object
+            additionalProperties: { type: [string, array], items: { type: string } }
+        required: [method]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          # The status's name, such as OK or NOT_FOUND.
+          code: { type: string }
+          # The status message, for a status that isn't OK.
+          message: { type: string }
+          # The response message, as a value, for OK.
+          body: {}
+          # The headers with OK, the trailers otherwise.
+          metadata: { type: object }
+        additionalProperties: false
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry }]
       calls:
+        - method: setResponders
+          args: [Responders]
         - method: setRoutes
           args: [Routes]
     types:
@@ -34,61 +284,179 @@ types:
       Route:
         kind: route
         export: GrpcRoute
-        description: Serves one method of the service, with a handler and the responders that answer its calls.
+        description: Serves one method with its handlers, which run in order until one answers.
         id: required
         schema:
           type: object
           properties:
-            method: { type: string, description: 'The name of the RPC method it serves.' }
-            Handler:
-              description: The handler that runs for each call of the method, with `request` and `metadata` in scope.
-              x-tessere: { component: { kind: handler }, scope: [request, metadata] }
-            Responders:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            method:
+              type: string
+              pattern: '^/?[^/\s]+/[^/\s]+$'
+              description: >-
+                The method it serves, as `<package>.<Service>/<Method>`, such as `shop.v1.Orders/PlaceOrder`: a unary
+                method of a service of the listener's `.proto` files.
+            Handlers:
               type: array
               minItems: 1
-              items: { x-tessere: { component: { kind: responder } } }
               description: >-
-                The responders that turn the workflow's result into the call's response, with `request`, `metadata` and
-                `result` in scope.
-              x-tessere: { scope: [request, metadata, result] }
-          required: [method, Handler, Responders]
+                The handlers that answer the method's calls, tried in order until one answers. Each is written here,
+                or is one of the listener's, as `Handler(@my-handler)`. When none answers, the call is answered
+                INTERNAL.
+              items: { x-tessere: { component: { type: Handler } } }
+          required: [method, Handlers]
           additionalProperties: false
         construct:
-          args: [$id, method, Handler, Responders]
+          args: [$id, method, Handlers, { description }]
 
-  GrpcResponder:
-    kind: responder
-    export: GrpcResponder
-    description: Turns a workflow result into a gRPC response.
-    id: required
-    schema:
-      type: object
-      properties:
-        condition:
-          description: When the responder answers. Without one, it always does.
-          x-tessere: { expression: runtime }
-        code:
-          enum:
-            [
-              OK,
-              CANCELLED,
-              INVALID_ARGUMENT,
-              NOT_FOUND,
-              ALREADY_EXISTS,
-              PERMISSION_DENIED,
-              UNAUTHENTICATED,
-              INTERNAL,
-              UNAVAILABLE,
-            ]
-          default: OK
-          description: The gRPC status of the response.
-        message:
-          description: The message of the response.
-          x-tessere: { expression: runtime }
-        metadata:
+      # Inside a GrpcListener, "Handler" means this type. It runs as an
+      # HttpListener's handler does, without validators: the .proto checks
+      # every request message.
+      Handler:
+        kind: handler
+        export: GrpcHandler
+        description: >-
+          One step of answering a call. It calls a workflow or an agent, or nothing when it only responds, such as to
+          refuse a call without a token, and answers with the first of its responders whose `condition` holds. When
+          none does, the next handler runs.
+        id: optional
+        schema:
           type: object
-          additionalProperties: { type: string, x-tessere: { expression: runtime } }
-          description: The metadata of the response, by name.
-      additionalProperties: false
-    construct:
-      args: [$id, condition, code, message, metadata]
+          properties:
+            Workflow:
+              description: >-
+                The workflow the handler calls, whose result is kept as `workflow`. A handler calls a workflow or an
+                agent, not both.
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              description: >-
+                The agent the handler calls, whose result is kept as `agent`. A handler calls a workflow or an agent,
+                not both.
+              x-tessere: { component: { type: Agent } }
+            store:
+              type: object
+              description: >-
+                Values to keep in `vars`, such as `customerId = {{ workflow.customerId }}`, for the handler's
+                responders and the handlers after it. One that is undefined is left out.
+              x-tessere: { expression: runtime }
+            # The result of the call they read has the shape of the Result of
+            # what it calls (DSL-094). The first whose condition holds answers,
+            # so one after a responder without a condition never does (DSL-127).
+            Responders:
+              type: array
+              description: >-
+                The responders that can answer the call, tried in order: the first whose `condition` holds answers, so
+                one without a condition goes last. Each is written here, or is one of the listener's, as
+                `Responder(@my-responder)`; when none answers, the next handler runs.
+              items: { x-tessere: { component: { type: Responder } } }
+              x-tessere:
+                firstMatch: { attribute: condition }
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+          additionalProperties: false
+          x-tessere: { atMostOne: [Workflow, Agent] }
+        construct:
+          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders }]
+        types:
+          # Its result is kept as workflow.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            description: The call of a workflow, with the parameters to pass it. It is not the workflow itself.
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the workflow, from `request`, `metadata`, `session`, `config` and what the
+                    handlers before it kept, such as `orderId = {{ request.orderId }}` below it. Their names are
+                    checked against the workflow's `Params` when the script is validated. A call whose parameters
+                    can't be mapped, or aren't valid, is answered INVALID_ARGUMENT.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+          # Its result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            description: The call of an agent, with the parameters to pass it. It is not the agent itself.
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the agent, from `request`, `metadata`, `session`, `config` and what the
+                    handlers before it kept, such as `question = {{ request.question }}` below it. Their names are
+                    checked against the agent's `Params` when the script is validated. A call whose parameters can't
+                    be mapped, or aren't valid, is answered INVALID_ARGUMENT.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params]
+
+      # Inside a GrpcListener, "Responder" means this type.
+      Responder:
+        kind: responder
+        export: GrpcResponder
+        description: The answer to a call, given when its `condition` holds.
+        id: optional
+        schema:
+          type: object
+          properties:
+            condition:
+              description: When the responder answers, such as `{{ workflow === null }}`. Without one, it always does.
+              x-tessere: { expression: runtime }
+            code:
+              enum:
+                - OK
+                - CANCELLED
+                - UNKNOWN
+                - INVALID_ARGUMENT
+                - DEADLINE_EXCEEDED
+                - NOT_FOUND
+                - ALREADY_EXISTS
+                - PERMISSION_DENIED
+                - RESOURCE_EXHAUSTED
+                - FAILED_PRECONDITION
+                - ABORTED
+                - OUT_OF_RANGE
+                - UNIMPLEMENTED
+                - INTERNAL
+                - UNAVAILABLE
+                - DATA_LOSS
+                - UNAUTHENTICATED
+              description: >-
+                The status it answers with, by name. Without one, OK, or the status of the answer it replaces.
+            message:
+              type: string
+              description: 'The status message, which a client sees beside a status that isn''t OK, such as "No such order".'
+              x-tessere: { expression: runtime }
+            # Each run-time value reaches the responder as one compiled
+            # expression for the whole value, including any data around the
+            # expressions.
+            body:
+              description: >-
+                The response message, by the JSON names of its fields, such as `orderId = {{ workflow.orderId }}` below
+                it, for OK. It must fit the method's response type: a field it doesn't have, or a value of the wrong
+                kind, answers the call INTERNAL. Without one, the empty message. Only with OK: gRPC sends no message
+                with an error.
+              x-tessere: { expression: runtime }
+            metadata:
+              type: object
+              additionalProperties: { type: string }
+              description: >-
+                Metadata to send, by name, such as `x-served-by = "orders"` below it: with OK, as the response's
+                headers; with another status, as its trailers. A name that ends in `-bin` takes the Base64 of its
+                bytes.
+              x-tessere: { expression: runtime }
+          additionalProperties: false
+        construct:
+          args: [{ id: $id, condition, code, message, body, metadata }]

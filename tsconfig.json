@@ -17,6 +17,9 @@
       "path": "packages/components/amqp"
     },
     {
+      "path": "packages/components/grpc"
+    },
+    {
       "path": "packages/components/connector-amqp"
     },
     {
