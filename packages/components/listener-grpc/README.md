@@ -8,7 +8,7 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Usage
 
-A `GrpcListener` serves the services that its `.proto` file declares, one `Route` for each method it serves. Each call is handled in an execution of its own, with its request message as `request` and its metadata as `metadata`. The route's handlers run in order, as an `HttpListener`'s do: each runs its workflow or agent, if it calls one, keeps what its `store` gives in `vars`, and the first of its responders whose `condition` holds answers, with a status `code` and its `message`, or, with `OK`, the response message as `body`. When none does, the next handler runs. A handler of the listener, such as one that checks a token, runs where a route refers to it, as `Handler(@check-token)`.
+A `GrpcListener` serves the services that its `.proto` file declares, one `Route` for each method it serves. Each call is handled in an execution of its own, with its request message as `request` and its metadata as `metadata`. The route's handlers run in order, as an `HttpListener`'s do: each runs its workflow or agent, if it calls one, keeps what its `store` gives in `vars`, and the first of its responders whose `condition` holds answers, with a status `code` and its `message`, or, with `OK`, the response message as `body`. When none does, a handler that calls a workflow or an agent answers `INTERNAL`, and one that calls nothing lets the next handler run, so that it can refuse a call before the handler that calls, such as one without a token. A handler of the listener, such as that check, runs where a route refers to it, as `Handler(@check-token)`.
 
 ```text
 GrpcListener(orders)
@@ -21,15 +21,11 @@ GrpcListener(orders)
 
   Handlers
     Handler(check-token)
-      Workflow(@check-token)
-        params
-          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
-
       Responders
         Responder(unauthenticated)
-          condition = {{ !workflow.valid }}
+          condition = {{ !/^Bearer \S+$/i.test(metadata.authorization ?? "") }}
           code = "UNAUTHENTICATED"
-          message = "A valid bearer token is required"
+          message = "A bearer token is required"
 
   Routes
     Route(place-order)
@@ -78,8 +74,8 @@ A message is written and read by the JSON names of its fields, such as `customer
 ## How calls are answered
 
 - **By the route of their method.** A method of a service the listener serves that no route serves is answered `UNIMPLEMENTED`, and so is a streaming method, which a route can't serve yet.
-- **By the route's handlers, in order**: the first responder of a handler whose `condition` holds answers, with its `code`, `OK` if it gives none, its `message`, its `body`, with `OK`, and its `metadata`, sent as headers with `OK`, and as trailers with another status. When none of a handler's responders answers, the next handler runs.
-- **Or by the listener itself**: `INVALID_ARGUMENT` for a request message it can't read; `INTERNAL` for parameters a handler can't map or that a workflow refuses, which are mistakes in the script, for a run or a store that fails, or for no handler answering. Its own answers name only their status, never what went wrong. To refuse a call whose values aren't valid, answer `INVALID_ARGUMENT` from a handler's responder, such as in a handler without a call, before the one that runs the workflow.
+- **By the route's handlers, in order**: the first responder of a handler whose `condition` holds answers, with its `code`, `OK` if it gives none, its `message`, its `body`, with `OK`, and its `metadata`, sent as headers with `OK`, and as trailers with another status. When none of the responders of a handler that calls a workflow or an agent answers, the call is answered `INTERNAL`; when none of those of a handler that calls nothing does, the next handler runs.
+- **Or by the listener itself**: `INVALID_ARGUMENT` for a request message it can't read; `INTERNAL` for parameters a handler can't map or that a workflow refuses, which are mistakes in the script, for a run or a store that fails, for no responder of the handler that called answering, or for no handler answering. Its own answers name only their status, never what went wrong. To refuse a call whose values aren't valid, answer `INVALID_ARGUMENT` from a handler's responder, such as in a handler without a call, before the one that runs the workflow.
 
 When the service stops, the listener takes no more calls, and lets those in progress finish, for up to `drainTimeout`. The [Reference](../../../docs/reference.md#grpclistener) describes every entry, and what is checked when.
 

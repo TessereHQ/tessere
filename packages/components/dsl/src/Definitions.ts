@@ -112,10 +112,16 @@ export function isAccepted(selectors: readonly ComponentSelector[], name: string
  * root last. An alias is never the definition of another.
  *
  * @param ancestors The blocks enclosing the alias, the root first.
- * @returns The definition, and the index in `ancestors` of the block whose
- *   collection holds it.
+ * @param except A block that is not the definition, such as one written with
+ *   an id of its own in place of the alias (DSL-135).
+ * @returns The definition, the collection that holds it, and the index in
+ *   `ancestors` of the block whose collection that is.
  */
-export function findAliasTarget(ancestors: readonly Node[], alias: Node): { node: Node; owner: number } | undefined {
+export function findAliasTarget(
+  ancestors: readonly Node[],
+  alias: Node,
+  except?: Node,
+): { node: Node; collection: Node; owner: number } | undefined {
   for (let owner = ancestors.length - 1; owner >= 0; owner -= 1) {
     for (const child of ancestors[owner]?.children ?? []) {
       if (child.kind !== NodeKind.Collection) {
@@ -123,13 +129,14 @@ export function findAliasTarget(ancestors: readonly Node[], alias: Node): { node
       }
       const node = child.children.find(
         (member) =>
+          member !== except &&
           member.kind === NodeKind.Instance &&
           !member.reference &&
           member.name === alias.name &&
           member.id === alias.id,
       );
       if (node !== undefined) {
-        return { node, owner };
+        return { node, collection: child, owner };
       }
     }
   }

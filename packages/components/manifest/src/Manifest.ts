@@ -107,6 +107,13 @@ export type SchemaOptions = {
    */
   firstMatch?: { attribute: string; per?: string };
   /**
+   * On a collection whose blocks run in order: entries of its blocks, after
+   * a block that gives one of which no block runs, such as the `Workflow` of
+   * a route's handler, which answers every request. The DSL warns about each
+   * block after such a block (DSL-136).
+   */
+  stopsAt?: string[];
+  /**
    * The value names events, as a name or a list of names, in which a `*`
    * stands for one word, such as `tool.*`. Each must match an event that a
    * type declares.

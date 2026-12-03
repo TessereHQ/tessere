@@ -32,6 +32,9 @@ const SCRIPT = `Project
         Handlers
           Handler
             Workflow(@about)
+            Responders
+              Responder
+                body = {{ workflow }}
 
   Workflow(about)
     Result

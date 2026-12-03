@@ -258,11 +258,11 @@ A handler does its work in steps (LHTTP-012). Validators become the first:
 5. Try the responders.
 
 - **A refused request starts nothing.** The handler's call doesn't run, nor do the handlers after it. A call with a `Stream` hasn't started its stream yet, so the client gets the validator's response as it is (LHTTP-017).
-- **Later handlers.** A route's handlers run in order, so the validators of a second handler are checked after the first handler's workflow has run, with whatever it changed. They can read its result, as `workflow`, and what it stored, as `vars`. A check of the request itself belongs in the first handler.
+- **Later handlers.** A route's handlers run in order, so the validators of a second handler are checked after the first handler has run. A handler that calls a workflow answers the request (LHTTP-012), so the handlers before it call nothing, and its validators read only what those stored, as `vars`.
 - **Reusable validators.** The listener's `Validators` hold validators that each need an id (DSL-109). None is checked unless a handler refers to it, as `Validator(@id)` (DSL-106), exactly as the listener's `Handlers` and `Responders` work (LHTTP-013).
 - **Requests that match no route** reach no handler, so no validator checks them. The listener answers them itself, with 404 or 405.
 
-**Checks that several routes share.** A handler needs no call and no responders. One that holds only validators checks them and, when the request passes, hands over to the next handler. Written in the listener's `Handlers`, it gives a set of checks a name that routes refer to:
+**Checks that several routes share.** Each is a validator of the listener, which the handler that answers refers to, in each route that needs it. A handler that held only validators, and handed a request that passed over to the next handler, gave a set of checks a name; every handler now has at least one responder (LHTTP-012), so the validators move to the handler that answers:
 
 ```text
 HttpListener(api)
@@ -272,20 +272,16 @@ HttpListener(api)
     Validator(known-tenant)
       // ...
 
-  Handlers
-    Handler(checks)
-      Validators
-        Validator(@valid-request-id)
-        Validator(@known-tenant)
-
   Routes
     Route(book)
       method = "POST"
       path = "/bookings"
 
       Handlers
-        Handler(@checks)
         Handler
+          Validators
+            Validator(@valid-request-id)
+            Validator(@known-tenant)
           Workflow(@book)
           // ...
 ```
@@ -365,7 +361,7 @@ Validator:
 - **A `Responders` collection,** as a handler has. A reference to one of the listener's responders would work in it, and so would conditions. It costs a level of indentation in every validator, for a choice between responses that a validator rarely has to make.
 - **The response on the validator itself,** as `statusCode`, `headers` and `body`. The shortest form. But two types would then hold the attributes of a response, and each would have to be kept in step with the other.
 - **`rule` for the check.** Every other expression that gives true or false is a `condition`, and `Rule` is already a block of `Params`.
-- **Validators on the route,** as before the withdrawal, or on the listener, for every route. A handler is where a script says what happens to a request, in order. A handler that holds only validators gives a route, or several, a set of checks (section 7), without a second place to look for them.
+- **Validators on the route,** as before the withdrawal, or on the listener, for every route. A handler is where a script says what happens to a request, in order. The handler that answers refers to the listener's validators by id, which gives several routes the same checks (section 7), without a second place to look for them.
 - **Collecting the failures of all validators** into one response. Each validator has a response of its own, so only one can answer. A validator that checks several parts already reports all their problems.
 - **Helpers for formats,** such as a function that says whether a text is a UUID. The schema language's formats check these (SCH-020), and a distribution adds its own (SCH-021).
 

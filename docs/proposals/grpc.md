@@ -39,7 +39,7 @@ It is written for the people who review changes to the [specification](../../SPE
 
 ## 1. Summary
 
-A `GrpcListener` serves the services of its `.proto` files on a port. Each route serves one method with its handlers, which run in order for each call, as an HTTP route's do: a handler maps the request message and the call's metadata to the parameters of a workflow or agent, runs it, keeps what later handlers need, and answers with the first of its responders whose condition holds, with a status code, a response message and metadata; when none does, the next handler runs. So a handler of the listener checks every call of the routes that refer to it, such as its token, before the route's own handler runs. A call that matches no route, whose request can't be mapped, or whose workflow fails, gets a status of its own, which a script may replace. The listener can also serve gRPC's standard health service and server reflection, and serve TLS, with client certificates.
+A `GrpcListener` serves the services of its `.proto` files on a port. Each route serves one method with its handlers, which run in order for each call, as an HTTP route's do: a handler maps the request message and the call's metadata to the parameters of a workflow or agent, runs it, and answers with the first of its responders whose condition holds, with a status code, a response message and metadata; when none does, the call is answered `INTERNAL`. A handler without a call answers only the calls it refuses, keeps what later handlers need, and lets the next handler run for the others. So a handler of the listener checks every call of the routes that refer to it, such as whether it has a token, before the route's own handler runs. A call that matches no route, whose request can't be mapped, or whose workflow fails, gets a status of its own, which a script may replace. The listener can also serve gRPC's standard health service and server reflection, and serve TLS, with client certificates.
 
 A `GrpcConnector` calls the methods of one service of a server. Each step names a method and gives its request message, and stores the server's answer, whatever its status: the status, its message, the response message and metadata, so that the workflow decides what a status such as `NOT_FOUND` means (CONN-009). Only a call that gets no answer fails the step, with a code for the status. Calls are given a deadline, and only methods that their `.proto` marks safe to repeat are tried again.
 
@@ -81,18 +81,14 @@ Project
 
     Handlers
       Handler(check-token)
-        Workflow(@check-token)
-          params
-            token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
-
         store
-          customerId = {{ workflow.customerId }}
+          token = {{ metadata.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
 
         Responders
           Responder(unauthenticated)
-            condition = {{ !workflow.valid }}
+            condition = {{ !vars.token }}
             code = "UNAUTHENTICATED"
-            message = "A valid bearer token is required"
+            message = "A bearer token is required"
 
     Routes
       Route(place)
@@ -101,12 +97,17 @@ Project
         Handlers
           Handler(@check-token)
           Handler
+            // place-order checks the token, with a workflow it calls.
             Workflow(@place-order)
               params
-                customerId = {{ vars.customerId }}
+                token = {{ vars.token }}
                 items = {{ request.items }}
 
             Responders
+              Responder(not-authorized)
+                condition = {{ !workflow.authorized }}
+                code = "UNAUTHENTICATED"
+                message = "A valid bearer token is required"
               Responder(out-of-stock)
                 condition = {{ workflow.outOfStock }}
                 code = "FAILED_PRECONDITION"
@@ -124,15 +125,20 @@ Project
           Handler
             Workflow(@get-order)
               params
+                token = {{ vars.token }}
                 orderId = {{ request.orderId }}
 
             Responders
+              Responder(not-authorized)
+                condition = {{ !workflow.authorized }}
+                code = "UNAUTHENTICATED"
+                message = "A valid bearer token is required"
               Responder(missing)
-                condition = {{ workflow === null }}
+                condition = {{ workflow.order === null }}
                 code = "NOT_FOUND"
                 message = "No such order"
               Responder(found)
-                body = {{ workflow }}
+                body = {{ workflow.order }}
 ```
 
 with `orders.proto` beside the script:
@@ -160,14 +166,14 @@ Each call is handled in an execution of its own (LSN-007), with:
 | `request`  | The request message, as a value (section 14): its fields by their JSON names, such as `customerId` for `customer_id`                                                                                                                             |
 | `metadata` | The call's metadata, by lower-case name: a text, or a list of texts for a name given more than once. A binary value, whose name ends in `-bin`, is its Base64. gRPC's own headers, such as `content-type`, `te` and `grpc-timeout`, are left out |
 
-`Session` reads `config`, `request` and `metadata`; a route's handlers read `session` too, and `vars`, what the handlers before them kept with their `store`, and `workflow` or `agent`, the result of the last call of each kind. A run never sees grpc-js's own objects (LSN-008).
+`Session` reads `config`, `request` and `metadata`; a route's handlers read `session` too, and `vars`, what the handlers before them kept with their `store`, and `workflow` or `agent`, the result of the handler's own call. A run never sees grpc-js's own objects (LSN-008).
 
 ## 5. Routes
 
 - **`method`** is the method a route serves, as `<package>.<Service>/<Method>`, such as `shop.v1.Orders/PlaceOrder`, which is also the path of the call in HTTP/2 without its first `/`. It must be a unary method of a service of the listener's `.proto` files, which the listener checks when it starts, listing the methods it has when it is not one.
 - **One route per method.** Two routes of the same method are refused when the listener starts (LSN-003).
 - **The services served** are those of which a route serves a method. A method of one of them that no route serves is answered `UNIMPLEMENTED`, in an execution, with `request.unmatched` (LSN-004). A call of any other method, outside the services the listener serves, is answered `UNIMPLEMENTED` by gRPC itself, before the listener sees it, so it is not logged: grpc-js has no hook for it.
-- **Handlers.** A route's `Handlers`, of which it has at least one, run in order, as an HTTP route's do (LHTTP-012). Each calls at most one `Workflow(@id)` or `Agent(@id)`, keeps what its `store` gives in `vars`, and tries its responders (section 6); when none answers, the next handler runs, and when no handler is left, the call is answered `INTERNAL`. A handler without a call answers with its responders alone, as for a stub, a fixed answer, or a check of the call's metadata.
+- **Handlers.** A route's `Handlers`, of which it has at least one, run in order, as an HTTP route's do (LHTTP-012). Each has at least one responder, calls at most one `Workflow(@id)` or `Agent(@id)`, keeps what its `store` gives in `vars`, and tries its responders (section 6). When none of the responders of a handler with a call answers, the call is answered `INTERNAL`, and the next handler doesn't run: the handlers of a route never chain workflows, and a call that needs several runs one workflow that calls the others. A handler without a call answers with its responders alone, as for a stub, a fixed answer, or a check of the call's metadata; when none of them answers, the next handler runs, and when no handler is left, the call is answered `INTERNAL`.
 - **The listener's handlers**, in its `Handlers`, each with an id, run only where a route refers to one, as `Handler(@check-token)` (LHTTP-013), so that the routes check their calls the same way, as middleware does. They are the gRPC listener's own, with the HTTP listener's model and none of its code, since the two components don't depend on each other. A gRPC handler has no validators: the `.proto` checks every request message.
 
 ## 6. Responding

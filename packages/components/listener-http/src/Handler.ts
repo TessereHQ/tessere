@@ -13,8 +13,8 @@ export type HandlerOptions = {
   agent?: WorkflowCall | undefined;
   /** Produces the values to keep in `vars`. Undefined for none. */
   store?: IResolver | undefined;
-  /** Undefined for none. */
-  responders?: readonly IHttpResponder[] | undefined;
+  /** At least one, tried in order: the first whose condition holds answers. */
+  responders: readonly IHttpResponder[];
   /** Checked in order before anything else. Undefined for none. */
   validators?: readonly Validator[] | undefined;
 };
@@ -23,9 +23,10 @@ export type HandlerOptions = {
  * One step of handling a request (LHTTP-012): the script type
  * `HttpListener/Handler`. It checks the request with its validators, if it
  * has any, calls a workflow or an agent, if it has a call, stores what the
- * script asks it to for the handlers after it, and has responders, the first
- * of which whose condition holds answers the request. When none does, the
- * next handler runs.
+ * script asks it to in `vars`, and has responders, the first of which whose
+ * condition holds answers the request. When none does, a handler with a call
+ * fails the request, and one without lets the next handler run, so that it
+ * can refuse some requests before the handler that calls.
  */
 export class Handler {
   private readonly id: string | undefined;
@@ -34,16 +35,19 @@ export class Handler {
   private readonly responders: readonly IHttpResponder[];
   private readonly validators: readonly Validator[];
 
-  /** @throws Error if both `workflow` and `agent` are given. */
-  constructor(options: HandlerOptions = {}) {
+  /** @throws Error if both `workflow` and `agent` are given, or no responder. */
+  constructor(options: HandlerOptions) {
     const { workflow, agent, responders, validators } = options;
     this.id = options.id;
     this.store = options.store;
     if (workflow !== undefined && agent !== undefined) {
       throw new Error('A handler calls at most one workflow or agent');
     }
+    if (responders.length === 0) {
+      throw new Error(`${this.what()} has no responders: a handler answers the request, or says when it doesn't`);
+    }
     this.call = workflow ?? agent;
-    this.responders = responders ?? [];
+    this.responders = responders;
     this.validators = validators ?? [];
   }
 
@@ -79,5 +83,10 @@ export class Handler {
       throw new Error(`The store of a handler must give an object`);
     }
     return value as Readonly<Record<string, unknown>>;
+  }
+
+  // Names the handler in an error, at the start of a sentence.
+  private what(): string {
+    return this.id === undefined ? 'A handler' : `The handler '${this.id}'`;
   }
 }

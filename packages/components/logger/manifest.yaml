@@ -25,7 +25,7 @@ types:
             Shapes each app record into the fields a logging standard asks for, in place of the distribution's layout.
             Its values are evaluated for each record, and read `log`, the record, with its workflow and step as
             `log.workflow`; `session`, of its request, with what the listener's `Session` gave beside its `id`, and
-            undefined outside a request; `workflow`, the result of the last workflow a handler ran; `vars`, what
+            undefined outside a request; `workflow`, the result of the workflow a handler called; `vars`, what
             handlers stored; and `config`. A field whose value is undefined is left out.
           x-tessere: { expression: runtime, scope: [log, session, workflow, vars] }
         # Any type of kind sink, from any package.

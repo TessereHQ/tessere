@@ -574,6 +574,9 @@ describe('Runtime.test', () => {
         Handlers
           Handler
             Workflow(@count)
+            Responders
+              Responder
+                body = {{ workflow }}
 
   Workflow(count)
     Result

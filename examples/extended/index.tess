@@ -109,8 +109,8 @@ Project
     // builds, which exists only here. They can read `log`, with the ids of the
     // workflow and step the record belongs to as `log.workflow`; `session`, of
     // the request it belongs to, with the attributes its listener's Session
-    // block gave beside its id; `workflow`, the result of the last workflow a
-    // handler ran; `vars`, what handlers stored; and `config`. They cannot read
+    // block gave beside its id; `workflow`, the result of the workflow a
+    // handler called; `vars`, what handlers stored; and `config`. They cannot read
     // the request: what of it the log needs, the Session block takes from it.
     // Outside a request, `session` is undefined, and a field whose value is
     // undefined is left out.
@@ -509,20 +509,23 @@ Project
           first one the request doesn't pass answers it with its responder, and nothing
           else of the route runs. A request that passes goes on with the values the
           validators converted.
-        - Execute the workflow which will add the workflow object (the result of the
-          workflow) to the execution context. This will override any existing workflow object
-          from a previous workflow execution. If the handler can't map its params, or the
-          workflow rejects them, the script has a mistake: the handler must give the
-          workflow what it requires. The request is then answered with 500, as when the
-          workflow fails, without trying the handler's responders. A check of the request
-          itself is a validator's, above, which answers the client with 400.
+        - Execute the workflow, if the handler calls one, which will add the workflow
+          object (the result of the workflow) to the execution context. A handler calls at
+          most one workflow: a request that needs several runs one workflow that calls the
+          others. If the handler can't map its params, or the workflow rejects them, the
+          script has a mistake: the handler must give the workflow what it requires. The
+          request is then answered with 500, as when the workflow fails, without trying the
+          handler's responders. A check of the request itself is a validator's, above,
+          which answers the client with 400.
         - Evaluate the handler's store, if any, and add what it gives to vars.
         - Execute each responder in the list of responders by evaluating the condition of
           each responder. If the condition evaluates to true then that repsonder is the
           responder to provide the final response for the incoming request. A responder
           without a condition evaluates automatically to true and therefore becomes the
-          provider of the response. If no responder matches, the next handler runs, and if
-          no handler is left, the request is answered with 500.
+          provider of the response. If no responder matches, a handler that called a
+          workflow answers with 500, since the workflow's result is only for its own
+          responders. A handler that called nothing, such as a check of a header, lets the
+          next handler run, and if no handler is left, the request is answered with 500.
     - The HttpListener provides the response to the consumer.
     - The execution context is deleted.
 
@@ -555,54 +558,31 @@ Project
     // Handlers are executed in the order they are defined.
     Handlers
       Handler(validate-auth-header)
-        // A handler always executes a workflow and it uses the workflow result to
-        // match a responder. The way we reference the workflow is by writing
-        // Workflow(@workflow-id), don't confuse this with top-level workflow
-        // defintions. This Workflow is very specific to the HttpListener. It
-        // is essentially a shorthand way of triggering a workflow.
-        Workflow(@validate-auth-header)
-          params
-            auth = {{ request.headers.authorization }}
-
-        // After a the workflow for a handler has run, it will loop over the 
-        // responders. If a responder has a condition defined then the condition
-        // will be evaluated. If the condition evaluates true then this responder
-        // will provide the response for this request. If none of the responders
-        // match, the listener will move execution flow to the next handler.
-        // Note that the execution context at this point will carry: config,
-        // request, session, workflow and vars. With workflow being the last
-        // workflow executed.
-        // Keep in mind that everytime a workflow executes, it will override any
-        // existing workflow that might already exist on the execution context.
-        // It is up to the script author to store workflow data needed in subsequent
-        // parts of the execution flow, with the handler's store directive: a
-        // store with authorized = {{ workflow }} below it is read later as
-        // vars.authorized.
+        // A handler that calls no workflow only responds. Before the handler
+        // that calls a route's workflow, such a handler is a guard: it answers
+        // the requests it refuses, here one without a valid bearer token, and
+        // lets the next handler run for the others. A handler that calls a
+        // workflow always answers: with the first of its responders whose
+        // condition holds, or with 500 when none does, since the workflow's
+        // result is only for its own responders. So handlers never chain
+        // workflows.
+        //
+        // Every handler has responders, which it loops over. If a responder
+        // has a condition defined then the condition will be evaluated. If the
+        // condition evaluates true then this responder will provide the
+        // response for this request. Note that the execution context at this
+        // point will carry: config, request, session, workflow and vars, with
+        // workflow undefined in a handler that calls none. The handler's store
+        // directive keeps values in vars, for its responders and, in a guard,
+        // for the handlers after it: a store with
+        // token = {{ request.headers.authorization }} below it is read later
+        // as vars.token.
         Responders
           Responder
-            condition = {{ !workflow }}
+            condition = {{ !/^Bearer\s[a-f0-9-]{36}$/.test(request.headers.authorization ?? '') }}
             statusCode = 401
             body
               message = "Unauthorized"
-
-      Handler(validate-request-id)
-        Workflow(@validate-request-id)
-          // The workflow requires a string. A request may have no
-          // x-request-id header, or repeat it, so the handler makes sure it
-          // gives one: a workflow that rejects its params is a mistake in the
-          // script, answered with 500, not the client's.
-          params = {{ String(request.headers['x-request-id'] ?? '') }}
-
-        Responders
-          Responder
-            // Keep in mind that we have just run a different workflow. The
-            // result of this workflow will override any existing workflow state
-            // on the execution context. A request without a valid
-            // x-request-id header gets false, and this response.
-            condition = {{ !workflow }}
-            statusCode = 400
-            body
-              message = "Request requires a valid x-request-id header"
 
     // A validator checks a request before a handler calls anything: it states
     // what this API accepts from a client, apart from what a workflow needs
@@ -615,8 +595,8 @@ Project
         // part: Body, Query, Headers or Path. It is a schema, written as a
         // workflow's Params are. Headers are declared by their lower-case
         // names, and those a schema doesn't declare are accepted, since
-        // every client sends some. This does in the listener what the
-        // handler validate-request-id above does with a workflow.
+        // every client sends some. The handler of my-http-route below that
+        // calls its workflow checks it, as Validator(@valid-request-id).
         Headers
           x-request-id: uuid
 
@@ -700,20 +680,23 @@ Project
         // A list of handlers, think of handlers as middleware. The order in which the
         // handlers are listed is the order in which handlers are executed.
         Handlers
-          // First execute these predefined listener based handlers. A handler
+          // First execute this predefined listener based handler. A handler
           // written with a reference as its id and no body is an alias: it
           // stands for the listener's handler with that id, which runs here.
+          // Written without the @, Handler(validate-auth-header) would be a
+          // new handler, which tessere validate warns about.
           Handler(@validate-auth-header)
-          Handler(@validate-request-id)
 
           Handler
-            // What this API accepts from a client: a body that doesn't fit is
-            // the client's mistake, answered with 400 and what is wrong. The
+            // What this API accepts from a client: a request without a valid
+            // x-request-id header, or with a body that doesn't fit, is the
+            // client's mistake, answered with 400 and what is wrong. The
             // Params of my-workflow say what the workflow requires of the
             // script, which gives it the values of a body that passes. Were
             // they to differ, that would be the script's mistake, answered
             // with 500.
             Validators
+              Validator(@valid-request-id)
               Validator(valid-resource)
                 Body
                   firstname: string
@@ -725,6 +708,10 @@ Project
                     message = "There was a problem with the request"
                     errors = {{ errors }}
 
+            // The way we reference the workflow is by writing
+            // Workflow(@workflow-id), don't confuse this with top-level workflow
+            // defintions. This Workflow is very specific to the HttpListener. It
+            // is essentially a shorthand way of triggering a workflow.
             Workflow(@my-workflow)
               params
                 firstname = {{ request.body?.firstname }}
@@ -782,8 +769,9 @@ Project
             // the other. To the listener an agent is a workflow: it is
             // started by its id, with params checked against the agent's
             // Params, and it returns a result. That result is kept on the
-            // execution as agent, while workflow stays the result of the
-            // last workflow a handler ran.
+            // execution as agent, and workflow stays undefined: a handler
+            // that calls something answers the request, so no other handler
+            // has called a workflow.
             Agent(@shipping-assistant)
               params
                 // The validator above passed, so the body is there.
@@ -974,13 +962,9 @@ Project
       // A reused handler's statuses are those of every route that uses it,
       // so cancelOrder, whose route uses this one, documents a 401.
       Handler(check-token)
-        Workflow(@validate-auth-header)
-          params
-            auth = {{ request.headers.authorization }}
-
         Responders
           Responder
-            condition = {{ !workflow }}
+            condition = {{ !/^Bearer\s[a-f0-9-]{36}$/.test(request.headers.authorization ?? '') }}
             statusCode = 401
             body
               message = "Unauthorized"
@@ -1129,16 +1113,12 @@ Project
     // id, as Handler(@check-token). This one checks the call's bearer
     // token, as the HttpListener's validate-auth-header checks a request's,
     // and keeps the outcome in vars, with its store, for its responders and
-    // the handlers after it. When no responder answers, the next handler of
-    // the route runs.
+    // the handlers after it. It calls no workflow, so when no responder
+    // answers, the next handler of the route runs.
     Handlers
       Handler(check-token)
-        Workflow(@validate-auth-header)
-          params
-            auth = {{ metadata.authorization }}
-
         store
-          authorized = {{ workflow }}
+          authorized = {{ /^Bearer\s[a-f0-9-]{36}$/.test(metadata.authorization ?? '') }}
 
         Responders
           Responder(@unauthenticated)
@@ -1647,43 +1627,6 @@ Project
 
   // The same rules that apply to connectors and listeners also apply to
   // workflows.
-  Workflow(validate-auth-header)
-    description = "Validate a valid bearer token"
-
-    Params
-      auth?: string
-        description = "Bearer token string"
-        // A secret: left out of the log's records of the workflow.
-        sensitive = true
-
-    Result: boolean
-      // This schema doesn't define an object with attributes but
-      // a boolean literal, meaning that the workflow state is a literal
-      // and when accessed from the execution context, the "workflow" is
-      // just that literal value.
-      description = "If auth validates or not"
-
-      // The resolver has access to config, params and state, the values of
-      // the steps that ran, by their ids, and the util helpers. It cannot read
-      // the request or the session: a workflow gets only its params.
-      resolver = {{ /^Bearer\s[a-f0-9-]{36}$/.test(params.auth) }}
-
-    // This is a workflow without steps. When a resolver doesn't have steps
-    // it goes straight to resolving the Result.
-
-  Workflow(validate-request-id)
-    description = "Validate a request ID"
-
-    // This is an example if params as a literal. As we can see in the resolver
-    // we use "params" directly as the parameter value.
-    Params: string
-      description = "The request Id"
-
-    Result: boolean
-      description = "If the request ID validated"
-
-      resolver = {{ /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(params)  }}
-
   Workflow(my-workflow)
     description = "A simple workflow"
 

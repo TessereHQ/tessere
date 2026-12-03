@@ -37,7 +37,7 @@ import {
 } from './Definitions';
 import type { Definition, ScriptDefinition } from './Definitions';
 import { unreachedBlocks } from './FirstMatch';
-import type { Contender } from './FirstMatch';
+import type { Contender, FirstMatchOptions } from './FirstMatch';
 import { groupInline, inlineCollections, isInline } from './Inline';
 import { manifestFormats, readSchema } from './Schemas';
 import { shapeTree } from './Shapes';
@@ -78,7 +78,10 @@ type Member = { idRequired: boolean };
 type UniqueIds = { selectors: readonly ComponentSelector[]; seen: Set<string> };
 
 // A block being visited, with the types its own entries resolve against.
-type Ancestor = { node: Node; types: readonly TypeTable[] };
+// A block enclosing the one being visited, with the type tables of its body
+// and the schema of its type, which says which of its collections require
+// ids (DSL-109). A schema block has no schema here.
+type Ancestor = { node: Node; types: readonly TypeTable[]; schema?: ManifestSchema | undefined };
 
 // What holds a block in the text of a script, one level up: the block, or the
 // collection under whose name it is written, with whether it takes an entry.
@@ -397,7 +400,7 @@ class Validation {
     place: Place,
     fixed: ReadonlySet<string> = new Set(),
   ): void {
-    this.ancestors.push({ node, types: place.types });
+    this.ancestors.push({ node, types: place.types, schema });
     try {
       this.visitBody(node, schema, place, fixed);
     } finally {
@@ -766,6 +769,9 @@ class Validation {
     }
     this.checkId(node, type, member);
     this.checkUniqueId(node, type);
+    if (member !== undefined) {
+      this.checkShadowedId(node, type);
+    }
     this.visitBlock(
       node,
       type.schema,
@@ -874,6 +880,64 @@ class Validation {
     if (ancestors.includes(target.node)) {
       this.report('DSL_NOT_ALLOWED', `${written} is inside the definition it stands for`, node.location);
     }
+  }
+
+  // A block of a collection, with an id of its own, that has the type and id
+  // of a definition that a block enclosing it holds for reuse, in a
+  // collection that requires ids (DSL-109), is a block of its own, not that
+  // definition. It is often written for the alias: a route's
+  // `Handler(request-id)` is a new handler, and the listener's `request-id`
+  // doesn't run there (DSL-135). One with no entries can only have been meant
+  // as the alias, which is its fix.
+  private checkShadowedId(node: Node, type: ManifestType): void {
+    if (node.id === null || node.reference) {
+      return;
+    }
+    const ancestors = this.ancestors.map((ancestor) => ancestor.node);
+    const shadowed = findAliasTarget(ancestors, node, node);
+    const owner = shadowed === undefined ? undefined : this.ancestors[shadowed.owner];
+    if (
+      shadowed === undefined ||
+      owner === undefined ||
+      propertyOf(owner.schema, shadowed.collection.name)?.items?.['x-tessere']?.id !== 'required' ||
+      findType(owner.types, shadowed.node.name) !== type ||
+      ancestors.includes(shadowed.node)
+    ) {
+      return;
+    }
+    const alias = `${node.name}(@${node.id})`;
+    const other = `${blockLabel(owner.node)}'s ${node.name} '${node.id}'`;
+    if (node.attributes.length > 0 || node.children.length > 0) {
+      this.report(
+        'DSL_SHADOWED_ID',
+        `${blockLabel(node)} is a new ${node.name}, not ${other}: write ${alias} to use that one, or give this one another id`,
+        node.location,
+        'warning',
+      );
+      return;
+    }
+    const at = node.idLocation;
+    const fixes: Fix[] =
+      at === null
+        ? []
+        : [
+            {
+              title: `Change to ${alias}`,
+              edits: [
+                {
+                  location: { ...at, end: at.end ?? { line: at.line, column: at.column + node.id.length } },
+                  text: `@${node.id}`,
+                },
+              ],
+            },
+          ];
+    this.report(
+      'DSL_SHADOWED_ID',
+      `${blockLabel(node)} is a new ${node.name}, which holds nothing, not ${other}: did you mean ${alias}?`,
+      node.location,
+      'warning',
+      fixes,
+    );
   }
 
   // A block written in a body that has inline collections, which neither
@@ -1072,13 +1136,17 @@ class Validation {
 
   // The blocks of a collection that are tried in order, the first that
   // matches being used, which a block above them always takes first
-  // (`x-tessere.firstMatch`, DSL-127). An alias is judged by the definition
-  // it stands for, which checkAlias finds as it does here.
+  // (`x-tessere.firstMatch`, DSL-127), or that run in order until one that
+  // gives an entry of `x-tessere.stopsAt`, which no block after it follows
+  // (DSL-136). An alias is judged by the definition it stands for, which
+  // checkAlias finds as it does here.
   private checkFirstMatch(collection: Node, property: ManifestSchema | undefined, place: Place): void {
-    const options = property?.['x-tessere']?.firstMatch;
-    if (options === undefined) {
+    const firstMatch = property?.['x-tessere']?.firstMatch;
+    const stopsAt = property?.['x-tessere']?.stopsAt;
+    if (firstMatch === undefined && stopsAt === undefined) {
       return;
     }
+    const options: FirstMatchOptions = { ...firstMatch, always: stopsAt };
     const ancestors = this.ancestors.map(({ node }) => node);
     const contenders = collection.children.flatMap((block): Contender[] => {
       if (block.kind !== NodeKind.Instance) {

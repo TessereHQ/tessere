@@ -345,8 +345,8 @@ TestSuite
         answer = {{ fixtures.answer }}
 
   // A listener, from an event to its reply, through its session mapping,
-  // handlers and responders, without a port. validate-auth-header runs for
-  // real.
+  // handlers and responders, without a port. The listener's
+  // validate-auth-header check runs for real.
   Test(unauthorized-without-a-token)
     description = "A request without a bearer token is answered with 401"
 
