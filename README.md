@@ -15,8 +15,6 @@ Rather than producing documents that describe what software should do, Tessere e
 
 Software engineers remain an integral part of the equation, providing the technical foundations, reusable capabilities, guardrails and specialist expertise that enable others to build reliable, enterprise-grade solutions.
 
-Tessere is not about replacing software engineers or democratising coding. It is about removing the need to write bespoke code where bespoke code adds little value.
-
 The result is a more direct relationship between business intent and operational software, fewer handoffs, faster delivery and better utilisation of an organisation's collective expertise.
 
 ## What it offers
@@ -26,7 +24,7 @@ Out of the box Tessere comes as the **Standard Distribution**, which includes:
 - **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a gRPC call, a Kafka message posted on a topic, a message on a RabbitMQ or ActiveMQ queue, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
 - **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
 - **Connectors**, Connect to HTTP APIs, gRPC services, PostgreSQL, MySQL and MongoDB databases or Redis, or post a message on a Kafka topic or to a RabbitMQ or ActiveMQ broker. Connectors allow for powerful integrations with external systems.
-- **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agent allows you build sophisticated agentic workflows.
+- **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agents allows you build sophisticated agentic workflows.
 - **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
 - **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
 - **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
