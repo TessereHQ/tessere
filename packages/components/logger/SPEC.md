@@ -316,6 +316,16 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 | `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)         | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | warn  | An operation failed                                                    | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+**`Neo4jConnector`** (`@tessere/connector-neo4j`), a draft of [its proposal](../../../docs/proposals/neo4j.md). Each names the query by its id, as `query`, or gives the step's Cypher, cut short at 200 characters, as `cypher`, and gives Neo4j's code for an error, such as `Neo.TransientError.Transaction.DeadlockDetected`, as `neo4jCode`. None holds the value of a parameter or a record.
+
+| Event             | Level | When                                                        | Data                                                          |
+| ----------------- | ----- | ----------------------------------------------------------- | ------------------------------------------------------------- |
+| `queries.checked` | debug | Neo4j checked the queries, when the service started         | `count`, `duration`                                           |
+| `query.warned`    | warn  | Neo4j warned of a query when it checked it                  | `query` or `cypher`, `notification`, `message`                |
+| `call.completed`  | debug | A query completed                                           | `query` or `cypher`, `rowCount`, `duration`                   |
+| `call.retried`    | info  | A query failed in a way that is safe to repeat (CONN-003)   | `query` or `cypher`, `attempt`, `neo4jCode`, `error`          |
+| `call.failed`     | warn  | A query failed, or took longer than the connector's timeout | `query` or `cypher`, `code`, `neo4jCode`, `error`, `duration` |
+
 **`RedisConnector`** (`@tessere/connector-redis`), a draft of [its proposal](../../../docs/proposals/redis.md). Each names the step's command, as `command`, and gives Redis's word for an error, such as `WRONGTYPE`, as `redisError`. None holds a key, a field or a value.
 
 | Event            | Level | When                                                          | Data                                                 |

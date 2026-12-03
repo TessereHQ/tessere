@@ -39,6 +39,9 @@ const SCRIPT = `Project
       uri = %secret(MONGODB_URI)%
     redis
       url = %secret(REDIS_URL)%
+    neo4j
+      uri = %env(NEO4J_URI, "neo4j://localhost:7687")%
+      password = %secret(NEO4J_PASSWORD)%
 
   Logger
     level = {{ config.log_level }}
@@ -103,6 +106,16 @@ const SCRIPT = `Project
     Config
       url = {{ config.redis.url }}
       keyPrefix = "qa:"
+
+  Neo4jConnector(my-neo4j-connector)
+    Config
+      uri = {{ config.neo4j.uri }}
+      user = "neo4j"
+      password = {{ config.neo4j.password }}
+
+    Queries
+      Query(also-bought)
+        cypher = "MATCH (:Order {id: $order})<-[:PLACED]-(:Customer)-[:BOUGHT]->(p:Product) RETURN p.sku AS sku LIMIT 5"
 
   FilesystemConnector(my-files)
     Config
@@ -303,6 +316,13 @@ const SCRIPT = `Project
           command = "INCRBY"
           key = ["order", {{ params.id }}, "views"]
 
+      ConnectorStep(suggestions)
+        connector = @my-neo4j-connector
+        options
+          query = @also-bought
+          params
+            order = {{ params.id }}
+
   Workflow(cancel-order)
     Params
       id: integer
@@ -440,6 +460,11 @@ describe('a script on the QA distribution', () => {
     ['key = ["order", {{ params.id }}, "views"]', 'key = ["order:views", {{ params.id }}]', 'DSL_INVALID_VALUE'],
     ['command = "INCRBY"', 'command = "FLUSHALL"', 'DSL_INVALID_VALUE'],
     ['command = "INCRBY"', 'command = {{ "INCRBY" }}', 'DSL_NOT_ALLOWED'],
+    // Cypher is fixed too: neither a query's nor a step's is an expression,
+    // and a step names one of its own connector's queries.
+    ['query = @also-bought', 'cypher = {{ `MATCH (o:Order {id: ${params.id}}) RETURN o` }}', 'DSL_NOT_ALLOWED'],
+    ['cypher = "MATCH (:Order', 'cypher = "{{ params.label }} MATCH (:Order', 'DSL_NOT_ALLOWED'],
+    ['query = @also-bought', 'query = @also-bougth', 'DSL_UNRESOLVED_REFERENCE'],
   ])('rejects %s changed to %s', async (from, to, code) => {
     const { diagnostics } = await validate(replacing(from, to));
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toContain(code);

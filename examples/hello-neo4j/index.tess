@@ -1,0 +1,294 @@
+/*
+The smallest service with a graph: a shop's customers, its products and what
+each customer bought, in Neo4j, through a Neo4jConnector; and an assistant,
+an agent whose tool suggests products from the graph.
+
+Start Neo4j with Docker Compose, which also adds the customers and products
+of seed.cypher:
+  docker compose -f examples/hello-neo4j/compose.yaml up -d --wait
+
+Then run the service. When it starts, Neo4j checks every query of the
+connector, so a misspelt label or clause stops it from starting:
+  NEO4J_PASSWORD=hello-neo4j tessere run --script examples/hello-neo4j/index.tess
+
+Add --watch after run to restart it each time you save a file it reads.
+
+To stop Neo4j, use:
+  docker compose -f examples/hello-neo4j/compose.yaml down
+
+And try it, or use the RESTClient script in this directory:
+  curl localhost:8080/customers/ann
+  curl localhost:8080/customers/ann/suggestions
+  curl -X POST localhost:8080/customers/ann/purchases -H 'content-type: application/json' -d '{"sku": "teapot", "quantity": 1}'
+
+The assistant needs a key of Anthropic's, ANTHROPIC_API_KEY, when it is
+asked; the rest of the service runs without one:
+  curl -X POST localhost:8080/customers/ann/ask -H 'content-type: application/json' -d '{"question": "I like green tea. What else could I try?"}'
+
+index.test.tess tests it, without Neo4j or a model:
+  tessere test --path examples/hello-neo4j
+*/
+Project
+  title = "Hello, Neo4j"
+
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+    anthropic_api_key = %env(ANTHROPIC_API_KEY, "")%
+
+    // Where Neo4j is, by default the one compose.yaml starts, and the user
+    // the service signs in as. The password is a secret: it is read from
+    // the environment, and never logged.
+    neo4j
+      uri = %env(NEO4J_URI, "neo4j://localhost:7687")%
+      user = %env(NEO4J_USER, "neo4j")%
+      password = %secret(NEO4J_PASSWORD)%
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listener, the workflows, the agent and the connector do. At debug, each
+  // query the connector runs, without its values.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Runs Cypher against the graph. Each query is written here, or in a file
+  // of the project; a value a run gives is only ever a parameter, $name,
+  // sent apart from the query, so data can't change what a query does, nor
+  // choose a label or a relationship type.
+  Neo4jConnector(graph)
+    description = "Customers, products and what they bought"
+
+    Config
+      uri = {{ config.neo4j.uri }}
+      user = {{ config.neo4j.user }}
+      password = {{ config.neo4j.password }}
+      // A query may take 5 seconds. One that Neo4j rolled back as a
+      // deadlock is tried up to twice more.
+      timeout = 5000
+      retryCount = 2
+      retryDelay = 100
+
+    Queries
+      Query(customer)
+        description = "A customer, by their id"
+        cypher = "MATCH (c:Customer {id: $id}) RETURN c.id AS id, c.name AS name, c.since AS since"
+
+      Query(also-bought)
+        description = "Products bought by customers who bought what this customer bought"
+        cypher = %file("cypher/also-bought.cypher")%
+
+      // MERGE creates the relationship the first time a customer buys a
+      // product, and counts each purchase on it. A customer or product that
+      // isn't there matches nothing, and the query gives no record.
+      Query(add-purchase)
+        cypher = "MATCH (c:Customer {id: $customer}) MATCH (p:Product {sku: $sku}) MERGE (c)-[b:BOUGHT]->(p) ON CREATE SET b.times = 0 SET b.times = b.times + $quantity RETURN b.times AS times"
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    // What a client may send is checked here, before a workflow runs: a
+    // request that doesn't fit is the client's mistake, answered with 400.
+    Validators
+      Validator(customer)
+        Path
+          id: string
+            pattern = "[a-z0-9-]{1,64}"
+
+        Responder
+          body
+            message = "A customer's id is 1 to 64 lowercase letters, digits or -"
+
+    Routes
+      Route(customer)
+        method = "GET"
+        path = "/customers/{id}"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Workflow(@customer)
+              params
+                id = {{ request.params.id }}
+
+            Responders
+              Responder(found)
+                condition = {{ workflow.found }}
+                body = {{ workflow.customer }}
+              Responder(missing)
+                statusCode = 404
+                body
+                  message = "No such customer"
+
+      Route(suggestions)
+        method = "GET"
+        path = "/customers/{id}/suggestions"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Workflow(@suggestions)
+              params
+                customer = {{ request.params.id }}
+                limit = 5
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+      Route(purchase)
+        method = "POST"
+        path = "/customers/{id}/purchases"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Workflow(@add-purchase)
+              params
+                customer = {{ request.params.id }}
+                sku = {{ request.body?.sku }}
+                quantity = {{ request.body?.quantity }}
+
+            Responders
+              Responder(added)
+                condition = {{ workflow.added }}
+                statusCode = 201
+                body = {{ workflow }}
+              Responder(unknown)
+                statusCode = 404
+                body
+                  message = "No such customer or product"
+
+      // The assistant, for the customer the path names. A real shop would
+      // take the customer from the session of whoever signed in.
+      Route(ask)
+        method = "POST"
+        path = "/customers/{id}/ask"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Agent(@shop-assistant)
+              params
+                customer = {{ request.params.id }}
+                question = {{ request.body?.question }}
+
+            Responders
+              Responder
+                body = {{ agent }}
+
+  Workflow(customer)
+    Params
+      id: string
+
+    Result
+      found: boolean
+      // since is a date in Neo4j, and its ISO 8601 text here.
+      customer?:
+        id: string
+        name: string
+        since: string
+
+      resolver = {{ state.customer.row === null ? { found: false } : { found: true, customer: state.customer.row } }}
+
+    Steps
+      ConnectorStep(customer)
+        connector = @graph
+        options
+          query = @customer
+          params
+            id = {{ params.id }}
+
+  Workflow(suggestions)
+    description = "Products a customer may like, best first"
+
+    Params
+      customer: string
+      limit: integer
+        minimum = 1
+        maximum = 20
+        description = "How many products to suggest at most"
+
+    // score is a count, an integer in Neo4j, and a number here.
+    Result
+      products:
+        - sku: string
+          name: string
+          score: integer
+
+      resolver = {{ ({ products: state.suggestions.rows }) }}
+
+    Steps
+      ConnectorStep(suggestions)
+        connector = @graph
+        options
+          query = @also-bought
+          params
+            customer = {{ params.customer }}
+            limit = {{ params.limit }}
+
+  Workflow(add-purchase)
+    Params
+      customer: string
+      sku: string
+      quantity: integer
+        minimum = 1
+
+    Result
+      added: boolean
+      times?: integer
+
+      resolver = {{ state.purchase.row === null ? { added: false } : { added: true, times: state.purchase.row.times } }}
+
+    Steps
+      ConnectorStep(purchase)
+        connector = @graph
+        options
+          query = @add-purchase
+          params
+            customer = {{ params.customer }}
+            sku = {{ params.sku }}
+            quantity = {{ params.quantity }}
+
+  // The model the assistant thinks with.
+  AnthropicModel(claude)
+    Config
+      apiKey = {{ config.anthropic_api_key }}
+      model = "claude-opus-5-5"
+
+  // The assistant's one tool is the suggestions workflow, whose query the
+  // script fixes. The script binds the customer, so the model neither sees
+  // nor chooses it, and its input is only limit, between 1 and 20, as the
+  // workflow's Params say: whatever a question asks, the assistant reads
+  // the graph from this customer.
+  Agent(shop-assistant)
+    description = "Helps a customer find products"
+    model = @claude
+    instructions = "You help a customer of a tea shop find products. Use suggestions for anything you recommend, and recommend only what it gives. Answer in two or three sentences."
+    prompt = {{ params.question }}
+    maxTurns = 4
+
+    Params
+      customer: string
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Workflow(@suggestions)
+        description = "Products this customer may like, from what customers like them bought. Call it when they ask for ideas."
+        params
+          customer = {{ params.customer }}

@@ -27,6 +27,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Working with files](#working-with-files)
 - [Working with a database](#working-with-a-database)
+- [Working with a graph](#working-with-a-graph)
 - [Working with Redis](#working-with-redis)
 - [Working with Kafka](#working-with-kafka)
 - [Working with AMQP brokers](#working-with-amqp-brokers)
@@ -101,6 +102,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                            | [Working with a database](#working-with-a-database)                                                    |
 | `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                               | [Working with a database](#working-with-a-database)                                                    |
 | `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                                             | [MongoDB](#mongodb)                                                                                    |
+| `@tessere/connector-neo4j`      | `Neo4jConnector`, `Query`                                                                                               | [Working with a graph](#working-with-a-graph)                                                          |
 | `@tessere/connector-redis`      | `RedisConnector`                                                                                                        | [Working with Redis](#working-with-redis)                                                              |
 | `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                                      | [Agents](#agents)                                                                                      |
 | `@tessere/model-anthropic`      | `AnthropicModel`                                                                                                        | [LLM Models](#llm-models)                                                                              |
@@ -1920,6 +1922,96 @@ Where MongoDB differs from the SQL connectors:
 To try it, start the database of [examples/hello-mongodb](../examples/hello-mongodb/index.tess) with its [compose.yaml](../examples/hello-mongodb/compose.yaml), and run the example. The [Reference](reference.md#mongodbconnector) lists every operation, setting and code.
 
 > The MongoDB connector is a draft, described in [its proposal](proposals/mongodb.md).
+
+## Working with a graph
+
+[Neo4j](https://neo4j.com) keeps data as a **graph**: **nodes**, such as customers and products, with **labels**, as `Customer`, and **properties**; and **relationships** between them, such as a customer who `BOUGHT` a product, which have a type and properties of their own. Its query language, **Cypher**, follows relationships as patterns, `(c:Customer)-[:BOUGHT]->(p:Product)`, so a question that crosses many of them, such as what the customers who bought what you bought also bought, is one query.
+
+A `Neo4jConnector` runs Cypher against Neo4j 5 or later, or Aura. Like a database connector, it names the graph, and holds the queries the service runs:
+
+```text
+Config
+  neo4j
+    uri = %env(NEO4J_URI, "neo4j://localhost:7687")%
+    user = %env(NEO4J_USER, "neo4j")%
+    password = %secret(NEO4J_PASSWORD)%
+
+Neo4jConnector(graph)
+  Config
+    uri = {{ config.neo4j.uri }}
+    user = {{ config.neo4j.user }}
+    password = {{ config.neo4j.password }}
+
+  Queries
+    Query(customer)
+      cypher = "MATCH (c:Customer {id: $id}) RETURN c.id AS id, c.name AS name"
+
+    Query(also-bought)
+      cypher = %file("cypher/also-bought.cypher")%
+```
+
+The `uri` is `neo4j://host:7687`, which finds the members of a cluster and shares the queries among them, or `bolt://host:7687` for one server; Aura's URIs, `neo4j+s://`, use TLS. When the service starts, Neo4j checks every query, so a misspelt clause, or a Neo4j it can't reach, stops the service; `verify = false` skips that.
+
+To try it, run [examples/hello-neo4j](../examples/hello-neo4j/index.tess). Its Compose file starts a Neo4j with a shop's customers, products and purchases, and the service reads them, records purchases, and has an assistant that suggests products.
+
+### Running a query
+
+A `ConnectorStep` runs one query: one of its connector's, by `query`, or Cypher of its own, by `cypher`, with the values of its parameters in `params`:
+
+```text
+ConnectorStep(suggestions)
+  connector = @graph
+  options
+    query = @also-bought
+    params
+      customer = {{ params.customer }}
+      limit = 5
+
+ConnectorStep(orders)
+  connector = @graph
+  options
+    cypher = "MATCH (:Customer {id: $customer})-[:PLACED]->(o:Order) RETURN o.id AS id, o.total AS total ORDER BY o.placedAt DESC LIMIT 20"
+    params
+      customer = {{ params.customer }}
+```
+
+A parameter is written `$name`, as in Neo4j's own tools, and `params` gives exactly the names the query uses. The Cypher is written in the script, never an expression, and the values go to Neo4j apart from it, so data can't change a query, nor choose a label or a relationship type: `$(...)`, which takes a label from a value, is refused, as are `LOAD CSV` and `CALL { ... } IN TRANSACTIONS`. A query reads and writes as it needs, in one transaction, so `MERGE` and `SET` in one query make several related changes at once.
+
+### What a step stores
+
+A step stores `rows`, each record as an object keyed by the names its `RETURN` gives; `rowCount`; `row`, the first record or `null`; and `counters`, what the query changed, such as `relationshipsCreated`. Neo4j's values become JSON: an integer a number, a node `{ elementId, labels, properties }`, a relationship `{ elementId, type, start, end, properties }`, a path `{ nodes, relationships }`, and a date or a time ISO 8601 text with its offset. An integer beyond 2^53 fails the step with `NEO4J_UNSAFE_NUMBER`, rather than be rounded; return it with `toString()`. Return the properties you need, `RETURN c.name AS name`, rather than whole nodes, so that a workflow's `Result` can say what it gives.
+
+### A graph for an agent
+
+An agent's tools are the project's workflows, so a workflow that runs one of the connector's queries is a tool whose every call reads the graph as the script says. The agent binds what the model mustn't choose, such as the customer it serves:
+
+```text
+Agent(shop-assistant)
+  model = @claude
+  prompt = {{ params.question }}
+
+  Params
+    customer: string
+    question: string
+
+  Result
+    answer: string
+
+  Tools
+    Workflow(@suggestions)
+      description = "Products this customer may like. Call it when they ask for ideas."
+      params
+        customer = {{ params.customer }}
+```
+
+The model neither sees nor chooses `customer`, and can't write Cypher: whatever a message asks, the query reads the graph from this customer, and follows its path through customers and products in one call.
+
+### When a query fails
+
+- **Timeouts.** Each attempt of a query may take `timeout` milliseconds, 30000 if not given, the wait for a connection included, and Neo4j is told to stop the transaction when the time is up.
+- **Retries.** With `retryCount`, a query that Neo4j rolled back as transient, such as a deadlock, or whose connection was lost before it committed, is tried again after `retryDelay` milliseconds. A write whose commit may have happened is never tried again.
+- **`readOnly`** refuses every query that writes, before it is sent, and runs the others as reads. Give the service's user only the privileges it needs too.
+- **Error codes** start with `NEO4J_`, such as `NEO4J_CONSTRAINT` for a property that must be unique, and give Neo4j's code, such as `Neo.ClientError.Schema.ConstraintValidationFailed`, as `neo4jCode`. No value of a parameter or a record is ever in an event, and a value Neo4j quotes in a message is written `'…'`.
 
 ## Working with Redis
 

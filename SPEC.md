@@ -143,6 +143,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-postgres`      | `packages/components/connector-postgres`      | Components        |
 | `@tessere/connector-mysql`         | `packages/components/connector-mysql`         | Components        |
 | `@tessere/connector-mongodb`       | `packages/components/connector-mongodb`       | Components        |
+| `@tessere/connector-neo4j`         | `packages/components/connector-neo4j`         | Components        |
 | `@tessere/connector-redis`         | `packages/components/connector-redis`         | Components        |
 | `@tessere/console`                 | `packages/components/console`                 | Components        |
 | `@tessere/workflow`                | `packages/components/workflow`                | Components        |
@@ -398,6 +399,8 @@ A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL 
 A draft of the MongoDB connector, `MongodbConnector`, whose documents of each operation are fixed when a script is written, and whose values MongoDB can only read as values, is in [its proposal](docs/proposals/mongodb.md).
 
 A draft of the Redis connector, `RedisConnector`, which runs one Redis command for each step, whose command and the shape of whose keys are fixed when a script is written, and whose values are only ever values, is in [its proposal](docs/proposals/redis.md), and the [connector-redis SPEC](packages/components/connector-redis/SPEC.md) says what is implemented.
+
+A draft of the Neo4j connector, `Neo4jConnector`, which runs Cypher against a Neo4j graph, whose queries are fixed when a script is written, whose values are sent apart from them, and whose labels and relationship types never come from data, is in [its proposal](docs/proposals/neo4j.md), and the [connector-neo4j SPEC](packages/components/connector-neo4j/SPEC.md) says what is implemented.
 
 A draft of the Kafka connector, `KafkaConnector`, whose steps send messages to topics, each written in a step's `options` with its topic, and which writes each message once, in order, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka listener, and the [connector-kafka SPEC](packages/components/connector-kafka/SPEC.md) says what is implemented.
 

@@ -1,0 +1,53 @@
+{
+  "name": "@tessere/connector-neo4j",
+  "version": "0.1.0",
+  "description": "Neo4j connector for Tessere: Cypher fixed in the script, values sent apart from it as parameters.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "neo4j",
+    "cypher",
+    "graph",
+    "connector"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/connector-neo4j#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/connector-neo4j"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "neo4j-driver-lite": "^6.3.2"
+  }
+}

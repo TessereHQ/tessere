@@ -2,7 +2,7 @@
 
 Status: draft, 2026-11-28.
 
-This proposal describes how Tessere's npm packages, and the Standard Distribution's image, are versioned and released. It covers four things: which registry the packages are published to; how version numbers move across the 53 packages of the monorepo; when a change bumps the major, minor or patch number; and how a pull request that changes several packages becomes a release. It resolves [OQ-15, versioning minor versions](../../SPEC.md#oq-15-versioning-minor-versions).
+This proposal describes how Tessere's npm packages, and the Standard Distribution's image, are versioned and released. It covers four things: which registry the packages are published to; how version numbers move across the 54 packages of the monorepo; when a change bumps the major, minor or patch number; and how a pull request that changes several packages becomes a release. It resolves [OQ-15, versioning minor versions](../../SPEC.md#oq-15-versioning-minor-versions).
 
 It is written for the people who review changes to the [specification](../../SPEC.md), and for the maintainers who will run releases. Nothing here is a requirement yet. Section 16 says what would change in the specification if the proposal is accepted.
 
@@ -72,7 +72,7 @@ OQ-15 offers two ways to version within a major:
 - **Major only**, the rule today: a package releases when it changes, so numbers differ from package to package.
 - **Fully in step**: every release bumps every package to one number.
 
-The proposal is fully in step. Every release publishes all 53 packages, or 48 while the placeholders of section 10 stay private, at one version.
+The proposal is fully in step. Every release publishes all 54 packages, or 49 while the placeholders of section 10 stay private, at one version.
 
 Here is why:
 

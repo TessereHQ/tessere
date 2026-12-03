@@ -46,6 +46,9 @@
       "path": "../components/connector-redis"
     },
     {
+      "path": "../components/connector-neo4j"
+    },
+    {
       "path": "../components/dsl"
     },
     {

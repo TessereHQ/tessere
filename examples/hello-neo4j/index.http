@@ -1,0 +1,17 @@
+### Ann, a customer
+GET http://localhost:8080/customers/ann
+
+### What Ann may like, from what customers like her bought
+GET http://localhost:8080/customers/ann/suggestions
+
+### Ann buys a teapot
+POST http://localhost:8080/customers/ann/purchases
+content-type: application/json
+
+{ "sku": "teapot", "quantity": 1 }
+
+### Ask the shop's assistant, as Ann (needs ANTHROPIC_API_KEY)
+POST http://localhost:8080/customers/ann/ask
+content-type: application/json
+
+{ "question": "I like green tea. What else could I try?" }

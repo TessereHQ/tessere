@@ -1,0 +1,43 @@
+# The graph of examples/hello-neo4j: Neo4j 5 Community Edition, with the
+# customers, products and purchases of seed.cypher. From the repository's
+# root:
+#
+#   docker compose -f examples/hello-neo4j/compose.yaml up -d --wait
+#   NEO4J_PASSWORD=hello-neo4j tessere run --script examples/hello-neo4j/index.tess
+#
+# The data is kept in memory, so each start begins again from seed.cypher.
+# Neo4j's Browser, at http://localhost:7474, shows the graph: sign in as
+# neo4j with the password hello-neo4j. Stop it with:
+#
+#   docker compose -f examples/hello-neo4j/compose.yaml down
+#
+# With NEO4J_PORT set, Neo4j listens on that port of the host instead of
+# 7687, and the service connects to it there, with
+# NEO4J_URI=neo4j://localhost:$NEO4J_PORT.
+name: tessere-hello-neo4j
+
+services:
+  neo4j:
+    image: neo4j:5-community
+    environment:
+      # Community Edition has one user; its password is at least 8
+      # characters.
+      NEO4J_AUTH: neo4j/hello-neo4j
+    ports:
+      - '${NEO4J_PORT:-7687}:7687'
+      - '7474:7474'
+    volumes:
+      - ./seed.cypher:/seed.cypher:ro
+    tmpfs:
+      - /data
+    # Ready once it answers, and has run seed.cypher, which the check runs
+    # the first time Neo4j answers, and only then.
+    healthcheck:
+      test:
+        - CMD-SHELL
+        - >-
+          cypher-shell -u neo4j -p hello-neo4j 'RETURN 1' && (test -f /tmp/seeded || (cypher-shell -u neo4j -p
+          hello-neo4j -f /seed.cypher && touch /tmp/seeded))
+      interval: 2s
+      timeout: 20s
+      retries: 30

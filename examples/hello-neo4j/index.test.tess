@@ -1,0 +1,195 @@
+// The tests of index.tess: tessere test --path examples/hello-neo4j runs them.
+// They need no Neo4j and no model. The connector is replaced by a mock, whose
+// calls say what each step must ask, and what the connector gives back, as
+// the step stores it: a step whose request no call matches fails, and so
+// does its test.
+TestSuite
+  description = "A shop's customers, purchases and suggestions, in a graph"
+
+  // Only the connector reads the password, and it is mocked, so any value
+  // does.
+  env
+    NEO4J_PASSWORD = "unused"
+
+  Test(a-customer-is-found)
+    description = "A customer's date is the ISO 8601 text Neo4j's date becomes"
+
+    Mocks
+      Connector(@graph)
+        Call
+          times = 1
+          request
+            query = @customer
+            params
+              id = "ann"
+          response
+            rows
+              - id = "ann"
+                name = "Ann"
+                since = "2024-05-01"
+            rowCount = 1
+            row
+              id = "ann"
+              name = "Ann"
+              since = "2024-05-01"
+            counters
+              nodesCreated = 0
+              nodesDeleted = 0
+              relationshipsCreated = 0
+              relationshipsDeleted = 0
+              propertiesSet = 0
+              labelsAdded = 0
+              labelsRemoved = 0
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/customers/ann"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          id = "ann"
+          name = "Ann"
+          since = "2024-05-01"
+
+  Test(no-such-customer)
+    description = "A customer that isn't there is an answer, not a failure"
+
+    Mocks
+      Connector(@graph)
+        Call
+          times = 1
+          request
+            query = @customer
+            params
+              id = "zed"
+          response
+            rows = []
+            rowCount = 0
+            row = null
+            counters
+              nodesCreated = 0
+              nodesDeleted = 0
+              relationshipsCreated = 0
+              relationshipsDeleted = 0
+              propertiesSet = 0
+              labelsAdded = 0
+              labelsRemoved = 0
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/customers/zed"
+
+    Expect
+      reply
+        statusCode = 404
+
+  Test(a-purchase-is-counted)
+    description = "A purchase is a write, whose count comes back as a number"
+
+    Mocks
+      Connector(@graph)
+        Call
+          times = 1
+          request
+            query = @add-purchase
+            params
+              customer = "ann"
+              sku = "teapot"
+              quantity = 1
+          response
+            rows
+              - times = 1
+            rowCount = 1
+            row
+              times = 1
+            counters
+              nodesCreated = 0
+              nodesDeleted = 0
+              relationshipsCreated = 1
+              relationshipsDeleted = 0
+              propertiesSet = 1
+              labelsAdded = 0
+              labelsRemoved = 0
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/customers/ann/purchases"
+        body
+          sku = "teapot"
+          quantity = 1
+
+    Expect
+      reply
+        statusCode = 201
+        body
+          added = true
+          times = 1
+
+  // The assistant, with a model that replies as the test says: it shows
+  // that the model's input to the tool is only the limit, and that the
+  // query reads from the customer the script bound, whatever the model
+  // gives. It doesn't show that a real model would ask for the tool.
+  Test(the-assistant-suggests-for-its-customer)
+    description = "The tool reads the graph from the bound customer"
+
+    fixtures
+      answer = "Customers who like green tea also bought a cup and a tea cosy."
+
+    Mocks
+      Connector(@graph)
+        Call
+          times = 1
+          request
+            query = @also-bought
+            params
+              customer = "ann"
+              limit = 3
+          response
+            rows
+              - sku = "cup"
+                name = "Cup"
+                score = 2
+              - sku = "tea-cosy"
+                name = "Tea cosy"
+                score = 1
+            rowCount = 2
+            row
+              sku = "cup"
+              name = "Cup"
+              score = 2
+            counters
+              nodesCreated = 0
+              nodesDeleted = 0
+              relationshipsCreated = 0
+              relationshipsDeleted = 0
+              propertiesSet = 0
+              labelsAdded = 0
+              labelsRemoved = 0
+
+      Model(@claude)
+        // The first turn: the model asks for three suggestions.
+        Reply
+          calls
+            - tool = "suggestions"
+              input
+                limit = 3
+
+        // The second turn, with the tool's result.
+        Reply
+          condition = {{ util.lodash.last(request.messages).results[0].output.includes('tea-cosy') }}
+          answer
+            answer = {{ fixtures.answer }}
+
+    Agent(@shop-assistant)
+      params
+        customer = "ann"
+        question = "I like green tea. What else could I try?"
+
+    Expect
+      result
+        answer = {{ fixtures.answer }}

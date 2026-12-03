@@ -40,6 +40,7 @@ components:
   - '@tessere/connector-grpc'
   - '@tessere/listener-grpc'
   - '@tessere/connector-redis'
+  - '@tessere/connector-neo4j'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives
