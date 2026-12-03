@@ -10,7 +10,7 @@ The types this component provides to scripts, and how each is constructed, are d
 
 ## 2. Behavior
 
-To be specified: how events are received and matched to routes (LSN-003), how the parameter and result mappings are applied (LSN-008, RSP-001), and graceful shutdown (LSN-002).
+To be specified: how events are received and matched to routes (LSN-003), how the parameter and result mappings are applied (LSN-008, RSP-001), and graceful shutdown (LSN-002). The listener is meant to start workflows on Postgres's notifications (`LISTEN` and `NOTIFY`), and could take its connection from a `PostgresConnector` (CPG-001), rather than a connection string of its own, as [the Postgres connector's proposal](../../../docs/proposals/postgres.md#15-open-questions) asks.
 
 ## 3. Debugging
 

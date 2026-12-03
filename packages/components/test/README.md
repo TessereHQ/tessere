@@ -4,8 +4,6 @@ Tests of Tessere scripts: the types you write test files in, the mocks that stan
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing test files and running `tessere test`.
 
-> A draft: the design is in [the proposal](../../../docs/proposals/testing.md).
-
 ## Usage
 
 A test file lives beside the script it tests, named `<name>.test.tess`, such as `index.test.tess` beside `index.tess`. Its root block is `TestSuite`, which holds `Test` blocks, and suites of its own, `TestSuite(my-suite)`, as Jest's `describe` nests tests:

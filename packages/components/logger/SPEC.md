@@ -249,7 +249,7 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 | `call.refused`   | warn  | A path was not one it takes, left the root, or led out through a link; or a change was read-only | `operation`, `path` as given, `reason`                            |
 | `call.failed`    | warn  | The request was not valid, or the operation failed                                               | `operation`, `path`, `code`, `error`, `duration`                  |
 
-**`PostgresConnector`** (`@tessere/connector-postgres`), a draft of [the proposal](../../../docs/proposals/postgres.md). One event for each operation and retry. None holds the value of a parameter or a row, nor Postgres's detail or context.
+**`PostgresConnector`** (`@tessere/connector-postgres`, CPG-013). One event for each operation and retry. None holds the value of a parameter or a row, nor Postgres's detail or context.
 
 | Event             | Level | When                                                               | Data                                                                                |
 | ----------------- | ----- | ------------------------------------------------------------------ | ----------------------------------------------------------------------------------- |

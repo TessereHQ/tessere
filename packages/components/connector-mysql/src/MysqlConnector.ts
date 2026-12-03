@@ -265,7 +265,7 @@ function run(connection: PoolConnection, sql: string): Promise<void> {
  * operation is reported as an event, without the value of a parameter or a
  * row.
  */
-export class MysqlConnector implements IConnector {
+export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlConnectorResponse> {
   private readonly pool: Pool;
   private readonly durations: IHistogram;
   private readonly waits: IHistogram;
@@ -295,7 +295,7 @@ export class MysqlConnector implements IConnector {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: MysqlConnectorConfig,
     queries: readonly MysqlQuery[] | undefined,
     private readonly events: IEventEmitter<MysqlConnectorEvent>,
@@ -346,7 +346,7 @@ export class MysqlConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

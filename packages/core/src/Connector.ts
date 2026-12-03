@@ -1,14 +1,41 @@
 import type { Config } from '.';
 
+/**
+ * A connector's request, as code that calls any connector sees it, such as a
+ * ConnectorStep. Each connector type takes a request of its own shape, which
+ * it gives as `IConnector`'s first type argument (CORE-007).
+ */
 export type ConnectorRequest = unknown;
+
+/**
+ * A connector's response, as code that calls any connector sees it. Each
+ * connector type gives a response of its own shape, which it gives as
+ * `IConnector`'s second type argument (CORE-007).
+ */
 export type ConnectorResponse = unknown;
 
-export interface IConnector {
+/**
+ * A connector, which performs one operation against another system for each
+ * call of `do`. A connector type implements it with its own request and
+ * response, as `IConnector<HttpConnectorRequest, HttpConnectorResponse>`, and
+ * is still an `IConnector`, whose request and response are `unknown`, to code
+ * that calls any connector (CORE-007).
+ *
+ * @typeParam Request What it takes for one operation, such as what a step
+ *   gives in its `options`.
+ * @typeParam Response What it gives back, which a step stores.
+ */
+export interface IConnector<Request = ConnectorRequest, Response = ConnectorResponse> {
   getId(): string;
-  getDescription(): string;
+  getDescription(): string | undefined;
   getType(): string;
   getConfig(): Config;
-  do(request: ConnectorRequest): Promise<ConnectorResponse>;
+  /**
+   * Performs one operation. It is a method, not a property holding a
+   * function, because TypeScript checks a method's parameters bivariantly:
+   * that is what makes a connector with its own request an `IConnector`.
+   */
+  do(request: Request): Promise<Response>;
   /**
    * Releases what the connector holds, such as connections or sessions, when
    * the service stops (CONN-005). A connector that holds nothing leaves it

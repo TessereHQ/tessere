@@ -323,6 +323,8 @@ For v1, VS Code is the only debugger Tessere supports, so these requirements MAY
 
 - **CORE-014** (MAY) Core MAY provide an abstract base class for each kind of component that already implements its debugging requirements, so that implementations inherit them ([OQ-13](#oq-13-shared-abstractions-and-base-classes-in-core)).
 
+A draft of the debug points of each Core interface, the contract components report them through, and why Core provides no base classes for them, is in [the debugging proposal](docs/proposals/debugging.md#5-the-debug-points).
+
 ## 3. Components
 
 ### 3.1 What a component is
@@ -376,19 +378,20 @@ Durability is a property of the workflow implementation. Core defines no durabil
 A connector performs operations against another system on a workflow's behalf. A Connector step (WF-010) calls it.
 
 - **CONN-001** (MUST) A connector MUST perform one operation per `do(request)` call and return a response or raise an error.
+- **CONN-008** (MUST) Every connector type MUST declare its request, the shape of what a Connector step gives it in `options` (WF-010), as `request` in its manifest (CORE-016): an object schema whose properties say, with their `x-tessere` options, where an expression, a template or a placeholder may be written, and what a reference may refer to (CORE-018). `tessere validate` MUST check each step's `options` against it (DSL-132), and the runtime MUST refuse a connector type that declares none when it loads a distribution, naming its package. The connector MUST still check the request it is given, which is known only when the step runs. A declared request meets CORE-007 for scripts, as `IConnector`'s type arguments do for code.
 - **CONN-009** (MUST) A connector MUST give the step the response it gets to a call, whatever outcome the response reports, such as an HTTP status of 404 or 500, a gRPC status of `NOT_FOUND`, or an MCP tool's result that reports a failure, so that the workflow, not the connector, decides what the outcome means, for example with a step's `condition`. It MUST fail the step only when the call gets no response: the system can't be reached, the connection drops, or the call takes longer than its timeout (CONN-002), after any retries (CONN-003); or when it can't make the request, or can't read the response. A system that refuses an operation with an error rather than respond to it, such as a database that refuses a statement, or a broker a message, fails the step too. A connector's SPEC MUST say what its response holds, and which outcomes, if any, it takes as no response, as a gRPC connector does `UNAVAILABLE`.
 - **CONN-002** (MUST) A connector MUST support a configurable timeout per operation.
 - **CONN-003** (SHOULD) A connector SHOULD support configurable retries with backoff for errors it classifies as transient. Retries MUST be off by default for operations that are not idempotent.
 - **CONN-004** (MUST) Connector configuration MUST support references to environment variables and secrets instead of literal values for credentials ([Appendix C](#appendix-c-security)).
-- **CONN-005** (MUST) A connector MUST release its resources (connections, pools) when the service shuts down.
+- **CONN-005** (MUST) A connector MUST release its resources (connections, pools) when the service shuts down. When a service fails to start, the runtime MUST close the connectors it had already built before it reports the failure, so that what they hold, such as a pool that connected to check its statements, doesn't keep the process from ending.
 - **CONN-006** (SHOULD) A connector SHOULD report whether it is healthy, for use in readiness checks (RT-006).
-- **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
+- **CONN-007** (MUST) The Standard Distribution MUST include an HTTP connector (`connector-http`) and a PostgreSQL connector (`connector-postgres`). It SHOULD later include further connectors from the list in [1.4](#14-architecture-at-a-glance).
 
 A draft of the OpenAPI connector, `OpenApiConnector`, which calls the operations of an OpenAPI document, each named in a step by its operationId or by its method and path, and checks every request against the document before it is sent, is in [the proposal](docs/proposals/openapi-connector.md) and the [connector-openapi SPEC](packages/components/connector-openapi/SPEC.md). It shares the reading of documents with the OpenAPI listener, in `@tessere/openapi`.
 
 A draft of the filesystem connector, `FilesystemConnector`, which reads and writes files inside a root directory that no path can leave, is in [the proposal](docs/proposals/filesystem.md) and the [connector-filesystem SPEC](packages/components/connector-filesystem/SPEC.md).
 
-A draft of the PostgreSQL connector, `PostgresConnector`, whose SQL is fixed when a script is written and whose values are sent apart from it, is in [the proposal](docs/proposals/postgres.md). It proposes too that every connector type declare the request a `ConnectorStep` gives it in `options`, which `tessere validate` checks.
+The PostgreSQL connector, `PostgresConnector`, whose SQL is fixed when a script is written and whose values are sent apart from it, is specified in the [connector-postgres SPEC](packages/components/connector-postgres/SPEC.md). Its design, and that of declared requests (CONN-008), is in [its proposal](docs/proposals/postgres.md).
 
 A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL connector does, against MySQL, is in [its proposal](docs/proposals/mysql.md).
 
@@ -522,6 +525,7 @@ Components are instantiated through the service locator, by the name they have i
 
 - **FW-003** (MUST) When a component is instantiated through the service locator, the runtime MUST validate its parameters against the component's configuration schema (CORE-006), and MUST fail with a clear error, naming the component, if the name is not in the service wiring or the parameters are invalid. Before it validates them, it MUST convert a string where the schema expects a number, an integer or a boolean, if the string is written exactly as JSON writes that value, such as `"8080"` or `"true"` read from an environment variable (DSL-052). It MUST NOT convert anything else, so that `" 8080"`, `"0x1F"` or `"yes"` fail validation.
 - **FW-012** (MUST) The runtime MUST deliver the events components emit ([logger SPEC, section 6](packages/components/logger/SPEC.md#6-events)). When it instantiates a component whose manifest names `$events` (CORE-020), it MUST give that instance an emitter that knows the instance's type and id and accepts only the events its type declares (CORE-039), and throws for any other. The emitter MUST give each event the message its type declares, or, for an event whose message is a run-time value, the message the component gives when it emits it, and MUST throw for a message given or left out otherwise (LOG-024). It MUST deliver each event to every subscriber the service wiring names (CORE-041), synchronously and in the async context of the code that emitted it, so that a subscriber can read the execution context (EXC-002, LOG-006). A subscriber that throws MUST NOT affect the component or the other subscribers (LOG-024). Data given as a factory MUST be built only when a subscriber reads it, and at most once (LOG-025). It MUST also offer each event to the progress channel of the code that emitted it, if that code has one (`PROGRESS`, EXC-006), when the channel accepts the event by its name and scope, with a copy of its data and the part of it that the manifest marks public (RSP-004). An event no channel accepts MUST NOT have its data built for it, and a channel that throws MUST NOT affect the component.
+- **FW-018** (MUST) The runtime MUST be able to build a service model with **substitutes**, nodes built in place of nodes of the model, so that every reference to a node gets its substitute's instance, and in a **build session**, which builds each node only when it is first asked for, so that a build reaches only what is used. A test builds so, with its mocks in place of the script's definitions, only what its call uses (TEST-005, TEST-006).
 - **FW-010** (SHOULD) The runtime SHOULD offer a typed TypeScript API for wiring up and configuring components, so that mistakes in code are found at compile time where possible.
 - **FW-008** _Withdrawn._ Previously required the runtime to reload the script on change. Scripts belong to the `tessere` command; see CLI-009.
 
@@ -549,7 +553,7 @@ An execution holds the **values** expressions read by name: `config`, the projec
 
 ### 4.6 Debug sessions
 
-In debug mode, the runtime collects the debug points that components trigger (CORE-011, DBG-011) into a debug session, and exposes that session to the VS Code extension ([section 6](#6-vs-code-extension)).
+In debug mode, the runtime collects the debug points that components trigger (CORE-011, DBG-011) into a debug session, and exposes that session to the VS Code extension ([section 6](#6-vs-code-extension)). A draft of the session, a component that speaks the Debug Adapter Protocol, and of `tessere debug`, is in [the debugging proposal](docs/proposals/debugging.md#8-the-debug-session).
 
 - **DBG-012** (MUST) In debug mode, the runtime MUST provide a debug session that receives the debug points of all components in the service, pauses and resumes executions on the debugger's instructions, and speaks the Debug Adapter Protocol to the VS Code extension.
 - **DBG-007** (MUST) Authors MUST be able to debug a script run locally (CLI-005), and SHOULD be able to attach to a service running in a container.
@@ -581,7 +585,7 @@ The steps are split between the layers ([OQ-17](#oq-17-the-runtime-engine), reso
 
 ### 4.9 Status
 
-`@tessere/runtime` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names, and offers them to a run's progress channel (FW-012). `Builder` reads the files of `%file(...)%`, `%json(...)%` and `%yaml(...)%` when the service starts (DSL-052), parsing data as the DSL does when it validates. A block whose id is a reference, `Type(@id)`, receives the instance it refers to as `$target` (CORE-020). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. `Builder` can build substitutes in place of nodes, so that every reference to a node gets its substitute's instance, and can build a model in a session that builds each node when it is asked for, as `tessere test` does; `listenerContext` gives what a listener is started with from any source of the config and the workflows. These follow [the draft proposal for testing scripts](docs/proposals/testing.md). The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. Connectors are not released on shutdown (CONN-005), and the debug session does not exist yet. Telemetry works as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes: the service locator gives each instance its handle, `$telemetry`, from the provider a definition names under `telemetry`, and the runtime starts the provider once a script is validated, and flushes it last. The typed TypeScript API (FW-010) does not exist either: library users create the instances with `new`, with what `Service` of `@tessere/framework` holds, or build a service model by hand.
+`@tessere/runtime` provides `ServiceLocator`, the service locator: it is configured from a service definition with its packages' manifests, shared services and expression engines, or in code (FW-011), and instantiates types by name, validating their parameters against their schemas (FW-001, FW-003); `Builder`, which turns a service model into the values each component is instantiated from; and `Processor`, which starts and stops a project's listeners (FW-005). It delivers the events components emit to the subscribers the service definition names, and offers them to a run's progress channel (FW-012). `Builder` reads the files of `%file(...)%`, `%json(...)%` and `%yaml(...)%` when the service starts (DSL-052), parsing data as the DSL does when it validates. A block whose id is a reference, `Type(@id)`, receives the instance it refers to as `$target` (CORE-020). `ExecutionContextStore` keeps the executions of a service (EXC-001 to EXC-006): the service locator creates it, gives it to components and shared services as `$context`, and exposes it as `context`, and the `Processor` gives each listener a starter of executions in it, `execute`, and a resolver that runs the project's workflows by id. `Builder` builds substitutes and build sessions (FW-018), as `tessere test` does; `listenerContext` gives what a listener is started with from any source of the config and the workflows. The `Processor` does not track the executions in flight yet, which FW-005 needs to finish or checkpoint them. The `Processor` closes the project's connectors when the service stops, and `Builder` those it built when a build fails (CONN-005). The debug session does not exist yet. Telemetry works as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes: the service locator gives each instance its handle, `$telemetry`, from the provider a definition names under `telemetry`, and the runtime starts the provider once a script is validated, and flushes it last. The typed TypeScript API (FW-010) does not exist either: library users create the instances with `new`, with what `Service` of `@tessere/framework` holds, or build a service model by hand.
 
 The runtime also holds the runtime engine, `Runtime` ([4.8](#48-the-runtime-engine)), which runs scripts on a `Distribution`: its name, version and service definition, which `readDistribution` reads from the distribution's package (DIST-004). The `tessere` command of `@tessere/distro` runs it with the distribution that each distribution's bin gives it ([5.3](#53-the-tessere-command)). Their details and status are in [packages/runtime/SPEC.md](packages/runtime/SPEC.md) and [packages/distro/SPEC.md](packages/distro/SPEC.md).
 
@@ -643,8 +647,8 @@ The `tessere` command is provided by every distribution, through its npm package
 - **CLI-001** (MUST) `tessere validate <script>` MUST run full validation (DSL-012) and exit non-zero on errors, so that it can run in CI. It, `tessere run` and `tessere bundle` MUST take the script's project root (DSL-123), which defaults to the script's directory.
 - **CLI-002** (MUST) `tessere run <script>` MUST start the service locally.
 - **CLI-003** (MUST) `tessere components` MUST list the components a script can use in the distribution, with their descriptions and configuration schemas.
-- **CLI-004** (SHOULD) `tessere test <path>` SHOULD run tests written for scripts: the test files of a directory, or one test file, each checked against the script that holds the file it tests (DSL-086), with connectors replaceable by mocks or recorded responses ([OQ-11](#oq-11-testing-scripts)).
-- **NFR-008** (MUST) Scripts MUST be testable without the real external systems, by replacing connectors with mocks (CLI-004).
+- **CLI-004** (SHOULD) `tessere test <path>` SHOULD run tests written for scripts: the test files of a directory, or one test file, each checked against the script that holds the file it tests (DSL-086), with connectors replaceable by mocks or recorded responses. The [test SPEC](packages/components/test/SPEC.md) specifies it with mocks (TEST-014); recorded responses are [OQ-51](#oq-51-recording-mocks).
+- **NFR-008** (MUST) Scripts MUST be testable without the real external systems, by replacing connectors with mocks (CLI-004), as the [test SPEC](packages/components/test/SPEC.md) specifies: a test replaces every connector and model of the script, mocked or not, and the workflows and agents it mocks (TEST-005).
 - **CLI-005** (SHOULD) `tessere debug <script>` SHOULD start the service in debug mode, with its debug session waiting for the VS Code extension (DBG-012).
 - **CLI-006** (SHOULD) `tessere init` SHOULD create a new project with an example script and a Dockerfile based on the distribution's image.
 - **CLI-007** (SHOULD) `tessere format <script>` SHOULD apply the canonical formatting (DSL-016).
@@ -680,7 +684,7 @@ A draft of running a service on several workers, which are processes on one mach
 
 ### 5.6 Status
 
-`@tessere/tessere` provides the `tessere` command with `validate`, `run`, `bundle`, `test` and `components` (CLI-001, CLI-002, CLI-011, CLI-004, CLI-003), using the Standard Distribution's service definition in [packages/tessere/services.yaml](packages/tessere/services.yaml). It holds only its wiring: its bin runs the `tessere` command of `@tessere/distro`, which names the distribution and its version with `--version`, and in the system log when a service starts (DIST-004, RT-012, RT-014). A custom distribution is built the same way (DIST-001, DIST-006), as [docs/distro.md](docs/distro.md) describes. [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as [the draft proposal](docs/proposals/testing.md) describes; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The Standard Distribution's image is built from the npm package with `npm run image`, checked in CI with `npm run test:image` (RT-001 to RT-004, RT-013), and published from each change to `main` as `ghcr.io/tesserehq/tessere:latest` and `:sha-<commit>`, for `linux/amd64` and `linux/arm64` (RT-005); images of released versions are not published yet. [packages/tessere/docker/tessere](packages/tessere/docker/tessere) runs it as the `tessere` command (RT-017). The Standard Distribution wires the OpenTelemetry engine, which `TESSERE_TELEMETRY` turns on, and offers `OpenTelemetrySink` to scripts, as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes; its Docker script passes on `TESSERE_TELEMETRY` and every `OTEL_*` variable, with the rest of the environment. `tessere-distro` sets a distribution up and keeps its service definition in step with its dependencies (DIST-008 to DIST-010), which the `distributions` step of `npm run lint` checks for the Standard Distribution; with it and the Standard Distribution as the example, DIST-002 is met in part. The other commands, and images of released versions, do not exist yet; see [packages/tessere/SPEC.md](packages/tessere/SPEC.md#status) and [packages/distro/SPEC.md](packages/distro/SPEC.md#status).
+`@tessere/tessere` provides the `tessere` command with `validate`, `run`, `bundle`, `test` and `components` (CLI-001, CLI-002, CLI-011, CLI-004, CLI-003), using the Standard Distribution's service definition in [packages/tessere/services.yaml](packages/tessere/services.yaml). It holds only its wiring: its bin runs the `tessere` command of `@tessere/distro`, which names the distribution and its version with `--version`, and in the system log when a service starts (DIST-004, RT-012, RT-014). A custom distribution is built the same way (DIST-001, DIST-006), as [docs/distro.md](docs/distro.md) describes. [examples/hello](examples/hello/index.tess) runs end to end, and so does [examples/hello-agent](examples/hello-agent/index.tess), whose agent calls a workflow as its tool, and [examples/hello-mcp](examples/hello-mcp/index.tess), which offers workflows as MCP tools, and [examples/hello-mcp-client](examples/hello-mcp-client/index.tess), whose workflow and agent use them through the MCP connector of [the draft proposal](docs/proposals/mcp-connector.md), and [examples/hello-schedule](examples/hello-schedule/index.tess), whose workflows run on a timetable through the schedule listener of [another draft proposal](docs/proposals/schedule-listener.md); the Standard Distribution includes the agent component, the Anthropic and OpenAI model types and the MCP listener (AGT-043). `tessere test` runs a script's test files, `*.test.tess`, with mocks in place of its connectors, models, workflows and agents, through `@tessere/test`, as the [test SPEC](packages/components/test/SPEC.md) specifies; [examples/extended](examples/extended/index.test.tess) has a test file at every level. The Standard Distribution's image is built from the npm package with `npm run image`, checked in CI with `npm run test:image` (RT-001 to RT-004, RT-013), and published from each change to `main` as `ghcr.io/tesserehq/tessere:latest` and `:sha-<commit>`, for `linux/amd64` and `linux/arm64` (RT-005); images of released versions are not published yet. [packages/tessere/docker/tessere](packages/tessere/docker/tessere) runs it as the `tessere` command (RT-017). The Standard Distribution wires the OpenTelemetry engine, which `TESSERE_TELEMETRY` turns on, and offers `OpenTelemetrySink` to scripts, as [the draft proposal for OpenTelemetry](docs/proposals/opentelemetry.md) describes; its Docker script passes on `TESSERE_TELEMETRY` and every `OTEL_*` variable, with the rest of the environment. `tessere-distro` sets a distribution up and keeps its service definition in step with its dependencies (DIST-008 to DIST-010), which the `distributions` step of `npm run lint` checks for the Standard Distribution; with it and the Standard Distribution as the example, DIST-002 is met in part. The other commands, and images of released versions, do not exist yet; see [packages/tessere/SPEC.md](packages/tessere/SPEC.md#status) and [packages/distro/SPEC.md](packages/distro/SPEC.md#status).
 
 ## 6. VS Code extension
 
@@ -755,14 +759,14 @@ The structural syntax has a first draft in [packages/components/dsl/SPEC.md](pac
 
 Proposed phases. Each phase is complete when its listed requirements' MUSTs are met. The order is open to discussion.
 
-| Phase                            | Scope                                                                                                                                                                                                                              | Requirements                                                                                                                                                                                                        |
-| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL component and runtime engine; `@tessere/tessere` with `tessere validate` and `run` | VER, CORE (except CORE-011 and CORE-014), WF (except WF-040), CONN, LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
-| **P1. Images and distributions** | Standard Distribution image, distribution template                                                                                                                                                                                 | RT (except RT-010 to RT-012, RT-014 and RT-015), DIST, OBS-002, LOG (except LOG-018)                                                                                                                                |
-| **P2. Authoring and debugging**  | Debugging requirements, debug session, VS Code extension, diagnostics, testing scripts                                                                                                                                             | CORE-011, CORE-014, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, DSL-015, DSL-016                                                                                                                                 |
-| **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                              | DUR-001 to DUR-010, DUR-012                                                                                                                                                                                         |
-| **P4. Ecosystem**                | SQL and Kafka components, schedule listener, `TemporalWorkflow`, OpenTelemetry                                                                                                                                                     | CONN-007 (SHOULD part), LSN-006, DUR-011, OBS-003 to OBS-006, LOG-018                                                                                                                                               |
-| **P5. Agents**                   | Models, prompt steps, agents with workflows and agents as tools, the MCP listener, streaming runs to clients                                                                                                                       | AGT, MDL, LMCP, RSP-004                                                                                                                                                                                             |
+| Phase                            | Scope                                                                                                                                                                                                                              | Requirements                                                                                                                                                                                                                                                      |
+| -------------------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **P0. Foundations**              | Core contracts and the service model; in-memory workflow engine; HTTP listener and connector; service locator and service definition; first DSL component and runtime engine; `@tessere/tessere` with `tessere validate` and `run` | VER, CORE (except CORE-011 and CORE-014), WF (except WF-040), CONN (except the PostgreSQL connector of CONN-007), LSN, RSP, DSL (after OQ-1), FW-001 to FW-006, FW-009 to FW-011, CLI-001 to CLI-003, CLI-008, CLI-010, RT-010 to RT-012, RT-014, RT-015, NFR-007 |
+| **P1. Images and distributions** | Standard Distribution image, distribution template                                                                                                                                                                                 | RT (except RT-010 to RT-012, RT-014 and RT-015), DIST, OBS-002, LOG (except LOG-018)                                                                                                                                                                              |
+| **P2. Authoring and debugging**  | Debugging requirements, debug session, VS Code extension, diagnostics, testing scripts                                                                                                                                             | CORE-011, CORE-014, WF-040, DBG, EXT, CLI-004 to CLI-007, CLI-009, TEST, FW-018, DSL-015, DSL-016                                                                                                                                                                 |
+| **P3. Durable workflows**        | Durability in the standard `Workflow`                                                                                                                                                                                              | DUR-001 to DUR-010, DUR-012                                                                                                                                                                                                                                       |
+| **P4. Ecosystem**                | SQL and Kafka components, schedule listener, `TemporalWorkflow`, OpenTelemetry                                                                                                                                                     | CONN-007 (the PostgreSQL connector, and the SHOULD part), CPG, LSN-006, DUR-011, OBS-003 to OBS-006, LOG-018                                                                                                                                                      |
+| **P5. Agents**                   | Models, prompt steps, agents with workflows and agents as tools, the MCP listener, streaming runs to clients                                                                                                                       | AGT, MDL, LMCP, RSP-004                                                                                                                                                                                                                                           |
 
 ## 9. Open questions
 
@@ -860,7 +864,7 @@ Which secrets providers are supported beyond environment variables and mounted f
 
 How do DSL authors write tests: in the DSL itself, in a separate test format, or as recorded request and response pairs? How are connectors mocked, and how are test results reported to non-engineers?
 
-A draft answer is in [the testing proposal](docs/proposals/testing.md), which is implemented: tests written in the DSL, in `*.test.tess` files checked as part of the script, which run a step, a workflow, an agent or a listener's handling of one event, with mocks that replace the script's connectors, models, workflows and agents by their ids, so that no test reaches a real system.
+_Resolved:_ tests are written in the DSL, in `*.test.tess` files checked as part of the script, and run a step, a workflow, an agent or a listener's handling of one event, with mocks that replace the script's connectors, models, workflows and agents by their ids, so that no test reaches a real system. A failure says, in the author's terms, which expectation failed, where in the test file, and what the run did, in the app log's events. They are specified in the [test SPEC](packages/components/test/SPEC.md), and designed in [the proposal](docs/proposals/testing.md). Recorded responses, and results as data for other tools, are [OQ-51](#oq-51-recording-mocks) and [OQ-57](#oq-57-test-results-as-data).
 
 ### OQ-12. Workflow outcomes and errors
 
@@ -888,9 +892,9 @@ The first two follow CORE-013 and keep components independent of OpenTelemetry. 
 
 A draft answer, the first option, is in [the OpenTelemetry proposal](docs/proposals/opentelemetry.md). It also keeps the current span in OpenTelemetry's own context rather than in the execution context, and gives a log record its trace and span ids through the execution context.
 
-**Debugging.** Each kind of component must meet the debugging requirements of its Core interface (CORE-011). An abstract base class per kind of component, such as a base listener that already triggers the debugger on each incoming event, would let implementations inherit this behavior rather than build it (CORE-014). Whether this works depends on how much of the debugging behavior is independent of each component's technology.
+**Debugging.** Each kind of component must meet the debugging requirements of its Core interface (CORE-011). An abstract base class per kind of component, such as a base listener that already triggers the debugger on each incoming event, would let implementations inherit this behavior rather than build it (CORE-014). Whether this works depends on how much of the debugging behavior is independent of each component's technology. A draft answer, no base classes, since the workflow's step runner and the code that calls connectors and models report most points, is in [the debugging proposal](docs/proposals/debugging.md#7-no-base-classes).
 
-**Execution context.** The runtime keeps executions with `AsyncLocalStorage` (EXC-002), and a component can keep a value of its own for the code it runs, under a key (EXC-006), as the workflow does for the app log's level. Should telemetry and debugging keep their context there too, such as the current span or a paused execution, or in a store of their own? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)).
+**Execution context.** The runtime keeps executions with `AsyncLocalStorage` (EXC-002), and a component can keep a value of its own for the code it runs, under a key (EXC-006), as the workflow does for the app log's level. Should telemetry and debugging keep their context there too, such as the current span or a paused execution, or in a store of their own? Related: where a record's trace and span ids come from, and under which names a layout reads them, which the logger leaves until tracing is designed ([logger SPEC, section 8](packages/components/logger/SPEC.md#8-layouts)). The debugging proposal keeps a paused execution's frames in the execution context, under a key of the debugger's ([section 6](docs/proposals/debugging.md#6-cores-debugging-contract)).
 
 **Other capabilities.** The same pattern may suit other functionality many components need. Candidates include configuration validation against a component's schema (CORE-006), retries with backoff (CONN-003), health reporting (CONN-006), and resolving secret references (CONN-004). Which of these belong in Core?
 
@@ -973,7 +977,7 @@ Delivery is out of band, and retrying is up to each sink (LOG-008 to LOG-011). O
 
 ### OQ-22. Logs in debug sessions
 
-Parked. In debug mode, log records could go to the VS Code extension, shown in its debug console, as well as or instead of the configured sinks. Proposed: a debug setting that, when on, sends all log records to the VS Code extension rather than to the configured sinks (DBG-012). Related: whether `tessere test` captures app records so that tests can check them (CLI-004). Events make this possible without changing components: the debug session would be one more subscriber (CORE-041).
+Parked. In debug mode, log records could go to the VS Code extension, shown in its debug console, as well as or instead of the configured sinks. Proposed: a debug setting that, when on, sends all log records to the VS Code extension rather than to the configured sinks (DBG-012). Related: whether `tessere test` captures app records so that tests can check them (CLI-004). Events make this possible without changing components: the debug session would be one more subscriber (CORE-041). A draft answer, the records the app log writes, in the debug console as well as in the sinks, is in [the debugging proposal](docs/proposals/debugging.md#8-the-debug-session).
 
 ### OQ-24. Checking results in production
 
@@ -1045,6 +1049,102 @@ A schema's `enum` lists its values in the script. Some lists live elsewhere and 
 
 Until this is decided, a value that must match live data is checked in a step, which can end the workflow with an outcome of its own ([OQ-12](#oq-12-workflow-outcomes-and-errors)). Related: [the schema proposal](docs/proposals/schemas.md).
 
+### OQ-37. Queries as tools for agents
+
+A database connector could be a tool provider (`IToolProvider`), as the MCP connector is, so that an agent could run its queries: `Connector(@shop-db) { include = ["order-by-id"] }`. A query would need a description and a schema of its parameters for the model ([OQ-38](#oq-38-the-parameters-of-a-query)), and a query that writes would need approval ([OQ-28](#oq-28-approving-actions)).
+
+### OQ-38. The parameters of a query
+
+Should a `Query` declare its parameters, `Params { id = integer }`, so that `tessere validate` checks a step's `params` against them, as `keysOf` checks a workflow's (DSL-063), and so that a query has a schema as an agent's tool ([OQ-37](#oq-37-queries-as-tools-for-agents))? Until then, a step's `params` are checked when it runs, against the names its SQL uses (CPG-003).
+
+### OQ-39. Checking a step's request when the service starts
+
+A connector gets a request only when a step runs, so the SQL a step gives is checked when the step first runs, while a `Query`'s is checked when the service starts (CPG-005). Should Core add an optional `IConnector.prepare`, which gives a connector the part of each step's request known when the service starts, such as its `sql`, so that it is checked as a `Query` is? The HTTP connector could check its paths in the same way.
+
+### OQ-40. Declared responses
+
+A connector type declares its request, which `tessere validate` checks what a step gives it against (CONN-008), and may declare its response, which a test's mock of it is checked against (CORE-016, TEST-009). Should `tessere validate` check against the response what later steps read of it too, such as `state.order.row`, as it checks what they read of a workflow's result (DSL-122)? A row's columns would need the query's, which only the database knows.
+
+### OQ-41. Operations on tables
+
+Should a database connector offer operations on a table, for the simplest reads and writes without SQL, such as `operation = "select"`, `table = "orders"`, `where = { status = "open" }`? They would be a second, weaker query language beside SQL, without joins or aggregates, and their tables and columns could come from data, so they would have to be checked against the database's catalog.
+
+### OQ-42. Transactions across steps
+
+A transaction is one operation of a connector: the statements of one step (CPG-007). Should a transaction span steps? One that does waits for a workflow that can handle a failed step ([OQ-12](#oq-12-workflow-outcomes-and-errors)), and for durability (DUR-002).
+
+### OQ-43. Large results
+
+A step gets at most `maxRows` rows (CPG-007). Should a workflow be able to read a result in pages across steps, or hand it on as a stream, so that it can handle more?
+
+### OQ-44. Changes to a database's schema
+
+A statement is checked when the service starts, or when it first runs (CPG-005). A change to the database after that is found only by the statements it breaks, when they run. Should a connector check its statements again, and when?
+
+### OQ-45. Procedures
+
+`CALL` isn't one of the statements the PostgreSQL connector takes, since Postgres's `PREPARE` doesn't take it (CPG-005). Should a connector run procedures, and how would it check them?
+
+### OQ-46. Signing in without a password
+
+Should database connectors sign in in other ways, such as with tokens of a cloud provider's identity service in place of a password? Related: [OQ-10](#oq-10-secrets).
+
+### OQ-47. The name `Query`
+
+A `Query` may also insert, update or delete. `Statement` would be more exact, and `Query` is the word most people use. Which should scripts write?
+
+### OQ-48. Ids that differ on every run
+
+`util.uuid()` in a session mapping or a handler's `params`, and a session's id, can't be expected by a test. Should `tessere test` give them in a sequence, which would need the JavaScript engine to take its source of ids from the execution?
+
+### OQ-49. Time in tests
+
+A `DelayStep` waits for real, and a mock can't answer slowly to test a timeout. Should the delay step and the timeouts read a clock through the execution, which `tessere test` would make one that doesn't wait?
+
+### OQ-50. Responses that follow from others
+
+A Postgres response's `rowCount` and `row` follow from its `rows` (CPG-009), and a test's mock must give all three. Should a connector type be able to complete a mock's response, as it builds its own?
+
+### OQ-51. Recording mocks
+
+Should `tessere test` have a mode that runs against the real systems and writes the calls they answered as mocks, the "recorded responses" of CLI-004? A recording would have to leave out secrets, as events do (LOG-025), and personal data, which the author would have to point out.
+
+### OQ-52. What the HTTP connector sends
+
+A test's mock of a connector sees the request a step gives it (TEST-009). Should a test be able to check the URL and the headers the HTTP connector's `Config` adds, by intercepting the connector's `fetch`, as an option of its mock?
+
+### OQ-53. Expecting events
+
+Should a test be able to expect events, such as that a `LogStep` wrote its warning: a list of events that must have happened, in order, among the others?
+
+### OQ-54. Matchers in examples and mocks
+
+An example matches by the values it gives (TEST-008). Should one be able to hold a matcher, as Jest's `expect.any(String)` can stand for a value inside `toMatchObject`, such as an id in a reply's body that can be any text? The DSL has no form of a value that says "a matcher" rather than "this value", so a `Check` names such a value instead. A mock's call matches a request by example, and by an expression for the rest (TEST-009); `Check` blocks with `request` in scope could match one with matchers too, such as a request whose `body.total` is greater than 100.
+
+### OQ-55. Coverage of a script
+
+Should `tessere test` report the routes, handlers, responders and steps that no test ran?
+
+### OQ-56. Evaluating agents
+
+A test gives an agent the replies its mock of a model describes (TEST-011). Should agents also be evaluated, with real models and judgement rather than expected values, apart from tests?
+
+### OQ-57. Test results as data
+
+Should `tessere test` write its results as data, such as JUnit for CI and JSON for the VS Code extension's Test Explorer (EXT-002)?
+
+### OQ-58. Checking more of a test file
+
+The DSL checks that `config.x` names a key of `Config`, but not that `fixtures.x` names a fixture: a name that isn't one reads `undefined`, which an example then expects to be missing. And `tessere test` checks a test's `step` before it runs (TEST-004), which the DSL could check if `within` could reach the steps of a workflow at every depth. Should `tessere validate` check both?
+
+### OQ-59. Streamed replies in tests
+
+An HTTP test that asks for server-sent events gets them as the body's text (LHTTP-020). Should its reply hold the events instead?
+
+### OQ-60. Tests in parallel
+
+The executions of a service share one store, so tests run one after another. Should they run in parallel, and what would each need of its own?
+
 ## Appendix A. Glossary
 
 | Term                      | Definition                                                                                                                                                                                                                                                                                                                          |
@@ -1115,4 +1215,6 @@ These requirements apply to every layer.
 - **NFR-003** (MUST) **Expression safety.** Evaluating an expression MUST NOT be able to run arbitrary code or access anything outside the execution's state. Script authors are trusted ([OQ-2](#oq-2-expression-language)): this protects against mistakes in scripts and against data from outside, not against a script's author. Expression evaluation SHOULD be bounded in time and memory.
 - **NFR-004** (MUST) **Secure defaults.** Debug ports, administrative endpoints and verbose error output MUST be off by default.
 
-Related requirements in the layers: CONN-004 and DSL-004 (secrets by reference), WF-024 (redaction), RSP-002 (no internal details in error responses), DBG-008 (debugger off in production), RT-004 (non-root images).
+Related requirements in the layers: CONN-004 and DSL-004 (secrets by reference), WF-024 (redaction), RSP-002 (no internal details in error responses), DBG-008 (debugger off in production), RT-004 (non-root images), CPG-002 (SQL fixed when a script is written).
+
+A connector whose requests hold statements in a language of their own, such as SQL, fixes them when the script is written and sends the values of a run apart from them, so that data can't change a statement: the PostgreSQL connector's SQL can't be an expression, which `tessere validate` refuses in it, and the values reach the database only as parameters, never in the text of a statement (CPG-002).

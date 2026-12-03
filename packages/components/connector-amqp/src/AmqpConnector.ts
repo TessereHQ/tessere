@@ -122,7 +122,7 @@ function optionalWhole(value: unknown, what: string, least: number, most: number
  * gives the message, or several, in its options. A step completes once the
  * broker has accepted each message, and stores their message ids.
  */
-export class AmqpConnector implements IConnector {
+export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConnectorResponse> {
   private readonly what: string;
   private readonly producer: AmqpProducer;
   private readonly description: string | undefined;
@@ -174,8 +174,8 @@ export class AmqpConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
-    return this.description ?? '';
+  getDescription(): string | undefined {
+    return this.description;
   }
 
   getType(): string {

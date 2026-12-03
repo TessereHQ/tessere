@@ -101,7 +101,7 @@ function messageOf(error: unknown): string {
  * writes each message once, in order, and the step stores where. A topic that
  * doesn't exist fails the step: the connector never has Kafka create one.
  */
-export class KafkaConnector implements IConnector {
+export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaConnectorResponse> {
   private readonly what: string;
   private readonly producer: KafkaProducer;
   private readonly description: string | undefined;
@@ -150,8 +150,8 @@ export class KafkaConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
-    return this.description ?? '';
+  getDescription(): string | undefined {
+    return this.description;
   }
 
   getType(): string {

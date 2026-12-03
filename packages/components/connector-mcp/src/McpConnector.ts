@@ -166,7 +166,7 @@ function metaOf(meta: Readonly<Record<string, string>>): { _meta?: Record<string
  * the connector is a tool provider. Each listing and call is reported as an
  * event, without its arguments or result.
  */
-export class McpConnector implements IConnector, IToolProvider {
+export class McpConnector implements IConnector<McpConnectorRequest, McpConnectorResponse>, IToolProvider {
   private readonly url: URL;
   private readonly timeout: number;
   private readonly retryCount: number;
@@ -190,7 +190,7 @@ export class McpConnector implements IConnector, IToolProvider {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: McpConnectorConfig,
     private readonly events: IEventEmitter<McpConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
@@ -215,7 +215,7 @@ export class McpConnector implements IConnector, IToolProvider {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

@@ -2574,7 +2574,7 @@ The messages name paths relative to the root, never where the root is on the hos
 
 ### PostgresConnector
 
-Runs SQL against a PostgreSQL database whose tables exist, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/postgres.md). [Manifest](../packages/components/connector-postgres/manifest.yaml)
+Runs SQL against a PostgreSQL database whose tables exist, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. [Manifest](../packages/components/connector-postgres/manifest.yaml)
 
 | Attribute     | Value  | Expression |
 | ------------- | ------ | ---------- |
@@ -3838,7 +3838,7 @@ Calls a connector, and stores its response in the state under the step's id. It 
 | `connector`   | A reference to a connector                                                                                                            | Yes      | —                     |
 | `options`     | An object: the request, whose fields the connector's type declares. Always written as an object: `options = {{ … }}` is an error      |          | As the connector says |
 
-A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as an empty object, so a connector that requires a field reports it missing. If the connector fails, the step fails with the connector's error. What a connector returns as a value, such as an HTTP response with the status 404, doesn't fail the step: test it in a later step's `condition`. These rules are a draft, from [the proposal for the Postgres connector](proposals/postgres.md#9-declared-requests).
+A step gives its connector's request in `options`, and only there. Each connector type declares what its `options` hold, and `tessere validate` checks them against it: their fields, the values written as literals, their references, the fields they require, and where an expression may be written. An expression in `options` is evaluated each time the step runs, with `config`, `params` and `state` in scope. `options` left out are checked as an empty object, so a connector that requires a field reports it missing. If the connector fails, the step fails with the connector's error. What a connector returns as a value, such as an HTTP response with the status 404, doesn't fail the step: test it in a later step's `condition`.
 
 `options` itself is never an expression: its fields are written below it, and `options = {{ ... }}` is an error. A field's value can be one, and so can a field that holds an object, as a whole: `query = {{ params.filters }}`. What an expression gives is not checked again when the step runs, so a value of the wrong kind reaches the connector as it is: an `HttpConnector` sends a `method` it doesn't know to the other system, and treats one that isn't written in capitals as not safe to repeat.
 
@@ -5054,7 +5054,7 @@ GrpcListener(orders)
 
 ### TestSuite
 
-The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. A draft, described in [the proposal](proposals/testing.md). [Manifest](../packages/components/test/manifest.yaml)
+The root block of a test file, `<name>.test.tess`, which `tessere test` checks as a block of the script's `Project`: its references are to the script's definitions, and its expressions read the script's `Config`. A `TestSuite` can hold suites of its own, at any depth, as Jest's `describe` does. A nested suite takes an id, which the report names it by and `--only` can name; the file's own takes none. [Manifest](../packages/components/test/manifest.yaml)
 
 | Entry                         | Value                                                                                                                                                                                       | Required | Default | Expression |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- | ------- | ---------- |

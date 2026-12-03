@@ -1741,8 +1741,6 @@ PostgresConnector(shop)
 
 To try it, start the database of [examples/hello-postgres](../examples/hello-postgres/index.tess) with its [compose.yaml](../examples/hello-postgres/compose.yaml), which creates the tables, a role for the service and rows to read, and run the example: its comment says how.
 
-> The Postgres connector is a draft, described in [the proposal](proposals/postgres.md).
-
 ### Running a statement
 
 A `ConnectorStep` names one of its connector's queries, or gives SQL of its own, and gives the values of the statement's parameters in `params`:
