@@ -5,6 +5,8 @@ a request to start them.
 Run it with:
   tessere run --script examples/hello-schedule/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 The heartbeat runs at the start of every minute. To see it every second:
   HEARTBEAT="* * * * * *" tessere run --script examples/hello-schedule/index.tess
 

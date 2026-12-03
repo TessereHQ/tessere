@@ -5,6 +5,8 @@ such as Claude or ChatGPT, over the Model Context Protocol.
 Run it with:
   tessere run --script examples/hello-mcp/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Then add it to an MCP client, such as Claude Code:
   claude mcp add --transport http shipping http://localhost:8080/mcp
 

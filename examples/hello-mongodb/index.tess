@@ -11,6 +11,8 @@ Then run the service. When it starts, the connector checks that the
 collection of every query exists, so a misspelt name stops it from starting:
   MONGODB_PASSWORD=hello tessere run --script examples/hello-mongodb/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 To stop the database, and remove its data, use:
   docker compose -f examples/hello-mongodb/compose.yaml down -v
 

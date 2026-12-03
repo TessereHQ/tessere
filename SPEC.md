@@ -655,7 +655,7 @@ The `tessere` command is provided by every distribution, through its npm package
 - **CLI-006** (SHOULD) `tessere init` SHOULD create a new project with an example script and a Dockerfile based on the distribution's image.
 - **CLI-007** (SHOULD) `tessere format <script>` SHOULD apply the canonical formatting (DSL-016).
 - **CLI-008** (MUST) CLI output MUST keep stdout for command results and write logs and progress to stderr.
-- **CLI-009** (SHOULD) `tessere run` SHOULD be able to reload the script on change during local development ([OQ-8](#oq-8-hot-reload)).
+- **CLI-009** (SHOULD) `tessere run` SHOULD be able to restart the service when its script changes, during local development, only when asked to, with `--watch` ([OQ-8](#oq-8-hot-reload)).
 - **CLI-011** (SHOULD) `tessere bundle <script> <target>` SHOULD validate a script and, if it has no errors, write it to the target as one file that stands alone, with its imports and the files it reads included (DSL-125), so that a service can be deployed as one file. A target that is a directory MUST get a file named after the script. It MUST NOT write over one of the script's own files. A script MUST NOT need to be bundled to run (CLI-002).
 
 ### 5.4 Building a distribution
@@ -853,6 +853,8 @@ Does one image run exactly one service (one script), or can it run several? Can 
 ### OQ-8. Hot reload
 
 Should the runtime reload a changed script without restarting, and if so only in development (CLI-009) or also in production? What happens to in-flight executions?
+
+_Resolved:_ the runtime doesn't reload a script in place. In development, `tessere run --watch` restarts the whole service when its script changes, so its connectors, listeners and ports are built again, and executions in flight end as they do on a normal stop (CLI-009). Watching is opt-in and never the default, so production has no reload mechanism of its own: a deployment that mustn't reload doesn't pass `--watch`.
 
 ### OQ-9. Script and distribution versioning
 

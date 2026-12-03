@@ -12,6 +12,8 @@ connector would call another service.
 Run the service:
   tessere run --script examples/hello-grpc/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 And try it, or use the REST Client script in this directory:
   curl localhost:8080/products/tea
   curl -X POST localhost:8080/quotes -H 'content-type: application/json' -d '{"lines": [{"sku": "tea", "quantity": 2}, {"sku": "pot", "quantity": 1}]}'

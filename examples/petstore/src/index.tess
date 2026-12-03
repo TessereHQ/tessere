@@ -13,6 +13,8 @@ Then run the service. When it starts, Postgres checks every query against
 the table, and the listener checks the routes against the document:
   PG_PASSWORD=hello tessere run --script examples/petstore/src/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 To stop the database use:
   docker compose -f examples/petstore/compose.yaml down
 

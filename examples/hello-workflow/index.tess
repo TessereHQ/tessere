@@ -5,6 +5,8 @@ runs a workflow and turns request input into a response.
 Run it with:
   tessere run --script examples/hello-workflow/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Then call it:
   curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
 

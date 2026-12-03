@@ -90,7 +90,11 @@ The second request matches no route, so the listener answers it itself. The term
 2026-11-27T19:33:19.740Z INFO  app    No route matches the request (component=api session.id=9fe53710-…) {"name":"request.unmatched",…}
 ```
 
-Stop the service with Ctrl+C. Requests in progress finish first, and then the log is flushed. A script is read when the service starts, so stop and start the service after each change you make in the sections that follow.
+Stop the service with Ctrl+C. Requests in progress finish first, and then the log is flushed. A script is read when the service starts, so to try the changes you make in the sections that follow, start it with `--watch`, which restarts it each time you save a file it reads ([Restarting on changes](reference.md#restarting-on-changes)):
+
+```bash
+tessere run --watch --script index.tess
+```
 
 ## 3. A route that runs a workflow
 

@@ -37,6 +37,7 @@ tessere <command> [arguments] [options]
 | `--script`, `-s` `<file>`   | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
 | `--only` `<ids>`            | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
 | `--workers`, `-w` `<count>` | `run`                               | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
+| `--watch`                   | `run`                               | Restarts the service when a file it reads changes, for development: see [Restarting on changes](#restarting-on-changes)                                       |
 | `--type` `<type>`           | `components`                        | Shows what one type is and what can be written in it, such as `--type HttpListener`, as the editor shows it over a block of it                                |
 | `--json`                    | `components`                        | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
 
@@ -50,6 +51,14 @@ tessere <command> [arguments] [options]
 Without arguments, `tessere` shows its commands, and a command without its arguments shows how to use it, such as `tessere test` without `--path`. Results, such as `index.tess is valid`, go to stdout. Problems and progress go to stderr, and so does the service's log when a `ConsoleSink` is set to `stderr`.
 
 When it stops, `tessere run` stops each listener, which stops accepting requests and gives those in progress its `drainTimeout` to finish, and then flushes the logs.
+
+### Restarting on changes
+
+While you write a script, `tessere run --watch` restarts the service each time you save a file it reads: the script, every file it imports, at any depth, the files of its `%file(...)%`, `%json(...)%` and `%yaml(...)%`, and the `.env` file in the working folder. Other files, such as the script's tests or a log the service writes beside it, restart nothing. A file the script starts or stops importing is watched, or no longer watched, from then on.
+
+On a change, `tessere run` first checks the script, as `tessere validate` does. If it has errors, it prints them and leaves the service running as it was, so that a save halfway through an edit doesn't take it down. Otherwise it stops the service, as on `SIGTERM`, and starts it again. The system log says `The script changed`, with the files, and `The service restarted`. A service that can't start, such as one whose port is taken, waits for the next change, and so does a script that has errors when `tessere run --watch` starts. A changed `.env` sets its variables anew, but never those set in the environment `tessere run` started in.
+
+`--watch` runs the service on one worker, so it can't be given with `--workers`, and `TESSERE_WORKERS` is ignored. It is never on unless you give it: a service in production that should never restart on its own runs without it.
 
 ### Running on several workers
 

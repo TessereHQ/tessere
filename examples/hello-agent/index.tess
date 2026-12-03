@@ -5,6 +5,8 @@ agent, which uses a workflow as a tool and answers in a fixed shape.
 Run it with:
   OPENAI_API_KEY=... tessere run --script examples/hello-agent/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Then open the chat page, http://localhost:8080/, which shows the answer as
 the model writes it, or ask from a terminal:
   curl -X POST localhost:8080/ask -H 'content-type: application/json' \

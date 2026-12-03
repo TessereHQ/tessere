@@ -6,6 +6,8 @@ route reads the receipts back, and shows that no path can leave the root.
 Run it with:
   tessere run --script examples/hello-files/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 It works in /tmp/tessere-hello-files, which it creates, or in the directory
 FILES_ROOT names. In another terminal, drop an order into its inbox:
   mkdir -p /tmp/tessere-hello-files/inbox
