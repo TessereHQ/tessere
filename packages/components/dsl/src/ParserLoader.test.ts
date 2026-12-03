@@ -1,3 +1,6 @@
+import { mkdtemp, readFile, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join, relative, resolve } from 'node:path';
 import { describe, expect, it } from '@jest/globals';
 import { NodeKind } from './Node';
 import type { Node } from './Node';
@@ -308,12 +311,34 @@ ${indent(shared, 2)}`,
     ]);
   });
 
-  it('reports the main file that cannot be read', async () => {
+  it('reports the main file that cannot be read as the script, by its full path, not as an import (DSL-131)', async () => {
     const result = await load({}, 'main.tess');
     expect(result.root).toBeUndefined();
-    expect(problems(result)).toMatchObject([
-      { code: 'DSL_IMPORT', message: 'Cannot read file: No such file: main.tess', file: 'main.tess', line: 0 },
+    // It has no location, since the file has no line to point at.
+    expect(result.diagnostics).toEqual([
+      expect.objectContaining({
+        code: 'DSL_SCRIPT_NOT_FOUND',
+        message: `Cannot read the script ${resolve('main.tess')}: No such file: main.tess`,
+        location: null,
+      }),
     ]);
+  });
+
+  it("says why the file system can't read a main file, without the code and path of its error (DSL-131)", async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'tessere-loader-'));
+    try {
+      const script = join(dir, 'src/index.tess');
+      const loader = new ParserLoader((path) => readFile(path, 'utf8'));
+      // A relative path is named as it resolves from the working directory,
+      // which shows where it leads.
+      for (const path of [script, relative(process.cwd(), script)]) {
+        expect((await loader.load(path)).diagnostics.map(String)).toEqual([
+          `error DSL_SCRIPT_NOT_FOUND: Cannot read the script ${script}: no such file or directory`,
+        ]);
+      }
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
   });
 
   it('splices an import among the blocks of a collection deep in a script', async () => {

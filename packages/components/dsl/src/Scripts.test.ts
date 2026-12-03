@@ -84,6 +84,18 @@ describe('ScriptFinder', () => {
     expect((await new ScriptFinder(dsl).holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
   });
 
+  it('takes a main file it can no longer read as holding the file, so that its problem is reported', async () => {
+    const dir = await project({ 'index.tess': 'Project\n', 'quote.tess': 'Workflow(q)\n' });
+    const finder = new ScriptFinder(dsl);
+    expect(await finder.mainsIn(dir)).toEqual([join(dir, 'index.tess')]);
+    // Gone once the finder has listed it, as when it is deleted meanwhile.
+    await rm(join(dir, 'index.tess'));
+    expect((await finder.holdersOf(join(dir, 'quote.tess'))).found).toEqual([join(dir, 'index.tess')]);
+    expect((await finder.filesOf(join(dir, 'index.tess'))).diagnostics.map(({ code }) => code)).toEqual([
+      'DSL_SCRIPT_NOT_FOUND',
+    ]);
+  });
+
   it('reads past a syntax error of a main file to find the files it holds', async () => {
     const dir = await project({
       'index.tess': 'Project\n  a = ?\n  import "quote.tess"\n',

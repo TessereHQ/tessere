@@ -428,7 +428,7 @@ describe('a file attached to a script', () => {
 
     const missing = await processWith({}, ['/p/missing.test.tess']);
     expect(missing.model).toBeNull();
-    expect(missing.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT']);
+    expect(missing.diagnostics.map(({ code }) => code)).toEqual(['DSL_SCRIPT_NOT_FOUND']);
 
     const imported = await processWith(
       {

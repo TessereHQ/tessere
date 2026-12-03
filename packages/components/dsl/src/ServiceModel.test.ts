@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { describe, expect, it } from '@jest/globals';
 import type {
   ExpressionCheck,
@@ -479,14 +480,14 @@ describe('Dsl.process', () => {
     expect(diagnostics).toMatchObject([{ code: 'DSL_INVALID_EXPRESSION' }]);
   });
 
-  it('reports a file that cannot be read as a diagnostic', async () => {
+  it('reports a script that cannot be read as a diagnostic, without a location (DSL-131)', async () => {
     const { model, diagnostics } = await dsl({}).process('main.tess');
     expect(model).toBeNull();
     expect(diagnostics).toMatchObject([
       {
-        code: 'DSL_IMPORT',
-        message: 'Cannot read file: missing',
-        location: { file: 'main.tess', line: 0, column: 0 },
+        code: 'DSL_SCRIPT_NOT_FOUND',
+        message: `Cannot read the script ${resolve('main.tess')}: missing`,
+        location: null,
       },
     ]);
   });

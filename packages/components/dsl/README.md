@@ -125,9 +125,12 @@ const { root, diagnostics } = await loader.load('./index.tess');
 Import paths are relative to the importing file. `load` gives the main file's
 root block, undefined if it can't be read, and the problems of every file: their
 syntax errors, and each import that fails, reported where the import is written,
-as `DSL_IMPORT`. It loads what it can: an import that fails is left out, and its
-block marked `incomplete`. A diagnostic's `location` names the file concerned,
-and its `importChain` the files that led to it, nearest first.
+as `DSL_IMPORT`. A main file that can't be read is `DSL_SCRIPT_NOT_FOUND`, without
+a location, and its message names the file by its full path and says why, as in
+`Cannot read the script /home/me/shop/index.tess: no such file or directory`. It
+loads what it can: an import that fails is left out, and its block marked
+`incomplete`. A diagnostic's `location` names the file concerned, and its
+`importChain` the files that led to it, nearest first.
 
 `Tokenizer`, token types, AST classes, and `UnexpectedTokenException` are also
 exported.

@@ -87,7 +87,10 @@ export class ScriptFinder {
     const target = resolve(file);
     return this.nearest(dirname(target), async (main) => {
       const { diagnostics, files } = await this.filesOf(main);
-      return files.includes(target) || diagnostics.some(({ code }) => code === 'DSL_IMPORT');
+      return (
+        files.includes(target) ||
+        diagnostics.some(({ code }) => code === 'DSL_SCRIPT_NOT_FOUND' || code === 'DSL_IMPORT')
+      );
     });
   }
 

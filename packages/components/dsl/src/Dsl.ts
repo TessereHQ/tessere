@@ -13,7 +13,7 @@ import { expressionErrors } from './Expressions';
 import { idsOf } from './Ids';
 import type { ScriptIds } from './Ids';
 import { Parser } from './Parser';
-import { ParserLoader } from './ParserLoader';
+import { ParserLoader, unreadable } from './ParserLoader';
 import type { SourceReader } from './ParserLoader';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
 import { Tokenizer, TokenType } from './Tokenizer';
@@ -251,22 +251,14 @@ export class Dsl {
    * The problems of a file read on its own, as a file of blocks, such as one
    * that no script holds (DSL-086): its syntax errors, and the errors of its
    * expressions that need no manifest, as an engine that isn't known, or an
-   * expression its engine can't read.
+   * expression its engine can't read; or that it can't be read (DSL-131).
    */
   async checkSyntax(path: string): Promise<Diagnostic[]> {
     let source: string;
     try {
       source = await this.read(path);
     } catch (error) {
-      const reason = error instanceof Error ? error.message : String(error);
-      return [
-        new Diagnostic('error', 'DSL_IMPORT', `Cannot read file: ${reason}`, {
-          file: path,
-          importChain: [],
-          line: 0,
-          column: 0,
-        }),
-      ];
+      return [unreadable('the file', path, error)];
     }
     const { nodes, diagnostics } = new Parser(source, this.engines, { file: path, importChain: [] }).parseAll();
     return [...diagnostics, ...expressionErrors(nodes, this.engines)];

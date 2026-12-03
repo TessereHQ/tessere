@@ -3,7 +3,7 @@ import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
-import { dirname, join } from 'node:path';
+import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
@@ -290,6 +290,26 @@ describe('the tessere command', () => {
     const dir = await writeProject({ 'index.tess': BROKEN });
     expect(await main(distribution, ['run', '--script', join(dir, 'index.tess')])).toBe(1);
     expect(output.errors.join('\n')).toContain('Nonsense');
+  });
+
+  it("says that it can't read a script, naming it in full, rather than that an import failed (DSL-131)", async () => {
+    const dir = await writeProject({ 'index.tess': HELLO, 'index.test.tess': TESTS });
+    const script = join(dir, 'src/index.tess');
+    // A relative path is named as it resolves from the working folder, which
+    // shows where it leads.
+    const given = relative(process.cwd(), script);
+    for (const args of [
+      ['validate', '--script', given],
+      ['run', '--script', given],
+      ['bundle', '--script', given, '--target', join(dir, 'dist/')],
+      ['test', '--path', dir, '--script', given],
+    ]) {
+      output.errors = [];
+      expect(await main(distribution, args)).toBe(1);
+      expect(output.errors).toEqual([
+        `error DSL_SCRIPT_NOT_FOUND: Cannot read the script ${script}: no such file or directory`,
+      ]);
+    }
   });
 
   it('fails with the reason when its distribution cannot be loaded', async () => {
