@@ -1,5 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
-import { describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type {
   IResolver,
   ComponentEvent,
@@ -9,6 +9,7 @@ import type {
   IExecutionContext,
   LogEntry,
   LogRecord,
+  LogSinkStats,
   ScopeKey,
   Session,
   TraceIds,
@@ -82,6 +83,59 @@ class MemorySink implements ILogSink {
     this.flushed += 1;
     return Promise.resolve();
   }
+}
+
+// A sink whose deliveries fail while `down` holds what the error says, with
+// a new error each time.
+class FlakySink extends MemorySink {
+  down: string | undefined;
+
+  override write(entries: readonly LogEntry[]): Promise<void> {
+    return this.down === undefined ? super.write(entries) : Promise.reject(new Error(this.down));
+  }
+}
+
+// A flaky sink that keeps records, and says what it holds and has dropped.
+class KeepingSink extends FlakySink {
+  held = 0;
+  dropped: LogSinkStats['dropped'] = {};
+
+  stats(): LogSinkStats {
+    return { held: this.held, dropped: this.dropped };
+  }
+}
+
+// A sink that never settles, and keeps the signal of its flush.
+class HangingSink implements ILogSink {
+  signal: AbortSignal | undefined;
+
+  write(): Promise<void> {
+    return new Promise(() => undefined);
+  }
+
+  flush(signal?: AbortSignal): Promise<void> {
+    this.signal = signal;
+    return new Promise(() => undefined);
+  }
+
+  stats(): LogSinkStats {
+    return { held: 4, dropped: { DEBUG: 2 } };
+  }
+}
+
+// Lets the logger deliver what is pending, and the sinks settle.
+async function delivered(): Promise<void> {
+  for (let turn = 0; turn < 4; turn += 1) {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+// The level and event of each report on a sink that a sink received.
+function reports(sink: MemorySink): Pick<LogRecord, 'level' | 'event'>[] {
+  return sink.batches
+    .flat()
+    .filter(({ stream }) => stream === 'system')
+    .map(({ level, event }) => ({ level, event }));
 }
 
 function event(level: LogLevel, data?: unknown, overrides: Partial<ComponentEvent> = {}): ComponentEvent {
@@ -232,26 +286,254 @@ describe('Logger', () => {
     expect(sink.batches[0]?.[0]?.event).toEqual({ built: true });
   });
 
-  it('keeps delivering to other sinks when one fails', async () => {
+  it('keeps delivering to other sinks when one fails, and reports it to them', async () => {
     const good = new MemorySink();
     const bad: ILogSink = {
       write: () => Promise.reject(new Error('down')),
       flush: () => Promise.resolve(),
     };
-    const errors: unknown[] = [];
-    const original = console.error;
-    console.error = (...args: unknown[]) => {
-      errors.push(args);
-    };
-    try {
-      const logger = new Logger('info', new Sessions(), [bad, good]);
-      logger.info('still delivered');
-      await logger.flush();
-    } finally {
-      console.error = original;
+    const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+    const logger = new Logger('info', new Sessions(), [bad, good]);
+    logger.info('still delivered');
+    await logger.flush();
+
+    expect(summary(good)).toEqual([
+      [{ level: 'INFO', stream: 'system', message: 'still delivered' }],
+      [{ level: 'WARN', stream: 'system', message: 'A log sink failed to deliver records' }],
+    ]);
+    expect(errors).not.toHaveBeenCalled();
+  });
+
+  describe('reports on its sinks', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+      jest.restoreAllMocks();
+    });
+
+    // Fake clocks, with the turns of the event loop and the promises real.
+    function fakeClock(): void {
+      jest.useFakeTimers({
+        now: Date.parse('2026-12-04T09:00:00.000Z'),
+        doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'],
+      });
     }
-    expect(good.batches).toHaveLength(1);
-    expect(errors).toHaveLength(1);
+
+    it('reports a sink that fails to the system log, in a record of no execution', async () => {
+      const system = new MemorySink();
+      const otel = new KeepingSink();
+      otel.down = 'connect ECONNREFUSED 10.0.4.7:4318';
+      otel.held = 12;
+      const sessions = new Sessions();
+      const logger = new Logger('info', sessions, [system]);
+      new AppLog(undefined, undefined, [otel], logger);
+      sessions.start('7f3c', {}, () => {
+        sessions.within({ workflowId: 'orders' }, () => {
+          logger.receive(event(LogLevel.INFO));
+        });
+      });
+      await logger.flush();
+
+      expect(system.batches.flat()).toEqual([
+        {
+          timestamp: expect.any(String),
+          level: 'WARN',
+          stream: 'system',
+          message: 'A log sink failed to deliver records',
+          event: {
+            name: 'sink.failed',
+            sink: 'KeepingSink',
+            streams: ['app'],
+            error: 'connect ECONNREFUSED 10.0.4.7:4318',
+            failures: 1,
+            held: 12,
+          },
+        },
+      ]);
+    });
+
+    it("reports failures at most once a minute, with the count of the minute's, and the sink's recovery", async () => {
+      fakeClock();
+      const system = new MemorySink();
+      const flaky = new FlakySink();
+      flaky.down = 'down';
+      const logger = new Logger('info', new Sessions(), [system]);
+      new AppLog(undefined, undefined, [flaky], logger);
+      const at = async (seconds: number): Promise<void> => {
+        jest.setSystemTime(Date.parse('2026-12-04T09:00:00.000Z') + seconds * 1000);
+        logger.receive(event(LogLevel.INFO));
+        await delivered();
+      };
+
+      await at(0);
+      await at(10);
+      await at(20);
+      expect(reports(system)).toHaveLength(1);
+      await at(61);
+      flaky.down = undefined;
+      await at(70);
+
+      const about = { sink: 'FlakySink', streams: ['app'] };
+      expect(reports(system)).toEqual([
+        { level: 'WARN', event: { name: 'sink.failed', ...about, error: 'down', failures: 1 } },
+        { level: 'WARN', event: { name: 'sink.failed', ...about, error: 'down', failures: 3 } },
+        { level: 'INFO', event: { name: 'sink.recovered', ...about, duration: 70_000, failures: 0 } },
+      ]);
+      expect(summary(flaky)).toEqual([[{ level: 'INFO', stream: 'app', message: 'The request was answered' }]]);
+    });
+
+    it('counts a failure once when the sink gives it for several writes, and its flush', async () => {
+      const system = new MemorySink();
+      const failure = new Error('The collector is down');
+      let fail: (error: Error) => void = () => undefined;
+      const shared = new Promise<void>((_resolve, reject) => {
+        fail = reject;
+      });
+      const batching: ILogSink = {
+        write: () => shared,
+        flush: () => shared,
+      };
+      const logger = new Logger('info', new Sessions(), [system]);
+      new AppLog(undefined, undefined, [batching], logger);
+      logger.receive(event(LogLevel.INFO));
+      await delivered();
+      logger.receive(event(LogLevel.INFO));
+      await delivered();
+
+      const flushed = logger.flush();
+      fail(failure);
+      await flushed;
+
+      expect(reports(system).map(({ event }) => event)).toEqual([
+        { name: 'sink.failed', sink: 'sink', streams: ['app'], error: 'The collector is down', failures: 1 },
+      ]);
+    });
+
+    it('writes a report on stderr when it has no sink to go to', async () => {
+      const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const only = new FlakySink();
+      only.down = 'EPIPE';
+      const logger = new Logger('info', new Sessions(), [only]);
+      logger.info('lost');
+      await logger.flush();
+
+      expect(errors.mock.calls).toEqual([
+        [
+          'A log sink failed to deliver records: {"name":"sink.failed","sink":"FlakySink","streams":["system","app"],"error":"EPIPE","failures":1}',
+        ],
+      ]);
+    });
+
+    it("reports only from the system log's level", async () => {
+      const system = new MemorySink();
+      const flaky = new FlakySink();
+      flaky.down = 'down';
+      const logger = new Logger('error', new Sessions(), [system]);
+      new AppLog('info', undefined, [flaky], logger);
+      logger.receive(event(LogLevel.INFO));
+      await logger.flush();
+
+      expect(system.batches).toEqual([]);
+    });
+
+    it('reports the records a sink drops, by level, at most once a minute, and the rest when the log is flushed', async () => {
+      fakeClock();
+      const system = new MemorySink();
+      const keeping = new KeepingSink();
+      const logger = new Logger('info', new Sessions(), [system]);
+      new AppLog(undefined, undefined, [keeping], logger);
+      const at = async (seconds: number, dropped: LogSinkStats['dropped']): Promise<void> => {
+        jest.setSystemTime(Date.parse('2026-12-04T09:00:00.000Z') + seconds * 1000);
+        keeping.dropped = dropped;
+        logger.receive(event(LogLevel.INFO));
+        await delivered();
+      };
+
+      await at(0, {});
+      await at(1, { DEBUG: 3 });
+      await at(30, { DEBUG: 5, INFO: 1 });
+      expect(reports(system)).toHaveLength(1);
+      await logger.flush();
+
+      const about = { name: 'records.dropped', sink: 'KeepingSink', streams: ['app'] };
+      expect(reports(system)).toEqual([
+        { level: 'ERROR', event: { ...about, count: 3, dropped: { DEBUG: 3 } } },
+        { level: 'ERROR', event: { ...about, count: 3, dropped: { DEBUG: 2, INFO: 1 } } },
+      ]);
+    });
+  });
+
+  describe('flush', () => {
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    it('waits for the deliveries in flight', async () => {
+      let release: () => void = () => undefined;
+      const slow: ILogSink = {
+        write: () =>
+          new Promise((resolve) => {
+            release = resolve;
+          }),
+        flush: () => Promise.resolve(),
+      };
+      const logger = new Logger('info', new Sessions(), [slow]);
+      logger.info('slow');
+      await delivered();
+
+      let flushed = false;
+      const flushing = logger.flush().then(() => {
+        flushed = true;
+      });
+      await delivered();
+      expect(flushed).toBe(false);
+      release();
+      await flushing;
+      expect(flushed).toBe(true);
+    });
+
+    it("stops at its deadline, which aborts the signal each sink's flush is given, and writes what is left on stderr", async () => {
+      const errors = jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const hanging = new HangingSink();
+      const logger = new Logger({ context: new Sessions(), system: { sinks: [hanging] }, flushTimeout: '20' });
+      logger.info('never delivered');
+
+      await logger.flush();
+
+      expect(hanging.signal?.aborted).toBe(true);
+      expect(errors.mock.calls).toEqual([
+        [
+          "A log sink had not delivered everything by the deadline of the log's flush: " +
+            '{"sink":"HangingSink","streams":["system","app"],"finished":false,"held":4,"count":2,"dropped":{"DEBUG":2}}',
+        ],
+      ]);
+    });
+
+    it('stops when the signal it is given aborts', async () => {
+      jest.spyOn(console, 'error').mockImplementation(() => undefined);
+      const hanging = new HangingSink();
+      const logger = new Logger('info', new Sessions(), [hanging]);
+      logger.info('never delivered');
+      const controller = new AbortController();
+
+      const flushed = logger.flush(controller.signal);
+      await delivered();
+      controller.abort();
+      await flushed;
+
+      expect(hanging.signal?.aborted).toBe(true);
+    });
+
+    it('takes its timeout as a number or as text, and refuses anything else', () => {
+      const context = new Sessions();
+      expect(() => new Logger({ context, system: { sinks: [] }, flushTimeout: 1000 })).not.toThrow();
+      expect(() => new Logger({ context, system: { sinks: [] }, flushTimeout: ' ' })).not.toThrow();
+      expect(() => new Logger({ context, system: { sinks: [] }, flushTimeout: 'soon' })).toThrow(
+        'The logger\'s flushTimeout is a number of milliseconds, not "soon"',
+      );
+      expect(() => new Logger({ context, system: { sinks: [] }, flushTimeout: -1 })).toThrow(
+        "The logger's flushTimeout is a number of milliseconds, not -1",
+      );
+    });
   });
 
   describe('app log', () => {

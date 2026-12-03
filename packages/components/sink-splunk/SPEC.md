@@ -10,7 +10,7 @@ The types this component provides to scripts, and how each is constructed, are d
 
 ## 2. Behavior
 
-To be specified: delivering records to a Splunk HTTP Event Collector. A sink that delivers over a network should keep the records of a failed batch and send them again within a limit (LOG-011).
+To be specified: delivering records to a Splunk HTTP Event Collector. As a sink that delivers over a network, it keeps the records of a failed batch and sends them again, within the limit of LOG-011, dropping beyond it as LOG-036 says; it sends batches of its own, no larger than its collector accepts (LOG-038); and it gives the logger its `stats` (LOG-037), so that the logger reports what it drops.
 
 ## 3. Debugging
 

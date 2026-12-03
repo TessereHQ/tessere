@@ -726,6 +726,18 @@ describe('OpenTelemetry', () => {
       expect(attributesOf(exported?.resource.attributes ?? [])).toMatchObject({ 'service.name': 'orders' });
     });
 
+    it("are batched by sink-otel as OTEL_BLRP_* said when the engine started, or by OpenTelemetry's defaults before", async () => {
+      process.env.OTEL_BLRP_MAX_QUEUE_SIZE = '100';
+      process.env.OTEL_BLRP_MAX_EXPORT_BATCH_SIZE = '10';
+      process.env.OTEL_BLRP_SCHEDULE_DELAY = '250';
+      engine = new OpenTelemetry('true');
+      expect(engine.logBatch).toBeUndefined();
+
+      await engine.start(SERVICE, systemLog().log);
+
+      expect(engine.logBatch).toEqual({ maxQueueSize: 100, maxExportBatchSize: 10, scheduledDelayMillis: 250 });
+    });
+
     it('reject when the export fails', async () => {
       const telemetry = await started();
       receiver.status = 400;
@@ -793,6 +805,8 @@ describe('OpenTelemetry', () => {
         engine = new OpenTelemetry(true, { register: false });
         const handle = engine.forComponent(CONNECTOR);
         await engine.start(SERVICE, log);
+        // The application's SDK batches what the engine gives it.
+        expect(engine.logBatch).toBeUndefined();
 
         await handle.span('outer', {}, () => handle.span('inner', {}, () => undefined));
         await engine.exportLogs(

@@ -2,7 +2,7 @@
 
 This document specifies logging in Tessere: the logger component, the log records it produces, the events components emit for the app log, and how records are delivered to log sinks. It is part of the Tessere specification: read [Logging in section 1.5 of the top-level SPEC.md](../../../SPEC.md#15-capabilities-that-span-layers) first. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts) to [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions).
+> The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts), [OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails) and [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions). [OQ-21](../../../SPEC.md#oq-21-log-delivery-limits-and-failures) is resolved in section 4.
 
 ## 1. Two streams
 
@@ -70,8 +70,45 @@ Logging never holds up an execution. A call to the logger builds the record and 
 - **LOG-008** (MUST) The `ILogger` methods MUST return without waiting for delivery. The logger MUST build the record when it is called, so that it carries the context and values of that moment, and MUST deliver it in a later turn of the event loop (`setImmediate`).
 - **LOG-009** (MUST) The logger MUST collect the records written since its last delivery and pass them to each sink of their stream as one batch (`ILogSink.write`).
 - **LOG-010** (MUST) A failing sink MUST NOT fail, delay or change the outcome of an execution, and MUST NOT stop delivery to other sinks.
-- **LOG-011** (MUST) Whether a failed batch is retried MUST be up to each sink, according to its destination. A sink that delivers over a network, such as Splunk, SHOULD keep the records of a failed batch and send them again with a later batch, within a limit. A console sink need not retry. Limits, and what is dropped when they are reached, are open ([OQ-21](../../../SPEC.md#oq-21-log-delivery-limits-and-failures)).
-- **LOG-012** (MUST) When the service shuts down (FW-005), the logger MUST deliver its pending records and call each sink's `flush` before the process exits. This includes the sinks a script declares for its app log (LOG-028).
+
+### 4.1 Retrying, within a limit
+
+A destination can be down, or slower than the service writes. A sink that keeps records to send them again holds them in memory, so it holds a limited number, and when it is full it has to choose what to drop. It fills most often when debug records flood in, as when an author turns on `debug` for a busy workflow (LOG-014). Dropping by level keeps the warnings and errors of an outage, however many debug records come with them. Within a level, a sink keeps what it holds and drops what comes later, which keeps the start of an outage, where its cause usually is, and keeps the records in order. For records of one level, that is what OpenTelemetry's batch processor does.
+
+The logger gives each sink a batch in every turn of the event loop in which something was logged (LOG-009). For a busy service that is a batch in almost every turn, so a sink that delivers over a network sends batches of its own, rather than a request for each.
+
+- **LOG-011** (MUST) Whether a failed batch is retried MUST be up to each sink, according to its destination. A sink that delivers over a network, such as Splunk, SHOULD keep the records of a failed batch and send them again later. A sink that keeps records MUST hold no more than a limit, 2048 records unless the operator changes it as the sink's SPEC says, counting every record it has taken and not delivered: waiting to be sent again, waiting for its batch (LOG-038), or being sent. A console sink need not retry.
+- **LOG-036** (MUST) When a record would take a sink past its limit, the sink MUST drop the newest record of the lowest level among those it holds, other than those being sent, and the one it is given: a debug record before an error, and of two records of the same level, the later.
+- **LOG-037** (MUST) A sink that keeps records MUST give the logger, through `stats` (CORE-034), how many records it holds, and how many it has dropped since it was created, by level. It MUST count as dropped every record it will not deliver: at its limit (LOG-036), in a batch it does not send again, and what it still holds after `flush` (LOG-012). Records it drops because it is turned off, such as `sink-otel`'s while telemetry is off, are not counted.
+- **LOG-038** (SHOULD) A sink that delivers over a network SHOULD send records in batches of its own: when it holds a full batch, 512 records by default, or when the oldest record it holds has waited a delay, one second by default, whichever comes first, and no larger than its destination accepts. It SHOULD have at most one request in flight, and after a request that failed SHOULD wait before it tries again: a second, and then twice as long after each failure in a row, up to 30 seconds. Its `flush` sends what it holds at once, and its `write` settles with the outcome of its next request (LOG-019).
+
+### 4.2 Reporting
+
+A sink that fails cannot carry the report of its own failure, and a report sent back to it would fail again. So a sink never reports (LOG-019): the logger does, since it sees the outcome of every delivery and, through `stats`, what each sink holds and drops. A failing sink is the operator's concern (section 6.1), so the reports are system records, delivered to the system log's other sinks, and written on standard error when no other is left. In the Standard Distribution, the console is the system log's only sink: a sink of the app log that fails, such as an `OpenTelemetrySink`, is reported on the console, and a console that fails is reported on standard error.
+
+| Event             | Level | When                                                                    | Data                                                                                           |
+| ----------------- | ----- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------- |
+| `sink.failed`     | warn  | A delivery failed. The sink sends again what it keeps: nothing lost yet | `sink`, `streams`, `error`, `failures` since the last report, `held`                           |
+| `records.dropped` | error | The sink dropped records, which will never be delivered (LOG-037)       | `sink`, `streams`, `count`, and `dropped`, by level                                            |
+| `sink.recovered`  | info  | A sink whose failure was reported delivered again                       | `sink`, `streams`, `duration` of the failure in milliseconds, `failures` since the last report |
+
+Sinks have no ids, so `sink` names the sink's class, such as `OpenTelemetrySink`, and `streams` the streams it delivers: `system`, `app`, or both. `held` is left out for a sink without `stats`.
+
+- **LOG-039** (MUST) The logger MUST report a sink whose delivery fails, by `write` or `flush`, records a sink drops (LOG-037), and a sink that delivers again after a failure that was reported, as system records with the names, levels and data of the table above (LOG-005). A report belongs to no execution: it MUST NOT carry a session, a workflow or a trace. The logger MUST deliver it to the sinks of the system log, except the sink it is about and any sink whose last delivery failed, and MUST write it on standard error instead if no sink is left.
+- **LOG-040** (MUST) The logger MUST write `sink.failed` and `records.dropped` at most once a minute each, for each sink. What a minute holds back MUST be counted, and given by the sink's next report of the same kind, by its `sink.recovered`, or when the log is flushed (LOG-012), whatever the minute.
+- **LOG-041** (SHOULD) While telemetry is on, the logger SHOULD also count the records its sinks drop as a metric, so that an operator can alert on it, as OpenTelemetry's SDK counts the records it drops itself.
+
+### 4.3 Shutting down
+
+A service has a grace period to stop in before its platform kills it: 10 seconds after `docker stop`, and 30 by default on Kubernetes (RT-007). Its listeners drain first (LSN-002), and the telemetry engine flushes after the logger (FW-017). So the logger's flush stops at a deadline, which a destination that doesn't answer cannot hold up.
+
+- **LOG-012** (MUST) When the service shuts down (FW-005), the logger MUST deliver its pending records, wait for its deliveries in flight, and call each sink's `flush` before the process exits. This includes the sinks a script declares for its app log (LOG-028). It MUST stop waiting at a deadline: 5 seconds after the flush began, unless a distribution sets the logger's `flushTimeout`, or sooner, when the signal the runtime gives the logger's `flush` aborts. It MUST give each sink's `flush` a signal that aborts at the deadline. At the deadline, it MUST write on standard error what it could not report: the sinks that had not finished, the records they still held, and their failures and drops not yet reported (LOG-040).
+
+### 4.4 Durable executions
+
+A durable execution resumes after a crash from the snapshot of its last completed step, and runs the step that was interrupted again (DUR-002 to DUR-004). The step's work, such as its calls to other systems, may then happen twice, which is what an operator needs to see. The records of its first attempt may never have been delivered, since the process that wrote them ended before it delivered them (LOG-008).
+
+- **LOG-042** (MUST) A step that a durable execution runs again on resume (DUR-004) MUST write its records again, and they MUST tell its attempt apart from the first. What an execution restores from a snapshot without running it, and code that an engine runs again only to rebuild its state, as a `TemporalWorkflow` would replay its history (DUR-011), MUST write no records. The records of a resumed execution SHOULD keep the session of the first, so that one execution can be followed across the crash. How a record marks its attempt is a change to the record (LOG-004), to be specified with durability.
 
 ## 5. System log
 
@@ -619,11 +656,14 @@ Whether, in debug mode, log records go to the VS Code extension instead of, or a
 
 ## Status
 
-`Logger` builds each record when it is called, with the fields and names of LOG-003, and its session and workflow from the session context (LOG-006), and delivers the records in one batch per sink per turn of the event loop (LOG-008, LOG-009). A failing sink does not affect the others (LOG-010), and `flush` delivers what is pending and flushes the sinks of both streams (LOG-012).
+`Logger` builds each record when it is called, with the fields and names of LOG-003, and its session and workflow from the session context (LOG-006), and delivers the records in one batch per sink per turn of the event loop (LOG-008, LOG-009). A failing sink does not affect the others (LOG-010). The logger reports sinks that fail, drop records and recover, as system records to the system log's other sinks, or on stderr, at most once a minute (LOG-039, LOG-040). `flush` delivers what is pending, waits for the deliveries in flight, and flushes the sinks of both streams, for 5 seconds at most, or its `flushTimeout`, and gives each sink's `flush` the deadline as a signal (LOG-012). `sink-otel` holds, batches and drops records as section 4.1 says (LOG-011, LOG-036 to LOG-038).
 
 It writes both streams (LOG-001). It is the Standard Distribution's event subscriber (CORE-041) and writes the events at or above the level that applies as app records (LOG-026): to the system log's sinks and from its level by default (LOG-027), or as a script's `Logger` block configures them. That block is the package's `Logger` type, `AppLog`, of kind `logger` (LOG-028). The workflow component sets the app log's level for the code a workflow or step runs (LOG-014, EXC-006), which the logger reads and leaves out of records. The standard components emit the events of section 6.4. Gaps against the specification:
 
-- System records carry no event names (LOG-005), nor the component that wrote them.
+- System records carry no event names (LOG-005), but for the logger's reports of its sinks (LOG-039), nor the component that wrote them.
+- No metric counts the records sinks drop (LOG-041): the logger is a shared service, and only components are given a telemetry handle.
+- The runtime gives the logger's `flush` no signal yet, so its deadline is its own, until the service has a grace period (RT-007).
+- Durable executions don't exist yet, so LOG-042 has nothing to apply to.
 - Layouts (LOG-029 to LOG-033) work: the logger takes the system log's layout and the app log's default from its settings in the service definition, compiled by the runtime (CORE-024), and the `Logger` block's `layout` replaces the app log's. There are no guardrails for the fields of app records ([OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails)). Event data is written as it is, such as a step's whole output at `debug`.
 - Nothing checks a manifest's event declarations before it is published (CORE-031); the service locator checks them when a distribution is loaded.
 - Each record has its `trace`, from the execution context's `trace()`, which the distribution's telemetry provider answers, from [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md). `sink-otel`, the sink of LOG-018, is [`@tessere/sink-otel`](../sink-otel/SPEC.md).

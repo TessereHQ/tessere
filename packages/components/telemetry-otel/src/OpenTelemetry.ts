@@ -45,7 +45,7 @@ import {
   type TraceParent,
 } from '@tessere/core';
 import { definedAttributes, severityOf, type Backend, type LogScope, type TelemetryLogRecord } from './Backend';
-import { readConfiguration } from './Configuration';
+import { readConfiguration, type BatchSettings } from './Configuration';
 import { Diagnostics } from './Diagnostics';
 
 /** How the engine is set up, for a service in TypeScript (FW-009). */
@@ -510,6 +510,8 @@ export class OpenTelemetry implements ITelemetryProvider {
   private readonly on: boolean | Error;
   private readonly register: boolean;
   private state: 'created' | 'starting' | 'started' | 'off' | 'stopped' = 'created';
+  // How sink-otel batches log records, as the engine read it when it started.
+  private batch: BatchSettings | undefined;
 
   /**
    * @param enabled The switch: `true` or `false`, as a string in any case,
@@ -594,6 +596,7 @@ export class OpenTelemetry implements ITelemetryProvider {
       return;
     }
     this.engine.start(started.backend);
+    this.batch = configuration.logBatch;
     this.state = 'started';
     log.info('Telemetry is on', {
       service: started.service,
@@ -625,6 +628,16 @@ export class OpenTelemetry implements ITelemetryProvider {
       return this.on === true ? 'waiting' : 'dropped';
     }
     return this.engine.backend?.logs === true ? 'exported' : 'dropped';
+  }
+
+  /**
+   * How `sink-otel` batches the records it exports (TOTEL-020): what the
+   * `OTEL_BLRP_*` variables said when the engine started. Undefined before
+   * it started, and in library mode, where the sink uses OpenTelemetry's
+   * defaults.
+   */
+  get logBatch(): BatchSettings | undefined {
+    return this.batch;
   }
 
   /**

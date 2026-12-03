@@ -103,10 +103,37 @@ export type LogEntry = {
   readonly output: unknown;
 };
 
+/**
+ * What a sink that keeps records holds and has dropped, which the logger
+ * reports (LOG-037, LOG-039).
+ */
+export type LogSinkStats = {
+  /**
+   * The records it has taken and not delivered: waiting to be sent again,
+   * waiting for their batch, or being sent.
+   */
+  readonly held: number;
+  /**
+   * The records it has dropped since it was created, by level: every record
+   * it will not deliver, but for those it drops because it is turned off.
+   * A level it has dropped none of may be left out.
+   */
+  readonly dropped: Readonly<Partial<Record<LogRecord['level'], number>>>;
+};
+
 /** Delivers log records to a destination (LOG-017). */
 export interface ILogSink {
   /** Delivers a batch. Rejects if the delivery failed (LOG-019). */
   write(entries: readonly LogEntry[]): Promise<void>;
-  /** Delivers anything still held, before the process exits (LOG-012). */
-  flush(): Promise<void>;
+  /**
+   * Delivers anything still held, before the process exits (LOG-012). The
+   * logger gives it a signal that aborts at its deadline, after which the
+   * sink should give up on what it holds, and count it as dropped.
+   */
+  flush(signal?: AbortSignal): Promise<void>;
+  /**
+   * What it holds and has dropped, for a sink that keeps records (LOG-037).
+   * A sink that keeps none, such as the console's, has no `stats`.
+   */
+  stats?(): LogSinkStats;
 }
