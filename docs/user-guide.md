@@ -2721,7 +2721,7 @@ A tool's `params` read `request`, which holds the request's `headers`, and `sess
 
 Arguments that a workflow rejects come back to the client with what is wrong with them, so that the calling agent can correct them. A workflow that fails comes back as a failure without details, which are in the app log. A tool's `Progress` block works like a `Stream`: it chooses which of the run's events reach a client that asks for progress.
 
-The listener doesn't check who calls it. Put it behind a gateway that does, or give it a `host` that only trusted clients reach. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key and says how to add it to an MCP client.
+The listener doesn't check who calls it. Put it behind a gateway that does, or give it a `host` that only trusted clients reach. It does keep web pages out, which a browser on the same machine could otherwise let reach it through DNS rebinding: it refuses a request from a web page whose host isn't `localhost`, `127.0.0.1` or `[::1]`, unless `allowedOrigins` names it, and, while it listens on a loopback address, such as with `host = "127.0.0.1"`, a request for any other host, unless `allowedHosts` names it. Clients that aren't web pages, such as Claude Code, aren't affected. See the [Reference](reference.md#mcplistener), and [examples/hello-mcp](../examples/hello-mcp/index.tess), which needs no API key and says how to add it to an MCP client.
 
 ### Using tools from MCP servers
 

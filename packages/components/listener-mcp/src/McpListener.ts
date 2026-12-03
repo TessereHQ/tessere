@@ -1,7 +1,7 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { createServer } from 'node:http';
 import type { IncomingMessage, Server as HttpServer, ServerResponse } from 'node:http';
-import type { Socket } from 'node:net';
+import type { AddressInfo, Socket } from 'node:net';
 import type {
   Config,
   Execution,
@@ -26,6 +26,7 @@ import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@mod
 import type { CallToolResult, McpHttpHandler, Notification } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
 import type { NodeIncomingMessageLike } from '@modelcontextprotocol/node';
+import { hostsAllowed, LOOPBACK_NAMES, parseHosts, parseOrigins, refusalOf } from './Allowlist';
 import type { McpTool } from './Tool';
 
 // The trace context a client sends in a request's `_meta`, as SEP-414 has it:
@@ -48,6 +49,20 @@ export type McpListenerConfig = Config & {
   path?: string;
   /** Milliseconds to let requests in flight finish when the service stops. 10000 if not given. */
   drainTimeout?: number;
+  /**
+   * The host names clients reach the listener by, in its requests' `Host`
+   * header (LMCP-010): a list, or one text with commas between them. If not
+   * given, `localhost`, `127.0.0.1` and `[::1]` while it listens on a
+   * loopback address, and every host while it listens on another.
+   */
+  allowedHosts?: readonly string[] | string;
+  /**
+   * The host names of the web pages that may call the listener, in its
+   * requests' `Origin` header, or every origin of a scheme, as
+   * `moz-extension://*` (LMCP-010): a list, or one text with commas between
+   * them. `localhost`, `127.0.0.1` and `[::1]` if not given.
+   */
+  allowedOrigins?: readonly string[] | string;
 };
 
 /** An MCP request as expressions read it, as `request`: its method, path and headers. */
@@ -73,7 +88,12 @@ export type McpReply = {
 
 /** The events an MCP listener emits (LMCP-006). */
 export type McpListenerEvent =
-  'session.unmapped' | 'tool.completed' | 'tool.rejected' | 'tool.failed' | 'progress.event.failed';
+  | 'session.unmapped'
+  | 'request.rejected'
+  | 'tool.completed'
+  | 'tool.rejected'
+  | 'tool.failed'
+  | 'progress.event.failed';
 
 /** What a client gives to ask for progress on a call: a token, a string or a number. */
 type ProgressToken = string | number;
@@ -186,6 +206,10 @@ export class McpListener implements IListener, IInjectable {
   // handlers run in.
   private readonly current = new AsyncLocalStorage<Execution>();
   private readonly durations: IHistogram;
+  // The hosts the script allows, if it names any, and the origins the
+  // listener allows (LMCP-010).
+  private readonly allowedHosts: readonly string[] | undefined;
+  private readonly allowedOrigins: readonly string[];
 
   /**
    * @param session The session mapping (EXC-004). Undefined for none.
@@ -195,6 +219,8 @@ export class McpListener implements IListener, IInjectable {
    * @param telemetry The listener's `$telemetry`: a server span for each MCP
    *   request, which continues the trace its client sent, and the durations
    *   of requests (OBS-003, OBS-004). Undefined to record nothing.
+   * @throws Error if `allowedHosts` or `allowedOrigins` names none, or an
+   *   entry that is not a host name (LMCP-010).
    */
   constructor(
     private readonly id: string,
@@ -210,6 +236,10 @@ export class McpListener implements IListener, IInjectable {
       description: 'Duration of the MCP requests a server handles',
       duration: true,
     });
+    const what = `The MCP listener '${id}'`;
+    this.allowedHosts = config.allowedHosts === undefined ? undefined : parseHosts(config.allowedHosts, what);
+    this.allowedOrigins =
+      config.allowedOrigins === undefined ? LOOPBACK_NAMES : parseOrigins(config.allowedOrigins, what);
   }
 
   getId(): string {
@@ -246,6 +276,9 @@ export class McpListener implements IListener, IInjectable {
     const host = this.config.host ?? '0.0.0.0';
     this.handler = createMcpHandler(() => this.serverFor(context));
     const handle = toNodeHandler(this.handler);
+    // The hosts it allows, or undefined for every host (LMCP-010): none until
+    // it knows the address it listens on.
+    let hosts: readonly string[] | undefined = [];
 
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
       const url = new URL(req.url ?? '/', 'http://localhost');
@@ -258,6 +291,20 @@ export class McpListener implements IListener, IInjectable {
         .execute({ values: { request }, session: this.session }, (execution) => {
           if (execution.sessionError !== undefined) {
             this.events.emit('session.unmapped', { error: execution.sessionError });
+          }
+          // A request a web page could send through DNS rebinding is refused,
+          // as MCP asks, before its body is read (LMCP-009).
+          const refusal = refusalOf(req.headers, hosts, this.allowedOrigins);
+          if (refusal !== undefined) {
+            this.events.emit('request.rejected', {
+              reason: refusal.reason,
+              ...(req.headers.host === undefined ? {} : { host: req.headers.host }),
+              ...(req.headers.origin === undefined ? {} : { origin: req.headers.origin }),
+            });
+            res
+              .writeHead(403, { 'content-type': 'application/json' })
+              .end(JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message: refusal.message }, id: null }));
+            return Promise.resolve();
           }
           // Node's request leaves `method` optional, as the adapter's does.
           return this.current.run(execution, () => handle(req as NodeIncomingMessageLike, res));
@@ -282,6 +329,8 @@ export class McpListener implements IListener, IInjectable {
         );
       });
       server.listen(this.config.port, host, () => {
+        // Node handles no connection before this.
+        hosts = hostsAllowed((server.address() as AddressInfo).address, this.allowedHosts);
         resolve();
       });
     });
