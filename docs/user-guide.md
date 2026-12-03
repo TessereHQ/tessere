@@ -197,7 +197,7 @@ tessere bundle --script index.tess --target dist     # check it, then write it a
 `--script`, or `-s`, names the script's main file. `--root`, or `-r`, names the [project root](#project-layout) when it isn't the directory of the main file.
 
 - **`tessere validate`** reads the script and every file it imports, and checks them ([What validation checks](#what-validation-checks)). It prints each problem with its file, line and column, and exits with 1 if any of them is an error, so you can run it in CI. Warnings are printed, but they don't fail the check.
-- **`tessere run`** validates the script first, and doesn't start one that has errors. Then it reads the configuration, creates the blocks and starts the listeners. The service runs until it receives Ctrl+C (`SIGINT`) or `SIGTERM`. Then its listeners stop accepting requests, requests in progress get time to finish (10 seconds by default, `drainTimeout = 10000`), and the logs are flushed.
+- **`tessere run`** validates the script first, and doesn't start one that has errors. Then it reads the configuration, creates the blocks and starts the listeners. The service runs until it receives Ctrl+C (`SIGINT`) or `SIGTERM`. Then its listeners stop accepting requests, requests in progress get time to finish (10 seconds by default, `drainTimeout = 10000`), and the logs are flushed, for up to 5 seconds.
 - **`tessere bundle`** validates the script first. If it has no errors, it writes the script as a single file, with its imports and files included, to `--target` (or `-t`). You don't need it to run a script: it is for deploying one file. See [Bundling a script](#bundling-a-script).
 
 Two options work with every command: `--quiet` (`-q`) shows only errors, and `--nocolor` (`-c`) turns colors off.
@@ -2903,6 +2903,31 @@ Logger
 ```
 
 A layout can't read the request itself: take what the log needs from it in the listener's `Session` block. A script can't change the system log's layout.
+
+### When a sink fails
+
+Logging never slows a request down or fails it: records are delivered after the code that wrote them has moved on. A sink that can't deliver, such as an `OpenTelemetrySink` whose collector is down, keeps the records to try again, up to 2048 of them. Beyond that it drops the least important: debug records before warnings and errors, and of records at the same level, the latest, so that the start of the problem is kept.
+
+The service says so in its system log, at most once a minute for each sink, or on stderr if the sink that fails is the system log's only one:
+
+```json
+{
+  "timestamp": "2026-11-11T09:30:12.418Z",
+  "level": "WARN",
+  "stream": "system",
+  "message": "A log sink failed to deliver records",
+  "event": {
+    "name": "sink.failed",
+    "sink": "OpenTelemetrySink",
+    "streams": ["app"],
+    "error": "connect ECONNREFUSED 10.0.4.7:4318",
+    "failures": 1,
+    "held": 12
+  }
+}
+```
+
+A `records.dropped` record, at `error`, says how many records were lost, and a `sink.recovered` one, at `info`, that the sink delivers again. When the service stops, its sinks have 5 seconds to deliver what they hold. What they haven't delivered by then is reported on stderr.
 
 [examples/logging](../examples/logging) puts all of this together, and shows what each log contains.
 

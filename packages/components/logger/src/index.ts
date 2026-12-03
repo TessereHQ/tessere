@@ -9,6 +9,7 @@ import type {
   LogEntry,
   LogInput,
   LogRecord,
+  LogSinkStats,
   LogStream,
 } from '@tessere/core';
 import { APP_LOG_LEVEL, LogLevel, parseLogLevel } from '@tessere/core';
@@ -48,7 +49,20 @@ export type LoggerOptions = {
   };
   /** The app log's default layout, which a script's `Logger` block can replace. */
   app?: { layout?: LogLayout | undefined } | undefined;
+  /**
+   * The most milliseconds `flush` waits for the sinks (LOG-012), as a number,
+   * or as text, as `%env(NAME)%` gives it. Undefined or empty for 5000.
+   */
+  flushTimeout?: number | string | undefined;
 };
+
+// How long `flush` waits for the sinks, unless the settings say (LOG-012).
+const FLUSH_TIMEOUT = 5_000;
+
+// How often a sink's failures, and its drops, are reported at most (LOG-040).
+const REPORT_INTERVAL = 60_000;
+
+type Level = LogRecord['level'];
 
 type Pending = {
   // The record, without its event.
@@ -58,6 +72,26 @@ type Pending = {
   // The execution's values when the record was written, which its layout
   // reads (LOG-029).
   values: ExecutionValues;
+  // The sinks the record goes to, for a report on a sink (LOG-039), rather
+  // than the sinks of its stream.
+  only?: readonly ILogSink[];
+};
+
+// What the logger knows of a sink, for its reports (LOG-039, LOG-040).
+type SinkState = {
+  // Since when its deliveries fail, while they do.
+  failingSince: number | undefined;
+  // Whether a report said that it fails, since it began to.
+  reported: boolean;
+  // The deliveries that failed since the last report of them, and the error
+  // of the last.
+  failures: number;
+  error: unknown;
+  // When its failures, and its drops, were last reported.
+  failedAt: number | undefined;
+  droppedAt: number | undefined;
+  // What it had dropped, by level, when that was last reported.
+  dropped: LogSinkStats['dropped'];
 };
 
 function isResolver(value: unknown): value is IResolver {
@@ -116,6 +150,71 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The flush timeout of the settings, which a service definition may give as
+// text, from an environment variable (LOG-012).
+function timeoutOf(value: unknown): number {
+  if (value === undefined || (typeof value === 'string' && value.trim() === '')) {
+    return FLUSH_TIMEOUT;
+  }
+  const timeout = typeof value === 'number' ? value : typeof value === 'string' ? Number(value.trim()) : Number.NaN;
+  if (!Number.isFinite(timeout) || timeout < 0) {
+    throw new Error(`The logger's flushTimeout is a number of milliseconds, not ${JSON.stringify(value)}`);
+  }
+  return timeout;
+}
+
+// A sink's name in the reports on it: its class's, since sinks have no ids
+// (LOG-039).
+function nameOf(sink: ILogSink): string {
+  const name = (sink as { constructor?: { name?: unknown } }).constructor?.name;
+  return typeof name === 'string' && name !== '' && name !== 'Object' ? name : 'sink';
+}
+
+// What a sink dropped since its drops were last reported: how many, and how
+// many of each level.
+function dropsSince(
+  now: LogSinkStats['dropped'],
+  before: LogSinkStats['dropped'],
+): { count: number; dropped: Partial<Record<Level, number>> } {
+  const dropped: Partial<Record<Level, number>> = {};
+  let count = 0;
+  for (const [level, total] of Object.entries(now) as [Level, number | undefined][]) {
+    const since = (total ?? 0) - (before[level] ?? 0);
+    if (since > 0) {
+      dropped[level] = since;
+      count += since;
+    }
+  }
+  return { count, dropped };
+}
+
+// Calls a sink, as a promise of its outcome, also if it throws.
+function attempt(call: () => Promise<void>): Promise<void> {
+  try {
+    return Promise.resolve(call());
+  } catch (error) {
+    return Promise.reject(error instanceof Error ? error : new Error(String(error)));
+  }
+}
+
+// Whether `work` settles before `signal` aborts.
+function before(work: Promise<unknown>, signal: AbortSignal): Promise<boolean> {
+  if (signal.aborted) {
+    return Promise.resolve(false);
+  }
+  return new Promise((resolve) => {
+    const abort = (): void => {
+      resolve(false);
+    };
+    signal.addEventListener('abort', abort, { once: true });
+    const done = (): void => {
+      signal.removeEventListener('abort', abort);
+      resolve(true);
+    };
+    work.then(done, done);
+  });
+}
+
 /**
  * Builds log records and delivers them to sinks in batches, after the code
  * that wrote them has moved on (LOG-008, LOG-009).
@@ -125,6 +224,10 @@ function messageOf(error: unknown): string {
  * a subscriber (CORE-041), and each event at or above the app log's level
  * becomes one record (LOG-026). Until a script configures the app log, it goes
  * to the system log's sinks, from the system log's level (LOG-027).
+ *
+ * It reports on its sinks, since a sink never does (LOG-019): one that fails,
+ * the records one drops, and one that delivers again, as system records to
+ * the system log's other sinks, or on stderr (LOG-039, LOG-040).
  */
 export class Logger implements ILogger, IEventSubscriber {
   private readonly level: LogLevel;
@@ -132,11 +235,18 @@ export class Logger implements ILogger, IEventSubscriber {
   private readonly sinks: readonly ILogSink[];
   private readonly systemLayout: LogLayout | undefined;
   private readonly defaultAppLayout: LogLayout | undefined;
+  private readonly flushTimeout: number;
   private appLevel: LogLevel | undefined;
   private appSinks: readonly ILogSink[] | undefined;
   private appLayout: LogLayout | undefined;
   private pending: Pending[] = [];
   private scheduled = false;
+  // Deliveries whose records are still being laid out, before the sinks have
+  // them.
+  private readonly preparing = new Set<Promise<void>>();
+  // The writes of each sink that have not settled yet, which `flush` waits for.
+  private readonly writes = new WeakMap<ILogSink, Set<Promise<void>>>();
+  private readonly states = new WeakMap<ILogSink, SinkState>();
 
   /**
    * Takes its settings as one object, with the layouts of the streams
@@ -175,6 +285,7 @@ export class Logger implements ILogger, IEventSubscriber {
     this.systemLayout = resolved.system.layout;
     this.defaultAppLayout = resolved.app?.layout;
     this.level = parseLogLevel(resolved.system.level);
+    this.flushTimeout = timeoutOf(resolved.flushTimeout);
   }
 
   trace(message: string, event?: LogInput): void {
@@ -238,10 +349,36 @@ export class Logger implements ILogger, IEventSubscriber {
     this.push('app', event.level, event.message, component === undefined ? fields : { component, ...fields }, value);
   }
 
-  /** Delivers the pending records, then flushes every sink (LOG-012). */
-  async flush(): Promise<void> {
-    await this.deliver();
-    await Promise.allSettled(this.allSinks().map((sink) => sink.flush()));
+  /**
+   * Delivers the pending records, waits for the deliveries in flight, and
+   * flushes every sink, then reports what the minute held back (LOG-040), for
+   * 5 seconds at most, or the settings' `flushTimeout`, and no longer than
+   * `signal` allows (LOG-012). Each sink's `flush` is given a signal that
+   * aborts at that deadline. What the logger can't report by then, it writes
+   * on stderr. The logger can be used again after it.
+   */
+  async flush(signal?: AbortSignal): Promise<void> {
+    const timeout = new AbortController();
+    const timer = setTimeout(() => {
+      timeout.abort();
+    }, this.flushTimeout);
+    const deadline = signal === undefined ? timeout.signal : AbortSignal.any([signal, timeout.signal]);
+    try {
+      // First everything written so far, to every sink; then the reports of
+      // what that round held back or found, to the sinks they go to.
+      let sinks = this.allSinks();
+      for (let round = 0; round < 2 && sinks.length > 0; round += 1) {
+        const unfinished = await this.drain(sinks, deadline);
+        if (deadline.aborted) {
+          this.reportUnfinished(unfinished);
+          return;
+        }
+        this.reportHeldBack();
+        sinks = this.pendingSinks();
+      }
+    } finally {
+      clearTimeout(timer);
+    }
   }
 
   private write(level: LogLevel, message: string, input: LogInput): void {
@@ -255,7 +392,15 @@ export class Logger implements ILogger, IEventSubscriber {
     this.push('system', level, message, contextFields(this.context), event);
   }
 
-  private push(stream: LogStream, level: LogLevel, message: string, fields: ContextFields, event: unknown): void {
+  private push(
+    stream: LogStream,
+    level: LogLevel,
+    message: string,
+    fields: ContextFields,
+    event: unknown,
+    values: ExecutionValues = this.context.values(),
+    only?: readonly ILogSink[],
+  ): void {
     this.pending.push({
       record: {
         timestamp: new Date().toISOString(),
@@ -265,7 +410,8 @@ export class Logger implements ILogger, IEventSubscriber {
         ...fields,
       },
       event,
-      values: this.context.values(),
+      values,
+      ...(only === undefined ? {} : { only }),
     });
     if (!this.scheduled) {
       this.scheduled = true;
@@ -309,15 +455,55 @@ export class Logger implements ILogger, IEventSubscriber {
     return [...new Set([...this.sinks, ...(this.appSinks ?? [])])];
   }
 
-  private async deliver(): Promise<void> {
+  // The streams a sink delivers, which its reports name (LOG-039).
+  private streamsOf(sink: ILogSink): LogStream[] {
+    const streams: LogStream[] = [];
+    if (this.sinks.includes(sink)) {
+      streams.push('system');
+    }
+    if (this.sinksOf('app').includes(sink)) {
+      streams.push('app');
+    }
+    return streams;
+  }
+
+  // The sinks the pending records go to.
+  private pendingSinks(): ILogSink[] {
+    const sinks = new Set<ILogSink>();
+    for (const { record, only } of this.pending) {
+      for (const sink of only ?? this.sinksOf(record.stream)) {
+        sinks.add(sink);
+      }
+    }
+    return [...sinks];
+  }
+
+  // Hands the pending records to the sinks. The returned promise settles once
+  // they have them, not once they have delivered them, and never rejects.
+  private deliver(): Promise<void> {
     const batch = this.pending;
     this.pending = [];
     this.scheduled = false;
     if (batch.length === 0) {
-      return;
+      return Promise.resolve();
     }
-    const records = await Promise.all(
-      batch.map(async ({ record, event, values }): Promise<LogEntry> => {
+    const delivery = this.handOver(batch).catch((error: unknown) => {
+      console.error('The log could not deliver records:', error);
+    });
+    this.preparing.add(delivery);
+    void delivery.then(() => {
+      this.preparing.delete(delivery);
+    });
+    return delivery;
+  }
+
+  // Lays the records out, and gives each sink one batch, with the records of
+  // the streams it is a sink of, in the order they were written (LOG-009). A
+  // failing sink must not affect the code that logged, nor the other sinks
+  // (LOG-010): its outcome is only reported (LOG-039).
+  private async handOver(batch: readonly Pending[]): Promise<void> {
+    const entries = await Promise.all(
+      batch.map(async ({ record, event, values, only }) => {
         const value: unknown = await Promise.resolve(event).catch((error: unknown) => ({
           logEventFailed: String(error),
         }));
@@ -326,22 +512,238 @@ export class Logger implements ILogger, IEventSubscriber {
         const { timestamp, level, stream, message, ...fields } = record;
         const full: LogRecord =
           value === undefined ? record : { timestamp, level, stream, message, event: value, ...fields };
-        return { record: full, output: await this.layOut(full, values) };
+        const entry: LogEntry = { record: full, output: await this.layOut(full, values) };
+        return { entry, sinks: only ?? this.sinksOf(full.stream) };
       }),
     );
+    for (const sink of this.allSinks()) {
+      const own = entries.filter(({ sinks }) => sinks.includes(sink)).map(({ entry }) => entry);
+      if (own.length > 0) {
+        const write = attempt(() => sink.write(own));
+        this.track(sink, write);
+      }
+    }
+  }
 
-    // Each sink gets one batch, with the records of the streams it is a sink
-    // of, in the order they were written (LOG-009). A failing sink must not
-    // affect the code that logged, nor the other sinks (LOG-010). It cannot log
-    // through this logger (LOG-019), so it is reported on stderr.
-    const deliveries = this.allSinks().map((sink) => {
-      const own = records.filter(({ record }) => this.sinksOf(record.stream).includes(sink));
-      return own.length === 0 ? Promise.resolve() : sink.write(own);
+  // Keeps a sink's write until it settles, for `flush` to wait for, and
+  // reports its outcome (LOG-039). A sink that sends batches of its own may
+  // give every write that waits for the same request the same promise, whose
+  // outcome is one delivery's.
+  private track(sink: ILogSink, write: Promise<void>): void {
+    let writes = this.writes.get(sink);
+    if (writes === undefined) {
+      writes = new Set();
+      this.writes.set(sink, writes);
+    }
+    if (writes.has(write)) {
+      return;
+    }
+    const own = writes;
+    own.add(write);
+    void this.settle(sink, write).then(() => {
+      own.delete(write);
     });
-    const results = await Promise.allSettled(deliveries);
-    for (const result of results) {
-      if (result.status === 'rejected') {
-        console.error('A log sink failed to deliver records:', result.reason);
+  }
+
+  // Hands over what is pending, once the deliveries in flight have handed
+  // over theirs, so that a sink's flush sends it too, and waits for the sinks
+  // to deliver it and flush, until the deadline. Gives the sinks that had not
+  // finished by then.
+  private async drain(sinks: readonly ILogSink[], deadline: AbortSignal): Promise<ILogSink[]> {
+    const handedOver = this.deliver().then(() => Promise.all([...this.preparing]));
+    if (!(await before(handedOver, deadline))) {
+      return [...sinks];
+    }
+    const unfinished: ILogSink[] = [];
+    await Promise.all(
+      sinks.map(async (sink) => {
+        const flush = attempt(() => sink.flush(deadline));
+        const flushed = this.settle(sink, flush, false);
+        if (!(await before(Promise.allSettled([...(this.writes.get(sink) ?? []), flushed]), deadline))) {
+          unfinished.push(sink);
+        }
+      }),
+    );
+    return unfinished;
+  }
+
+  // The outcome of a sink's delivery, `write` or `flush`, which is reported
+  // (LOG-039). A flush that succeeds says nothing of a sink that failed,
+  // since a sink that holds nothing, as the console's, resolves it at once:
+  // only a write that succeeds is a recovery. The returned promise never
+  // rejects.
+  private settle(sink: ILogSink, outcome: Promise<void>, recovers = true): Promise<void> {
+    return outcome
+      .then(
+        () => {
+          if (recovers) {
+            this.delivered(sink);
+          }
+        },
+        (error: unknown) => {
+          this.failed(sink, error);
+        },
+      )
+      .catch((error: unknown) => {
+        console.error('The log could not report on a sink:', error);
+      });
+  }
+
+  private stateOf(sink: ILogSink): SinkState {
+    let state = this.states.get(sink);
+    if (state === undefined) {
+      state = {
+        failingSince: undefined,
+        reported: false,
+        failures: 0,
+        error: undefined,
+        failedAt: undefined,
+        droppedAt: undefined,
+        dropped: {},
+      };
+      this.states.set(sink, state);
+    }
+    return state;
+  }
+
+  // What a sink holds and has dropped, if it keeps records (LOG-037).
+  private statsOf(sink: ILogSink): LogSinkStats | undefined {
+    try {
+      return sink.stats?.();
+    } catch {
+      return undefined;
+    }
+  }
+
+  private delivered(sink: ILogSink): void {
+    const state = this.states.get(sink);
+    if (state?.failingSince !== undefined) {
+      if (state.reported) {
+        this.report(sink, LogLevel.INFO, 'A log sink delivers records again', 'sink.recovered', {
+          duration: Date.now() - state.failingSince,
+          failures: state.failures,
+        });
+        state.failures = 0;
+      }
+      state.failingSince = undefined;
+      state.reported = false;
+    }
+    this.reportDrops(sink, false);
+  }
+
+  private failed(sink: ILogSink, error: unknown): void {
+    const state = this.stateOf(sink);
+    const now = Date.now();
+    if (state.failingSince === undefined) {
+      state.failingSince = now;
+      state.reported = false;
+    } else if (error === state.error) {
+      // The same failure again, as a sink gives it for a request that both
+      // its writes and its flush waited for.
+      return;
+    }
+    state.failures += 1;
+    state.error = error;
+    if (state.failedAt === undefined || now - state.failedAt >= REPORT_INTERVAL) {
+      this.reportFailures(sink, state, now);
+    }
+    this.reportDrops(sink, false);
+  }
+
+  // Reports a sink's failures since the last report of them (LOG-039).
+  private reportFailures(sink: ILogSink, state: SinkState, now: number): void {
+    const held = this.statsOf(sink)?.held;
+    this.report(sink, LogLevel.WARN, 'A log sink failed to deliver records', 'sink.failed', {
+      error: messageOf(state.error),
+      failures: state.failures,
+      ...(held === undefined ? {} : { held }),
+    });
+    state.failures = 0;
+    state.failedAt = now;
+    state.reported = state.failingSince !== undefined;
+  }
+
+  // Reports what a sink dropped since the last report of it, unless that was
+  // less than a minute ago, which `always` overrides (LOG-040).
+  private reportDrops(sink: ILogSink, always: boolean): void {
+    const stats = this.statsOf(sink);
+    if (stats === undefined) {
+      return;
+    }
+    const state = this.stateOf(sink);
+    const { count, dropped } = dropsSince(stats.dropped, state.dropped);
+    if (count === 0) {
+      return;
+    }
+    const now = Date.now();
+    if (!always && state.droppedAt !== undefined && now - state.droppedAt < REPORT_INTERVAL) {
+      return;
+    }
+    this.report(sink, LogLevel.ERROR, 'A log sink dropped records', 'records.dropped', { count, dropped });
+    state.dropped = { ...stats.dropped };
+    state.droppedAt = now;
+  }
+
+  // Reports what the minute held back of every sink (LOG-040), as the log is
+  // flushed.
+  private reportHeldBack(): void {
+    const now = Date.now();
+    for (const sink of this.allSinks()) {
+      const state = this.states.get(sink);
+      if (state !== undefined && state.failures > 0) {
+        this.reportFailures(sink, state, now);
+      }
+      this.reportDrops(sink, true);
+    }
+  }
+
+  // A report on a sink (LOG-039): a system record that belongs to no
+  // execution, for the system log's sinks but the one it is about and those
+  // that fail, or on stderr if no sink is left. Its layout reads only the
+  // project's config, which is the same in every execution.
+  private report(
+    subject: ILogSink,
+    level: LogLevel,
+    message: string,
+    name: string,
+    data: Record<string, unknown>,
+  ): void {
+    if (level < this.level) {
+      return;
+    }
+    const event = { name, sink: nameOf(subject), streams: this.streamsOf(subject), ...data };
+    const targets = this.sinks.filter((sink) => sink !== subject && this.states.get(sink)?.failingSince === undefined);
+    if (targets.length === 0) {
+      console.error(`${message}: ${JSON.stringify(event)}`);
+      return;
+    }
+    this.push('system', level, message, {}, event, { config: this.context.values().config }, targets);
+  }
+
+  // At the deadline of a flush (LOG-012), what the logger can't report any
+  // more goes to stderr: the sinks that hadn't finished, the records they
+  // still held, and their failures and drops not yet reported.
+  private reportUnfinished(unfinished: readonly ILogSink[]): void {
+    for (const sink of this.allSinks()) {
+      const state = this.stateOf(sink);
+      const stats = this.statsOf(sink);
+      const { count, dropped } = dropsSince(stats?.dropped ?? {}, state.dropped);
+      const details = {
+        ...(unfinished.includes(sink) ? { finished: false } : {}),
+        ...(stats !== undefined && stats.held > 0 ? { held: stats.held } : {}),
+        ...(state.failures > 0 ? { failures: state.failures, error: messageOf(state.error) } : {}),
+        ...(count > 0 ? { count, dropped } : {}),
+      };
+      if (Object.keys(details).length === 0) {
+        continue;
+      }
+      const about = { sink: nameOf(sink), streams: this.streamsOf(sink), ...details };
+      console.error(
+        `A log sink had not delivered everything by the deadline of the log's flush: ${JSON.stringify(about)}`,
+      );
+      state.failures = 0;
+      if (stats !== undefined) {
+        state.dropped = { ...stats.dropped };
       }
     }
   }

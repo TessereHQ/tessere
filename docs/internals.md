@@ -678,10 +678,11 @@ The step runner evaluates a step's condition, and skips the step when it gives `
 
 A sink delivers log records to one destination, such as a file or a log platform. It implements `ILogSink` and is of kind `sink`, so a script's `Logger` can list it in its `Sinks`, and a distribution can make it a shared service for the system log:
 
-- `write(records)` receives one batch of records, and rejects its promise if the delivery fails (LOG-019). Whether it keeps a failed batch and retries is up to the sink, as its destination needs (LOG-011).
-- `flush()` delivers anything it still holds, before the process exits (LOG-012).
+- `write(records)` receives one batch of records, and rejects its promise if the delivery fails (LOG-019). Whether it keeps a failed batch and retries is up to the sink, as its destination needs (LOG-011). A sink that keeps records holds 2048 at most by default, those being sent among them, and when it is full drops the newest record of the lowest level (LOG-036). A sink that delivers over a network sends batches of its own, by size and by time, one request at a time, and waits longer after each failure in a row (LOG-038).
+- `flush(signal)` delivers anything it still holds, before the process exits, and gives up when `signal` aborts, at the logger's deadline (LOG-012).
+- `stats()`, for a sink that keeps records, gives how many it holds and how many it has dropped, by level (LOG-037). The logger reports what it drops, and a sink that fails or delivers again (LOG-039).
 
-A sink must never write to the logger it delivers for. By convention, a sink takes no id, and has an `enabled` attribute, evaluated at instantiation, so that a script can turn it on or off per environment. `LogRecord`, in Core, is what a sink receives; the [logger SPEC, section 2](../packages/components/logger/SPEC.md#2-log-records) describes its fields.
+A sink must never write to the logger it delivers for: the logger reports its failures for it. By convention, a sink takes no id, and has an `enabled` attribute, evaluated at instantiation, so that a script can turn it on or off per environment. `LogRecord`, in Core, is what a sink receives; the [logger SPEC, section 2](../packages/components/logger/SPEC.md#2-log-records) describes its fields.
 
 ### Expression engines
 

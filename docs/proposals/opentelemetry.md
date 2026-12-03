@@ -594,7 +594,7 @@ The ids change within a session, from one span to the next, which is what lets a
 | Event name                     | The event's name, for an app record, and a system record's, once those have names (LOG-005)                                                                                      |
 | Attributes                     | `tessere.log.stream`, `tessere.component.id`, `tessere.event.type`, `tessere.session.id`, `tessere.workflow.id`, `tessere.step.id`, and the event's data as `tessere.event.data` |
 
-The sink takes what it needs from the record, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own. It exports each batch the logger gives it as it is given, and settles `write` with the export's outcome (LOG-019), keeping a failed batch to send again with the next, within a limit, as LOG-011 asks of a sink that delivers over a network. `OTEL_LOGS_EXPORTER=none` turns it off.
+The sink takes what it needs from the record, not from its stream's layout, as LOG-033 allows a sink whose destination has a model of its own. It exports batches of its own, as OpenTelemetry's batch processor does and with its `OTEL_BLRP_*` variables, one export at a time, and settles `write` with the outcome of its next export (LOG-019). It keeps what an export failed to send, to send again after a wait that doubles with each failure, within a limit beyond which it drops the newest record of the lowest level, as LOG-011 and LOG-036 to LOG-038 ask of a sink that delivers over a network. `OTEL_LOGS_EXPORTER=none` turns it off.
 
 ## 10. Operating a service with telemetry
 

@@ -1,8 +1,14 @@
 import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type { LogEntry, LogRecord } from '@tessere/core';
-import { OpenTelemetry, type LogDisposition, type LogScope, type TelemetryLogRecord } from '@tessere/telemetry-otel';
+import {
+  OpenTelemetry,
+  type BatchSettings,
+  type LogDisposition,
+  type LogScope,
+  type TelemetryLogRecord,
+} from '@tessere/telemetry-otel';
 import { OpenTelemetrySink, toTelemetry, type LogExporter } from './index';
 
 // Most tests give the sink an engine of their own, which keeps what it is
@@ -11,17 +17,47 @@ import { OpenTelemetrySink, toTelemetry, type LogExporter } from './index';
 
 class Engine implements LogExporter {
   logs: LogDisposition = 'exported';
+  logBatch: BatchSettings | undefined;
   readonly exported: { records: readonly TelemetryLogRecord[]; scope: LogScope }[] = [];
+  /** When each export began. */
+  readonly attempts: number[] = [];
   /** How many of the next exports fail. */
   failing = 0;
+  /** True to keep exports waiting until `release` is called. */
+  paused = false;
+  private readonly waiting: (() => void)[] = [];
 
   exportLogs(records: readonly TelemetryLogRecord[], scope: LogScope): Promise<void> {
-    if (this.failing > 0) {
-      this.failing -= 1;
-      return Promise.reject(new Error('The collector is down'));
+    this.attempts.push(Date.now());
+    const settle = (): Promise<void> => {
+      if (this.failing > 0) {
+        this.failing -= 1;
+        return Promise.reject(new Error('The collector is down'));
+      }
+      this.exported.push({ records, scope });
+      return Promise.resolve();
+    };
+    if (!this.paused) {
+      return settle();
     }
-    this.exported.push({ records, scope });
-    return Promise.resolve();
+    return new Promise((resolve, reject) => {
+      this.waiting.push(() => {
+        settle().then(resolve, reject);
+      });
+    });
+  }
+
+  /** How many exports are waiting. */
+  get pending(): number {
+    return this.waiting.length;
+  }
+
+  /** Lets the exports that wait go on, and those to come. */
+  release(): void {
+    this.paused = false;
+    for (const go of this.waiting.splice(0)) {
+      go();
+    }
   }
 
   /** The bodies of the records exported, batch by batch. */
@@ -112,57 +148,158 @@ describe('toTelemetry', () => {
 });
 
 describe('OpenTelemetrySink', () => {
-  it('exports each batch it is given, under its own scope', async () => {
-    const engine = new Engine();
-    const sink = new OpenTelemetrySink(engine, 'Exports the system log over OTLP.');
+  const START = Date.parse('2026-12-04T09:00:00.000Z');
 
-    await sink.write([entry('one'), entry('two')]);
-    await sink.write([entry('three')]);
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  // A fake clock for the delay and the retries, with the promises real.
+  function fakeClock(): void {
+    jest.useFakeTimers({ now: START, doNotFake: ['setImmediate', 'nextTick', 'queueMicrotask'] });
+  }
+
+  // Lets the exports begin and settle.
+  async function settled(): Promise<void> {
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+
+  it('exports a full batch at once, and the rest once the oldest record has waited the delay, under its own scope', async () => {
+    fakeClock();
+    const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2, scheduledDelayMillis: 100 };
+    const sink = new OpenTelemetrySink(engine, 'Exports the app log over OTLP.');
+
+    await sink.write([entry('one'), entry('two'), entry('three')]);
+    expect(engine.batches()).toEqual([['one', 'two']]);
+    await jest.advanceTimersByTimeAsync(99);
+    expect(engine.batches()).toEqual([['one', 'two']]);
+    await jest.advanceTimersByTimeAsync(1);
 
     expect(engine.batches()).toEqual([['one', 'two'], ['three']]);
     expect(engine.exported[0]?.scope).toEqual({ name: '@tessere/sink-otel' });
-    expect(sink.description).toBe('Exports the system log over OTLP.');
+    expect(sink.description).toBe('Exports the app log over OTLP.');
   });
 
-  it('rejects when an export fails, and sends the records again with the next batch', async () => {
+  it('batches as OpenTelemetry does by default: 512 records, or after a second', async () => {
+    fakeClock();
     const engine = new Engine();
     const sink = new OpenTelemetrySink(engine);
-    engine.failing = 1;
 
-    await expect(sink.write([entry('one')])).rejects.toThrow('The collector is down');
-    await sink.write([entry('two')]);
+    await sink.write(Array.from({ length: 513 }, (_, index) => entry(`record ${index}`)));
+    expect(engine.batches().map((batch) => batch.length)).toEqual([512]);
+    await jest.advanceTimersByTimeAsync(1000);
+
+    expect(engine.batches().map((batch) => batch.length)).toEqual([512, 1]);
+  });
+
+  it('exports one batch at a time', async () => {
+    const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2 };
+    engine.paused = true;
+    const sink = new OpenTelemetrySink(engine);
+
+    const first = sink.write([entry('one'), entry('two')]);
+    const second = sink.write([entry('three'), entry('four')]);
+    await settled();
+    expect(engine.pending).toBe(1);
+    expect(sink.stats()).toEqual({ held: 4, dropped: {} });
+    engine.release();
+    await Promise.all([first, second]);
+
+    expect(engine.batches()).toEqual([
+      ['one', 'two'],
+      ['three', 'four'],
+    ]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: {} });
+  });
+
+  it('gives every write that waits for the same export the same promise', async () => {
+    const engine = new Engine();
+    const sink = new OpenTelemetrySink(engine);
+
+    const first = sink.write([entry('one')]);
+    const second = sink.write([entry('two')]);
+    expect(second).toBe(first);
+    await sink.flush();
+    await first;
 
     expect(engine.batches()).toEqual([['one', 'two']]);
   });
 
-  it('keeps the records written before the service starts, and sends them once it has', async () => {
+  it('rejects the writes an export fails, and exports again after a second, twice as long after each failure in a row, up to 30 seconds', async () => {
+    fakeClock();
+    const engine = new Engine();
+    engine.failing = 7;
+    const sink = new OpenTelemetrySink(engine);
+
+    const rejected = expect(sink.write([entry('one')])).rejects.toThrow('The collector is down');
+    await jest.advanceTimersByTimeAsync(1000);
+    await rejected;
+    await jest.advanceTimersByTimeAsync(91_000);
+
+    expect(engine.attempts.map((at) => at - START)).toEqual([1000, 2000, 4000, 8000, 16_000, 32_000, 62_000, 92_000]);
+    expect(engine.batches()).toEqual([['one']]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: {} });
+  });
+
+  it('keeps the records written before the service starts, and exports them once it has', async () => {
+    fakeClock();
     const engine = new Engine();
     engine.logs = 'waiting';
     const sink = new OpenTelemetrySink(engine);
 
     await sink.write([entry('before')]);
+    expect(sink.stats()).toEqual({ held: 1, dropped: {} });
+    await jest.advanceTimersByTimeAsync(1000);
     expect(engine.exported).toEqual([]);
     engine.logs = 'exported';
-    await sink.write([entry('after')]);
+    await jest.advanceTimersByTimeAsync(1000);
 
-    expect(engine.batches()).toEqual([['before', 'after']]);
+    expect(engine.batches()).toEqual([['before']]);
   });
 
-  it('keeps no more than its limit, and drops the oldest', async () => {
+  it('holds no more than its limit, counting those being exported, and drops the newest record of the lowest level', async () => {
+    const engine = new Engine();
+    engine.logBatch = { maxQueueSize: 5, maxExportBatchSize: 2 };
+    engine.paused = true;
+    const sink = new OpenTelemetrySink(engine);
+    const levels = { T: 'TRACE', D: 'DEBUG', I: 'INFO', W: 'WARN', E: 'ERROR' } as const;
+    const at = (message: string): LogEntry => entry(message, { level: levels[message[0] as keyof typeof levels] });
+
+    const writes = [
+      sink.write([at('I1'), at('I2')]),
+      sink.write([at('D1'), at('W1'), at('D2')]),
+      sink.write([at('I3')]),
+      sink.write([at('T1')]),
+      sink.write([at('E1')]),
+      sink.write([at('I4')]),
+    ];
+    expect(sink.stats()).toEqual({ held: 5, dropped: { DEBUG: 2, TRACE: 1, INFO: 1 } });
+    engine.release();
+    await sink.flush();
+    await Promise.all(writes);
+
+    expect(engine.batches()).toEqual([['I1', 'I2'], ['W1', 'I3'], ['E1']]);
+  });
+
+  it('holds 2048 records by default, and of records of one level drops the latest', async () => {
     const engine = new Engine();
     engine.logs = 'waiting';
     const sink = new OpenTelemetrySink(engine);
 
     await sink.write(Array.from({ length: 2050 }, (_, index) => entry(`record ${index}`)));
+    expect(sink.stats()).toEqual({ held: 2048, dropped: { INFO: 2 } });
     engine.logs = 'exported';
     await sink.flush();
 
-    const [batch = []] = engine.batches();
-    expect(batch).toHaveLength(2048);
-    expect(batch[0]).toBe('record 2');
+    const exported = engine.batches();
+    expect(exported.map((batch) => batch.length)).toEqual([512, 512, 512, 512]);
+    expect(exported.flat()[0]).toBe('record 0');
+    expect(exported.flat()[2047]).toBe('record 2047');
   });
 
-  it('drops every record while telemetry or its logs are off, and those it held', async () => {
+  it('drops every record while telemetry or its logs are off, and those it held, without counting them', async () => {
     const engine = new Engine();
     engine.logs = 'waiting';
     const sink = new OpenTelemetrySink(engine);
@@ -174,6 +311,7 @@ describe('OpenTelemetrySink', () => {
     await sink.flush();
 
     expect(engine.exported).toEqual([]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: {} });
   });
 
   it('drops every record when it is not enabled', async () => {
@@ -184,18 +322,90 @@ describe('OpenTelemetrySink', () => {
     await sink.flush();
 
     expect(engine.exported).toEqual([]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: {} });
   });
 
-  it('sends what it holds when it is flushed, and holds nothing after, even if that fails', async () => {
+  it('exports at once when it is flushed, one batch after another, without waiting to retry', async () => {
+    fakeClock();
     const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2 };
+    engine.failing = 1;
     const sink = new OpenTelemetrySink(engine);
-    engine.failing = 2;
+    const rejected = expect(sink.write([entry('one')])).rejects.toThrow();
+    await jest.advanceTimersByTimeAsync(1000);
+    await rejected;
 
-    await expect(sink.write([entry('one')])).rejects.toThrow();
-    await expect(sink.flush()).rejects.toThrow();
+    const written = sink.write([entry('two'), entry('three')]);
+    await sink.flush();
+    await written;
+
+    expect(engine.batches()).toEqual([['one', 'two'], ['three']]);
+    expect(Date.now() - START).toBe(1000);
+  });
+
+  it('rejects a flush whose export fails, keeps nothing after it, and counts what it did not export', async () => {
+    const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2 };
+    const sink = new OpenTelemetrySink(engine);
+    await sink.write([entry('one'), entry('two'), entry('three', { level: 'WARN' })]);
+    engine.failing = 1;
+
+    const rejected = expect(sink.write([entry('four')])).rejects.toThrow('The collector is down');
+    await expect(sink.flush()).rejects.toThrow('The collector is down');
+    await rejected;
+    await sink.flush();
+
+    expect(engine.batches()).toEqual([['one', 'two']]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: { WARN: 1, INFO: 1 } });
+  });
+
+  it('gives up when the signal of its flush aborts: drops what waits, and the batch being exported if that fails', async () => {
+    const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2 };
+    engine.paused = true;
+    const sink = new OpenTelemetrySink(engine);
+    const rejected = expect(
+      sink.write([entry('one'), entry('two'), entry('three', { level: 'DEBUG' })]),
+    ).rejects.toThrow();
+    const controller = new AbortController();
+
+    const flushed = sink.flush(controller.signal);
+    controller.abort();
+    expect(sink.stats()).toEqual({ held: 2, dropped: { DEBUG: 1 } });
+    await flushed;
+    engine.failing = 1;
+    engine.release();
+    await rejected;
+
+    expect(sink.stats()).toEqual({ held: 0, dropped: { DEBUG: 1, INFO: 2 } });
+  });
+
+  it('gives up at once on a flush whose signal has already aborted', async () => {
+    const engine = new Engine();
+    engine.logBatch = { maxExportBatchSize: 2 };
+    engine.paused = true;
+    const sink = new OpenTelemetrySink(engine);
+    const rejected = expect(sink.write([entry('one'), entry('two'), entry('three')])).rejects.toThrow();
+
+    await sink.flush(AbortSignal.abort());
+    engine.failing = 1;
+    engine.release();
+    await rejected;
+
+    expect(engine.exported).toEqual([]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: { INFO: 3 } });
+  });
+
+  it('counts nothing as dropped when the engine never started', async () => {
+    const engine = new Engine();
+    engine.logs = 'waiting';
+    const sink = new OpenTelemetrySink(engine);
+
+    await sink.write([entry('one')]);
     await sink.flush();
 
     expect(engine.exported).toEqual([]);
+    expect(sink.stats()).toEqual({ held: 0, dropped: {} });
   });
 
   it('needs the OpenTelemetry engine', () => {
@@ -235,6 +445,7 @@ describe('OpenTelemetrySink', () => {
         process.env.OTEL_EXPORTER_OTLP_PROTOCOL = 'http/json';
         process.env.OTEL_TRACES_EXPORTER = 'none';
         process.env.OTEL_METRICS_EXPORTER = 'none';
+        process.env.OTEL_BLRP_SCHEDULE_DELAY = '10';
         telemetry = new OpenTelemetry('true');
         const sink = new OpenTelemetrySink(telemetry);
         const silent = () => undefined;

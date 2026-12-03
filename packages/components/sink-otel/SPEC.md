@@ -28,11 +28,20 @@ The records MUST be exported under the instrumentation scope `@tessere/sink-otel
 
 ## 3. Delivery
 
-- **SOTEL-002** (MUST) The sink MUST export each batch the logger gives it, as it is given, and `write` MUST settle with the outcome of the export, rejecting if it failed (LOG-019).
-- **SOTEL-003** (MUST) The sink MUST keep the records of a batch that failed, and those written before the service started, and send them with the next batch, within a limit of 2048 records, beyond which the oldest are dropped (LOG-011, OQ-21).
-- **SOTEL-004** (MUST) While telemetry is off, `OTEL_LOGS_EXPORTER` is `none`, or the engine has stopped, the sink MUST drop every record, and those it kept, and resolve. So it MUST when `enabled` is false.
-- **SOTEL-005** (MUST) `flush` MUST send what the sink keeps, if the engine exports, and the sink MUST keep nothing after it, whether the export succeeded or not (LOG-012).
+The sink batches as OpenTelemetry's own batch processor for logs does, and reads the same variables, through the engine, which reads them when it starts (TOTEL-020). Until then, it uses their defaults.
+
+| Variable                          | What it sets                                                      | Default |
+| --------------------------------- | ----------------------------------------------------------------- | ------- |
+| `OTEL_BLRP_MAX_QUEUE_SIZE`        | The most records the sink holds (LOG-011)                         | `2048`  |
+| `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE` | The most records of one export, no more than the queue holds      | `512`   |
+| `OTEL_BLRP_SCHEDULE_DELAY`        | Milliseconds the oldest record it holds waits for a batch to fill | `1000`  |
+
+- **SOTEL-002** (MUST) The sink MUST export the records the logger gives it in batches of its own (LOG-038): when it holds a full batch, or when the oldest record it holds has waited the delay, whichever comes first, with one export at a time. `write` MUST settle with the outcome of the sink's next export, rejecting if it failed (LOG-019), with the same promise for every write that waits for that export, so that the logger counts its outcome once (LOG-039). It MUST resolve at once while the engine hasn't started, or exports nothing (SOTEL-004).
+- **SOTEL-003** (MUST) The sink MUST keep the records of an export that failed, and those written before the service started, and export them again: a second after the failure, and then twice as long after each failure in a row, up to 30 seconds (LOG-038). It MUST hold no more records than its limit, counting those being exported, and MUST drop beyond it as LOG-036 says.
+- **SOTEL-004** (MUST) While telemetry is off, `OTEL_LOGS_EXPORTER` is `none`, or the engine has stopped, the sink MUST drop every record, and those it kept, and resolve. So it MUST when `enabled` is false. It MUST NOT count these as dropped (LOG-037).
+- **SOTEL-005** (MUST) `flush` MUST export what the sink keeps, if the engine exports, in batches, one after another, after the export in flight, until it has exported everything, an export fails, or its signal aborts (LOG-012). It MUST reject if an export failed. The sink MUST keep nothing after it, and MUST count as dropped what it did not export (LOG-037), unless the engine never started. A batch whose export was still in flight when the signal aborted MUST be counted as dropped if that export fails.
 - **SOTEL-006** (MUST) A sink given something other than the engine MUST fail its creation, with an error that says it needs the engine of `@tessere/telemetry-otel` as `@Telemetry`.
+- **SOTEL-007** (MUST) `stats` MUST give the records the sink holds, those being exported among them, and those it has dropped since it was created, by level (LOG-037).
 
 The runtime flushes the engine after the other shared services, the logger among them, so that the sink's last batch is exported before the engine stops (FW-017).
 
@@ -42,4 +51,4 @@ The sink is tested with an engine of the tests' own, which keeps what it is give
 
 ## Status
 
-`OpenTelemetrySink` implements SOTEL-001 to SOTEL-006. The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.
+`OpenTelemetrySink` implements SOTEL-001 to SOTEL-007. The Standard Distribution offers it to scripts, for their app log. Whether it also gives the system log to the sink while telemetry is on is open (section 15 of the proposal): a platform that collects stdout would then get every record twice.

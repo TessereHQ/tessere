@@ -1190,7 +1190,7 @@ Exports log records over OTLP, as OpenTelemetry log records, where the service's
 | `description` | String  |         | —          |
 | `enabled`     | Boolean | `true`  | At start   |
 
-It drops every record while telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`. A record's level is its severity, its message the body, and an app record's event its event name; its event's data, and the ids of its component, session, workflow and step, are attributes, named `tessere.event.data`, `tessere.component.id`, `tessere.session.id`, `tessere.workflow.id` and `tessere.step.id`. The sink exports what it is given and ignores the `Logger`'s `layout`, since OpenTelemetry's records have fields of their own. A batch that fails is sent again with the next, up to 2048 records.
+It drops every record while telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`. A record's level is its severity, its message the body, and an app record's event its event name; its event's data, and the ids of its component, session, workflow and step, are attributes, named `tessere.event.data`, `tessere.component.id`, `tessere.session.id`, `tessere.workflow.id` and `tessere.step.id`. The sink ignores the `Logger`'s `layout`, since OpenTelemetry's records have fields of their own. It exports records in batches, when it has 512 or when the oldest has waited a second, one export at a time. An export that fails is tried again after a second, and then twice as long after each failure, up to 30 seconds. Meanwhile it holds 2048 records at most: beyond that, it drops debug records before warnings and errors, and of records of the same level, the latest. `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BLRP_SCHEDULE_DELAY` and `OTEL_BLRP_MAX_QUEUE_SIZE` change these ([Telemetry](#telemetry)). The system log says when the sink fails, drops records, and delivers again ([Log records](#log-records)).
 
 ### HttpListener
 
@@ -5364,6 +5364,18 @@ App records go to the `Logger` block's `Sinks`, or without them to the system lo
 
 A `Logger`'s [layout](#logger) replaces these fields by its own, for app records.
 
+### Records about sinks
+
+The logger reports on its sinks in the system log, with records whose `event` has a `name`. Each names the sink by its class, as `sink`, such as `OpenTelemetrySink`, and the logs it delivers, as `streams`:
+
+| Event             | Level   | When                                                                    | Further data                                                             |
+| ----------------- | ------- | ----------------------------------------------------------------------- | ------------------------------------------------------------------------ |
+| `sink.failed`     | `warn`  | A sink couldn't deliver records. It tries again, so nothing is lost yet | `error`; `failures`, since the last report; `held`, the records it keeps |
+| `records.dropped` | `error` | A sink dropped records, which are lost                                  | `count`, and `dropped`, by level                                         |
+| `sink.recovered`  | `info`  | A sink whose failure was reported delivers again                        | `duration`, in milliseconds; `failures`, since the last report           |
+
+They go to the system log's other sinks, or to stderr when there is no other, as for a `ConsoleSink` that is the system log's only sink. `sink.failed` and `records.dropped` come at most once a minute for each sink, with the counts of what happened since. When the service stops, its sinks have 5 seconds to deliver what they hold, and what they haven't delivered by then is reported on stderr.
+
 ## Events
 
 The events the blocks of the Standard Distribution emit, which the logger writes as app records. Each event's level is fixed by the component. A client that follows a run, through a [Stream](#stream) or a `Progress` block, gets an event only where the script names it, and only with its **public** fields, marked in bold below; the others are only logged.
@@ -5723,6 +5735,7 @@ With `TESSERE_TELEMETRY=true`, the Standard Distribution records traces and metr
 | `OTEL_PROPAGATORS`                                                                                                | `tracecontext`, `baggage` or `none`                                                                                                                    | `tracecontext`                    |
 | `OTEL_METRIC_EXPORT_INTERVAL`                                                                                     | Milliseconds between exports of metrics                                                                                                                | `60000`                           |
 | `OTEL_BSP_SCHEDULE_DELAY`, `OTEL_BSP_MAX_QUEUE_SIZE`, `OTEL_BSP_MAX_EXPORT_BATCH_SIZE`, `OTEL_BSP_EXPORT_TIMEOUT` | How spans are batched                                                                                                                                  | `5000`, `2048`, `512` and `30000` |
+| `OTEL_BLRP_SCHEDULE_DELAY`, `OTEL_BLRP_MAX_QUEUE_SIZE`, `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE`                         | How log records are batched, an [OpenTelemetrySink](#opentelemetrysink)'s among them                                                                   | `1000`, `2048` and `512`          |
 | `OTEL_ATTRIBUTE_VALUE_LENGTH_LIMIT`, `OTEL_SPAN_ATTRIBUTE_COUNT_LIMIT`                                            | How long an attribute's value may be, and how many a span keeps                                                                                        | No limit, and `128`               |
 | `OTEL_SDK_DISABLED`                                                                                               | `true` keeps telemetry off, whatever `TESSERE_TELEMETRY` says                                                                                          | `false`                           |
 

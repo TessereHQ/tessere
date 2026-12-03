@@ -559,8 +559,12 @@ describe('the tessere command on several workers', () => {
     process.env.LOG_LEVEL = 'warn';
     process.env.LOG_FORMAT = 'json';
     const written: string[] = [];
-    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown) => {
+    // Calls back as a stream does once it has written, since the log waits
+    // for that when it is flushed (LOG-012).
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
       written.push(String(chunk));
+      const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+      done?.();
       return true;
     });
     const fork = jest.spyOn(cluster, 'fork');
