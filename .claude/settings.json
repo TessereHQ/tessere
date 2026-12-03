@@ -14,8 +14,7 @@
       "denyRead": ["~/"],
       "allowRead": [
         ".",
-        "~/.nvm",
-        "/home/lschreur/projects/tessere/tessere/.bare"
+        "~/.nvm"
       ]
     },
     "network": {
