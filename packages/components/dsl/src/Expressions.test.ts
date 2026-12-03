@@ -1,3 +1,4 @@
+import { resolve } from 'node:path';
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
 import { Dsl } from './Dsl';
@@ -244,8 +245,9 @@ describe('checking expressions', () => {
       'main.tess:2:11: error DSL_INVALID_EXPRESSION: Invalid expression: bad',
       "main.tess:4:7: error DSL_INVALID_EXPRESSION: Unknown expression engine 'nope'. Available: js, mus",
     ]);
+    // A file that can't be read has no line to point at (DSL-131).
     expect((await dsl.checkSyntax('other.tess')).map((each) => each.toString())).toEqual([
-      'other.tess:1:1: error DSL_IMPORT: Cannot read file: missing',
+      `error DSL_SCRIPT_NOT_FOUND: Cannot read the file ${resolve('other.tess')}: missing`,
     ]);
   });
 });

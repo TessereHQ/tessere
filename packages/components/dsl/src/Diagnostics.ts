@@ -4,6 +4,7 @@ export type DiagnosticSeverity = 'error' | 'warning' | 'hint';
 
 export type DiagnosticCode =
   | 'DSL_SYNTAX'
+  | 'DSL_SCRIPT_NOT_FOUND'
   | 'DSL_IMPORT'
   | 'DSL_UNKNOWN_TYPE'
   | 'DSL_TYPE_NOT_ACCEPTED'

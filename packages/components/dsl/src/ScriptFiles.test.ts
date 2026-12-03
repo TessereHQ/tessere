@@ -94,7 +94,10 @@ describe('Dsl.files', () => {
     const missing = await dsl.files('/p/index.tess');
     expect(missing.files).toEqual(['/p/index.tess', '/p/broken.tess']);
     expect(missing.diagnostics.map(({ code }) => code)).toEqual(['DSL_IMPORT', 'DSL_SYNTAX']);
-    expect(await dsl.files('/p/none.tess')).toMatchObject({ diagnostics: [{ code: 'DSL_IMPORT' }], files: [] });
+    expect(await dsl.files('/p/none.tess')).toMatchObject({
+      diagnostics: [{ code: 'DSL_SCRIPT_NOT_FOUND' }],
+      files: [],
+    });
     // Its blocks aren't checked: an unknown type is the validator's to report.
     expect(await dsl.files('/p/unknown.tess')).toEqual({
       diagnostics: [],
