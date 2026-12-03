@@ -1,6 +1,6 @@
 # @tessere/tessere
 
-Tessere, the Standard Distribution. Install it, write a Tessere script, and run it with the `tessere` command. It comes with the standard components: the workflow engine, the HTTP, OpenAPI, MCP, schedule, filesystem, Kafka, AMQP and gRPC listeners, the HTTP, OpenAPI, MCP, filesystem, PostgreSQL, MySQL, MongoDB, Redis, Kafka, AMQP and gRPC connectors, agents with the Anthropic, OpenAI and Bedrock models, and the logger. [services.yaml](services.yaml) lists them.
+Tessere, the Standard Distribution. Install it, write a Tessere script, and run it with the `tessere` command. It comes with the standard components: the workflow engine, the HTTP, OpenAPI, MCP, schedule, filesystem, Kafka, AMQP and gRPC listeners, the HTTP, OpenAPI, MCP, filesystem, PostgreSQL, MySQL, MongoDB, Neo4j, Redis, Kafka, AMQP and gRPC connectors, agents with the Anthropic, OpenAI and Bedrock models, and the logger. [services.yaml](services.yaml) lists them.
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices.
 

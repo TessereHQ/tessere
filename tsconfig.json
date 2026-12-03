@@ -47,6 +47,9 @@
       "path": "packages/components/connector-mysql"
     },
     {
+      "path": "packages/components/connector-neo4j"
+    },
+    {
       "path": "packages/components/connector-openapi"
     },
     {

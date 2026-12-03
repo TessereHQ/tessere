@@ -968,6 +968,8 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Query](#query)                                                                                                              | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries`                                 | Required                                                       |
 | [MongodbConnector](#mongodbconnector)                                                                                        | `@tessere/connector-mongodb`                              | `Project`                                                                             | Required                                                       |
 | [Query](#queries-of-a-mongodbconnector)                                                                                      | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                                            | Required                                                       |
+| [Neo4jConnector](#neo4jconnector)                                                                                            | `@tessere/connector-neo4j`                                | `Project`                                                                             | Required                                                       |
+| [Query](#queries-of-a-neo4jconnector)                                                                                        | `@tessere/connector-neo4j`                                | `Neo4jConnector.Queries`                                                              | Required                                                       |
 | [RedisConnector](#redisconnector)                                                                                            | `@tessere/connector-redis`                                | `Project`                                                                             | Required                                                       |
 | [KafkaConnector](#kafkaconnector)                                                                                            | `@tessere/connector-kafka`                                | `Project`                                                                             | Required                                                       |
 | [AmqpConnector](#amqpconnector)                                                                                              | `@tessere/connector-amqp`                                 | `Project`                                                                             | Required                                                       |
@@ -1013,16 +1015,16 @@ The root block of every script. It holds the service's configuration, its app lo
 | `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
 | `license`     | String                                                                     |          | —          |
 
-| Block          | What it is                                                                                                                                                                                                                                                                                                                                                                                                      | Required          |
-| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `Config`       | The project's [Config](#config)                                                                                                                                                                                                                                                                                                                                                                                 |                   |
-| `Logger`       | The app log's settings, a [Logger](#logger)                                                                                                                                                                                                                                                                                                                                                                     |                   |
-| A model        | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel) or [BedrockModel](#bedrockmodel)                                                                                                                                                                                                                                                                                                                 |                   |
-| A connector    | [HttpConnector](#httpconnector), [OpenApiConnector](#openapiconnector), [McpConnector](#mcpconnector), [FilesystemConnector](#filesystemconnector), [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector), [MongodbConnector](#mongodbconnector), [RedisConnector](#redisconnector), [KafkaConnector](#kafkaconnector), [AmqpConnector](#amqpconnector) or [GrpcConnector](#grpcconnector) |                   |
-| A listener     | [HttpListener](#httplistener), [OpenApiListener](#openapilistener), [McpListener](#mcplistener), [ScheduleListener](#schedulelistener) or [FilesystemListener](#filesystemlistener)                                                                                                                                                                                                                             | Yes, at least one |
-| An agent       | [Agent](#agent)                                                                                                                                                                                                                                                                                                                                                                                                 |                   |
-| A workflow     | [Workflow](#workflow)                                                                                                                                                                                                                                                                                                                                                                                           |                   |
-| A named schema | `Schema(name)` ([Named schemas](#named-schemas))                                                                                                                                                                                                                                                                                                                                                                |                   |
+| Block          | What it is                                                                                                                                                                                                                                                                                                                                                                                                                                         | Required          |
+| -------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `Config`       | The project's [Config](#config)                                                                                                                                                                                                                                                                                                                                                                                                                    |                   |
+| `Logger`       | The app log's settings, a [Logger](#logger)                                                                                                                                                                                                                                                                                                                                                                                                        |                   |
+| A model        | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel) or [BedrockModel](#bedrockmodel)                                                                                                                                                                                                                                                                                                                                                    |                   |
+| A connector    | [HttpConnector](#httpconnector), [OpenApiConnector](#openapiconnector), [McpConnector](#mcpconnector), [FilesystemConnector](#filesystemconnector), [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector), [MongodbConnector](#mongodbconnector), [Neo4jConnector](#neo4jconnector), [RedisConnector](#redisconnector), [KafkaConnector](#kafkaconnector), [AmqpConnector](#amqpconnector) or [GrpcConnector](#grpcconnector) |                   |
+| A listener     | [HttpListener](#httplistener), [OpenApiListener](#openapilistener), [McpListener](#mcplistener), [ScheduleListener](#schedulelistener) or [FilesystemListener](#filesystemlistener)                                                                                                                                                                                                                                                                | Yes, at least one |
+| An agent       | [Agent](#agent)                                                                                                                                                                                                                                                                                                                                                                                                                                    |                   |
+| A workflow     | [Workflow](#workflow)                                                                                                                                                                                                                                                                                                                                                                                                                              |                   |
+| A named schema | `Schema(name)` ([Named schemas](#named-schemas))                                                                                                                                                                                                                                                                                                                                                                                                   |                   |
 
 `version` is a string, so quote it: `version = "1.4.0"`. An author's `email` is checked when the service starts, not by `tessere validate`. The attributes describe the project: `title` appears as `project` in the system log when the service starts and stops, and nothing else reads them. The listeners start in the order they are written.
 
@@ -2891,6 +2893,118 @@ An operation that the [ConnectorSteps](#connectorstep) of its [MongodbConnector]
 
 A query that can't be read, such as one that gives a document its operation doesn't take, or a parameter where a name must be, stops the service from starting, naming the query and the place in it.
 
+### Neo4jConnector
+
+Runs Cypher against a Neo4j graph, 5 or later, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/neo4j.md). [Manifest](../packages/components/connector-neo4j/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry     | Holds                                                                     | Required |
+| --------- | ------------------------------------------------------------------------- | -------- |
+| `Config`  | The connector's settings, below                                           | Yes      |
+| `Queries` | [Query](#queries-of-a-neo4jconnector) blocks: the queries steps run by id |          |
+
+`Config`:
+
+| Attribute         | Value                                                                                                                                                                                      | Required | Default   | Expression |
+| ----------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | --------- | ---------- |
+| `uri`             | Where Neo4j is: `neo4j://host:7687`, which finds the members of a cluster, or `bolt://host:7687`, one server; `neo4j+s://` or `bolt+s://` for TLS, `+ssc` without checking the certificate | Yes      |           | At start   |
+| `user`            | The user it signs in as, with `password`; without either, it signs in as nobody                                                                                                            |          |           | At start   |
+| `password`        | The user's password, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                                                                                     |          |           | At start   |
+| `database`        | The database; without it, the user's home database                                                                                                                                         |          |           | At start   |
+| `readOnly`        | Boolean: whether the connector refuses every query that writes                                                                                                                             |          | `false`   | At start   |
+| `poolSize`        | How many connections it keeps at most to each server, 1 or more                                                                                                                            |          | `10`      | At start   |
+| `timeout`         | Milliseconds an attempt may take, 1 or more: waiting for a connection, and running its query                                                                                               |          | `30000`   | At start   |
+| `maxRows`         | Records a step may get, 1 or more                                                                                                                                                          |          | `1000`    | At start   |
+| `retryCount`      | How many times a query that failed in a way that is safe to repeat is tried again, 0 or more                                                                                               |          | `0`       | At start   |
+| `retryDelay`      | Milliseconds to wait before each retry, 0 or more                                                                                                                                          |          | `0`       | At start   |
+| `verify`          | Boolean: whether Neo4j checks every query when the service starts                                                                                                                          |          | `true`    | At start   |
+| `applicationName` | The name its connections and transactions give, which `SHOW TRANSACTIONS` shows                                                                                                            |          | `tessere` | At start   |
+
+The service doesn't start with a `uri` of another scheme, or one that holds a user, a password, a path or options after `?`; nor with a `user` without a `password`, or the reverse.
+
+A [ConnectorStep](#connectorstep)'s `options`:
+
+| Field    | Value                                                                                              | Expression |
+| -------- | -------------------------------------------------------------------------------------------------- | ---------- |
+| `query`  | A reference to one of the connector's [queries](#queries-of-a-neo4jconnector), such as `@customer` | —          |
+| `cypher` | The query, when it isn't one of the queries: a string, or `%file(...)%`                            | —          |
+| `params` | An object: the value of each parameter of the Cypher, by name                                      | Per step   |
+
+`options` give exactly one of `query` and `cypher`. Neither may be an expression or a template, so that nothing a run gives can change a query: `tessere validate` refuses `cypher = {{ ... }}` with `DSL_NOT_ALLOWED`. The values of `params` are sent to Neo4j apart from the Cypher.
+
+The step stores:
+
+| Field      | What it holds                                                                                                                                                             |
+| ---------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `rows`     | The records the query returned, as objects keyed by the names its `RETURN` gives                                                                                          |
+| `rowCount` | How many records it returned                                                                                                                                              |
+| `row`      | The first record, or `null` when there is none                                                                                                                            |
+| `counters` | What the query changed: `nodesCreated`, `nodesDeleted`, `relationshipsCreated`, `relationshipsDeleted`, `propertiesSet`, `labelsAdded` and `labelsRemoved`, each a number |
+
+- **Parameters.** A parameter is written `$name`, as Cypher writes it. `params` must give exactly the names the Cypher uses, each with a value: `null` is Cypher's `null`, and a value that is `undefined` must be written `?? null`. A name used twice is one parameter. `$name` is not a parameter inside a string, a name in backticks or a comment. Positional parameters, `$0`, are refused.
+- **Values sent.** A whole number is sent as an integer, any other number as a float, and a list of numbers with a fraction in any of them as floats, so that a list is of one kind. A date or a time is given as text, which the query converts, as `date($day)`.
+- **One query in each text.** A query chains as many clauses as it needs, reads and writes alike, and runs in one transaction. A `;` at its end is left out; one anywhere else is refused.
+- **Refused before anything is sent**, with `NEO4J_INVALID_QUERY`: labels and relationship types taken from a value, `$(...)`, `$any(...)` and `$all(...)`, so that data never chooses what part of the graph a query reaches; `LOAD CSV`, which reads files and URLs; and `CALL { ... } IN TRANSACTIONS`, which commits as it goes.
+- **Checked by Neo4j.** When the service starts, with `verify`, Neo4j plans every query with `EXPLAIN`, without running it. A query it refuses stops the service from starting, naming the query, Neo4j's message, and the line and column of its Cypher; so does a Neo4j that can't be reached. A query that changes the graph's schema, such as `CREATE INDEX`, is refused. What Neo4j warns of, such as a label that no node has, is reported as `query.warned`, and the service starts. Cypher in a step is checked the first time it runs.
+- **Reads and writes.** What Neo4j planned as a read runs in a transaction that reads, which a cluster gives to a reader; a write, in one that writes, which goes to the leader. The connector's reads see its earlier writes, through the bookmarks of its commits. A `readOnly` connector refuses a write with `NEO4J_READ_ONLY` before it is sent.
+- **One transaction per query.** Each query runs in a transaction of its own, which Neo4j is given the time left of `timeout` as its time limit, committed only once its records are read and converted, so a step that fails has changed nothing. The exception is a connection lost while the commit is under way, whose outcome isn't known: the step fails with `NEO4J_CONNECTION`.
+- **At most `maxRows` records.** A query that gives more fails with `NEO4J_TOO_MANY_ROWS`, without the rest being read.
+- **Retries.** With `retryCount`, a query is tried again only when it can't have changed anything: when Neo4j rolled it back as transient, such as a deadlock; when a cluster's leader changed; and when a connection couldn't be had, or was lost before the commit, or during the commit of a read. Each retry emits `call.retried`. A query that timed out isn't tried again.
+
+Each value is given as JSON data:
+
+| Neo4j type                                  | Value                                                                                              |
+| ------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `INTEGER`                                   | A number when it is within 2^53; otherwise the step fails with `NEO4J_UNSAFE_NUMBER`               |
+| `FLOAT`, `STRING`, `BOOLEAN`, `LIST`, `MAP` | As they are                                                                                        |
+| `NODE`                                      | `{ elementId, labels, properties }`                                                                |
+| `RELATIONSHIP`                              | `{ elementId, type, start, end, properties }`, with `start` and `end` its nodes' `elementId`s      |
+| `PATH`                                      | `{ nodes, relationships }`, in order                                                               |
+| `DATE`                                      | `"2026-12-04"`                                                                                     |
+| `LOCAL TIME`, `ZONED TIME`                  | `"10:00:00.123"`, and the zoned one with its offset, `"10:00:00+01:00"`                            |
+| `LOCAL DATETIME`                            | `"2026-12-04T10:00:00.123"`, without a time zone                                                   |
+| `ZONED DATETIME`                            | ISO 8601 with its offset, `"2026-12-04T10:00:00+01:00"`, or `Z` for UTC; a zone's name is left out |
+| `DURATION`                                  | ISO 8601, `"P1M14DT16H12M0.5S"`                                                                    |
+| `POINT`                                     | `{ srid, x, y }`, with `z` for a point in 3D                                                       |
+| `ByteArray`                                 | Its bytes in Base64                                                                                |
+
+A number is never rounded: return an integer beyond 2^53 as text, with `toString()`, for its digits. A time is never shifted to another zone.
+
+A step that fails has one of these error codes:
+
+| Code                    | When                                                                                                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `NEO4J_INVALID_REQUEST` | `params` misses a name the Cypher uses, gives one it doesn't, gives a value that is `undefined`, or isn't an object                                        |
+| `NEO4J_INVALID_QUERY`   | The Cypher can't be read, is refused before it is sent, or Neo4j refuses it: its syntax, a variable that isn't defined, or a query that changes the schema |
+| `NEO4J_INVALID_VALUE`   | A value can't be sent, such as a number that isn't finite, or Neo4j refuses it, such as a text where a number goes                                         |
+| `NEO4J_CONSTRAINT`      | A constraint refused a change, such as a property that must be unique                                                                                      |
+| `NEO4J_CONFLICT`        | A deadlock, and retries didn't help                                                                                                                        |
+| `NEO4J_READ_ONLY`       | A write on a `readOnly` connector, or on a database or member that only reads                                                                              |
+| `NEO4J_PERMISSION`      | The user may not do it                                                                                                                                     |
+| `NEO4J_CONNECTION`      | Neo4j can't be reached, refused the credentials, has no such database, or the connection was lost                                                          |
+| `NEO4J_TIMEOUT`         | The attempt took longer than `timeout`                                                                                                                     |
+| `NEO4J_TOO_MANY_ROWS`   | The query gave more than `maxRows` records                                                                                                                 |
+| `NEO4J_UNSAFE_NUMBER`   | An integer beyond 2^53, or a float that isn't finite                                                                                                       |
+| `NEO4J_ERROR`           | Anything else                                                                                                                                              |
+
+The error gives Neo4j's message, with each value it quotes, as in `property \`email\` = '…'`, written `'…'`or`"…"`, other than in the message of a query that isn't valid, which quotes the query; Neo4j's code, as `neo4jCode`, such as `Neo.ClientError.Schema.ConstraintValidationFailed`, and its GQL status, as `gqlStatus`. A lookup that finds nothing gives `row = null`.
+
+#### Queries of a Neo4jConnector
+
+A query that the [ConnectorSteps](#connectorstep) of its Neo4jConnector run by its id, as `query = @customer`. It goes in the connector's `Queries`, and takes an id, unique among the connector's queries.
+
+| Attribute     | Value                                                                  | Required | Expression |
+| ------------- | ---------------------------------------------------------------------- | -------- | ---------- |
+| `description` | String                                                                 |          | —          |
+| `cypher`      | The Cypher: a string, or a file of the project read with `%file(...)%` | Yes      | —          |
+
+Cypher that can't be read, such as one with a string that isn't closed, or that uses `$0`, stops the service from starting, naming the query and the line and column of its Cypher.
+
+Its events are in [Neo4jConnector events](#neo4jconnector-events).
+
 ### RedisConnector
 
 Runs one Redis command, of Redis 6.2 or later or a server that speaks its protocol, such as Valkey, for each [ConnectorStep](#connectorstep) that refers to it. It takes an id. A draft, described in [the proposal](proposals/redis.md). [Manifest](../packages/components/connector-redis/manifest.yaml)
@@ -3982,11 +4096,12 @@ A step gives its connector's request in `options`, and only there. Each connecto
 | [PostgresConnector](#postgresconnector)     | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`                                                               |
 | [MysqlConnector](#mysqlconnector)           | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`, `insertId`                                                   |
 | [MongodbConnector](#mongodbconnector)       | `query`, or `collection`, `operation` and its documents; `params`                                                                                                         | `documents`, `document`, `count`, `insertedIds`, `insertedId`                           |
+| [Neo4jConnector](#neo4jconnector)           | `query` or `cypher`; `params`                                                                                                                                             | `rows`, `rowCount`, `row`, `counters`                                                   |
 | [RedisConnector](#redisconnector)           | `command`; `key` or `channel`; what the command takes, such as `value`, `fields`, `ttl` or `condition`; `format`                                                          | `value`                                                                                 |
 | [KafkaConnector](#kafkaconnector)           | `topic`; `value`, or `messages`; `key`, `headers`, `partition`, `format`, `keyFormat`                                                                                     | `topic`, `partition`, `offset`, `messages`                                              |
 | [AmqpConnector](#amqpconnector)             | `address`; `value`, or `messages`; `format`, `contentType`, `messageId`, `correlationId`, `subject`, `replyTo`, `properties`, `annotations`, `durable`, `priority`, `ttl` | `address`, `messageId`, `messages`                                                      |
 
-Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a KafkaConnector's and an AmqpConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not. A RedisConnector's values, and each part of a key written as a list, may be; its `command`, `condition`, `reverse`, `withScores` and `format`, and a key written as a text, may not.
+Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a KafkaConnector's and an AmqpConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, the Cypher of a Neo4jConnector, and the documents of a MongodbConnector, may not. A RedisConnector's values, and each part of a key written as a list, may be; its `command`, `condition`, `reverse`, `withScores` and `format`, and a key written as a text, may not.
 
 ### LogStep
 
@@ -5639,6 +5754,18 @@ One for each operation and retry. None holds the value of a parameter or a docum
 | `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | `warn`  | An operation failed                                                     | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+### Neo4jConnector events
+
+One for each query and retry, and for each warning of Neo4j's when it checks a query. None holds the value of a parameter or a record; the Cypher of a step is part of the script, not data.
+
+| Event             | Level   | When                                                                    | Data                                                                                                       |
+| ----------------- | ------- | ----------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------------- |
+| `queries.checked` | `debug` | Neo4j checked the queries, when the service started                     | `count`, `duration`                                                                                        |
+| `query.warned`    | `warn`  | Neo4j warned of a query when it checked it, such as of an unknown label | `query`, the query's id, or `cypher`, cut short at 200 characters; `notification`, Neo4j's code; `message` |
+| `call.completed`  | `debug` | A query completed                                                       | `query` or `cypher`, `rowCount`, `duration`                                                                |
+| `call.retried`    | `info`  | A query failed in a way that is safe to repeat, and is tried again      | `query` or `cypher`, `attempt`, `neo4jCode`, `error`                                                       |
+| `call.failed`     | `warn`  | A query failed                                                          | `query` or `cypher`, `code`, `neo4jCode`, `error`, `duration`                                              |
+
 ### RedisConnector events
 
 One for each step's command, and each retry. Each names the command, which is part of the script; none holds a key, a field or a value, which can hold data.
@@ -5720,6 +5847,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [McpConnector](#mcpconnector)                                                                 | Each attempt, `tools/call <tool>` or `tools/list`                                                                        | Client   |
 | [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector)                    | Each attempt of a statement, its operation and the query's id, `SELECT order-by-id`                                      | Client   |
 | [MongodbConnector](#mongodbconnector)                                                         | Each attempt of an operation, with its collection, `find orders`                                                         | Client   |
+| [Neo4jConnector](#neo4jconnector)                                                             | Each attempt of a query, its operation and the query's id, `MATCH customer`                                              | Client   |
 | [RedisConnector](#redisconnector)                                                             | Each attempt of a command, named for it, `HGETALL`, with the database's number, never a key                              | Client   |
 | [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
 | [KafkaConnector](#kafkaconnector)                                                             | Each step's send, `send <topic>`                                                                                         | Producer |
@@ -5730,23 +5858,23 @@ Every span carries `tessere.component.type` and, for a block with an id, `tesser
 
 ### Metrics
 
-| Metric                                                                  | What it measures                                                                                             | Unit                        |
-| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------- |
-| `http.server.request.duration`                                          | Requests to an HTTP or OpenAPI listener                                                                      | `s`                         |
-| `http.server.active_requests`                                           | Requests in progress                                                                                         | `{request}`                 |
-| `http.client.request.duration`                                          | Attempts of an HttpConnector's or an OpenApiConnector's calls                                                | `s`                         |
-| `mcp.server.operation.duration`, `mcp.client.operation.duration`        | Requests to an McpListener, and an McpConnector's attempts                                                   | `s`                         |
-| `db.client.operation.duration`                                          | Attempts of a PostgresConnector's, a MysqlConnector's, a MongodbConnector's or a RedisConnector's operations | `s`                         |
-| `db.client.connection.wait_time`                                        | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool              | `s`                         |
-| `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one                            | `{connection}`, `{request}` |
-| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                              | `s`, `{token}`              |
-| `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                                       | `s`                         |
-| `tessere.agent.duration`                                                | Runs of an agent                                                                                             | `s`                         |
-| `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                                           | `s`                         |
-| `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                              | `s`                         |
-| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                                   | `s`, `{message}`            |
-| `rpc.server.call.duration`, `rpc.client.call.duration`                  | Calls to a GrpcListener, and a GrpcConnector's attempts, with their status                                   | `s`                         |
-| `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed                      | `{run}`                     |
+| Metric                                                                  | What it measures                                                                                                                 | Unit                        |
+| ----------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- | --------------------------- |
+| `http.server.request.duration`                                          | Requests to an HTTP or OpenAPI listener                                                                                          | `s`                         |
+| `http.server.active_requests`                                           | Requests in progress                                                                                                             | `{request}`                 |
+| `http.client.request.duration`                                          | Attempts of an HttpConnector's or an OpenApiConnector's calls                                                                    | `s`                         |
+| `mcp.server.operation.duration`, `mcp.client.operation.duration`        | Requests to an McpListener, and an McpConnector's attempts                                                                       | `s`                         |
+| `db.client.operation.duration`                                          | Attempts of a PostgresConnector's, a MysqlConnector's, a MongodbConnector's, a Neo4jConnector's or a RedisConnector's operations | `s`                         |
+| `db.client.connection.wait_time`                                        | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool                                  | `s`                         |
+| `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one                                                | `{connection}`, `{request}` |
+| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                                                  | `s`, `{token}`              |
+| `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                                                           | `s`                         |
+| `tessere.agent.duration`                                                | Runs of an agent                                                                                                                 | `s`                         |
+| `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                                                               | `s`                         |
+| `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                                                  | `s`                         |
+| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                                                       | `s`, `{message}`            |
+| `rpc.server.call.duration`, `rpc.client.call.duration`                  | Calls to a GrpcListener, and a GrpcConnector's attempts, with their status                                                       | `s`                         |
+| `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed                                          | `{run}`                     |
 
 Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, addresses, status codes and outcomes, never a session or a value of a request.
 
