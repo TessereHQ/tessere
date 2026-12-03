@@ -10,6 +10,8 @@ Start the API first:
 Then this service, on another port:
   PORT=8081 tessere run --script examples/hello-openapi-client/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Ask it to greet someone, which its workflow does by calling the API:
   curl localhost:8081/greet/Ada
 

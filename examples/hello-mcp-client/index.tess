@@ -8,6 +8,8 @@ Start the server first:
 Then this service, on another port:
   PORT=8081 tessere run --script examples/hello-mcp-client/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Ask for a quote, which a workflow gets from the server's shipping-cost tool:
   curl -X POST localhost:8081/quote -H 'content-type: application/json' \
     -d '{"weight":2,"country":"DE"}'

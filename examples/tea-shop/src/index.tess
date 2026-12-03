@@ -14,6 +14,7 @@
 // difference you can time.
 //
 // Run it with:   tessere run --script examples/tea-shop/src/index.tess
+//                Add --watch after run to restart it each time you save a file it reads.
 // Bundle it:     tessere bundle --script examples/tea-shop/src/index.tess --target examples/tea-shop/dist
 // Then call it:  curl localhost:8080/customers/ada
 //                curl -X POST localhost:8080/checkout -H 'content-type: application/json' -d '{"customerId":"ada","items":[{"sku":"tea","quantity":2},{"sku":"pot","quantity":1}]}'

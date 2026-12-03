@@ -11,6 +11,8 @@ Then run the service. When it starts, Postgres checks every query against
 the tables, so a misspelt column stops it from starting:
   PG_PASSWORD=hello tessere run --script examples/hello-postgres/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 To stop the database use:
   docker compose -f examples/hello-postgres/compose.yaml down
 

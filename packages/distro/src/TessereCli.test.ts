@@ -593,6 +593,191 @@ describe('the tessere command on several workers', () => {
   });
 });
 
+// A service whose greeting comes from a file it reads, whose punctuation
+// comes from the environment, and whose workflow it imports.
+const WATCHED = {
+  'index.tess': `Project
+  title = "Watched"
+
+  Config
+    port = %env(PORT, "8080")%
+    greeting = %file("data/greeting.txt")%
+    punctuation = %env(PUNCTUATION, "!")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+    Routes
+      Route(hello)
+        method = "POST"
+        path = "/hello"
+        Handlers
+          Handler
+            Workflow(@greet)
+              params
+                name = {{ request.body?.name }}
+            Responders
+              Responder(greeting)
+                body
+                  message = {{ workflow.message }}
+
+  import "workflow/greet.tess"
+`,
+  'workflow/greet.tess': GREET('${config.greeting}, ${params.name}${config.punctuation}'),
+  'data/greeting.txt': 'Hello',
+  '.env': 'PUNCTUATION=!\n',
+};
+
+// The workflow `greet`, whose message is the template literal `message`.
+function GREET(message: string): string {
+  return `Workflow(greet)
+  Params
+    name: string
+  Result
+    message: string
+  Steps
+    DataStep(message)
+      resolver = {{ ({ message: \`${message}\` }) }}
+`;
+}
+
+describe('tessere run --watch (CLI-009)', () => {
+  // The commands still running, which a test that fails leaves behind.
+  const runs: Promise<number>[] = [];
+
+  afterEach(async () => {
+    if (runs.length > 0) {
+      process.emit('SIGTERM', 'SIGTERM');
+      await Promise.all(runs.splice(0));
+    }
+  });
+
+  // Runs `tessere run --watch` on a project in its directory, as the working
+  // folder, so that its .env is the one loaded, until it waits for a signal.
+  async function watch(
+    files: Record<string, string>,
+  ): Promise<{ dir: string; running: Promise<number>; greet: () => Promise<string | null> }> {
+    const dir = await writeProject(files);
+    const cwd = process.cwd();
+    process.chdir(dir);
+    const listeners = process.listenerCount('SIGTERM');
+    try {
+      const [port, { running }] = await onFreePort(async (port) => {
+        process.env.PORT = String(port);
+        const started = { running: main(distribution, ['run', '--watch', '--script', 'index.tess']), ended: false };
+        void started.running.finally(() => {
+          started.ended = true;
+        });
+        await until(() => started.ended || process.listenerCount('SIGTERM') > listeners);
+        if (started.ended) {
+          throw new Error(`The command ended: ${output.errors.join('\n')}`);
+        }
+        return started;
+      });
+      // The message the service answers with, or null while it doesn't answer.
+      const greet = async (): Promise<string | null> => {
+        try {
+          const response = await fetch(`http://127.0.0.1:${String(port)}/hello`, {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: 'Ada' }),
+          });
+          return ((await response.json()) as { message: string }).message;
+        } catch {
+          return null;
+        }
+      };
+      runs.push(running);
+      return { dir, running, greet };
+    } finally {
+      process.chdir(cwd);
+    }
+  }
+
+  async function stop(running: Promise<number>): Promise<void> {
+    void runs.splice(runs.indexOf(running), 1);
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+  }
+
+  it('restarts the service when the script, an import, a file it reads or the .env file changes', async () => {
+    const { dir, running, greet } = await watch(WATCHED);
+    expect(await greet()).toBe('Hello, Ada!');
+
+    await writeFile(join(dir, 'data/greeting.txt'), 'Hi');
+    await until(async () => (await greet()) === 'Hi, Ada!');
+
+    await writeFile(
+      join(dir, 'workflow/greet.tess'),
+      GREET('${config.greeting} there, ${params.name}${config.punctuation}'),
+    );
+    await until(async () => (await greet()) === 'Hi there, Ada!');
+
+    await writeFile(join(dir, '.env'), 'PUNCTUATION=?\n');
+    await until(async () => (await greet()) === 'Hi there, Ada?');
+
+    await writeFile(join(dir, 'index.tess'), WATCHED['index.tess'].replace('%env(PUNCTUATION, "!")%', '"."'));
+    await until(async () => (await greet()) === 'Hi there, Ada.');
+
+    await stop(running);
+  }, 20_000);
+
+  it('keeps the service running while a change has errors, and restarts it once they are fixed', async () => {
+    const { dir, running, greet } = await watch(WATCHED);
+    expect(await greet()).toBe('Hello, Ada!');
+
+    await writeFile(join(dir, 'workflow/greet.tess'), 'Nonsense(thing)\n  value = 1\n');
+    await until(() => output.errors.some((line) => line.includes('the service keeps running as it was')));
+    expect(output.errors.join('\n')).toContain('Nonsense');
+    expect(await greet()).toBe('Hello, Ada!');
+
+    await writeFile(join(dir, 'workflow/greet.tess'), GREET('Welcome, ${params.name}'));
+    await until(async () => (await greet()) === 'Welcome, Ada');
+
+    await stop(running);
+  }, 20_000);
+
+  it('watches a file that a change imports', async () => {
+    const { dir, running, greet } = await watch({
+      ...WATCHED,
+      'workflow/welcome.tess': GREET('Welcome, ${params.name}'),
+    });
+
+    await writeFile(join(dir, 'index.tess'), WATCHED['index.tess'].replace('greet.tess', 'welcome.tess'));
+    await until(async () => (await greet()) === 'Welcome, Ada');
+
+    await writeFile(join(dir, 'workflow/welcome.tess'), GREET('Welcome back, ${params.name}'));
+    await until(async () => (await greet()) === 'Welcome back, Ada');
+
+    await stop(running);
+  }, 20_000);
+
+  it('starts a service whose script has errors at first once they are fixed, such as an import still to be written', async () => {
+    const { 'workflow/greet.tess': greetFile, ...withoutImport } = WATCHED;
+    const { dir, running, greet } = await watch(withoutImport);
+    expect(output.errors.join('\n')).toContain('the service starts once they are fixed');
+    expect(await greet()).toBeNull();
+
+    await mkdir(join(dir, 'workflow'), { recursive: true });
+    await writeFile(join(dir, 'workflow/greet.tess'), greetFile);
+    await until(async () => (await greet()) === 'Hello, Ada!');
+
+    await stop(running);
+  }, 20_000);
+
+  it('runs on one worker only', async () => {
+    const dir = await writeProject(WATCHED);
+    const cwd = process.cwd();
+    process.chdir(dir);
+    try {
+      expect(await main(distribution, ['run', '--watch', '--workers', '2', '--script', 'index.tess'])).toBe(1);
+    } finally {
+      process.chdir(cwd);
+    }
+    expect(output.errors.at(-1)).toBe('--watch runs the service on one worker, in this process: leave out --workers');
+  });
+});
+
 describe('tessere components (CLI-003)', () => {
   it('lists the types scripts can use, by kind, with their descriptions', async () => {
     expect(await main(distribution, ['components'])).toBe(0);

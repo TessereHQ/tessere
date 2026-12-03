@@ -11,6 +11,8 @@ Then run the service. When it starts, MySQL checks every query against the
 tables, so a misspelt column stops it from starting:
   MYSQL_PASSWORD=hello tessere run --script examples/hello-mysql/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 To stop the database, and remove its data, use:
   docker compose -f examples/hello-mysql/compose.yaml down -v
 

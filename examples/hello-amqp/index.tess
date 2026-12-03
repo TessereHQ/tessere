@@ -23,6 +23,8 @@ exchanges, the queues and their bindings of definitions.json:
 Then run the service:
   tessere run --script examples/hello-amqp/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 And try it, or use the REST Client script in this directory:
   curl -X POST localhost:8080/orders -H 'content-type: application/json' -d '{"orderId": "o-1", "customer": "ada", "items": [{"sku": "tea", "quantity": 2}]}'
   curl -X POST localhost:8080/orders/o-1/cancel

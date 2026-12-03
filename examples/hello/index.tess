@@ -6,6 +6,8 @@ at the root path.
 Run it with:
   tessere run --script examples/hello/index.tess
 
+Add --watch after run to restart it each time you save a file it reads.
+
 Then call it:
   curl -X GET localhost:8080/
 

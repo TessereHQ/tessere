@@ -1,6 +1,7 @@
 import cluster from 'node:cluster';
 import { existsSync, readFileSync } from 'node:fs';
 import { availableParallelism } from 'node:os';
+import { relative, resolve } from 'node:path';
 import { parseEnv } from 'node:util';
 import { Interpreter, ParameterType } from '@tessere/cli';
 import type { Argument, ICommand, Option, Parameters, Program } from '@tessere/cli';
@@ -13,6 +14,7 @@ import { Runtime, TEST_FILES } from '@tessere/runtime';
 import { Primary, runWorker } from './Cluster';
 import { terminalText } from './Documentation';
 import type { ForkWorker, IPrimaryChannel } from './Cluster';
+import { FileWatcher, recordingReader } from './Watch';
 import { resolveWorkers, WORKER_VARIABLE, workerOf, WORKERS_VARIABLE } from './Workers';
 
 // The `tessere` command (RT-014): its CLI definition, the same for every
@@ -71,6 +73,16 @@ const workers: Option = {
   directives: ['-w', '--workers'],
   example: '--workers 50%',
   default: null,
+};
+
+const watch: Option = {
+  name: 'watch',
+  description:
+    'Restarts the service when the script, a file it imports, a file it reads, or the .env file changes. For development: runs on one worker',
+  type: ParameterType.SWITCH,
+  directives: ['--watch'],
+  example: '--watch',
+  default: false,
 };
 
 const only: Option = {
@@ -152,7 +164,7 @@ const programOf = ({ name, version }: Distribution): Program => ({
       name: 'run',
       description: 'Starts the service a script describes',
       arguments: [script],
-      options: [root, workers],
+      options: [root, workers, watch],
     },
     {
       name: 'bundle',
@@ -340,6 +352,7 @@ class RunCommand implements IRuntimeCommand {
     private readonly output: Console,
     private readonly distribution: Distribution,
     private readonly args: readonly string[],
+    private readonly envFile: EnvFile,
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
@@ -348,6 +361,27 @@ class RunCommand implements IRuntimeCommand {
     const worker = cluster.isWorker ? workerOf(process.env) : undefined;
     if (worker !== undefined) {
       return runWorker(await Runtime.create(this.distribution), script, options, worker, primaryChannel());
+    }
+    if (parameters.watch === true) {
+      if (
+        typeof parameters.workers === 'string' &&
+        resolveWorkers(parameters.workers, availableParallelism(), '--workers') !== 1
+      ) {
+        this.output.writeError('--watch runs the service on one worker, in this process: leave out --workers');
+        return 1;
+      }
+      const variable = process.env[WORKERS_VARIABLE];
+      if (variable !== undefined && variable !== '' && variable !== '1') {
+        this.output.writeLog(
+          `--watch runs the service on one worker, in this process, whatever ${WORKERS_VARIABLE} says`,
+        );
+      }
+      // From where the command started, whatever the working folder is when
+      // the service restarts.
+      return this.watching(
+        resolve(script),
+        options.root === undefined ? options : { ...options, root: resolve(options.root) },
+      );
     }
     const count =
       typeof parameters.workers === 'string'
@@ -394,6 +428,82 @@ class RunCommand implements IRuntimeCommand {
     const signal = await waitForSignal().signal;
     this.output.writeLog(`Received ${signal}, stopping`);
     await runtime.close();
+    return 0;
+  }
+
+  // Runs the service in this process until a signal stops it, and restarts it
+  // whenever a file it reads changes (CLI-009). A change is checked first: a
+  // script with errors leaves the service running as it was, so that a save
+  // halfway through an edit doesn't take it down. The old service stops, as
+  // on a signal, before the new one starts, so that its ports are free. One
+  // that can't start, at first or after a change, waits for the next change.
+  private async watching(script: string, options: ScriptOptions): Promise<number> {
+    let running: Runtime | undefined;
+    let reloads = Promise.resolve();
+    const watcher = new FileWatcher((files) => {
+      reloads = reloads.then(() => attempt(files));
+    });
+
+    const attempt = async (files?: readonly string[]): Promise<void> => {
+      if (files !== undefined) {
+        this.envFile.reload();
+      }
+      const reader = recordingReader();
+      let runtime: Runtime;
+      try {
+        runtime = await Runtime.create(this.distribution, { read: reader.read });
+      } catch (error) {
+        this.output.writeError(messageOf(error));
+        return;
+      }
+      if (files !== undefined) {
+        runtime.log.info('The script changed', { files: files.map((file) => relative(process.cwd(), file)) });
+      }
+      const { diagnostics, model } = await runtime.validate(script, options);
+      report(this.output, diagnostics);
+      if (model === null) {
+        // The files of the service that runs stay watched, with those of the
+        // script with errors, which may import a file that isn't there yet.
+        watcher.watch([...watcher.files, ...reader.files, this.envFile.path]);
+        await runtime.close();
+        this.output.writeError(
+          running === undefined
+            ? 'The script has errors: the service starts once they are fixed'
+            : 'The script has errors: the service keeps running as it was',
+        );
+        return;
+      }
+      if (running !== undefined) {
+        await running.close();
+        running = undefined;
+      }
+      try {
+        const started = await runtime.start(script, options);
+        if (started.project === null) {
+          report(this.output, started.diagnostics);
+          throw new Error('The script has errors');
+        }
+      } catch (error) {
+        watcher.watch([...reader.files, this.envFile.path]);
+        this.output.writeError(`${messageOf(error)}: the service starts again once a file changes`);
+        await runtime.close().catch(() => undefined);
+        return;
+      }
+      // The service has read every file it uses now, those of its
+      // placeholders included.
+      watcher.watch([...reader.files, this.envFile.path]);
+      running = runtime;
+      if (files !== undefined) {
+        runtime.log.info('The service restarted', { script });
+      }
+    };
+
+    await attempt();
+    const signal = await waitForSignal().signal;
+    this.output.writeLog(`Received ${signal}, stopping`);
+    watcher.close();
+    await reloads;
+    await running?.close();
     return 0;
   }
 
@@ -531,16 +641,36 @@ class TestCommand implements IRuntimeCommand {
   }
 }
 
-// Sets the variables of a .env file in the working folder, for local
-// development, that are not set already.
-function loadEnvFile(file: string): void {
-  if (!existsSync(file)) {
-    return;
+// The .env file in the working folder, for local development, which sets the
+// variables that are not set already. `tessere run --watch` loads it again
+// when it changes: the variables it set before are set from it anew, and those
+// it no longer has are unset, while those set elsewhere stay as they are.
+class EnvFile {
+  readonly path: string;
+  private set: string[] = [];
+
+  constructor(file: string) {
+    this.path = resolve(file);
   }
-  for (const [name, value] of Object.entries(parseEnv(readFileSync(file, 'utf8')))) {
-    if (process.env[name] === undefined && value !== undefined) {
-      process.env[name] = value;
+
+  load(): void {
+    if (!existsSync(this.path)) {
+      return;
     }
+    for (const [name, value] of Object.entries(parseEnv(readFileSync(this.path, 'utf8')))) {
+      if (process.env[name] === undefined && value !== undefined) {
+        process.env[name] = value;
+        this.set.push(name);
+      }
+    }
+  }
+
+  reload(): void {
+    for (const name of this.set.splice(0)) {
+      // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
+      delete process.env[name];
+    }
+    this.load();
   }
 }
 
@@ -585,13 +715,14 @@ export async function main(
 
   // A project's .env configures what runs its scripts. The export describes
   // the distribution alone, whatever folder it is made in.
+  const envFile = new EnvFile('.env');
   if (command.name !== 'components') {
-    loadEnvFile('.env');
+    envFile.load();
   }
 
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output, distribution),
-    run: new RunCommand(output, distribution, args),
+    run: new RunCommand(output, distribution, args, envFile),
     bundle: new BundleCommand(output, distribution),
     test: new TestCommand(output, distribution),
     components: new ComponentsCommand(output, distribution),
