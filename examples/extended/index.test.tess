@@ -29,6 +29,7 @@ TestSuite
     KAFKA_PASSWORD = "unused"
     AMQP_PASSWORD = "unused"
     STOCK_SERVICE_TOKEN = "unused"
+    REDIS_URL = "redis://unused"
     // A directory that doesn't exist: the filesystem listener is never
     // started, so it never looks.
     FILES_ROOT = "/tmp/tessere-tests-never-read"
@@ -624,8 +625,34 @@ TestSuite
   // what the step sends, its method, request message and metadata, and its
   // response what the service answers, the response message as body, which
   // is checked against what the GrpcConnector declares.
+  //
+  // The level is kept in Redis for a minute: here, Redis has none yet, so
+  // GET gives null, and the level the service gives is kept with SET, as
+  // JSON. A request of a RedisConnector gives its key as the step does, as
+  // a list of parts, without the connector's keyPrefix.
   Test(reads-the-stock-level)
     Mocks
+      Connector(@my-cache)
+        Call(not-kept)
+          times = 1
+          request
+            command = "GET"
+            key = ["stock", "green-tea"]
+          response
+            value = null
+        Call(kept)
+          times = 1
+          request
+            command = "SET"
+            key = ["stock", "green-tea"]
+            value
+              sku = "green-tea"
+              available = 12
+              countedAt = "2026-12-01T06:00:00Z"
+            ttl = 60_000
+            format = "json"
+          response
+            value = true
       Connector(@my-stock-service)
         Call
           times = 1
@@ -653,6 +680,12 @@ TestSuite
   // the mock's call gives it as its response, with its code and message.
   Test(a-product-the-warehouse-does-not-stock)
     Mocks
+      Connector(@my-cache)
+        Call
+          request
+            command = "GET"
+          response
+            value = null
       Connector(@my-stock-service)
         Call
           response
@@ -674,6 +707,12 @@ TestSuite
   // code for it.
   Test(the-stock-service-cannot-be-reached)
     Mocks
+      Connector(@my-cache)
+        Call
+          request
+            command = "GET"
+          response
+            value = null
       Connector(@my-stock-service)
         Call
           error
@@ -688,6 +727,33 @@ TestSuite
       outcome = "failed"
       error
         code = "GRPC_UNAVAILABLE"
+
+  // A level Redis kept is the result, and the stock service isn't called:
+  // it has no mock, so a call to it would fail the test.
+  Test(a-recent-stock-level-is-not-asked-again)
+    Mocks
+      Connector(@my-cache)
+        Call
+          times = 1
+          request
+            command = "GET"
+            key = ["stock", "green-tea"]
+            format = "json"
+          response
+            value
+              sku = "green-tea"
+              available = 11
+              countedAt = "2026-12-01T06:00:00Z"
+
+    Workflow(@stock-level)
+      params
+        sku = "green-tea"
+
+    Expect
+      result
+        sku = "green-tea"
+        available = 11
+        countedAt = "2026-12-01T06:00:00Z"
 
   // A gRPC listener: the test sends it one call, with its method, its
   // request message and its metadata, and the reply is the answer a client

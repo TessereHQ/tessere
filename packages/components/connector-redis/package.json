@@ -1,7 +1,7 @@
 {
   "name": "@tessere/connector-redis",
   "version": "0.1.0",
-  "description": "Redis connector component for Tessere.",
+  "description": "Redis connector for Tessere: one command a step, on keys whose shape the script fixes, and values that stay values.",
   "keywords": [
     "tessere",
     "microservices",
@@ -43,5 +43,9 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@redis/client": "^6.4.0",
+    "@tessere/core": "^0"
   }
 }

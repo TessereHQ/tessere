@@ -397,6 +397,8 @@ A draft of the MySQL connector, `MysqlConnector`, which works as the PostgreSQL 
 
 A draft of the MongoDB connector, `MongodbConnector`, whose documents of each operation are fixed when a script is written, and whose values MongoDB can only read as values, is in [its proposal](docs/proposals/mongodb.md).
 
+A draft of the Redis connector, `RedisConnector`, which runs one Redis command for each step, whose command and the shape of whose keys are fixed when a script is written, and whose values are only ever values, is in [its proposal](docs/proposals/redis.md), and the [connector-redis SPEC](packages/components/connector-redis/SPEC.md) says what is implemented.
+
 A draft of the Kafka connector, `KafkaConnector`, whose steps send messages to topics, each written in a step's `options` with its topic, and which writes each message once, in order, is in [the Kafka proposal](docs/proposals/kafka.md), with the Kafka listener, and the [connector-kafka SPEC](packages/components/connector-kafka/SPEC.md) says what is implemented.
 
 A draft of the AMQP connector, `AmqpConnector`, whose steps send messages to the addresses of brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, each written in a step's `options` with its address, and which completes a step once the broker has accepted each message, is in [the AMQP proposal](docs/proposals/amqp.md), with the AMQP listener, and the [connector-amqp SPEC](packages/components/connector-amqp/SPEC.md) says what is implemented.

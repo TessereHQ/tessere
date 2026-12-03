@@ -27,6 +27,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Running workflows on a schedule](#running-workflows-on-a-schedule)
 - [Working with files](#working-with-files)
 - [Working with a database](#working-with-a-database)
+- [Working with Redis](#working-with-redis)
 - [Working with Kafka](#working-with-kafka)
 - [Working with AMQP brokers](#working-with-amqp-brokers)
 - [Working with gRPC](#working-with-grpc)
@@ -100,6 +101,7 @@ Under the hood, most of the things you use in Tessere are implemented as **compo
 | `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                            | [Working with a database](#working-with-a-database)                                                    |
 | `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                               | [Working with a database](#working-with-a-database)                                                    |
 | `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                                             | [MongoDB](#mongodb)                                                                                    |
+| `@tessere/connector-redis`      | `RedisConnector`                                                                                                        | [Working with Redis](#working-with-redis)                                                              |
 | `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                                      | [Agents](#agents)                                                                                      |
 | `@tessere/model-anthropic`      | `AnthropicModel`                                                                                                        | [LLM Models](#llm-models)                                                                              |
 | `@tessere/model-openai`         | `OpenAIModel`                                                                                                           | [LLM Models](#llm-models)                                                                              |
@@ -1282,7 +1284,7 @@ The [Reference](reference.md#openapilistener) says which parts of a document the
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has ten:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has eleven:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
@@ -1291,13 +1293,14 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
 - `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
 - `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
+- `RedisConnector` runs Redis commands, on keys, counters, hashes, lists, sets, sorted sets, channels and streams ([Working with Redis](#working-with-redis)).
 - `KafkaConnector` sends messages to Kafka topics ([Working with Kafka](#working-with-kafka)).
 - `AmqpConnector` sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ ([Working with AMQP brokers](#working-with-amqp-brokers)).
 - `GrpcConnector` calls the methods of gRPC services ([Working with gRPC](#working-with-grpc)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
-> **Not available yet.** Connectors for other systems, such as Redis, are planned.
+> **Not available yet.** Connectors for other systems, such as GraphQL APIs, are planned.
 
 ### Calling an HTTP API
 
@@ -1917,6 +1920,97 @@ Where MongoDB differs from the SQL connectors:
 To try it, start the database of [examples/hello-mongodb](../examples/hello-mongodb/index.tess) with its [compose.yaml](../examples/hello-mongodb/compose.yaml), and run the example. The [Reference](reference.md#mongodbconnector) lists every operation, setting and code.
 
 > The MongoDB connector is a draft, described in [its proposal](proposals/mongodb.md).
+
+## Working with Redis
+
+[Redis](https://redis.io) keeps data in memory, by **key**: a text, a counter, or a structure, such as a **hash** of fields and values, a **list**, a **set**, a **sorted set** of members in order of their score, or a **stream** of entries. A key can expire, after its time to live. Services use it for what must be quick, or kept for a little while: carts, sessions, caches, counters, locks and leaderboards.
+
+A `RedisConnector` runs one Redis command for each step that uses it, on Redis 6.2 or later, or a server that speaks its protocol, such as Valkey. The connector names the server, and `keyPrefix` puts every key of the connector under one prefix:
+
+```text
+Config
+  redis
+    url = %env(REDIS_URL, "redis://127.0.0.1:6379")%
+    password = %secret(REDIS_PASSWORD)%
+
+RedisConnector(cache)
+  Config
+    url = {{ config.redis.url }}
+    password = {{ config.redis.password }}
+    keyPrefix = "shop:"
+```
+
+The `url` is `redis://host:6379`, or `rediss://host:6380` for TLS, with the number of a database as its path, such as `/2`. It can hold the user and password it signs in with, and is then a secret as a whole; or give `user` and `password` as settings of their own. When the service starts, the connector connects, signs in and sends `PING`, so that a server it can't reach, or a wrong password, stops the service; `verify = false` skips that.
+
+To try it, run [examples/hello-redis](../examples/hello-redis/index.tess). Its Compose file starts a Redis with a user for the service, which keeps a shop's carts, counts the products put in carts in a sorted set, and adds the orders placed to a stream.
+
+> The Redis connector is a draft, described in [its proposal](proposals/redis.md). There is no Redis listener yet: a workflow can't wait for the entries of a stream, or the messages of a channel.
+
+### Running a command
+
+A step names its command, as Redis names it, its key, and what the command takes. A customer's cart is a hash of products and their quantities, kept for a day after it last changed:
+
+```text
+ConnectorStep(add)
+  connector = @cache
+  options
+    command = "HINCRBY"
+    key = ["cart", {{ params.customer }}]
+    field = {{ params.product }}
+    by = {{ params.quantity }}
+
+ConnectorStep(keep)
+  connector = @cache
+  options
+    command = "PEXPIRE"
+    key = ["cart", {{ params.customer }}]
+    ttl = 86400000
+```
+
+The connector runs 37 commands, of strings, counters, expiry, hashes, lists, sets, sorted sets, Pub/Sub and streams, such as `GET`, `SET`, `DEL`, `INCRBY`, `HGETALL`, `HSET`, `LPUSH`, `LRANGE`, `SADD`, `ZADD`, `ZRANGE`, `PUBLISH` and `XADD`: the [Reference](reference.md#redisconnector) lists what each takes and gives. Times are milliseconds, as `ttl` is. `condition = "NX"` sets a key, or adds a member, only if it isn't there yet, and `"XX"` only if it is. No command of the connector waits for data, as `BLPOP` does, runs code, as `EVAL` does, or reaches every key or the server, as `KEYS` and `FLUSHALL` do. The command, and the options that change what it does, `condition`, `reverse`, `withScores` and `format`, are written in the script, never as an expression, and `tessere validate` checks them.
+
+**Keys.** A key is a text written in the script, as `key = "popular"`, or a list of parts, as `key = ["cart", {{ params.customer }}]`, which the connector joins with `:`, after `keyPrefix`: the key of customer `ann` is `shop:cart:ann`. Each part may be an expression, but the list is written in the script, so a key keeps its shape. In a part a run gives, `:` is written `%3A`, and `%` `%25`, so that customer `ann:orders` has the key `shop:cart:ann%3Aorders`, never one of another shape. A part is a text that isn't empty, or a number. `PUBLISH` takes a `channel`, written as a key is, without `keyPrefix`.
+
+**Values.** Each value a run gives is one argument of the command, never a key, an option or a command, so data can't change what a command does. Redis keeps text: with `format = "text"`, the default, a value is a text, a number or a boolean, and what Redis gives back is text, so a quantity kept with `HINCRBY` and read with `HGETALL` is `"2"`. With `format = "json"`, a value can be any data, which the connector writes as its JSON and reads back as the data it was:
+
+```text
+ConnectorStep(remember)
+  connector = @cache
+  options
+    command = "SET"
+    key = ["session", {{ params.session }}]
+    value = {{ params.user }}
+    ttl = 1800000
+    format = "json"
+```
+
+### What a step stores
+
+A step stores `value`, Redis's answer: a value, as `format` says; a number, for a count, a length, a counter, a time or a score; `true` or `false`, for `SET`, `PEXPIRE`, `PERSIST`, `HEXISTS` and `SISMEMBER`; a list, for `HMGET`, `LRANGE`, `SMEMBERS` and `ZRANGE`; an object, for `HGETALL`; and the id of the entry, for `XADD`. A key that isn't there gives `null`, `0` or `{}`, as Redis says, and a `SET` with `condition = "NX"` of a key that exists gives `false`: answers, not failures. That is how a workflow takes a lock, or does something once:
+
+```text
+ConnectorStep(lock)
+  connector = @cache
+  options
+    command = "SET"
+    key = ["checkout", {{ params.customer }}]
+    value = "locked"
+    ttl = 10000
+    condition = "NX"
+
+HaltStep(busy)
+  condition = {{ state.lock.value === false }}
+  resolver = {{ ({ placed: false }) }}
+```
+
+A step gets at most 1000 items, in a list or an object, or the connector's `maxItems`, and fails with `REDIS_TOO_MANY_ITEMS` beyond them.
+
+### When a command fails
+
+- **Timeouts.** Each attempt of a command may take `timeout` milliseconds, 30000 if not given, the wait for a connection included. When the connection is lost, the connector connects again by itself, and says so in the system log.
+- **Retries.** With `retryCount`, a command that failed in a way that is safe to repeat is tried again, after `retryDelay` milliseconds: one that never reached Redis, or that Redis refused while it was loading or busy, and one that only reads, after a lost connection or a timeout. A write that Redis may have run is never tried again, so that `INCRBY` doesn't count twice.
+- **`readOnly`** refuses every command that writes, before anything is sent. Give the service's user only the keys and commands it needs too, with Redis's ACLs, as the Compose file of `hello-redis` does.
+- **Error codes** start with `REDIS_`, such as `REDIS_WRONG_TYPE` for a key that holds another type, and give Redis's word for the error, such as `WRONGTYPE`, as `redisError`. No key or value is ever in a message or an event.
 
 ## Working with Kafka
 
@@ -2864,6 +2958,7 @@ With `OTEL_TRACES_EXPORTER=console`, the spans are written to stdout instead, am
 | A call to a model                                | `chat <model>`, with the tokens it used                                                  |
 | A call to an HTTP API                            | Its method, `GET`, for each attempt                                                      |
 | A statement or a MongoDB operation               | Its operation and the query's id, `SELECT order-by-id`, or its collection, `find orders` |
+| A Redis command                                  | The command, `HGETALL`, for each attempt                                                 |
 | A call to an MCP server                          | `tools/call <tool>`, or `tools/list`                                                     |
 
 A span that failed says so, with the error's code. A request answered with a 5xx fails its span; one answered with a 4xx doesn't, since the fault is the client's. A skipped step has no span.

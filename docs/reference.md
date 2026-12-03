@@ -968,6 +968,7 @@ In the tables, **Expression** says whether a value can be an expression, and whe
 | [Query](#query)                                                                                                              | `@tessere/connector-postgres`, `@tessere/connector-mysql` | `PostgresConnector.Queries`, `MysqlConnector.Queries`                                 | Required                                                       |
 | [MongodbConnector](#mongodbconnector)                                                                                        | `@tessere/connector-mongodb`                              | `Project`                                                                             | Required                                                       |
 | [Query](#queries-of-a-mongodbconnector)                                                                                      | `@tessere/connector-mongodb`                              | `MongodbConnector.Queries`                                                            | Required                                                       |
+| [RedisConnector](#redisconnector)                                                                                            | `@tessere/connector-redis`                                | `Project`                                                                             | Required                                                       |
 | [KafkaConnector](#kafkaconnector)                                                                                            | `@tessere/connector-kafka`                                | `Project`                                                                             | Required                                                       |
 | [AmqpConnector](#amqpconnector)                                                                                              | `@tessere/connector-amqp`                                 | `Project`                                                                             | Required                                                       |
 | [GrpcConnector](#grpcconnector)                                                                                              | `@tessere/connector-grpc`                                 | `Project`                                                                             | Required                                                       |
@@ -1012,16 +1013,16 @@ The root block of every script. It holds the service's configuration, its app lo
 | `authors`     | List of objects, each with `name`, required, and `email`, an email address |          | —          |
 | `license`     | String                                                                     |          | —          |
 
-| Block          | What it is                                                                                                                                                                                                                                                              | Required          |
-| -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
-| `Config`       | The project's [Config](#config)                                                                                                                                                                                                                                         |                   |
-| `Logger`       | The app log's settings, a [Logger](#logger)                                                                                                                                                                                                                             |                   |
-| A model        | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel) or [BedrockModel](#bedrockmodel)                                                                                                                                                                         |                   |
-| A connector    | [HttpConnector](#httpconnector), [OpenApiConnector](#openapiconnector), [McpConnector](#mcpconnector), [FilesystemConnector](#filesystemconnector), [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector) or [MongodbConnector](#mongodbconnector) |                   |
-| A listener     | [HttpListener](#httplistener), [OpenApiListener](#openapilistener), [McpListener](#mcplistener), [ScheduleListener](#schedulelistener) or [FilesystemListener](#filesystemlistener)                                                                                     | Yes, at least one |
-| An agent       | [Agent](#agent)                                                                                                                                                                                                                                                         |                   |
-| A workflow     | [Workflow](#workflow)                                                                                                                                                                                                                                                   |                   |
-| A named schema | `Schema(name)` ([Named schemas](#named-schemas))                                                                                                                                                                                                                        |                   |
+| Block          | What it is                                                                                                                                                                                                                                                                                                                                                                                                      | Required          |
+| -------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------- |
+| `Config`       | The project's [Config](#config)                                                                                                                                                                                                                                                                                                                                                                                 |                   |
+| `Logger`       | The app log's settings, a [Logger](#logger)                                                                                                                                                                                                                                                                                                                                                                     |                   |
+| A model        | [AnthropicModel](#anthropicmodel), [OpenAIModel](#openaimodel) or [BedrockModel](#bedrockmodel)                                                                                                                                                                                                                                                                                                                 |                   |
+| A connector    | [HttpConnector](#httpconnector), [OpenApiConnector](#openapiconnector), [McpConnector](#mcpconnector), [FilesystemConnector](#filesystemconnector), [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector), [MongodbConnector](#mongodbconnector), [RedisConnector](#redisconnector), [KafkaConnector](#kafkaconnector), [AmqpConnector](#amqpconnector) or [GrpcConnector](#grpcconnector) |                   |
+| A listener     | [HttpListener](#httplistener), [OpenApiListener](#openapilistener), [McpListener](#mcplistener), [ScheduleListener](#schedulelistener) or [FilesystemListener](#filesystemlistener)                                                                                                                                                                                                                             | Yes, at least one |
+| An agent       | [Agent](#agent)                                                                                                                                                                                                                                                                                                                                                                                                 |                   |
+| A workflow     | [Workflow](#workflow)                                                                                                                                                                                                                                                                                                                                                                                           |                   |
+| A named schema | `Schema(name)` ([Named schemas](#named-schemas))                                                                                                                                                                                                                                                                                                                                                                |                   |
 
 `version` is a string, so quote it: `version = "1.4.0"`. An author's `email` is checked when the service starts, not by `tessere validate`. The attributes describe the project: `title` appears as `project` in the system log when the service starts and stops, and nothing else reads them. The listeners start in the order they are written.
 
@@ -2890,6 +2891,134 @@ An operation that the [ConnectorSteps](#connectorstep) of its [MongodbConnector]
 
 A query that can't be read, such as one that gives a document its operation doesn't take, or a parameter where a name must be, stops the service from starting, naming the query and the place in it.
 
+### RedisConnector
+
+Runs one Redis command, of Redis 6.2 or later or a server that speaks its protocol, such as Valkey, for each [ConnectorStep](#connectorstep) that refers to it. It takes an id. A draft, described in [the proposal](proposals/redis.md). [Manifest](../packages/components/connector-redis/manifest.yaml)
+
+| Attribute     | Value  | Expression |
+| ------------- | ------ | ---------- |
+| `description` | String | —          |
+
+| Entry    | Holds                           | Required |
+| -------- | ------------------------------- | -------- |
+| `Config` | The connector's settings, below | Yes      |
+
+`Config`:
+
+| Attribute    | Value                                                                                                                                                  | Required | Default | Expression |
+| ------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------ | -------- | ------- | ---------- |
+| `url`        | Where Redis is, `redis://host:6379`, or `rediss://host:6380` for TLS, with a user and password, percent-encoded, and the number of a database, as `/2` | Yes      |         | At start   |
+| `user`       | The user it signs in as, of Redis's ACLs, when the url doesn't say                                                                                     |          |         | At start   |
+| `password`   | Its password, or Redis's `requirepass` alone, from a secret: `%secret(NAME)%` in [Config](#config), read as `{{ config.name }}`                        |          |         | At start   |
+| `database`   | The number of the database, 0 or more, when the url doesn't say                                                                                        |          | `0`     | At start   |
+| `tlsCa`      | The certificate of the authority to trust, in PEM, such as `%file("ca.pem")%`, for a `rediss://` url                                                   |          |         | At start   |
+| `keyPrefix`  | A text before every key, such as `shop:`; never before a channel                                                                                       |          |         | At start   |
+| `readOnly`   | Boolean: whether the connector refuses every command that writes                                                                                       |          | `false` | At start   |
+| `timeout`    | Milliseconds an attempt of a command may take, 1 or more, the wait for a connection included; and connecting, when the service starts                  |          | `30000` | At start   |
+| `maxItems`   | Items a step may get, in a list or an object, 1 or more                                                                                                |          | `1000`  | At start   |
+| `retryCount` | How many times a command that failed in a way that is safe to repeat is tried again, 0 or more                                                         |          | `0`     | At start   |
+| `retryDelay` | Milliseconds to wait before each retry, 0 or more                                                                                                      |          | `0`     | At start   |
+| `verify`     | Boolean: whether it connects, signs in and sends `PING` when the service starts                                                                        |          | `true`  | At start   |
+
+The service doesn't start with a url that isn't `redis://` or `rediss://` with a host; one with options after `?`, or a fragment; one whose path isn't the number of a database; a user or a password in the url beside `user` or `password`; a database in the url beside `database`; or a `tlsCa` without `rediss://`. With `verify`, it doesn't start either when Redis can't be reached within `timeout`, or refuses the user. Its errors never show the url, which can hold a password.
+
+A [ConnectorStep](#connectorstep)'s `options`:
+
+| Field           | Value                                                                                                                         | Expression          |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------- | ------------------- |
+| `command`       | One of the commands below, as Redis names it. Required                                                                        | —                   |
+| `key`           | The key: a text, as `"popular"`, or a list of parts, as `["cart", {{ params.customer }}]`, which the connector joins with `:` | Each part of a list |
+| `channel`       | The channel of `PUBLISH`, written as a key is, without `keyPrefix`                                                            | Each part of a list |
+| `value`         | A value, as `format` writes it                                                                                                | Per step            |
+| `values`        | A list of values, at least one                                                                                                | Per step            |
+| `field`         | The name of a field of a hash, a text or a number                                                                             | Per step            |
+| `fields`        | A list of the names of fields, for `HMGET` and `HDEL`; an object of fields and their values, for `HSET` and `XADD`            | Per step            |
+| `members`       | The members of `ZADD`, a list of objects, each with its `value` and `score`                                                   | Per step            |
+| `ttl`           | Milliseconds the key lives, a whole number, 1 or more                                                                         | Per step            |
+| `condition`     | `NX`, to set a key, or add a member, only if it isn't there yet; `XX`, only if it is                                          | —                   |
+| `by`            | How much to add, 1 if not given; a whole number for `INCRBY` and `HINCRBY`                                                    | Per step            |
+| `count`         | How many `LPOP` and `RPOP` take, or the most `ZRANGE` gives by score, 1 or more                                               | Per step            |
+| `start`, `stop` | Where `LRANGE`, `LTRIM` and `ZRANGE` start and stop, both included, counted from 0, or from the end with -1                   | Per step            |
+| `min`, `max`    | The lowest and the highest score `ZRANGE` gives, both included                                                                | Per step            |
+| `offset`        | How many members `ZRANGE` skips, by score, 0 if not given                                                                     | Per step            |
+| `reverse`       | Boolean: whether `ZRANGE` takes the members from the highest score                                                            | —                   |
+| `withScores`    | Boolean: whether `ZRANGE` gives each member with its score                                                                    | —                   |
+| `maxLength`     | The entries `XADD` keeps the stream to, about, as `MAXLEN ~` does, 1 or more                                                  | Per step            |
+| `format`        | `text`, the default, or `json`                                                                                                | —                   |
+
+`options` give exactly one of `key` and `channel`, and at most one of `value`, `values`, `members`, `field` and `fields`. `tessere validate` refuses a `command`, `condition`, `reverse`, `withScores` or `format` that is an expression, with `DSL_NOT_ALLOWED`, as it does a key written as an expression, as `{{ ["cart", params.id] }}`, or as a text with one in it, as `"cart:{{ params.id }}"`; and a part of a key, written in the script, that is empty or holds `:` or `%`, with `DSL_INVALID_VALUE`. A field the command doesn't take, and one it needs that a step doesn't give, fail the step with `REDIS_INVALID_REQUEST`, before anything is sent.
+
+The commands, what each takes besides its `key`, or `channel`, and the `value` the step stores:
+
+| Command       | Takes                                                                              | Gives                                                                  | Writes |
+| ------------- | ---------------------------------------------------------------------------------- | ---------------------------------------------------------------------- | ------ |
+| `GET`         |                                                                                    | The value, or `null`                                                   |        |
+| `SET`         | `value`; `ttl`, `condition`                                                        | `true`, or `false` when `condition` isn't met                          | Yes    |
+| `DEL`         |                                                                                    | `1` when the key was removed, else `0`                                 | Yes    |
+| `EXISTS`      |                                                                                    | `1` when the key exists, else `0`                                      |        |
+| `PEXPIRE`     | `ttl`                                                                              | `true`, or `false` when there is no key                                | Yes    |
+| `PERSIST`     |                                                                                    | `true` when the key had a `ttl`, which it no longer has                | Yes    |
+| `PTTL`        |                                                                                    | Milliseconds left; `-1` for a key without a `ttl`, `-2` for no key     |        |
+| `INCRBY`      | `by`                                                                               | The new value                                                          | Yes    |
+| `INCRBYFLOAT` | `by`                                                                               | The new value                                                          | Yes    |
+| `HGET`        | `field`                                                                            | The field's value, or `null`                                           |        |
+| `HMGET`       | `fields`, a list of names                                                          | Their values, in order, `null` for a field that isn't there            |        |
+| `HGETALL`     |                                                                                    | An object of the fields and their values, `{}` when there is no key    |        |
+| `HSET`        | `fields`, an object of names and values                                            | How many fields it added                                               | Yes    |
+| `HDEL`        | `fields`, a list of names                                                          | How many fields it removed                                             | Yes    |
+| `HEXISTS`     | `field`                                                                            | `true` or `false`                                                      |        |
+| `HINCRBY`     | `field`; `by`                                                                      | The field's new value                                                  | Yes    |
+| `HLEN`        |                                                                                    | How many fields                                                        |        |
+| `LPUSH`       | `values`                                                                           | The list's length                                                      | Yes    |
+| `RPUSH`       | `values`                                                                           | The list's length                                                      | Yes    |
+| `LPOP`        | `count`                                                                            | The value, or `null`; with `count`, a list of up to `count`, or `null` | Yes    |
+| `RPOP`        | `count`                                                                            | As `LPOP`, from the end                                                | Yes    |
+| `LRANGE`      | `start`, `0`, and `stop`, `-1`, if not given                                       | The values from `start` to `stop`                                      |        |
+| `LTRIM`       | `start`, `stop`, both required                                                     | `true`                                                                 | Yes    |
+| `LLEN`        |                                                                                    | The list's length                                                      |        |
+| `SADD`        | `values`                                                                           | How many it added                                                      | Yes    |
+| `SREM`        | `values`                                                                           | How many it removed                                                    | Yes    |
+| `SISMEMBER`   | `value`                                                                            | `true` or `false`                                                      |        |
+| `SMEMBERS`    |                                                                                    | The members, in no order                                               |        |
+| `SCARD`       |                                                                                    | How many members                                                       |        |
+| `ZADD`        | `members`; `condition`                                                             | How many it added                                                      | Yes    |
+| `ZINCRBY`     | `value`; `by`                                                                      | The member's new score                                                 | Yes    |
+| `ZSCORE`      | `value`                                                                            | The member's score, or `null`                                          |        |
+| `ZREM`        | `values`                                                                           | How many it removed                                                    | Yes    |
+| `ZRANGE`      | `start` and `stop`, or `min`, `max`, `offset` and `count`; `reverse`, `withScores` | The members in order of score; with `withScores`, `{ value, score }`   |        |
+| `ZCARD`       |                                                                                    | How many members                                                       |        |
+| `PUBLISH`     | `value`, to its `channel`                                                          | How many subscribers received it                                       | Yes    |
+| `XADD`        | `fields`, an object of names and values; `maxLength`                               | The new entry's id, such as `1764770400000-0`                          | Yes    |
+
+- **Keys.** A text is sent as it is, after `keyPrefix`. A list is of at least one part, each a text that isn't empty, or a finite number, written as its JSON, and the connector joins them with `:`, after `keyPrefix`. In each part, `%` is written `%25` and `:` is written `%3A`, so that a part a run gives can't add a part of its own: customer `ann:orders` has the key `cart:ann%3Aorders`, never `cart:ann:orders`. A part of another kind fails the step with `REDIS_INVALID_VALUE`, naming it by its place, from 1.
+- **Values.** Each is one argument of the command, never a key, an option or a command. With `format = "text"`, a value is a text, sent as it is, or a number or a boolean, sent as its JSON; anything else fails with `REDIS_INVALID_VALUE`. With `format = "json"`, a value is any JSON data, sent as its JSON. `format` applies to `value`, `values`, the members' values, the values of `fields`, and what Redis gives back: as text, or with `json` as the data the JSON is; a value Redis holds that isn't JSON fails with `REDIS_INVALID_VALUE`. It never applies to keys, names of fields, scores or the numbers of a command.
+- **Numbers.** A count, a length, a counter, a time or a score is a number. A whole number beyond 2^53, which JSON can't hold exactly, and a score that isn't finite, such as `inf`, fail with `REDIS_INVALID_VALUE`; for a command that writes, the message says that Redis ran it.
+- **`ZRANGE`** takes members by their place, from `start` to `stop`; or, with any of `min`, `max`, `offset` and `count`, by score, from `min` to `max`, `-inf` and `+inf` if not given, skipping `offset` and taking at most `count`. Giving `start` or `stop` with one of those fails with `REDIS_INVALID_REQUEST`. `reverse` takes them from the highest score.
+- **At most `maxItems` items.** A list or an object of more fails with `REDIS_TOO_MANY_ITEMS`. `LPOP` and `RPOP`, which take what they give, refuse a `count` of more before anything is sent, and `ZRANGE` by score asks for no more than `maxItems + 1` when it gives no `count`.
+- **`readOnly`** refuses every command that writes, as the table says, `PUBLISH` among them, before anything is sent, with `REDIS_READ_ONLY`.
+- **One connection.** Commands go over one connection, one after another, and Redis runs each whole, so a step's command is all or nothing; two steps are two commands, and another client's can come between them. When the connection is lost, the connector connects again, after 50 milliseconds, then twice as long each time, up to 2 seconds, and writes to the system log when it lost it, at `warn`, and when it is back, at `info`.
+- **Timeouts.** An attempt that hasn't been sent within `timeout`, while there is no connection, fails with `REDIS_CONNECTION`, and one behind other commands with `REDIS_TIMEOUT`; one sent without a reply within `timeout` fails with `REDIS_TIMEOUT`, and Redis may have run it.
+- **Retries.** With `retryCount`, a command is tried again only when it can't have changed anything: when it wasn't sent; when Redis refused it with `LOADING`, `BUSY`, `TRYAGAIN` or `MASTERDOWN`; and, for a command that only reads, after a timeout or a lost connection. Each retry emits `call.retried`, and waits `retryDelay` first.
+- **Not commands of the connector**: those that block, such as `BLPOP` and `XREAD`; `MULTI`, `EVAL` and `FUNCTION`; and those that reach every key or the server, such as `KEYS`, `SCAN`, `FLUSHALL` and `CONFIG`.
+
+A step that fails has one of these error codes:
+
+| Code                    | When                                                                                                                                               |
+| ----------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `REDIS_INVALID_REQUEST` | The command doesn't take a field, or needs one a step doesn't give; or a number, a `condition` or a flag isn't of its kind, such as a `ttl` of 0   |
+| `REDIS_INVALID_VALUE`   | A part of a key, a field's name or a value can't be written, as an object with `format = "text"`; or a value or a number Redis gives can't be read |
+| `REDIS_READ_ONLY`       | A command that writes, on a `readOnly` connector                                                                                                   |
+| `REDIS_WRONG_TYPE`      | The key holds another type, such as a hash for `GET`: Redis's `WRONGTYPE`                                                                          |
+| `REDIS_PERMISSION`      | The user may not run the command, or reach the key: Redis's `NOPERM`, `NOAUTH` or `WRONGPASS`                                                      |
+| `REDIS_CONNECTION`      | There was no connection to Redis within `timeout`, the connection was lost before the reply, or the connector is closed                            |
+| `REDIS_TIMEOUT`         | The attempt took longer than `timeout`                                                                                                             |
+| `REDIS_TOO_MANY_ITEMS`  | Redis gave more than `maxItems` items, or `count` asks `LPOP` or `RPOP` for more                                                                   |
+| `REDIS_ERROR`           | Anything else, such as Redis's `OOM`                                                                                                               |
+
+The error gives the command, as `command`, and the first word of Redis's error, such as `WRONGTYPE`, as `redisError`. It never gives a key, a field or a value: every quoted text in Redis's messages, and the client's, is written `'…'` or `"…"`. A workflow can't catch a step that fails, so a key that isn't there gives `null`, `0` or `{}`, and a `SET` whose `condition` isn't met `false`.
+
+Its events are in [RedisConnector events](#redisconnector-events).
+
 ### KafkaConnector
 
 Sends messages to the topics of an [Apache Kafka](https://kafka.apache.org) cluster, for the [ConnectorSteps](#connectorstep) that refer to it. It takes an id. A draft, described in [the proposal](proposals/kafka.md). [Manifest](../packages/components/connector-kafka/manifest.yaml)
@@ -3853,10 +3982,11 @@ A step gives its connector's request in `options`, and only there. Each connecto
 | [PostgresConnector](#postgresconnector)     | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`                                                               |
 | [MysqlConnector](#mysqlconnector)           | `query` or `sql`; `params`                                                                                                                                                | `rows`, `rowCount`, `row`, `insertId`                                                   |
 | [MongodbConnector](#mongodbconnector)       | `query`, or `collection`, `operation` and its documents; `params`                                                                                                         | `documents`, `document`, `count`, `insertedIds`, `insertedId`                           |
+| [RedisConnector](#redisconnector)           | `command`; `key` or `channel`; what the command takes, such as `value`, `fields`, `ttl` or `condition`; `format`                                                          | `value`                                                                                 |
 | [KafkaConnector](#kafkaconnector)           | `topic`; `value`, or `messages`; `key`, `headers`, `partition`, `format`, `keyFormat`                                                                                     | `topic`, `partition`, `offset`, `messages`                                              |
 | [AmqpConnector](#amqpconnector)             | `address`; `value`, or `messages`; `format`, `contentType`, `messageId`, `correlationId`, `subject`, `replyTo`, `properties`, `annotations`, `durable`, `priority`, `ttl` | `address`, `messageId`, `messages`                                                      |
 
-Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a KafkaConnector's and an AmqpConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not.
+Every field of an HttpConnector's, an McpConnector's, a FilesystemConnector's, a KafkaConnector's and an AmqpConnector's may be an expression; the `operationId`, `method` and `path` of an OpenApiConnector's, the SQL of the two SQL connectors, and the documents of a MongodbConnector, may not. A RedisConnector's values, and each part of a key written as a list, may be; its `command`, `condition`, `reverse`, `withScores` and `format`, and a key written as a text, may not.
 
 ### LogStep
 
@@ -5177,7 +5307,6 @@ These packages declare blocks, but don't work yet, and the Standard Distribution
 | `@tessere/listener-postgres` | `PostgresListener` |
 | `@tessere/listener-mongodb`  | `MongodbListener`  |
 | `@tessere/connector-graphql` | `GraphqlConnector` |
-| `@tessere/connector-redis`   | `RedisConnector`   |
 | `@tessere/sink-splunk`       | `SplunkSink`       |
 
 ## Log records
@@ -5510,6 +5639,16 @@ One for each operation and retry. None holds the value of a parameter or a docum
 | `call.retried`    | `info`  | An operation failed in a way that is safe to repeat, and is tried again | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | `warn`  | An operation failed                                                     | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+### RedisConnector events
+
+One for each step's command, and each retry. Each names the command, which is part of the script; none holds a key, a field or a value, which can hold data.
+
+| Event            | Level   | When                                                                 | Data                                                                                               |
+| ---------------- | ------- | -------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------- |
+| `call.completed` | `debug` | A command ran                                                        | `command`, `duration`                                                                              |
+| `call.retried`   | `info`  | A command failed in a way that is safe to repeat, and is tried again | `command`, `attempt`, from 1, `redisError`: Redis's word for the error, such as `LOADING`; `error` |
+| `call.failed`    | `warn`  | A command failed, or took longer than `timeout`                      | `command`, `code`, `redisError`, `error`, `duration`                                               |
+
 ### KafkaConnector events
 
 One for each step that sends. None holds a key, a value or a header.
@@ -5581,6 +5720,7 @@ A value that can't be used, such as a sampler the service doesn't have, is writt
 | [McpConnector](#mcpconnector)                                                                 | Each attempt, `tools/call <tool>` or `tools/list`                                                                        | Client   |
 | [PostgresConnector](#postgresconnector), [MysqlConnector](#mysqlconnector)                    | Each attempt of a statement, its operation and the query's id, `SELECT order-by-id`                                      | Client   |
 | [MongodbConnector](#mongodbconnector)                                                         | Each attempt of an operation, with its collection, `find orders`                                                         | Client   |
+| [RedisConnector](#redisconnector)                                                             | Each attempt of a command, named for it, `HGETALL`, with the database's number, never a key                              | Client   |
 | [FilesystemConnector](#filesystemconnector)                                                   | Each operation, `fs <operation>`                                                                                         | Internal |
 | [KafkaConnector](#kafkaconnector)                                                             | Each step's send, `send <topic>`                                                                                         | Producer |
 | [AmqpConnector](#amqpconnector)                                                               | Each step's send, `send <address>`                                                                                       | Producer |
@@ -5590,23 +5730,23 @@ Every span carries `tessere.component.type` and, for a block with an id, `tesser
 
 ### Metrics
 
-| Metric                                                                  | What it measures                                                                                | Unit                        |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------- | --------------------------- |
-| `http.server.request.duration`                                          | Requests to an HTTP or OpenAPI listener                                                         | `s`                         |
-| `http.server.active_requests`                                           | Requests in progress                                                                            | `{request}`                 |
-| `http.client.request.duration`                                          | Attempts of an HttpConnector's or an OpenApiConnector's calls                                   | `s`                         |
-| `mcp.server.operation.duration`, `mcp.client.operation.duration`        | Requests to an McpListener, and an McpConnector's attempts                                      | `s`                         |
-| `db.client.operation.duration`                                          | Attempts of a PostgresConnector's, a MysqlConnector's or a MongodbConnector's operations        | `s`                         |
-| `db.client.connection.wait_time`                                        | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool | `s`                         |
-| `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one               | `{connection}`, `{request}` |
-| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                 | `s`, `{token}`              |
-| `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                          | `s`                         |
-| `tessere.agent.duration`                                                | Runs of an agent                                                                                | `s`                         |
-| `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                              | `s`                         |
-| `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                 | `s`                         |
-| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                      | `s`, `{message}`            |
-| `rpc.server.call.duration`, `rpc.client.call.duration`                  | Calls to a GrpcListener, and a GrpcConnector's attempts, with their status                      | `s`                         |
-| `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed         | `{run}`                     |
+| Metric                                                                  | What it measures                                                                                             | Unit                        |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------ | --------------------------- |
+| `http.server.request.duration`                                          | Requests to an HTTP or OpenAPI listener                                                                      | `s`                         |
+| `http.server.active_requests`                                           | Requests in progress                                                                                         | `{request}`                 |
+| `http.client.request.duration`                                          | Attempts of an HttpConnector's or an OpenApiConnector's calls                                                | `s`                         |
+| `mcp.server.operation.duration`, `mcp.client.operation.duration`        | Requests to an McpListener, and an McpConnector's attempts                                                   | `s`                         |
+| `db.client.operation.duration`                                          | Attempts of a PostgresConnector's, a MysqlConnector's, a MongodbConnector's or a RedisConnector's operations | `s`                         |
+| `db.client.connection.wait_time`                                        | The time an attempt waited for a connection of a PostgresConnector's or a MysqlConnector's pool              | `s`                         |
+| `db.client.connection.count`, `db.client.connection.pending_requests`   | A PostgresConnector's connections, idle or used, and the requests waiting for one                            | `{connection}`, `{request}` |
+| `gen_ai.client.operation.duration`, `gen_ai.client.token.usage`         | Calls to a model, and the tokens they used, as input and output                                              | `s`, `{token}`              |
+| `tessere.workflow.duration`                                             | Runs of a workflow, with their outcome                                                                       | `s`                         |
+| `tessere.agent.duration`                                                | Runs of an agent                                                                                             | `s`                         |
+| `tessere.listener.run.duration`                                         | Runs of a ScheduleListener or a FilesystemListener                                                           | `s`                         |
+| `messaging.process.duration`                                            | Messages a KafkaListener's or an AmqpListener's routes took, with their outcome                              | `s`                         |
+| `messaging.client.operation.duration`, `messaging.client.sent.messages` | A KafkaConnector's or an AmqpConnector's sends, and the messages they sent                                   | `s`, `{message}`            |
+| `rpc.server.call.duration`, `rpc.client.call.duration`                  | Calls to a GrpcListener, and a GrpcConnector's attempts, with their status                                   | `s`                         |
+| `tessere.schedule.runs.skipped`                                         | Times a schedule was due and didn't run, because a run was still going or it was missed                      | `{run}`                     |
 
 Durations are measured in milliseconds, as everything in Tessere is, and exported in seconds, as OpenTelemetry's conventions measure them. A metric's attributes are few, so that its series stay few: ids of the script's blocks, methods, routes, topics, addresses, status codes and outcomes, never a session or a value of a request.
 

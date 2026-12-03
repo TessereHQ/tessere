@@ -10,8 +10,9 @@
  * packages built. It accepts no arguments. Each directory in `examples/` must hold its script at
  * `index.tess` or `src/index.tess`, or else be an example in TypeScript, which wires the
  * components up in code and has a `tsconfig.json`: it is type-checked with `tsc -p` against the
- * built packages' declarations, and any error fails the check. The docs' script is
- * `docs/index.tess`. A script runs on the
+ * built packages' declarations, and any error fails the check. A directory whose name starts with
+ * a dot, such as `.vscode` or `.claude`, is an editor's or another tool's, not an example, and is
+ * left out. The docs' script is `docs/index.tess`. A script runs on the
  * distribution whose `services.yaml` is in its example's directory, if there is one, and on the
  * Standard Distribution, `packages/tessere/services.yaml`, otherwise. Any diagnostic, a warning
  * included, fails the check. An example with test files, `*.test.tess`, has them run too, as
@@ -41,7 +42,8 @@ function examples() {
   const typescript = [];
   const folder = join(root, 'examples');
   for (const entry of readdirSync(folder, { withFileTypes: true })) {
-    if (!entry.isDirectory()) {
+    // A tool's directory, such as .vscode, isn't an example.
+    if (!entry.isDirectory() || entry.name.startsWith('.')) {
       continue;
     }
     const dir = join(folder, entry.name);

@@ -1,0 +1,352 @@
+/*
+The smallest service with Redis: a shop's carts, which Redis keeps for a day
+after they last change, the products put in carts most, and a stream of the
+orders placed, through a RedisConnector.
+
+Start Redis with Docker Compose:
+  docker compose -f examples/hello-redis/compose.yaml up -d --wait
+
+Then run the service. When it starts, the connector connects to Redis and
+signs in, so a wrong password stops it from starting:
+  REDIS_PASSWORD=hello tessere run --script examples/hello-redis/index.tess
+
+To stop Redis, and remove its data, use:
+  docker compose -f examples/hello-redis/compose.yaml down -v
+
+And try it, or use the RESTClient script in this directory:
+  curl -X POST localhost:8080/carts/ann/items -H 'content-type: application/json' -d '{"product": "green-tea", "quantity": 2}'
+  curl localhost:8080/carts/ann
+  curl -X POST localhost:8080/carts/ann/checkout
+  curl localhost:8080/popular
+
+The orders placed stay in a stream, for whoever reads them later, such as a
+service that ships them. Read them with redis-cli, signed in as the service:
+  docker compose -f examples/hello-redis/compose.yaml exec redis redis-cli --user shop --pass hello --no-auth-warning XRANGE shop:orders - +
+
+The service signs in as shop, which may reach only the keys that start with
+shop:, and may not run the commands that reach every key or the server
+itself, such as KEYS and FLUSHALL (compose.yaml). index.test.tess tests it,
+without Redis: tessere test --path examples/hello-redis
+*/
+Project
+  title = "Hello, Redis"
+
+  Config
+    port = %env(PORT, "8080")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // Where Redis is, by default the one compose.yaml starts, and the user
+    // the service signs in as. The password is a secret: it is read from
+    // the environment, and never logged.
+    redis
+      url = %env(REDIS_URL, "redis://127.0.0.1:6379")%
+      user = %env(REDIS_USER, "shop")%
+      password = %secret(REDIS_PASSWORD)%
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listener, the workflows and the connector do. At debug, each command
+  // the connector runs, without its keys or values.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Runs one Redis command for each step that uses it. The command, and
+  // the shape of each key, are written in the script; a value a run gives
+  // is only ever a value. A key is a text, or a list of parts that the
+  // connector joins with ":", after keyPrefix: ["cart", {{ params.customer }}]
+  // is the key shop:cart:ann for ann. A part a run gives can't add a part
+  // of its own, since a ":" in it is written %3A, so a customer can't reach
+  // a key of another shape.
+  RedisConnector(shop)
+    description = "The shop's carts, its popular products, and its orders"
+
+    Config
+      url = {{ config.redis.url }}
+      user = {{ config.redis.user }}
+      password = {{ config.redis.password }}
+      keyPrefix = "shop:"
+      // A command may take 2 seconds. One that only reads, or that never
+      // reached Redis, is tried up to twice more; a write that Redis may
+      // have run is not, so that a product isn't added twice.
+      timeout = 2000
+      retryCount = 2
+      retryDelay = 100
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    // What a client may send is checked here, before a workflow runs: a
+    // request that doesn't fit is the client's mistake, answered with 400.
+    // The connector would keep any customer's id apart: these limits are
+    // the shop's own.
+    Validators
+      Validator(customer)
+        Path
+          customer: string
+            pattern = "[A-Za-z0-9_-]{1,64}"
+
+        Responder
+          body
+            message = "A customer's id is 1 to 64 letters, digits, - or _"
+
+    Routes
+      Route(cart)
+        method = "GET"
+        path = "/carts/{customer}"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Workflow(@get-cart)
+              params
+                customer = {{ request.params.customer }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+      Route(add-item)
+        method = "POST"
+        path = "/carts/{customer}/items"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+              Validator
+                Body
+                  product: string
+                    pattern = "[a-z0-9-]{1,40}"
+                  quantity: integer
+                    minimum = -99
+                    maximum = 99
+
+                Responder
+                  body
+                    message = "An item has a product, such as green-tea, and a quantity from -99 to 99"
+                    errors = {{ errors }}
+
+            Workflow(@add-item)
+              params
+                customer = {{ request.params.customer }}
+                product = {{ request.body?.product }}
+                quantity = {{ request.body?.quantity }}
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+      Route(checkout)
+        method = "POST"
+        path = "/carts/{customer}/checkout"
+
+        Handlers
+          Handler
+            Validators
+              Validator(@customer)
+
+            Workflow(@checkout)
+              params
+                customer = {{ request.params.customer }}
+
+            Responders
+              Responder(placed)
+                condition = {{ workflow.placed }}
+                statusCode = 201
+                body
+                  order = {{ workflow.order }}
+              Responder(busy)
+                condition = {{ workflow.reason === "busy" }}
+                statusCode = 409
+                body
+                  message = "The cart is being checked out"
+              Responder(empty)
+                statusCode = 409
+                body
+                  message = "The cart is empty"
+
+      Route(popular)
+        method = "GET"
+        path = "/popular"
+
+        Handlers
+          Handler
+            Workflow(@popular)
+
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  Workflow(get-cart)
+    description = "What is in a customer's cart"
+
+    Params
+      customer: string
+
+    Result
+      items: map(integer)
+
+      // Redis keeps text, so HGETALL gives each quantity as a text, such
+      // as "2", which the result makes a number again. A cart that isn't
+      // there, since nobody filled it or it expired, is {}.
+      resolver = {{ ({ items: Object.fromEntries(Object.entries(state.cart.value).map(([product, quantity]) => [product, Number(quantity)])) }) }}
+
+    Steps
+      // A cart is a hash: its fields are the products, and their values
+      // the quantities.
+      ConnectorStep(cart)
+        connector = @shop
+        options
+          command = "HGETALL"
+          key = ["cart", {{ params.customer }}]
+
+  Workflow(add-item)
+    description = "Adds a product to a customer's cart, or with a negative quantity takes some out"
+
+    Params
+      customer: string
+      product: string
+      quantity: integer
+
+    Result
+      product: string
+      quantity: integer
+
+      resolver = {{ ({ product: params.product, quantity: Math.max(state.added.value, 0) }) }}
+
+    Steps
+      // HINCRBY adds to a product's quantity, from 0 for a product, or a
+      // cart, that isn't there yet, and gives the new quantity. The
+      // product's id is data: the name of a field of the hash, never a key.
+      ConnectorStep(added)
+        connector = @shop
+        options
+          command = "HINCRBY"
+          key = ["cart", {{ params.customer }}]
+          field = {{ params.product }}
+          by = {{ params.quantity }}
+
+      // A product taken out down to 0, or below, leaves the cart.
+      ConnectorStep(removed)
+        condition = {{ state.added.value <= 0 }}
+        connector = @shop
+        options
+          command = "HDEL"
+          key = ["cart", {{ params.customer }}]
+          fields = {{ [params.product] }}
+
+      // The cart is kept for a day after it last changed: PEXPIRE gives it
+      // its time to live again, in milliseconds. Redis removes it then.
+      ConnectorStep(kept)
+        connector = @shop
+        options
+          command = "PEXPIRE"
+          key = ["cart", {{ params.customer }}]
+          ttl = 86400000
+
+      // How many of each product were put in carts, in the sorted set
+      // popular, which keeps its members in order of their score.
+      ConnectorStep(counted)
+        condition = {{ params.quantity > 0 }}
+        connector = @shop
+        options
+          command = "ZINCRBY"
+          key = "popular"
+          value = {{ params.product }}
+          by = {{ params.quantity }}
+
+  Workflow(checkout)
+    description = "Places an order for what is in a customer's cart, and empties it"
+
+    Params
+      customer: string
+
+    Result
+      placed: boolean
+      order?: string
+      reason?: "busy" | "empty"
+
+      resolver = {{ state.order === null ? { placed: false, reason: "empty" } : { placed: true, order: state.order.value } }}
+
+    Steps
+      // One checkout of a cart at a time. SET with condition NX sets the
+      // key only if it isn't there yet, and gives false if it is: an
+      // answer, not a failure, so a second checkout of the cart, while the
+      // first runs, stops here. Should the service stop before the last
+      // step removes the key, Redis removes it after its ttl.
+      ConnectorStep(lock)
+        connector = @shop
+        options
+          command = "SET"
+          key = ["checkout", {{ params.customer }}]
+          value = "locked"
+          ttl = 10000
+          condition = "NX"
+
+      HaltStep(busy)
+        condition = {{ state.lock.value === false }}
+        resolver = {{ ({ placed: false, reason: "busy" }) }}
+
+      ConnectorStep(cart)
+        connector = @shop
+        options
+          command = "HGETALL"
+          key = ["cart", {{ params.customer }}]
+
+      // The order, added to the stream orders, where it stays for whoever
+      // reads it later. Redis gives it an id, such as 1764770400000-0,
+      // which the step stores as value. With format json, each field's
+      // value is written as its JSON, so the items stay an object of
+      // numbers. maxLength keeps the stream to about the last 1000 orders.
+      ConnectorStep(order)
+        condition = {{ Object.keys(state.cart.value).length > 0 }}
+        connector = @shop
+        options
+          command = "XADD"
+          key = "orders"
+          fields = {{ ({ customer: params.customer, items: Object.fromEntries(Object.entries(state.cart.value).map(([product, quantity]) => [product, Number(quantity)])) }) }}
+          maxLength = 1000
+          format = "json"
+
+      ConnectorStep(emptied)
+        condition = {{ state.order !== null }}
+        connector = @shop
+        options
+          command = "DEL"
+          key = ["cart", {{ params.customer }}]
+
+      ConnectorStep(unlocked)
+        connector = @shop
+        options
+          command = "DEL"
+          key = ["checkout", {{ params.customer }}]
+
+  Workflow(popular)
+    description = "The ten products put in carts most"
+
+    Result
+      products:
+        - product: string
+          added: integer
+
+      resolver = {{ ({ products: state.top.value.map((entry) => ({ product: entry.value, added: entry.score })) }) }}
+
+    Steps
+      // From 0 to 9, from the highest score: the top ten, each with its
+      // score, as { value, score }.
+      ConnectorStep(top)
+        connector = @shop
+        options
+          command = "ZRANGE"
+          key = "popular"
+          start = 0
+          stop = 9
+          reverse = true
+          withScores = true

@@ -32,6 +32,7 @@ components:
   - '@tessere/connector-kafka'
   - '@tessere/connector-amqp'
   - '@tessere/connector-grpc'
+  - '@tessere/connector-redis'
   - '@tessere/connector-mcp'
   - '@tessere/listener-http'
   - '@tessere/listener-grpc'

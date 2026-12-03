@@ -37,6 +37,8 @@ const SCRIPT = `Project
       pass = %env(PG_PASS)%
     mongodb
       uri = %secret(MONGODB_URI)%
+    redis
+      url = %secret(REDIS_URL)%
 
   Logger
     level = {{ config.log_level }}
@@ -96,6 +98,11 @@ const SCRIPT = `Project
         document
           order = ":order"
           type = ":type"
+
+  RedisConnector(my-redis-connector)
+    Config
+      url = {{ config.redis.url }}
+      keyPrefix = "qa:"
 
   FilesystemConnector(my-files)
     Config
@@ -290,6 +297,12 @@ const SCRIPT = `Project
           params
             order = {{ params.id }}
 
+      ConnectorStep(views)
+        connector = @my-redis-connector
+        options
+          command = "INCRBY"
+          key = ["order", {{ params.id }}, "views"]
+
   Workflow(cancel-order)
     Params
       id: integer
@@ -420,6 +433,13 @@ describe('a script on the QA distribution', () => {
     ['filter\n            order = ":order"', 'filter = {{ ({ order: params.id }) }}', 'DSL_NOT_ALLOWED'],
     ['query = @record-event', 'query = @record-evnt', 'DSL_UNRESOLVED_REFERENCE'],
     ['operation = "find"', 'operation = "findAll"', 'DSL_INVALID_VALUE'],
+    // And the shape of a Redis key, and its command: a part of a key may be an
+    // expression, but neither the key nor the list of its parts.
+    ['key = ["order", {{ params.id }}, "views"]', 'key = "order:{{ params.id }}:views"', 'DSL_NOT_ALLOWED'],
+    ['key = ["order", {{ params.id }}, "views"]', 'key = {{ ["order", params.id] }}', 'DSL_NOT_ALLOWED'],
+    ['key = ["order", {{ params.id }}, "views"]', 'key = ["order:views", {{ params.id }}]', 'DSL_INVALID_VALUE'],
+    ['command = "INCRBY"', 'command = "FLUSHALL"', 'DSL_INVALID_VALUE'],
+    ['command = "INCRBY"', 'command = {{ "INCRBY" }}', 'DSL_NOT_ALLOWED'],
   ])('rejects %s changed to %s', async (from, to, code) => {
     const { diagnostics } = await validate(replacing(from, to));
     expect(diagnostics.map((diagnostic) => diagnostic.code)).toContain(code);
