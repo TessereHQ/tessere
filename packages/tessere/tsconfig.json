@@ -43,6 +43,9 @@
       "path": "../components/connector-postgres"
     },
     {
+      "path": "../components/connector-redis"
+    },
+    {
       "path": "../components/expression-coffeescript"
     },
     {

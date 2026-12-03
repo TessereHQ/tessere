@@ -1,9 +1,29 @@
 # Manifest of @tessere/connector-redis: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/redis.md, a draft; SPEC.md says what is
+# implemented.
+$defs:
+  # A key, or a channel: a text, which is a literal, or a list of parts, which
+  # is a literal too, whose parts may be expressions. The connector joins the
+  # parts with ":", and writes "%" and ":" in each as %25 and %3A, so that a
+  # part a run gives can't add a part of its own.
+  name:
+    type: [string, array]
+    description: A text, or a list of parts, which the connector joins with ":".
+    minLength: 1
+    minItems: 1
+    items:
+      type: [string, number]
+      minLength: 1
+      pattern: '^[^:%]*$'
+      description: A part of the name, which can't hold ":" or "%"; a value from a run may, which the connector escapes.
+      x-tessere: { expression: runtime }
+
 types:
   RedisConnector:
     kind: connector
     export: RedisConnector
-    description: Reads and writes Redis keys.
+    description: Runs one Redis command for each step, on keys whose shape the script fixes, with values that stay values.
     id: required
     schema:
       type: object
@@ -11,27 +31,279 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
-          description: The connector's settings.
+          description: >-
+            The connector's settings: where Redis is, how it connects and signs in, and its limits. Each can come from
+            the project's config, as `url = {{ config.redis.url }}`.
           properties:
             url:
               type: string
-              format: uri
-              description: The URL of the Redis server it connects to.
+              description: >-
+                Where Redis is: redis://host:6379, or rediss://host:6380 for TLS, with the number of a database as /2.
+                It may hold the user and password, as redis://user:password@host:6379, and then it is a secret.
               x-tessere: { expression: instantiation }
+            user:
+              type: string
+              description: The user it signs in as, for Redis's ACLs, when the url doesn't say.
+              x-tessere: { expression: instantiation }
+            password:
+              type: string
+              description: >-
+                Its password, or Redis's requirepass alone, from a secret: `%secret(NAME)%` in the project's `Config`,
+                read as `{{ config.name }}`.
+              x-tessere: { expression: instantiation }
+            # No default: the builder would pass it as given, which a url that
+            # names its database refuses. Without either, it is 0.
             database:
               type: integer
               minimum: 0
-              default: 0
-              description: The number of the Redis database it uses.
-            keyPrefix: { type: string, description: 'Text put before every key it reads or writes.' }
+              description: The number of the database, when the url doesn't say; 0 when neither says.
+              x-tessere: { expression: instantiation }
+            tlsCa:
+              type: string
+              description: The certificate of the authority to trust, in PEM, for a rediss:// url. Without it, those Node.js trusts.
+              x-tessere: { expression: instantiation }
+            keyPrefix:
+              type: string
+              description: A text before every key, such as "shop:", so that services can share one Redis.
+              x-tessere: { expression: instantiation }
+            readOnly:
+              type: boolean
+              default: false
+              description: Whether the connector refuses every command that writes.
+              x-tessere: { expression: instantiation }
             timeout:
-              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds an attempt of a command may take, waiting for a connection included.
+              x-tessere: { expression: instantiation }
+            maxItems:
+              type: integer
+              minimum: 1
+              default: 1000
+              description: Items a step may get, in a list or an object.
+              x-tessere: { expression: instantiation }
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: >-
+                How many times a command that failed in a way that is safe to repeat is tried again. It is safe when
+                Redis can't have run it: it was never sent, or Redis refused it before running it, as while it loads
+                its data; or, for a command that reads, the connection was lost or the reply didn't come.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 0
+              description: Milliseconds to wait before each retry.
+              x-tessere: { expression: instantiation }
+            verify:
+              type: boolean
+              default: true
+              description: >-
+                Whether it connects when the service starts, so that a server it can't reach, or a password Redis
+                refuses, stop the start.
+              x-tessere: { expression: instantiation }
           required: [url]
           additionalProperties: false
       required: [Config]
       additionalProperties: false
-    # What a ConnectorStep gives the connector, in its options (CONN-008):
-    # nothing yet, until the connector is designed.
-    request: { type: object, additionalProperties: false }
+    # What a ConnectorStep gives the connector, in its options (CONN-008): the
+    # command, its key or channel, and what the command takes. The command, and
+    # what changes what it does, are literals; the values a run gives are
+    # expressions, evaluated for each step. No field has a default, since a
+    # default reaches the connector as if the step gave it, and a command
+    # refuses a field it doesn't take: the descriptions say what the connector
+    # takes when a field isn't given.
+    request:
+      type: object
+      properties:
+        command:
+          enum:
+            - GET
+            - SET
+            - DEL
+            - EXISTS
+            - PEXPIRE
+            - PERSIST
+            - PTTL
+            - INCRBY
+            - INCRBYFLOAT
+            - HGET
+            - HMGET
+            - HGETALL
+            - HSET
+            - HDEL
+            - HEXISTS
+            - HINCRBY
+            - HLEN
+            - LPUSH
+            - RPUSH
+            - LPOP
+            - RPOP
+            - LRANGE
+            - LTRIM
+            - LLEN
+            - SADD
+            - SREM
+            - SISMEMBER
+            - SMEMBERS
+            - SCARD
+            - ZADD
+            - ZINCRBY
+            - ZSCORE
+            - ZREM
+            - ZRANGE
+            - ZCARD
+            - PUBLISH
+            - XADD
+          description: The command, as Redis names it.
+        key:
+          $ref: '#/$defs/name'
+          description: >-
+            The key, as a text, such as "visits", or as a list of parts, such as ["cart", {{ params.customer }}], which
+            the connector joins with ":".
+        channel:
+          $ref: '#/$defs/name'
+          description: The channel of PUBLISH, written as a key is, without the connector's keyPrefix.
+        value:
+          description: The value, as format writes it.
+          x-tessere: { expression: runtime }
+        values:
+          type: array
+          minItems: 1
+          description: The values of LPUSH, RPUSH, SADD, SREM and ZREM, each as format writes it.
+          x-tessere: { expression: runtime }
+        members:
+          type: array
+          minItems: 1
+          items:
+            type: object
+            properties:
+              value: { description: 'The member, as format writes it.' }
+              score: { type: number }
+            required: [value, score]
+            additionalProperties: false
+          description: The members of ZADD, each with its score.
+          x-tessere: { expression: runtime }
+        field:
+          type: [string, number]
+          description: The field of a hash, for HGET, HEXISTS and HINCRBY.
+          x-tessere: { expression: runtime }
+        fields:
+          type: [array, object]
+          minItems: 1
+          description: >-
+            For HMGET and HDEL, a list of the names of fields; for HSET and XADD, an object of the fields and their
+            values, each value as format writes it.
+          x-tessere: { expression: runtime }
+        ttl:
+          type: integer
+          minimum: 1
+          description: Milliseconds the key lives, for SET and PEXPIRE.
+          x-tessere: { expression: runtime }
+        condition:
+          enum: [NX, XX]
+          description: For SET and ZADD, NX to set only what isn't there yet, and XX only what is.
+        by:
+          type: number
+          description: >-
+            How much INCRBY, INCRBYFLOAT, HINCRBY and ZINCRBY add, 1 if not given; a whole number for INCRBY and
+            HINCRBY.
+          x-tessere: { expression: runtime }
+        count:
+          type: integer
+          minimum: 1
+          description: How many LPOP and RPOP take, or the most ZRANGE gives by score.
+          x-tessere: { expression: runtime }
+        start:
+          type: integer
+          description: Where LRANGE, LTRIM and ZRANGE start, from 0, or from the end with -1.
+          x-tessere: { expression: runtime }
+        stop:
+          type: integer
+          description: Where they stop, which is included, from 0, or from the end with -1.
+          x-tessere: { expression: runtime }
+        min:
+          type: number
+          description: The lowest score ZRANGE gives, which is included.
+          x-tessere: { expression: runtime }
+        max:
+          type: number
+          description: The highest score ZRANGE gives, which is included.
+          x-tessere: { expression: runtime }
+        offset:
+          type: integer
+          minimum: 0
+          description: How many members ZRANGE skips, by score, 0 if not given.
+          x-tessere: { expression: runtime }
+        reverse:
+          type: boolean
+          description: Whether ZRANGE takes the members from the highest score; false if not given.
+        withScores:
+          type: boolean
+          description: Whether ZRANGE gives each member with its score; false if not given.
+        maxLength:
+          type: integer
+          minimum: 1
+          description: The entries XADD keeps the stream to, about, as MAXLEN ~ does.
+          x-tessere: { expression: runtime }
+        format:
+          enum: [text, json]
+          description: >-
+            How values are written and read: text, if not given, as text, with a number or a boolean as its JSON; or
+            json, as the JSON of any data.
+      required: [command]
+      additionalProperties: false
+      x-tessere:
+        exactlyOne: [key, channel]
+        atMostOne: [value, values, members, field, fields]
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too.
+    response:
+      type: object
+      properties:
+        value:
+          description: >-
+            Redis's answer: a value, as format reads it; null for none; a number; true or false; a list; or, for
+            HGETALL, an object.
+      required: [value]
+      additionalProperties: false
+    # One event for each command and retry. None holds a key, a field or a
+    # value.
+    events:
+      call.completed:
+        level: debug
+        message: The command ran
+        data:
+          type: object
+          properties:
+            command: { type: string, description: 'Such as HGETALL' }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The command failed in a way that is safe to repeat, and is tried again
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
+            redisError: { type: string, description: "The first word of Redis's error, such as LOADING" }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The command failed
+        description: A step's command failed, or took longer than the timeout.
+        data:
+          type: object
+          properties:
+            command: { type: string }
+            code: { type: string, description: "The connector's code, such as REDIS_WRONG_TYPE" }
+            redisError: { type: string, description: "The first word of Redis's error, such as WRONGTYPE" }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry }]
+      calls:
+        - method: connect

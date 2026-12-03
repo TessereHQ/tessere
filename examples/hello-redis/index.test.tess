@@ -1,0 +1,296 @@
+// The tests of index.tess: tessere test --path examples/hello-redis runs them.
+// They need no Redis. The connector is replaced by a mock, whose calls say
+// what each step must ask, and what Redis gives back, as the step stores it:
+// a step whose request no call matches fails, and so does its test.
+TestSuite
+  description = "The shop's carts, checkouts and popular products, in Redis"
+
+  // Only the connector reads the password, and it is mocked, so any value
+  // does.
+  env
+    REDIS_PASSWORD = "unused"
+
+  Test(an-item-is-added)
+    description = "A product goes in the cart, which is kept for a day, and counts towards the popular products"
+
+    Mocks
+      Connector(@shop)
+        Call(added)
+          times = 1
+          request
+            command = "HINCRBY"
+            key = ["cart", "ann"]
+            field = "green-tea"
+            by = 2
+          response
+            value = 2
+        Call(kept)
+          times = 1
+          request
+            command = "PEXPIRE"
+            key = ["cart", "ann"]
+            ttl = 86400000
+          response
+            value = true
+        Call(counted)
+          times = 1
+          request
+            command = "ZINCRBY"
+            key = "popular"
+            value = "green-tea"
+            by = 2
+          response
+            value = 7
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/items"
+        body
+          product = "green-tea"
+          quantity = 2
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          product = "green-tea"
+          quantity = 2
+
+  Test(the-last-item-is-taken-out)
+    description = "A product taken out down to 0 leaves the cart, and doesn't count towards the popular products"
+
+    Mocks
+      Connector(@shop)
+        Call(added)
+          times = 1
+          request
+            command = "HINCRBY"
+            key = ["cart", "ann"]
+            field = "teapot"
+            by = -1
+          response
+            value = 0
+        Call(removed)
+          times = 1
+          request
+            command = "HDEL"
+            key = ["cart", "ann"]
+            fields = ["teapot"]
+          response
+            value = 1
+        Call(kept)
+          times = 1
+          request
+            command = "PEXPIRE"
+          response
+            value = false
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/items"
+        body
+          product = "teapot"
+          quantity = -1
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          product = "teapot"
+          quantity = 0
+
+  Test(an-item-is-refused)
+    description = "A product that isn't written as a product's id is refused before anything reaches Redis"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/items"
+        body
+          product = "Green Tea!"
+          quantity = 1
+
+    Expect
+      reply
+        statusCode = 400
+
+  Test(a-cart-is-read)
+    description = "The quantities Redis keeps as texts are numbers in the cart"
+
+    Mocks
+      Connector(@shop)
+        Call
+          request
+            command = "HGETALL"
+            key = ["cart", "ann"]
+          response
+            value
+              green-tea = "2"
+              teapot = "1"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/carts/ann"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          items
+            green-tea = 2
+            teapot = 1
+
+  Test(a-cart-is-checked-out)
+    description = "The cart becomes an order in the stream, and is emptied, under a lock"
+
+    Mocks
+      Connector(@shop)
+        Call(locked)
+          times = 1
+          request
+            command = "SET"
+            key = ["checkout", "ann"]
+            ttl = 10000
+            condition = "NX"
+          response
+            value = true
+        Call(cart)
+          times = 1
+          request
+            command = "HGETALL"
+            key = ["cart", "ann"]
+          response
+            value
+              green-tea = "2"
+        Call(order)
+          times = 1
+          request
+            command = "XADD"
+            key = "orders"
+            fields
+              customer = "ann"
+              items
+                green-tea = 2
+            format = "json"
+          response
+            value = "1764770400000-0"
+        Call(emptied)
+          times = 1
+          request
+            command = "DEL"
+            key = ["cart", "ann"]
+          response
+            value = 1
+        Call(unlocked)
+          times = 1
+          request
+            command = "DEL"
+            key = ["checkout", "ann"]
+          response
+            value = 1
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/checkout"
+
+    Expect
+      reply
+        statusCode = 201
+        body
+          order = "1764770400000-0"
+
+  Test(an-empty-cart-is-not-checked-out)
+    description = "An empty cart places no order, and its lock is let go"
+
+    Mocks
+      Connector(@shop)
+        Call
+          request
+            command = "SET"
+          response
+            value = true
+        Call
+          request
+            command = "HGETALL"
+          // An empty object is written as an expression.
+          response = {{ ({ value: {} }) }}
+        Call(unlocked)
+          times = 1
+          request
+            command = "DEL"
+            key = ["checkout", "ann"]
+          response
+            value = 1
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/checkout"
+
+    Expect
+      reply
+        statusCode = 409
+        body
+          message = "The cart is empty"
+
+  Test(a-cart-is-checked-out-once-at-a-time)
+    description = "While a checkout of the cart runs, another stops at its lock"
+
+    Mocks
+      Connector(@shop)
+        Call
+          request
+            command = "SET"
+            condition = "NX"
+          response
+            value = false
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/carts/ann/checkout"
+
+    Expect
+      reply
+        statusCode = 409
+        body
+          message = "The cart is being checked out"
+
+  Test(the-popular-products)
+    description = "The top ten, from the sorted set, with how many of each were put in carts"
+
+    Mocks
+      Connector(@shop)
+        Call
+          request
+            command = "ZRANGE"
+            key = "popular"
+            start = 0
+            stop = 9
+            reverse = true
+            withScores = true
+          response
+            value
+              - value = "green-tea"
+                score = 7
+              - value = "teapot"
+                score = 2
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/popular"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          products
+            - product = "green-tea"
+              added = 7
+            - product = "teapot"
+              added = 2

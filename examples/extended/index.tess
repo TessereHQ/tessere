@@ -95,6 +95,10 @@ Project
     stock_service
       address = %env(STOCK_SERVICE_ADDRESS, "stock.internal:443")%
       token = %secret(STOCK_SERVICE_TOKEN)%
+    // A url of Redis can hold the user and password it signs in with, as
+    // rediss://user:password@host:6380, so it is a secret as a whole.
+    redis
+      url = %secret(REDIS_URL)%
 
   // This is where an end-user can configure the application logger: from which
   // level it is written, how each record is written, and where to. Without this
@@ -484,6 +488,37 @@ Project
       // doubled for each retry: only for a method that the .proto marks
       // safe to repeat, with idempotency_level.
       retryCount = 3
+
+    /*
+    RedisConnector runs one Redis command for each step: a ConnectorStep's
+    options name it, as Redis does, such as GET or HINCRBY, and give its
+    key and what it takes. The command, and the options that change what it
+    does, such as condition = "NX", are literals. A key is a text, or a list
+    of parts, which the connector joins with ":", after keyPrefix: each
+    part may be an expression, but a ":" in it is written %3A, so a value a
+    run gives can't make a key of another shape. A value is only ever a
+    value: with format json, it is written as its JSON, and read back as
+    the data it was. The step stores Redis's answer as value: null for a
+    key that isn't there, which is an answer, not a failure. No key or value
+    is in its events.
+    */
+  RedisConnector(my-cache)
+    description = "What the service keeps for a little while"
+
+    Config
+      url = {{ config.redis.url }}
+      // Before every key: services, or environments, can share one Redis
+      // without sharing keys.
+      keyPrefix = "my-service:"
+      // Milliseconds each attempt of a command may take, 30000 if not
+      // given. A cache that doesn't answer quickly isn't worth waiting for.
+      timeout = 500
+      // A command that never reached Redis, or one that only reads, is
+      // tried again, up to retryCount times, 0 if not given; a write Redis
+      // may have run is not.
+      retryCount = 1
+      // Items a step may get, in a list or an object, 1000 if not given.
+      maxItems = 100
 
   // Everything that applies to connectors also applies to listeners.
   /*
@@ -2050,12 +2085,22 @@ Project
         nullable = true
         description = "When the warehouse counted it: null for a product it doesn't stock"
 
-      resolver = {{
-        const stock = state.stock.body
-        return { sku: stock.sku, available: Number(stock.available), countedAt: stock.countedAt }
-      }}
+      resolver = {{ state.level }}
 
     Steps
+      // The level the warehouse gave in the last minute, if any. With
+      // format json, the step stores the data the level was, or null.
+      ConnectorStep(cached)
+        connector = @my-cache
+        options
+          command = "GET"
+          key = ["stock", {{ params.sku }}]
+          format = "json"
+
+      HaltStep(recent)
+        condition = {{ state.cached.value !== null }}
+        resolver = {{ state.cached.value }}
+
       ConnectorStep(stock)
         connector = @my-stock-service
         options
@@ -2086,6 +2131,23 @@ Project
         data
           code = {{ state.stock.code }}
           message = {{ state.stock.message }}
+
+      DataStep(level)
+        resolver = {{
+          const stock = state.stock.body
+          return { sku: stock.sku, available: Number(stock.available), countedAt: stock.countedAt }
+        }}
+
+      // Kept for a minute: SET with a ttl, in milliseconds, after which
+      // Redis removes the key. The step stores true.
+      ConnectorStep(remembered)
+        connector = @my-cache
+        options
+          command = "SET"
+          key = ["stock", {{ params.sku }}]
+          value = {{ state.level }}
+          ttl = 60_000
+          format = "json"
 
   Workflow(shipping-report)
     description = "Sends the report of a day's shipments"

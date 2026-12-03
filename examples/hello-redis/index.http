@@ -1,0 +1,38 @@
+### Two packs of green tea in Ann's cart
+POST http://localhost:8080/carts/ann/items
+content-type: application/json
+
+{ "product": "green-tea", "quantity": 2 }
+
+### And a teapot
+POST http://localhost:8080/carts/ann/items
+content-type: application/json
+
+{ "product": "teapot", "quantity": 1 }
+
+### One pack of green tea taken out again
+POST http://localhost:8080/carts/ann/items
+content-type: application/json
+
+{ "product": "green-tea", "quantity": -1 }
+
+### Ann's cart
+GET http://localhost:8080/carts/ann
+
+### A cart that nobody filled: no items
+GET http://localhost:8080/carts/bob
+
+### A product that isn't written as a product's id: 400
+POST http://localhost:8080/carts/ann/items
+content-type: application/json
+
+{ "product": "Green Tea!", "quantity": 1 }
+
+### Ann checks out: 201, with the id of her order in the stream
+POST http://localhost:8080/carts/ann/checkout
+
+### And again: 409, since her cart is empty now
+POST http://localhost:8080/carts/ann/checkout
+
+### The products put in carts most
+GET http://localhost:8080/popular

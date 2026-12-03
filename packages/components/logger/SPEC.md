@@ -278,6 +278,14 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 | `call.retried`    | info  | An operation failed in a way that is safe to repeat (CONN-003)         | `query`, `collection`, `operation`, `attempt`, `serverCode`, `codeName`, `error`          |
 | `call.failed`     | warn  | An operation failed                                                    | `query`, `collection`, `operation`, `code`, `serverCode`, `codeName`, `error`, `duration` |
 
+**`RedisConnector`** (`@tessere/connector-redis`), a draft of [its proposal](../../../docs/proposals/redis.md). Each names the step's command, as `command`, and gives Redis's word for an error, such as `WRONGTYPE`, as `redisError`. None holds a key, a field or a value.
+
+| Event            | Level | When                                                          | Data                                                 |
+| ---------------- | ----- | ------------------------------------------------------------- | ---------------------------------------------------- |
+| `call.completed` | debug | A command ran                                                 | `command`, `duration`                                |
+| `call.retried`   | info  | A command failed in a way that is safe to repeat (CONN-003)   | `command`, `attempt`, `redisError`, `error`          |
+| `call.failed`    | warn  | A command failed, or took longer than the connector's timeout | `command`, `code`, `redisError`, `error`, `duration` |
+
 **`KafkaConnector`** (`@tessere/connector-kafka`), a draft of [the Kafka proposal](../../../docs/proposals/kafka.md). One for each step that sends. Each names the `topic`. None holds a key, a value or a header.
 
 | Event            | Level | When                                                 | Data                                                                        |

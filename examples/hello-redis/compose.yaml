@@ -1,0 +1,46 @@
+# The Redis of examples/hello-redis: Redis 8, with one user, shop, whose
+# password is hello. From the repository's root:
+#
+#   docker compose -f examples/hello-redis/compose.yaml up -d --wait
+#   REDIS_PASSWORD=hello tessere run --script examples/hello-redis/index.tess
+#
+# Look at what the service keeps, signed in as shop, with:
+#
+#   docker compose -f examples/hello-redis/compose.yaml exec redis redis-cli --user shop --pass hello --no-auth-warning
+#
+# Stop it, and remove its data, with:
+#
+#   docker compose -f examples/hello-redis/compose.yaml down -v
+#
+# With REDIS_PORT set, Redis listens on that port of the host instead of 6379.
+name: tessere-hello-redis
+
+services:
+  redis:
+    image: redis:8
+    # Redis's users, as its ACLs write them. default, the user of a client
+    # that doesn't sign in, is off. shop, the service's, signs in with the
+    # password hello, and may reach only the keys that start with shop:,
+    # the connector's keyPrefix. It may run every command but those Redis
+    # calls dangerous, such as KEYS, FLUSHALL and CONFIG, which reach every
+    # key or the server itself.
+    command:
+      - redis-server
+      - --user
+      - default
+      - 'off'
+      - --user
+      - shop
+      - 'on'
+      - '>hello'
+      - '~shop:*'
+      - '+@all'
+      - '-@dangerous'
+    ports:
+      - '${REDIS_PORT:-6379}:6379'
+    # Ready once shop can sign in, and Redis answers PING.
+    healthcheck:
+      test: ['CMD-SHELL', 'redis-cli --user shop --pass hello --no-auth-warning ping | grep -q PONG']
+      interval: 2s
+      timeout: 5s
+      retries: 30
