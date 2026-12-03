@@ -416,8 +416,8 @@ Every expression is checked when you validate, and compiled when the service sta
 | `schedule`                                     | The schedule that is due, and when ([ScheduleListener](#schedulelistener))                                                                                                   |
 | `file`                                         | The file that changed, and how ([FilesystemListener](#filesystemlistener))                                                                                                   |
 | `session`                                      | The request's session: its `id`, and what the listener's `Session` gave                                                                                                      |
-| `workflow`                                     | The result of the last workflow a handler of this request ran; undefined before the first                                                                                    |
-| `agent`                                        | The result of the last agent a handler of this request ran; undefined before the first. A workflow's run doesn't change it                                                   |
+| `workflow`                                     | The result of the workflow a handler of this request called; undefined until it has run                                                                                      |
+| `agent`                                        | The result of the agent a handler of this request called; undefined until it has run                                                                                         |
 | `vars`                                         | What the handlers of this request stored with `store`; an empty object before the first                                                                                      |
 | `errors`                                       | What a [Validator](#validator)'s parts, or an `OpenApiListener`'s document, found wrong with the request; undefined when a `condition` refused it                            |
 | `event`                                        | The event a [Stream](#stream) or a `Progress` is about to send, for an [Event](#event) block                                                                                 |
@@ -1141,7 +1141,7 @@ Its values are evaluated for each record, and read:
 | ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
 | `log`      | The record, with the fields [Log records](#log-records) lists, such as `log.timestamp`, `log.level`, `log.message`, `log.event` and `log.workflow` |
 | `session`  | The session of the request the record belongs to: its `id`, and what the listener's `Session` gave. Undefined outside a request                    |
-| `workflow` | The result of the last workflow a handler ran                                                                                                      |
+| `workflow` | The result of the workflow a handler called                                                                                                        |
 | `vars`     | What handlers stored with `store`                                                                                                                  |
 | `config`   | The project's `Config`                                                                                                                             |
 
@@ -1226,7 +1226,7 @@ When the service stops, the listener takes no new requests and waits for those i
 
 The listener sets no time limit on a request: it waits as long as the handlers' workflows and agents take, so bound those with their own timeouts. A connection that a client keeps open without sending a request is closed after 72 seconds.
 
-A request that matches a route runs its handlers in order. Each first checks the request with its validators, if it has any, the first of which that the request doesn't pass answers it. Then it maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
+A request that matches a route runs its handlers in order. Each first checks the request with its validators, if it has any, the first of which that the request doesn't pass answers it. Then it maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the request is answered with 500. Only after a handler without a call, which answers just the requests it refuses, does the next handler run. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
 | Status | Body's `message`         | When                                                                                                                                                                                                             | Ends as             | Replaced by the responder |
 | ------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------- |
@@ -1511,18 +1511,18 @@ Since a missing body is `null`, an expression that reads a field of it writes `r
 
 ### Handler
 
-One step of answering a request: it checks the request with its validators, if it has any, calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener` or an [OpenApiListener](#openapilistener), whose handlers take no `Validators`. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the request's [events](#httplistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered. [Manifest](../packages/components/listener-http/manifest.yaml)
+One step of answering a request: it checks the request with its validators, if it has any, calls a workflow or an agent, if it has a call, keeps values in `vars`, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener` or an [OpenApiListener](#openapilistener), whose handlers take no `Validators`. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the request's [events](#httplistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered. [Manifest](../packages/components/listener-http/manifest.yaml)
 
-| Attribute | Value                                                               | Expression  |
-| --------- | ------------------------------------------------------------------- | ----------- |
-| `store`   | An object: values to add to `vars`, for the handlers after this one | Per request |
+| Attribute | Value                                                                                                                    | Expression  |
+| --------- | ------------------------------------------------------------------------------------------------------------------------ | ----------- |
+| `store`   | An object: values to add to `vars`, for the handler's responders and, in a handler without a call, the handlers after it | Per request |
 
 | Entry        | Holds                                                                                                                            | Required               |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `Validators` | [Validator](#validator) blocks, checked in order before anything else; `Validator(@id)` is the listener's validator with that id |                        |
 | `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow`                                    | At most one of the two |
 | `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`                                            | At most one of the two |
-| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id                                        |                        |
+| `Responders` | [Responder](#responder) blocks; `Responder(@id)` is the listener's responder with that id                                        | Yes, at least one      |
 
 ```text
 Handler
@@ -1546,13 +1546,15 @@ A call without `params` passes no parameters, which suits a workflow without a `
 A handler does four things in this order, and each reads what the ones before it left:
 
 1. Its `Validators`, in order. The first that refuses the request answers it.
-2. Its call. `params` is evaluated, the workflow or agent runs, and its result becomes `workflow` or `agent`. A workflow's result replaces `workflow`, and an agent's replaces `agent`; neither changes the other. To keep a result when a later handler makes a call of the same kind, `store` it.
+2. Its call. `params` is evaluated, the workflow or agent runs, and its result becomes `workflow` or `agent`, for this handler's `store` and responders.
 3. Its `store`. Each key it gives is added to `vars`, replacing a key of that name. A key whose value is undefined is left out; `null` is kept. All the expressions of one `store` read `vars` as the handlers before it left it.
 4. Its `Responders`, in order, which read `vars` with what this handler stored.
 
-A `store` that fails, or that is one expression that doesn't give an object, ends the request with 500 (`request.failed`, reason `store`), without trying the responders. A handler without `Responders`, or none of whose responders matches, hands the request to the next handler. When the last handler doesn't answer, the request is answered with 500 (`request.failed`, reason `responder`).
+A `store` that fails, or that is one expression that doesn't give an object, ends the request with 500 (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler with a call matches, the request is answered with 500 (`request.failed`, reason `responder`), and the next handler doesn't run: the result of a call is for the responders of its own handler. So the handlers of a route never chain workflows: a request that needs several runs one workflow that calls the others, with a [WorkflowStep](#workflowstep). A handler after one with a call never runs, and `tessere validate` warns about it (`DSL_NO_EFFECT`).
 
-A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect. One that holds only `Validators` checks them and hands a request that passes over to the next handler: written in the listener's `Handlers`, it gives several routes the same checks.
+A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect. It can also refuse some requests before the handler that calls, such as those without a header the route needs: when none of its responders matches, the next handler runs, with what its `store` kept in `vars`, and when the last handler doesn't answer, the request is answered with 500 (`request.failed`, reason `responder`). Written in the listener's `Handlers`, such a handler gives several routes the same check. To give several routes the same validators, refer to the listener's in each handler, as `Validator(@id)`.
+
+A block in a route with the id of one of the listener's handlers, validators or responders, written without the `@`, such as `Handler(check-token)`, is a new block, not the listener's: `tessere validate` warns about it (`DSL_SHADOWED_ID`).
 
 A call can have a [Stream](#stream) block, which answers a client that asks for server-sent events with a stream of the run.
 
@@ -1580,7 +1582,7 @@ Validator
       errors = {{ errors }}
 ```
 
-A handler checks its validators in the order they are written. The first one the request doesn't pass answers with its responder, and nothing else of the route runs: not the handler's call, not a stream, and not the handlers after it. The validators of a later handler are checked after the handlers before it have run, so they can read `workflow` and `vars`.
+A handler checks its validators in the order they are written. The first one the request doesn't pass answers with its responder, and nothing else of the route runs: not the handler's call, not a stream, and not the handlers after it. The validators of a later handler are checked after the handlers before it have run, so they can read what those stored in `vars`.
 
 Each part is checked against its schema, and all of a validator's parts are checked, so that a client learns every problem at once:
 
@@ -4860,7 +4862,7 @@ Each call is handled in an execution of its own, as a request is, with these in 
 
 `Session` adds attributes to the session of each call, as an [HttpListener](#httplistener)'s does for a request, from `config`, `request` and `metadata`: an attribute whose value is undefined is left out, and one named `id`, or a `Session` that fails, is reported as `session.unmapped` while the call is still handled. Every record of the call holds the session.
 
-A call is answered by its route's [handlers](#handlers-of-a-grpclistener), which run in order until one answers, as an [HttpListener](#httplistener)'s do. Their expressions read `config`, `request`, `metadata` and `session`, and `vars`, what the handlers before them kept, and `workflow` or `agent`, the result of the last workflow or agent a handler called. A handler of the listener's `Handlers` runs where a route refers to it, as `Handler(@check-token)` below, so that several routes check their calls the same way.
+A call is answered by its route's [handlers](#handlers-of-a-grpclistener), which run in order until one answers, as an [HttpListener](#httplistener)'s do. Their expressions read `config`, `request`, `metadata` and `session`, and `vars`, what the handlers before them kept, and `workflow` or `agent`, the result of the workflow or agent the handler called. A handler of the listener's `Handlers` runs where a route refers to it, as `Handler(@check-token)` below, so that several routes check their calls the same way.
 
 ```text
 GrpcListener(orders)
@@ -4944,65 +4946,61 @@ A method a [GrpcListener](#grpclistener) serves, and the handlers that answer it
 
 A call of a route's method ends in one of these ways, each with its event ([GrpcListener events](#grpclistener-events)):
 
-| What happens                                        | Answer             | Event                                                                 |
-| --------------------------------------------------- | ------------------ | --------------------------------------------------------------------- |
-| A handler's responder answers                       | Its own            | `request.completed`, whatever its code                                |
-| The request message can't be read                   | `INVALID_ARGUMENT` | `request.rejected`, reason `decoding`                                 |
-| A handler's `params` can't be mapped                | `INTERNAL`         | `request.failed`, reason `mapping`: a mistake in the script           |
-| Its workflow or agent rejects them                  | `INTERNAL`         | `request.failed`, reason `parameters`: a mistake in the script        |
-| Its workflow or agent fails                         | `INTERNAL`         | `request.failed`, reason `workflow` or `agent`                        |
-| Its `store` fails, or gives no object               | `INTERNAL`         | `request.failed`, reason `store`                                      |
-| No handler answers, or a responder fails            | `INTERNAL`         | `request.failed`, reason `responder`                                  |
-| A responder's `body` or `metadata` doesn't fit      | `INTERNAL`         | `request.failed`, reason `response`                                   |
-| Something fails that the script didn't cause        | `INTERNAL`         | `request.failed`, reason `internal`, with the error in the system log |
-| The client goes away, or the deadline passes, first | Nothing is sent    | `request.cancelled`                                                   |
+| What happens                                                                              | Answer             | Event                                                                 |
+| ----------------------------------------------------------------------------------------- | ------------------ | --------------------------------------------------------------------- |
+| A handler's responder answers                                                             | Its own            | `request.completed`, whatever its code                                |
+| The request message can't be read                                                         | `INVALID_ARGUMENT` | `request.rejected`, reason `decoding`                                 |
+| A handler's `params` can't be mapped                                                      | `INTERNAL`         | `request.failed`, reason `mapping`: a mistake in the script           |
+| Its workflow or agent rejects them                                                        | `INTERNAL`         | `request.failed`, reason `parameters`: a mistake in the script        |
+| Its workflow or agent fails                                                               | `INTERNAL`         | `request.failed`, reason `workflow` or `agent`                        |
+| Its `store` fails, or gives no object                                                     | `INTERNAL`         | `request.failed`, reason `store`                                      |
+| No responder of the handler that called answers, no handler answers, or a responder fails | `INTERNAL`         | `request.failed`, reason `responder`                                  |
+| A responder's `body` or `metadata` doesn't fit                                            | `INTERNAL`         | `request.failed`, reason `response`                                   |
+| Something fails that the script didn't cause                                              | `INTERNAL`         | `request.failed`, reason `internal`, with the error in the system log |
+| The client goes away, or the deadline passes, first                                       | Nothing is sent    | `request.cancelled`                                                   |
 
 The listener's own answers name only their status, as `Invalid argument`, `Internal error`, and `Method not implemented` for a method no route serves, never what went wrong, which is in the event. A responder of the listener can replace each ([Responders of a GrpcListener](#responders-of-a-grpclistener)).
 
 #### Handlers of a GrpcListener
 
-One step of answering a call, as an [HttpListener](#handler)'s handler is, without `Validators`: the `.proto` checks every request message. It calls a workflow or an agent, if it has a call, keeps what later handlers need, and answers with the first of its responders whose condition holds. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the call's [events](#grpclistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered.
+One step of answering a call, as an [HttpListener](#handler)'s handler is, without `Validators`: the `.proto` checks every request message. It calls a workflow or an agent, if it has a call, keeps values in `vars`, and answers with the first of its responders whose condition holds. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the call's [events](#grpclistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered.
 
-| Attribute | Value                                                                                      | Expression |
-| --------- | ------------------------------------------------------------------------------------------ | ---------- |
-| `store`   | An object: values to add to `vars`, for the handler's responders and the handlers after it | Per call   |
+| Attribute | Value                                                                                                                    | Expression |
+| --------- | ------------------------------------------------------------------------------------------------------------------------ | ---------- |
+| `store`   | An object: values to add to `vars`, for the handler's responders and, in a handler without a call, the handlers after it | Per call   |
 
 | Entry        | Holds                                                                                                                        | Required               |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
 | `Workflow`   | The call of a workflow: `Workflow(@id)`, with its `params` below it. Its result is `workflow`                                | At most one of the two |
 | `Agent`      | The call of an agent: `Agent(@id)`, with its `params` below it. Its result is `agent`                                        | At most one of the two |
-| `Responders` | [Responder](#responders-of-a-grpclistener) blocks, tried in order; `Responder(@id)` is the listener's responder with that id |                        |
+| `Responders` | [Responder](#responders-of-a-grpclistener) blocks, tried in order; `Responder(@id)` is the listener's responder with that id | Yes, at least one      |
 
 A call's `params` are checked as those of an [HttpListener's handler](#handler) are, against the `Params` of what it calls, and so is what the handler's own `Responders` read of its result. A handler does three things in this order, and each reads what the ones before it left:
 
-1. Its call. `params` is evaluated, the workflow or agent runs, and its result becomes `workflow` or `agent`, replacing the last one of that kind. To keep a result when a later handler makes a call of the same kind, `store` it.
+1. Its call. `params` is evaluated, the workflow or agent runs, and its result becomes `workflow` or `agent`, for this handler's `store` and responders.
 2. Its `store`. Each key it gives is added to `vars`, replacing a key of that name. A key whose value is undefined is left out; `null` is kept.
 3. Its `Responders`, in order, which read `vars` with what this handler stored.
 
-A `store` that fails, or that doesn't give an object, ends the call `INTERNAL` (`request.failed`, reason `store`), without trying the responders. A handler without `Responders`, or none of whose responders answers, hands the call to the next handler. When the last handler doesn't answer, the call is answered `INTERNAL` (`request.failed`, reason `responder`). A handler without a call only runs its `store` and tries its responders, such as one that refuses a call without a request id.
+A `store` that fails, or that doesn't give an object, ends the call `INTERNAL` (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler with a call answers, the call is answered `INTERNAL` (`request.failed`, reason `responder`), and the next handler doesn't run: the handlers of a route never chain workflows, as an [HttpListener's](#handler) don't. A handler without a call only runs its `store` and tries its responders, such as one that refuses a call without a request id; when none of them answers, the next handler runs, and when the last handler doesn't answer, the call is answered `INTERNAL` (`request.failed`, reason `responder`).
 
-A handler of the listener can keep what the route's own handler needs, and answer with a responder of the listener that other handlers reuse:
+A handler of the listener without a call can keep what the route's own handler needs, and answer with a responder of the listener that other handlers reuse:
 
 ```text
 GrpcListener(orders)
   …
   Handlers
     Handler(check-token)
-      Workflow(@check-token)
-        params
-          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
-
       store
-        customerId = {{ workflow.customerId }}
+        token = {{ metadata.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
 
       Responders
         Responder(@unauthenticated)
 
   Responders
     Responder(unauthenticated)
-      condition = {{ !vars.customerId }}
+      condition = {{ !vars.token }}
       code = "UNAUTHENTICATED"
-      message = "A valid bearer token is required"
+      message = "A bearer token is required"
 
   Routes
     Route(place-order)
@@ -5011,12 +5009,17 @@ GrpcListener(orders)
       Handlers
         Handler(@check-token)
         Handler
+          // place-order checks the token, with a workflow it calls.
           Workflow(@place-order)
             params
-              customerId = {{ vars.customerId }}
+              token = {{ vars.token }}
               items = {{ request.items }}
 
           Responders
+            Responder
+              condition = {{ !workflow.authorized }}
+              code = "UNAUTHENTICATED"
+              message = "A valid bearer token is required"
             Responder
               body
                 orderId = {{ workflow.orderId }}
@@ -5643,37 +5646,40 @@ A problem found while the files are read stops the check: a `DSL_SYNTAX`, a `DSL
 | `DSL_UNKNOWN_NAME`         | Error    | An expression uses a name that isn't in scope. The message lists the names that are                                                                                                                                                                                                                                                                                                                                                                                                                           |
 | `DSL_UNKNOWN_CONFIG_KEY`   | Error    | An expression reads a key of `config` that isn't defined, or in `Config`, isn't defined above it                                                                                                                                                                                                                                                                                                                                                                                                              |
 | `DSL_UNKNOWN_PROPERTY`     | Error    | An expression reads a property that the schema of what it reads doesn't declare, such as `params.nmae`, or a rule's `when` or `path` names a parameter that `Params` doesn't declare                                                                                                                                                                                                                                                                                                                          |
-| `DSL_NO_EFFECT`            | Warning  | An entry has no effect: a rule's `when` that names a parameter always given, or a block that is never reached because one above it always matches first, such as a responder after one without a condition                                                                                                                                                                                                                                                                                                    |
+| `DSL_NO_EFFECT`            | Warning  | An entry has no effect: a rule's `when` that names a parameter always given, or a block that is never reached because one above it always matches first, such as a responder after one without a condition, or a handler of a route after one that calls a workflow or an agent                                                                                                                                                                                                                               |
+| `DSL_SHADOWED_ID`          | Warning  | A block has the type and id of a definition that an alias in its place would stand for, such as `Handler(check-token)` in a route whose listener has a handler `check-token`: it is a new block, and that definition doesn't run there. For a block that holds nothing, an editor offers the alias, `Handler(@check-token)`, as its fix                                                                                                                                                                       |
 | `DSL_EXPRESSION_WARNING`   | Warning  | An expression's engine reports a warning, such as a body without a `return`                                                                                                                                                                                                                                                                                                                                                                                                                                   |
 
 ### Diagnostics of an HTTP listener
 
 What `tessere validate` reports for the mistakes made most in an [HttpListener](#httplistener):
 
-| Mistake                                                                                                                                                                       | Diagnostic                                                                                                                                                         |
-| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| An `HttpListener` or a `Route` without an id; a block of the listener's `Handlers`, `Validators` or `Responders` without one; an `Event` without one                          | `DSL_ID_REQUIRED`: `Route needs an id, as in Route(my-id)`                                                                                                         |
-| A `Stream` with an id                                                                                                                                                         | `DSL_ID_REQUIRED`: `Stream does not take an id`                                                                                                                    |
-| `Workflow` or `Workflow(name)` in a handler, without `@`                                                                                                                      | `DSL_ID_REQUIRED`: `Workflow refers to a workflow by its id, as in Workflow(@my-id)`                                                                               |
-| No `Config`, `port`, `Routes`, `method`, `path` or `Handlers`; a validator without a `Responder`; an `Event` without `on`                                                     | `DSL_MISSING_REQUIRED`                                                                                                                                             |
-| A validator with neither a part nor a `condition`                                                                                                                             | `DSL_MISSING_REQUIRED`: `Validator needs at least one of: Body, Query, Headers, Path, condition`                                                                   |
-| `Routes` or a route's `Handlers` without a block                                                                                                                              | `DSL_INVALID_VALUE`: `'Routes' needs at least 1 entry`                                                                                                             |
-| A `port`, `drainTimeout`, `keepAlive` or `statusCode` out of range, a `method` that isn't one of the five, a `path` that doesn't start with `/`, a header written as a number | `DSL_INVALID_VALUE`                                                                                                                                                |
-| An attribute or entry the block doesn't have, such as a `condition` in a validator's `Responder`, or a `Stream` in a handler instead of in its call                           | `DSL_UNKNOWN_ATTRIBUTE`, with the ones available                                                                                                                   |
-| An expression as `statusCode`                                                                                                                                                 | `DSL_NOT_ALLOWED`: `An expression is not allowed in 'statusCode'`                                                                                                  |
-| Entries below `Handler(@id)`, `Validator(@id)` or `Responder(@id)`                                                                                                            | `DSL_NOT_ALLOWED`: `Handler(@h) stands for the definition it refers to, so it cannot have a body of its own`                                                       |
-| A reference to an id that the listener's collection of that type doesn't have; `Workflow(@id)` of an agent, or `Agent(@id)` of a workflow                                     | `DSL_UNRESOLVED_REFERENCE`: `No Handler here has the id 'nope'. Available: h`                                                                                      |
-| Two blocks with one id in the listener's `Handlers`, `Validators` or `Responders`; two routes, or two `Event` blocks of a `Stream`, with one id                               | `DSL_DUPLICATE_ID`                                                                                                                                                 |
-| Both a `Workflow` and an `Agent` in a handler                                                                                                                                 | `DSL_EXCLUSIVE`: `Handler takes only one of Workflow, Agent, not Workflow and Agent`                                                                               |
-| Two `Workflow` calls in a handler                                                                                                                                             | `DSL_DUPLICATE_NAME`: `'Workflow' appears more than once in Handler`                                                                                               |
-| A key of `params` that isn't a parameter, or a literal of the wrong type                                                                                                      | `DSL_INVALID_VALUE`: `'nmae' is not one of the Params of @echo. Available: name, count, tags`                                                                      |
-| A required parameter without a default that `params` doesn't give                                                                                                             | `DSL_MISSING_REQUIRED`: `'name' is required by the Params of @echo`                                                                                                |
-| A responder that reads a key the `Result` of its handler's call doesn't declare                                                                                               | `DSL_UNKNOWN_PROPERTY`: `'workflow.fonud' reads 'fonud', which workflow doesn't have. Available: found, order`                                                     |
-| A name that isn't in scope, such as `errors` outside a validator's `Responder`, or `session` in `Session`                                                                     | `DSL_UNKNOWN_NAME`: `The name 'errors' is not available here. Available: config, request, session, workflow, agent, vars`                                          |
-| A name in `events`, or an `Event`'s `on`, that no block declares as an event                                                                                                  | `DSL_UNKNOWN_EVENT`: `'events' names 'nope.event', which no type declares as an event`                                                                             |
-| An `Event` with the id of one of the stream's own events                                                                                                                      | `DSL_INVALID_VALUE`: `Event cannot have the id 'result', which is reserved: start, text, partial, retry, result, error, nested-text, nested-partial, nested-retry` |
-| A dot in an id, as in `Event(my.event)`                                                                                                                                       | `DSL_SYNTAX`                                                                                                                                                       |
-| A responder after one without a `condition`, or with `condition = true`; an `Event` whose events the blocks above it always take                                              | `DSL_NO_EFFECT`, a warning: `Responder(second) is never reached: Responder(first) above it has no condition, so it always matches first`                           |
+| Mistake                                                                                                                                                                       | Diagnostic                                                                                                                                                                     |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| An `HttpListener` or a `Route` without an id; a block of the listener's `Handlers`, `Validators` or `Responders` without one; an `Event` without one                          | `DSL_ID_REQUIRED`: `Route needs an id, as in Route(my-id)`                                                                                                                     |
+| A `Stream` with an id                                                                                                                                                         | `DSL_ID_REQUIRED`: `Stream does not take an id`                                                                                                                                |
+| `Workflow` or `Workflow(name)` in a handler, without `@`                                                                                                                      | `DSL_ID_REQUIRED`: `Workflow refers to a workflow by its id, as in Workflow(@my-id)`                                                                                           |
+| No `Config`, `port`, `Routes`, `method`, `path` or `Handlers`; a handler without `Responders`; a validator without a `Responder`; an `Event` without `on`                     | `DSL_MISSING_REQUIRED`                                                                                                                                                         |
+| A validator with neither a part nor a `condition`                                                                                                                             | `DSL_MISSING_REQUIRED`: `Validator needs at least one of: Body, Query, Headers, Path, condition`                                                                               |
+| `Routes`, a route's `Handlers` or a handler's `Responders` without a block                                                                                                    | `DSL_INVALID_VALUE`: `'Routes' needs at least 1 entry`                                                                                                                         |
+| A `port`, `drainTimeout`, `keepAlive` or `statusCode` out of range, a `method` that isn't one of the five, a `path` that doesn't start with `/`, a header written as a number | `DSL_INVALID_VALUE`                                                                                                                                                            |
+| An attribute or entry the block doesn't have, such as a `condition` in a validator's `Responder`, or a `Stream` in a handler instead of in its call                           | `DSL_UNKNOWN_ATTRIBUTE`, with the ones available                                                                                                                               |
+| An expression as `statusCode`                                                                                                                                                 | `DSL_NOT_ALLOWED`: `An expression is not allowed in 'statusCode'`                                                                                                              |
+| Entries below `Handler(@id)`, `Validator(@id)` or `Responder(@id)`                                                                                                            | `DSL_NOT_ALLOWED`: `Handler(@h) stands for the definition it refers to, so it cannot have a body of its own`                                                                   |
+| `Handler(check-token)` in a route, without `@`, where the listener has a handler `check-token`                                                                                | `DSL_SHADOWED_ID`, a warning: `Handler(check-token) is a new Handler, which holds nothing, not HttpListener(api)'s Handler 'check-token': did you mean Handler(@check-token)?` |
+| A reference to an id that the listener's collection of that type doesn't have; `Workflow(@id)` of an agent, or `Agent(@id)` of a workflow                                     | `DSL_UNRESOLVED_REFERENCE`: `No Handler here has the id 'nope'. Available: h`                                                                                                  |
+| Two blocks with one id in the listener's `Handlers`, `Validators` or `Responders`; two routes, or two `Event` blocks of a `Stream`, with one id                               | `DSL_DUPLICATE_ID`                                                                                                                                                             |
+| Both a `Workflow` and an `Agent` in a handler                                                                                                                                 | `DSL_EXCLUSIVE`: `Handler takes only one of Workflow, Agent, not Workflow and Agent`                                                                                           |
+| Two `Workflow` calls in a handler                                                                                                                                             | `DSL_DUPLICATE_NAME`: `'Workflow' appears more than once in Handler`                                                                                                           |
+| A handler of a route after one that calls a workflow or an agent, which answers every request                                                                                 | `DSL_NO_EFFECT`, a warning: `Handler(late) is never reached: Handler(@check) above it has a Workflow, so no Handler after it runs`                                             |
+| A key of `params` that isn't a parameter, or a literal of the wrong type                                                                                                      | `DSL_INVALID_VALUE`: `'nmae' is not one of the Params of @echo. Available: name, count, tags`                                                                                  |
+| A required parameter without a default that `params` doesn't give                                                                                                             | `DSL_MISSING_REQUIRED`: `'name' is required by the Params of @echo`                                                                                                            |
+| A responder that reads a key the `Result` of its handler's call doesn't declare                                                                                               | `DSL_UNKNOWN_PROPERTY`: `'workflow.fonud' reads 'fonud', which workflow doesn't have. Available: found, order`                                                                 |
+| A name that isn't in scope, such as `errors` outside a validator's `Responder`, or `session` in `Session`                                                                     | `DSL_UNKNOWN_NAME`: `The name 'errors' is not available here. Available: config, request, session, workflow, agent, vars`                                                      |
+| A name in `events`, or an `Event`'s `on`, that no block declares as an event                                                                                                  | `DSL_UNKNOWN_EVENT`: `'events' names 'nope.event', which no type declares as an event`                                                                                         |
+| An `Event` with the id of one of the stream's own events                                                                                                                      | `DSL_INVALID_VALUE`: `Event cannot have the id 'result', which is reserved: start, text, partial, retry, result, error, nested-text, nested-partial, nested-retry`             |
+| A dot in an id, as in `Event(my.event)`                                                                                                                                       | `DSL_SYNTAX`                                                                                                                                                                   |
+| A responder after one without a `condition`, or with `condition = true`; an `Event` whose events the blocks above it always take                                              | `DSL_NO_EFFECT`, a warning: `Responder(second) is never reached: Responder(first) above it has no condition, so it always matches first`                                       |
 
 Not found by `tessere validate`, and reported when the service starts, which then fails: two routes with the same method and path, and a path that isn't valid ([Route](#route)). Not reported at all: a `Session` attribute named `id`, text other than `.` or `-` directly after a path parameter, a `Path` part that doesn't declare every parameter of its route, and a `Headers` property written with capitals.
 

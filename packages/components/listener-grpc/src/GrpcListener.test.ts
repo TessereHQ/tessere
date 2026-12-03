@@ -231,6 +231,10 @@ const outOfStock = (): GrpcResponder =>
     metadata: expr(() => ({ 'x-retry': 'never' })),
   });
 
+// A responder whose condition never holds, for a handler that only keeps
+// values in vars, and lets the next one answer.
+const never = (): GrpcResponder => new GrpcResponder({ condition: expr(() => false) });
+
 // A route with one handler, which calls what `call` says, if anything, and
 // answers with `responders`.
 const routeOf = (
@@ -823,7 +827,7 @@ describe('GrpcListener', () => {
 
     it('keeps the values a store gives over those kept before, leaving out those that are undefined', async () => {
       const keep = (id: string, values: Record<string, unknown>): GrpcHandler =>
-        new GrpcHandler({ id, store: expr(() => values) });
+        new GrpcHandler({ id, store: expr(() => values), responders: [never()] });
       const route = new GrpcRoute('get', 'shop.v1.Orders/GetOrder', [
         keep('first', { tier: 'gold', region: 'eu', note: 'kept' }),
         keep('second', { tier: 'silver', region: undefined, none: null }),
@@ -889,6 +893,31 @@ describe('GrpcListener', () => {
         {
           route: 'get',
           method: 'shop.v1.Orders/GetOrder',
+          reason: 'responder',
+          code: 'INTERNAL',
+          duration: expect.any(Number),
+        },
+      ]);
+    });
+
+    it('answers INTERNAL when none of the responders of a handler that calls answers, without running the next', async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-5' }));
+      const route = new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [
+        new GrpcHandler({ id: 'check', workflow: placeOrder(), responders: [outOfStock()] }),
+        placeHandler(),
+      ]);
+      const reply = await listenerOf({}, [route]).inject(contextOf(resolve), {
+        method: 'shop.v1.Orders/PlaceOrder',
+        body: ORDER,
+      });
+      expect(reply).toMatchObject({ code: 'INTERNAL' });
+      expect(calls.map(([id]) => id)).toEqual(['place-order']);
+      expect(events.data('request.failed')).toEqual([
+        {
+          route: 'place',
+          method: 'shop.v1.Orders/PlaceOrder',
+          handler: 'check',
+          workflow: 'place-order',
           reason: 'responder',
           code: 'INTERNAL',
           duration: expect.any(Number),
@@ -1161,14 +1190,18 @@ describe('GrpcListener', () => {
 
 describe('GrpcRoute', () => {
   it.each([
-    ['PlaceOrder', [new GrpcHandler()], "The route 'r': method must be <package>.<Service>/<Method>"],
+    [
+      'PlaceOrder',
+      [new GrpcHandler({ responders: [never()] })],
+      "The route 'r': method must be <package>.<Service>/<Method>",
+    ],
     ['shop.v1.Orders/PlaceOrder', [], "The route 'r' has no handlers: a route answers with one or more"],
   ])('refuses %s with %#', (method, handlers, message) => {
     expect(() => new GrpcRoute('r', method, handlers)).toThrow(message);
   });
 
   it('has its id, description and handlers', () => {
-    const handlers = [new GrpcHandler()];
+    const handlers = [new GrpcHandler({ responders: [never()] })];
     const route = new GrpcRoute('r', 'shop.v1.Orders/PlaceOrder', handlers, { description: 'Places orders' });
     expect([route.getId(), route.getDescription(), route.getHandlers()]).toEqual(['r', 'Places orders', handlers]);
   });
@@ -1179,29 +1212,44 @@ describe('GrpcHandler', () => {
     ['h', "The handler 'h' calls a workflow and an agent: a handler calls at most one"],
     [undefined, 'A handler calls a workflow and an agent'],
   ])('refuses one with the id %s that calls a workflow and an agent', (id, message) => {
-    expect(() => new GrpcHandler({ id, workflow: placeOrder(), agent: new AgentCall('clerk', undefined) })).toThrow(
-      message,
-    );
+    expect(
+      () =>
+        new GrpcHandler({
+          id,
+          workflow: placeOrder(),
+          agent: new AgentCall('clerk', undefined),
+          responders: [never()],
+        }),
+    ).toThrow(message);
   });
 
-  it('has its id, call and responders, or none', () => {
+  it.each([
+    ['h', "The handler 'h' has no responders: a handler answers the call, or says when it doesn't"],
+    [undefined, 'A handler has no responders'],
+  ])('refuses one with the id %s that has no responders', (id, message) => {
+    expect(() => new GrpcHandler({ id, workflow: placeOrder(), responders: [] })).toThrow(message);
+  });
+
+  it('has its id, call and responders, or no call', () => {
     const call = placeOrder();
     const responders = [placed()];
     const handler = new GrpcHandler({ id: 'h', workflow: call, responders });
     expect([handler.getId(), handler.getCall(), handler.getResponders()]).toEqual(['h', call, responders]);
     const agent = new AgentCall('clerk', undefined);
-    expect(new GrpcHandler({ agent }).getCall()).toBe(agent);
-    const empty = new GrpcHandler();
-    expect([empty.getId(), empty.getCall(), empty.getResponders()]).toEqual([undefined, undefined, []]);
+    expect(new GrpcHandler({ agent, responders }).getCall()).toBe(agent);
+    const guard = new GrpcHandler({ responders });
+    expect([guard.getId(), guard.getCall(), guard.getResponders()]).toEqual([undefined, undefined, responders]);
   });
 
   it('gives what its store keeps, and refuses one that is not an object', async () => {
-    expect(await new GrpcHandler().getStore({})).toBeUndefined();
-    expect(await new GrpcHandler({ store: expr(() => ({ a: 1 })) }).getStore({})).toEqual({ a: 1 });
+    expect(await new GrpcHandler({ responders: [never()] }).getStore({})).toBeUndefined();
+    expect(await new GrpcHandler({ store: expr(() => ({ a: 1 })), responders: [never()] }).getStore({})).toEqual({
+      a: 1,
+    });
     for (const value of [null, 'tea', [1]]) {
-      await expect(new GrpcHandler({ id: 'h', store: expr(() => value) }).getStore({})).rejects.toThrow(
-        "The store of the handler 'h' must give an object",
-      );
+      await expect(
+        new GrpcHandler({ id: 'h', store: expr(() => value), responders: [never()] }).getStore({}),
+      ).rejects.toThrow("The store of the handler 'h' must give an object");
     }
   });
 });

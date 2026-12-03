@@ -1,6 +1,7 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionCheck, ExpressionEngines, IResolver, ServiceModelNode } from '@tessere/core';
 import type { Manifest, ManifestSchema, ManifestType } from '@tessere/manifest';
+import type { Fix } from './Diagnostics';
 import { Parser } from './Parser';
 import { ServiceModelBuilder } from './ServiceModelBuilder';
 import { Validator } from './Validator';
@@ -270,6 +271,93 @@ describe('ids a collection requires', () => {
     expect(diagnostics(project('Handlers\n  Handler\n    Workflow(@w)\n      params\n        a = "x"'))).toEqual([
       'DSL_ID_REQUIRED: Handler needs an id, as in Handler(my-id)',
     ]);
+  });
+});
+
+// The script with the edits of a fix made, each within one line.
+function applied(source: string, { edits }: Fix): string {
+  const lines = source.split('\n');
+  for (const { location, text } of [...edits].reverse()) {
+    const line = lines[location.line] ?? '';
+    lines[location.line] = line.slice(0, location.column) + text + line.slice(location.end?.column ?? location.column);
+  }
+  return lines.join('\n');
+}
+
+describe('blocks with the id of a definition they could stand for (DSL-135)', () => {
+  // A route whose handlers are `handlers`, in a listener with the handler `check`.
+  const routeWith = (handlers: string) =>
+    project(`Handlers
+${indent(check, 2)}
+Routes
+  Route(r)
+    Handlers
+${indent(handlers, 6)}`);
+
+  it('are reported, and one without entries gets the alias as its fix', () => {
+    const source = routeWith('Handler(check)');
+    const found = validator.validate(parse(source));
+    expect(found.map(({ severity, code, message }) => `${severity} ${code}: ${message}`)).toEqual([
+      "warning DSL_SHADOWED_ID: Handler(check) is a new Handler, which holds nothing, not Listener(l)'s Handler 'check': did you mean Handler(@check)?",
+      "error DSL_MISSING_REQUIRED: Handler is missing 'Workflow'",
+    ]);
+    const fix = found.find(({ code }) => code === 'DSL_SHADOWED_ID')?.fixes?.[0];
+    if (fix === undefined) {
+      throw new Error('Expected a fix');
+    }
+    expect(fix.title).toBe('Change to Handler(@check)');
+    expect(diagnostics(applied(source, fix))).toEqual([]);
+  });
+
+  it('are reported without a fix when they have entries, which an alias cannot', () => {
+    const found = validator.validate(parse(routeWith(check)));
+    expect(found.map(({ severity, code, message }) => `${severity} ${code}: ${message}`)).toEqual([
+      "warning DSL_SHADOWED_ID: Handler(check) is a new Handler, not Listener(l)'s Handler 'check': write Handler(@check) to use that one, or give this one another id",
+    ]);
+    expect(found[0]?.fixes).toBeUndefined();
+  });
+
+  it('are not the alias itself, a block with another id, or the definition itself', () => {
+    expect(diagnostics(routeWith('Handler(@check)'))).toEqual([]);
+    expect(diagnostics(routeWith('Handler(other)\n  Workflow(@w)\n    params\n      a = "y"'))).toEqual([]);
+    expect(
+      diagnostics(project(`Handlers\n${indent(check, 2)}\nRoutes\n  Route(r)\n    Handlers\n      Handler(@check)`)),
+    ).toEqual([]);
+  });
+
+  it('are not of another type with the same name', () => {
+    expect(
+      diagnostics(
+        project(`Handlers\n${indent(check, 2)}\nRoutes\n  ShadowRoute(r)\n    Handlers\n      Handler(check)`),
+      ),
+    ).toEqual([]);
+  });
+
+  it('only count a definition in a collection that requires ids, which is there to be reused', () => {
+    const calls = '  Workflow(@w)\n    params\n      a = "x"';
+    const source = project(`Routes
+  Route(r)
+    Handlers
+      Handler(a)
+${indent(calls, 6)}
+      Handler(b)
+${indent(calls, 6)}
+        Handlers
+          Handler(a)
+${indent(calls, 10)}`);
+    expect(diagnostics(source)).toEqual([]);
+  });
+
+  it('are not inside the definition whose id they have, which an alias cannot be', () => {
+    const source = project(`Handlers
+${indent(check, 2)}
+    Handlers
+${indent(check, 6)}
+Routes
+  Route(r)
+    Handlers
+      Handler(@check)`);
+    expect(diagnostics(source)).toEqual([]);
   });
 });
 
@@ -566,6 +654,7 @@ describe('first match: blocks that are never reached', () => {
     ...list(items),
     'x-tessere': { firstMatch: options },
   });
+  const call: ManifestType = { kind: 'call', id: 'optional', schema: { type: 'object', additionalProperties: false } };
   const matching: Manifest = {
     types: {
       Project: {
@@ -584,6 +673,7 @@ describe('first match: blocks that are never reached', () => {
           properties: {
             Responders: list(ofType('Responder', { id: 'required' })),
             Handlers: list(ofType('Handler')),
+            Routes: list(ofType('Route')),
             Events: firstMatch(ofType('Event'), { attribute: 'condition', per: 'on' }),
             Matchers: firstMatch(ofType('Matcher'), { attribute: 'condition', per: 'kind' }),
           },
@@ -594,15 +684,34 @@ describe('first match: blocks that are never reached', () => {
           'call.started': { level: 'debug', message: 'A call started' },
         },
         types: {
+          // A handler that calls something answers, so no handler after it
+          // runs: an older DSL, which doesn't know stopsAt, ignores it.
+          Route: {
+            kind: 'route',
+            id: 'optional',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                Handlers: { ...list(ofType('Handler')), 'x-tessere': { stopsAt: ['Workflow', 'Agent'] } },
+              },
+            },
+          },
           Handler: {
             kind: 'handler',
             id: 'optional',
             schema: {
               type: 'object',
               additionalProperties: false,
-              properties: { Responders: firstMatch(ofType('Responder'), { attribute: 'condition' }) },
+              properties: {
+                Workflow: ofType('Workflow'),
+                Agent: ofType('Agent'),
+                Responders: firstMatch(ofType('Responder'), { attribute: 'condition' }),
+              },
             },
           },
+          Workflow: call,
+          Agent: call,
           Responder: {
             kind: 'responder',
             id: 'optional',
@@ -730,6 +839,74 @@ ${indent(blocks.join('\n'), 2)}`;
   Event(typo)
     on = "tool.strated"`),
     ).toEqual(["error DSL_UNKNOWN_EVENT: 'on' names 'tool.strated', which no type declares as an event"]);
+  });
+
+  it('warns about each block after one that gives an entry of stopsAt (DSL-136)', () => {
+    const route = (...handlers: string[]) => `Routes
+  Route
+    Handlers
+${indent(handlers.join('\n'), 6)}`;
+    const answers = 'Responders\n  Responder\n    statusCode = 200';
+    const guard = `Handler(guard)\n${indent('Responders\n  Responder\n    condition = {{ !workflow }}', 2)}`;
+    expect(run(route(guard, `Handler(main)\n  Workflow\n${indent(answers, 2)}`))).toEqual([]);
+    expect(
+      run(
+        route(
+          guard,
+          `Handler(main)\n  Workflow\n${indent(answers, 2)}`,
+          `Handler(late)\n${indent(answers, 2)}`,
+          `Handler\n  Agent\n${indent(answers, 2)}`,
+        ),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Handler(late) is never reached: Handler(main) above it has a Workflow, so no Handler after it runs',
+      'warning DSL_NO_EFFECT: This Handler is never reached: Handler(main) above it has a Workflow, so no Handler after it runs',
+    ]);
+    expect(run(route(`Handler\n  Agent\n${indent(answers, 2)}`, `Handler(late)\n${indent(answers, 2)}`))).toEqual([
+      'warning DSL_NO_EFFECT: Handler(late) is never reached: a Handler above it has an Agent, so no Handler after it runs',
+    ]);
+    // A block that gives none of the entries may or may not answer, whatever
+    // it holds, so the blocks after it run.
+    expect(
+      run(route(`Handler(open)\n${indent(answers, 2)}`, `Handler(main)\n  Workflow\n${indent(answers, 2)}`)),
+    ).toEqual([]);
+  });
+
+  it('judges an alias by the definition it stands for, for stopsAt too', () => {
+    const answers = 'Responders\n  Responder\n    statusCode = 200';
+    const refuses = 'Responders\n  Responder\n    condition = {{ !workflow }}\n    statusCode = 400';
+    const library = `Handlers
+  Handler(check)
+    Workflow
+${indent(answers, 4)}
+  Handler(request-id)
+${indent(refuses, 4)}
+  Handler(bearer-token)
+${indent(refuses, 4)}`;
+    expect(
+      run(`${library}
+Routes
+  Route
+    Handlers
+      Handler(@check)
+      Handler(late)
+${indent(answers, 8)}`),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: Handler(late) is never reached: Handler(@check) above it has a Workflow, so no Handler after it runs',
+    ]);
+    // Checks that call nothing, before the handler that calls, as the
+    // petstore example's routes have them.
+    expect(
+      run(`${library}
+Routes
+  Route
+    Handlers
+      Handler(@request-id)
+      Handler(@bearer-token)
+      Handler(main)
+        Workflow
+${indent(answers, 8)}`),
+    ).toEqual([]);
   });
 
   it('compares the values of another attribute, as given', () => {

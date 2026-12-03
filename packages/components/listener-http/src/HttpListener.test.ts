@@ -201,6 +201,23 @@ function handler(
   });
 }
 
+// A handler that calls nothing: it lets the next handler run unless one of
+// its responders answers.
+function guard(options: { id?: string; store?: Read; responders: HttpResponder[]; validators?: Validator[] }): Handler {
+  return new Handler({
+    id: options.id,
+    store: options.store === undefined ? undefined : resolver(options.store),
+    responders: options.responders,
+    validators: options.validators,
+  });
+}
+
+// A responder that answers only when the request has no `x-user` header.
+const needsUser = responder('no-user', {
+  condition: ({ request }) => (request as HttpRequest).headers['x-user'] === undefined,
+  statusCode: 401,
+});
+
 // A validator whose responder says what was wrong, as `errors` gives it.
 function validator(
   id: string | undefined,
@@ -310,10 +327,10 @@ async function serve(
   return { url: `http://127.0.0.1:${port}`, port, logs, events, calls, listener, sessions };
 }
 
-function post(url: string, body: unknown): Promise<Response> {
+function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
   return fetch(url, {
     method: 'POST',
-    headers: { 'content-type': 'application/json' },
+    headers: { 'content-type': 'application/json', ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -530,12 +547,8 @@ describe('a request that matches a route', () => {
 });
 
 describe('handlers', () => {
-  it("run in order until one answers, each workflow replacing the last one's result", async () => {
+  it('run in order until one answers, a handler that calls nothing letting the next one run', async () => {
     const seen: unknown[] = [];
-    const guard = handler('check', {
-      id: 'guard',
-      responders: [responder('denied', { condition: ({ workflow }) => workflow === false, statusCode: 401 })],
-    });
     const main = handler('main', {
       params: ({ workflow }) => {
         seen.push(workflow);
@@ -543,14 +556,17 @@ describe('handlers', () => {
       },
       responders: [responder('ok', { body: ({ workflow }) => workflow })],
     });
-    const { url, calls, events } = await serve([route({ handlers: [guard, main] })], (params, id) =>
-      id === 'check' ? true : { answer: 42 },
+    const { url, calls, events } = await serve(
+      [route({ handlers: [guard({ responders: [needsUser] }), main] })],
+      () => ({
+        answer: 42,
+      }),
     );
-    const response = await post(`${url}/things`, {});
+    const response = await post(`${url}/things`, {}, { 'x-user': 'ada' });
     expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ answer: 42 });
-    expect(calls.workflows.map(({ id }) => id)).toEqual(['check', 'main']);
-    expect(seen).toEqual([true]);
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['main']);
+    expect(seen).toEqual([undefined]);
     expect(events.outcomes()).toMatchObject([
       { name: 'request.completed', data: { workflow: 'main', responder: 'ok', statusCode: 200 } },
     ]);
@@ -558,27 +574,39 @@ describe('handlers', () => {
   });
 
   it('stop at the first handler whose responder answers', async () => {
-    const guard = handler('check', {
-      id: 'guard',
-      responders: [responder('denied', { condition: ({ workflow }) => workflow === false, statusCode: 401 })],
-    });
-    const { url, calls, events } = await serve([route({ handlers: [guard, handler('main')] })], () => false);
+    const check = guard({ id: 'guard', responders: [needsUser] });
+    const { url, calls, events } = await serve([route({ handlers: [check, handler('main')] })]);
     expect((await post(`${url}/things`, {})).status).toBe(401);
-    expect(calls.workflows.map(({ id }) => id)).toEqual(['check']);
+    expect(calls.workflows).toEqual([]);
     expect(events.outcomes()).toMatchObject([
-      { name: 'request.completed', data: { handler: 'guard', workflow: 'check', responder: 'denied' } },
+      { name: 'request.completed', data: { handler: 'guard', responder: 'no-user', statusCode: 401 } },
     ]);
   });
 
-  it('keep what their store gives in vars, for the handlers after them, leaving out undefined values', async () => {
-    let seen: unknown;
-    const first = handler('auth', {
-      store: ({ workflow }) => ({ user: (workflow as { sub: string }).sub, missing: undefined }),
-      responders: [],
+  it('answer with 500 when none of the responders of a handler that calls answers, without running the next', async () => {
+    const check = handler('check', {
+      id: 'check',
+      responders: [responder('denied', { condition: ({ workflow }) => workflow === false, statusCode: 401 })],
     });
-    const second = handler('next', {
+    const { url, calls, events } = await serve([route({ handlers: [check, handler('main')] })], () => true);
+    const response = await post(`${url}/things`, {});
+    expect(response.status).toBe(500);
+    expect(await response.json()).toEqual({ message: 'Internal Server Error' });
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['check']);
+    expect(events.outcomes()).toMatchObject([
+      { name: 'request.failed', data: { handler: 'check', workflow: 'check', reason: 'responder' } },
+    ]);
+  });
+
+  it('keep what their store gives in vars, for their responders and the handlers after them, leaving out undefined values', async () => {
+    let seen: unknown;
+    const first = guard({
+      store: ({ request }) => ({ user: (request as HttpRequest).headers['x-user'], missing: undefined }),
+      responders: [needsUser],
+    });
+    const second = guard({
       store: ({ vars }) => ({ count: Object.keys(vars as object).length }),
-      responders: [],
+      responders: [responder('never', { condition: ({ vars }) => (vars as { count: number }).count === 0 })],
     });
     const last = handler('main', {
       params: ({ vars }) => {
@@ -586,14 +614,13 @@ describe('handlers', () => {
         return {};
       },
     });
-    const { url } = await serve([route({ handlers: [first, second, last] })], () => ({ sub: 'ada' }));
-    await post(`${url}/things`, {});
+    const { url } = await serve([route({ handlers: [first, second, last] })]);
+    expect((await post(`${url}/things`, {}, { 'x-user': 'ada' })).status).toBe(200);
     expect(seen).toEqual({ user: 'ada', count: 1 });
   });
 
-  it("call an agent as they call a workflow, keeping its result as agent and the last workflow's as workflow", async () => {
+  it('call an agent as they call a workflow, keeping its result as agent', async () => {
     let seen: unknown;
-    const guard = handler('check', { responders: [] });
     const ask = handler('assistant', {
       agent: true,
       responders: [
@@ -605,13 +632,16 @@ describe('handlers', () => {
         }),
       ],
     });
-    const { url, calls, events } = await serve([route({ handlers: [guard, ask] })], (params, id) =>
-      id === 'check' ? true : { answer: 'yes' },
+    const { url, calls, events } = await serve(
+      [route({ handlers: [guard({ responders: [needsUser] }), ask] })],
+      () => ({
+        answer: 'yes',
+      }),
     );
-    const response = await post(`${url}/things`, {});
+    const response = await post(`${url}/things`, {}, { 'x-user': 'ada' });
     expect(await response.json()).toEqual({ answer: 'yes' });
-    expect(calls.workflows.map(({ id }) => id)).toEqual(['check', 'assistant']);
-    expect(seen).toEqual({ workflow: true, agent: { answer: 'yes' } });
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['assistant']);
+    expect(seen).toEqual({ workflow: undefined, agent: { answer: 'yes' } });
     expect(events.outcomes()).toMatchObject([
       { name: 'request.completed', data: { agent: 'assistant', responder: 'answer', statusCode: 200 } },
     ]);
@@ -630,10 +660,18 @@ describe('handlers', () => {
 
   it('call at most one workflow or agent', () => {
     const call = new WorkflowCall('w');
-    expect(new Handler().getCall()).toBeUndefined();
-    expect(() => new Handler({ workflow: call, agent: new AgentCall('a'), responders: [] })).toThrow(
+    expect(new Handler({ responders: [responder('ok')] }).getCall()).toBeUndefined();
+    expect(() => new Handler({ workflow: call, agent: new AgentCall('a'), responders: [responder('ok')] })).toThrow(
       'A handler calls at most one workflow or agent',
     );
+  });
+
+  it('have at least one responder', () => {
+    const call = new WorkflowCall('w');
+    expect(() => new Handler({ workflow: call, responders: [] })).toThrow(
+      "A handler has no responders: a handler answers the request, or says when it doesn't",
+    );
+    expect(() => new Handler({ id: 'check', responders: [] })).toThrow("The handler 'check' has no responders");
   });
 
   it('answer with their responders alone when they call nothing', async () => {
@@ -833,41 +871,57 @@ describe('validators', () => {
   });
 
   it('of a later handler are checked after the handlers before it have run, and read what those left', async () => {
-    const lookup = handler('find-limit', {
-      store: ({ workflow }) => ({ limit: (workflow as { limit: number }).limit }),
-      responders: [],
+    const limits = guard({
+      store: ({ request }) => ({ limit: Number((request as HttpRequest).headers['x-limit']) }),
+      responders: [
+        responder('no-limit', {
+          condition: ({ vars }) => Number.isNaN((vars as { limit: number }).limit),
+          statusCode: 400,
+        }),
+      ],
     });
     const order = handler('place-order', {
       validators: [
         validator('within-limit', {
-          condition: ({ request, vars, workflow }) =>
-            ((request as HttpRequest).body as { quantity: number }).quantity <= (vars as { limit: number }).limit &&
-            (workflow as { limit: number }).limit === 5,
+          condition: ({ request, vars }) =>
+            ((request as HttpRequest).body as { quantity: number }).quantity <= (vars as { limit: number }).limit,
           statusCode: 409,
         }),
       ],
     });
-    const { url, calls } = await serve([route({ handlers: [lookup, order] })], () => ({ limit: 5 }));
+    const { url, calls } = await serve([route({ handlers: [limits, order] })]);
 
-    expect((await post(`${url}/things`, { quantity: 9 })).status).toBe(409);
-    expect(calls.workflows.map(({ id }) => id)).toEqual(['find-limit']);
+    expect((await post(`${url}/things`, { quantity: 9 }, { 'x-limit': '5' })).status).toBe(409);
+    expect(calls.workflows).toEqual([]);
 
-    expect((await post(`${url}/things`, { quantity: 3 })).status).toBe(200);
-    expect(calls.workflows.map(({ id }) => id)).toEqual(['find-limit', 'find-limit', 'place-order']);
+    expect((await post(`${url}/things`, { quantity: 3 }, { 'x-limit': '5' })).status).toBe(200);
+    expect(calls.workflows.map(({ id }) => id)).toEqual(['place-order']);
   });
 
-  it('alone make a handler that passes a request on to the next, so that routes can share checks', async () => {
-    const checks = new Handler({ id: 'checks', validators: [validator('has-name', { body: named })] });
-    const { url, calls, events } = await serve([route({ handlers: [checks, handler('my-workflow')] })]);
+  it('of a handler that calls nothing pass a request on to the next handler, with what they converted', async () => {
+    let seen: unknown;
+    const checks = guard({
+      id: 'checks',
+      validators: [validator('paged', { query: paged })],
+      responders: [responder('never', { condition: () => false })],
+    });
+    const main = handler('my-workflow', {
+      params: ({ request }) => {
+        seen = (request as HttpRequest).query;
+        return {};
+      },
+    });
+    const { url, calls, events } = await serve([route({ handlers: [checks, main] })]);
 
-    expect((await post(`${url}/things`, { name: 'Ada' })).status).toBe(200);
+    expect((await post(`${url}/things?page=3`, {})).status).toBe(200);
     expect(calls.workflows.map(({ id }) => id)).toEqual(['my-workflow']);
+    expect(seen).toEqual({ page: 3 });
 
-    expect((await post(`${url}/things`, {})).status).toBe(400);
+    expect((await post(`${url}/things?page=many`, {})).status).toBe(400);
     expect(calls.workflows).toHaveLength(1);
     expect(events.outcomes()[1]).toMatchObject({
       name: 'request.rejected',
-      data: { handler: 'checks', validator: 'has-name', reason: 'validation' },
+      data: { handler: 'checks', validator: 'paged', reason: 'validation' },
     });
   });
 });
@@ -1141,7 +1195,7 @@ describe('built-in responses', () => {
           throw new Error('handler bug');
         },
       } as unknown as WorkflowCall,
-      responders: [],
+      responders: [responder('ok')],
     });
     const { url, events, logs } = await serve([route({ handlers: [throwing] })]);
     const response = await post(`${url}/things`, {});

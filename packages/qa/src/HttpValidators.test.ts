@@ -36,21 +36,16 @@ const SCRIPT = `Project
           body
             error = "Invalid request ID"
 
-    Handlers
-      Handler(checks)
-        Validators
-          Validator(@valid-request-id)
-
     Routes
       Route(book)
         method = "POST"
         path = "/bookings"
 
         Handlers
-          Handler(@checks)
-
           Handler
             Validators
+              Validator(@valid-request-id)
+
               Validator(dates)
                 Body
                   from: date
@@ -264,7 +259,7 @@ describe("an HttpListener's validators", () => {
       return [response.status, await response.json()];
     };
 
-    // The shared handler's validator, which the listener holds once.
+    // The listener's validator, which it holds once, and the handler refers to.
     expect(await book({ from: '2026-12-01', until: '2026-12-03' }, {})).toEqual([400, { error: 'Invalid request ID' }]);
     expect(await book({ from: '2026-12-01', until: '2026-12-03' }, { 'x-request-id': 'abc' })).toEqual([
       400,

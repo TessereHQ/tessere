@@ -294,7 +294,7 @@ From then on, every release goes through the Version Packages pull request. `0.1
 - **Who releases.** Required reviewers on the `npm` environment, or code owners for the Version Packages pull request.
 - **The VS Code extension** isn't a workspace yet. When it has code, it is versioned with the packages (VER-001), but its Marketplace release needs a job of its own.
 - **VER-005.** The runtime doesn't check yet that the packages it loads share its major. In step, it could compare the full major: `0.y` before 1.0, `x` after.
-- **1.0.** What must be true before the major moves to 1, which also sets the date for NFR-001.
+- **1.0.** Decided on 2026-12-03 ([#90](https://github.com/TessereHQ/tessere/issues/90)): the major moves to 1 when the issues of the [v1.0 milestone](https://github.com/TessereHQ/tessere/milestone/1) are done, which also sets the date for NFR-001.
 
 ## 16. Accepting the proposal
 

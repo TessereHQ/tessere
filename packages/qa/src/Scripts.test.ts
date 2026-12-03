@@ -110,26 +110,21 @@ const SCRIPT = `Project
     Session
       correlationId = {{ request.headers['x-request-id'] }}
 
+    // Checks that call nothing, before the handler that calls a workflow,
+    // which answers.
     Handlers
       Handler(validate-auth-header)
-        Workflow(@validate-auth-header)
-          params
-            auth = {{ request.headers.authorization }}
-
         Responders
           Responder
-            condition = {{ !workflow }}
+            condition = {{ !/^Bearer\\s[a-f0-9-]{36}$/.test(request.headers.authorization ?? '') }}
             statusCode = 401
             body
               message = "Unauthorized"
 
       Handler(validate-request-id)
-        Workflow(@validate-request-id)
-          params = {{ request.headers['x-request-id'] }}
-
         Responders
           Responder
-            condition = {{ !workflow }}
+            condition = {{ !/^[0-9a-f-]{36}$/i.test(request.headers['x-request-id'] ?? '') }}
             statusCode = 400
             body
               message = "Request requires a valid x-request-id header"

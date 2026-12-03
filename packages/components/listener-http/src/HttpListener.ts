@@ -308,12 +308,14 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
  * Each request, whether it matches a route or not, is handled in an execution
  * of its own (LSN-007), which the runtime starts with the request, and
  * whose session the listener's session mapping gives (EXC-004). The listener
- * runs the route's handlers in order (LHTTP-012): each calls a workflow, whose
- * result it keeps as `workflow`, keeps what its `store` gives in `vars`, and
- * answers with the first of its responders whose condition holds; otherwise
- * the next handler runs. What happens to requests is reported as events
- * (LOG-021); the system log gets the listener starting and stopping, and the
- * error behind a request that fails unexpectedly.
+ * runs the route's handlers in order (LHTTP-012): each calls a workflow, an
+ * agent or nothing, keeps the result as `workflow` or `agent`, keeps what its
+ * `store` gives in `vars`, and answers with the first of its responders whose
+ * condition holds. When none does, a handler that called something fails the
+ * request, and one that called nothing lets the next handler run. What
+ * happens to requests is reported as events (LOG-021); the system log gets
+ * the listener starting and stopping, and the error behind a request that
+ * fails unexpectedly.
  */
 export class HttpListener implements IListener, IInjectable {
   private readonly description: string | undefined;
@@ -816,8 +818,11 @@ export class HttpListener implements IListener, IInjectable {
   // which that the request doesn't pass answers (see `validate`), calls its
   // workflow or agent, if it has one (see `runCall`), keeps what its store
   // gives in `vars`, and answers with its first responder whose condition
-  // holds; undefined when none does. A store that fails ends the request with
-  // a 500, without trying the responders, which only ever see what succeeded.
+  // holds. When none does, a handler that called something ends the request
+  // with a 500, since only its own responders read what it called, and one
+  // that called nothing gives undefined, for the next handler. A store that
+  // fails ends the request with a 500, without trying the responders, which
+  // only ever see what succeeded.
   private async runHandler(
     route: Route,
     handler: Handler,
@@ -878,7 +883,9 @@ export class HttpListener implements IListener, IInjectable {
         });
       }
     }
-    return undefined;
+    return call === undefined
+      ? undefined
+      : this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: 'responder' });
   }
 
   // Checks the request with one validator of a handler: undefined when it

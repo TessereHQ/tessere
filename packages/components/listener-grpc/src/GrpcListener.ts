@@ -492,9 +492,11 @@ export class GrpcListener implements IListener, IInjectable {
 
   // Runs one handler: its call, if it has one, then its store, whose values
   // are added to `vars`, and its responders, the first of which whose
-  // condition holds answers; undefined when none does, for the next handler.
-  // A store that fails ends the call INTERNAL, without trying the responders,
-  // which only ever see what succeeded.
+  // condition holds answers. When none does, a handler that called something
+  // ends the call INTERNAL, since only its own responders read what it
+  // called, and one that called nothing gives undefined, for the next
+  // handler. A store that fails ends the call INTERNAL, without trying the
+  // responders, which only ever see what succeeded.
   private async runHandler(
     context: ListenerContext,
     handler: GrpcHandler,
@@ -558,7 +560,9 @@ export class GrpcListener implements IListener, IInjectable {
       }
       return { event: 'request.completed', data: named, answer };
     }
-    return undefined;
+    return call === undefined
+      ? undefined
+      : this.builtIn('INTERNAL', method, execution, 'request.failed', { ...ids, reason: 'responder' });
   }
 
   // Runs a handler's call: maps its parameters, starts its workflow or agent

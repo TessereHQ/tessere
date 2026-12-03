@@ -14,7 +14,7 @@ Requires Node.js 24 or later.
 
 ## Usage
 
-An `HttpListener` listens on a port and holds a list of routes. Each route matches a method and a path, and runs its handlers in order: each handler starts a workflow, and the first of its responders whose condition holds turns the workflow's result into the response. When none of them does, the next handler runs:
+An `HttpListener` listens on a port and holds a list of routes. Each route matches a method and a path, and runs its handlers in order: a handler starts a workflow, and the first of its responders whose condition holds turns the workflow's result into the response. A handler that starts no workflow, such as a check of a header, answers only the requests it refuses, and lets the next handler run for the others:
 
 ```text
 HttpListener(customer-api)
@@ -26,15 +26,12 @@ HttpListener(customer-api)
   // Reusable handlers, which run where a route refers to them.
   Handlers
     Handler(check-token)
-      Workflow(@check-token)
-        params
-          token = {{ request.headers.authorization }}
       // Keep what later handlers need, in vars.
       store
-        customerId = {{ workflow.customerId }}
+        token = {{ request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
       Responders
         Responder
-          condition = {{ !workflow.valid }}
+          condition = {{ !vars.token }}
           statusCode = 401
 
   Routes
@@ -45,11 +42,17 @@ HttpListener(customer-api)
       Handlers
         Handler(@check-token)
         Handler
+          // get-customer checks the token, with a workflow it calls.
           Workflow(@get-customer)
             params
               customerId = {{ request.params.customerId }}
+              token = {{ vars.token }}
 
           Responders
+            Responder(unauthorized)
+              condition = {{ !workflow.authorized }}
+              statusCode = 401
+
             Responder(found)
               condition = {{ workflow.found }}
               body = {{ workflow.customer }}
@@ -73,7 +76,7 @@ HttpListener(customer-api)
 
 A route has a `method` (`GET`, `POST`, `PUT`, `PATCH` or `DELETE`) and a `path`. Put path parameters in braces, as in `/customers/{customerId}` or `/files/{name}.{ext}`; everything else in the path is matched as written.
 
-A route's `Handlers` run in order. A handler calls one workflow with `Workflow(@id)`, with its `params` below it, whose parameters are checked against the workflow's `Params` when the script is validated. Its expressions can read `config`, `request`, which describes the incoming request, `session`, `workflow`, the result of the last workflow a handler ran, and `vars`, what earlier handlers stored with `store`:
+A route's `Handlers` run in order. A handler calls at most one workflow, with `Workflow(@id)`, with its `params` below it, whose parameters are checked against the workflow's `Params` when the script is validated, and has at least one responder. Its expressions can read `config`, `request`, which describes the incoming request, `session`, `workflow`, the result of the workflow the handler called, and `vars`, what it and earlier handlers stored with `store`:
 
 | `request.` | What it holds                                                                  |
 | ---------- | ------------------------------------------------------------------------------ |
@@ -84,11 +87,11 @@ A route's `Handlers` run in order. A handler calls one workflow with `Workflow(@
 | `headers`  | The headers, with lower-case names, such as `request.headers["content-type"]`. |
 | `body`     | The body: parsed JSON, plain text, or `null` when there is none.               |
 
-A handler written in the listener's `Handlers`, with an id, runs only where a route refers to it, as `Handler(@check-token)`. If a handler can't map its parameters, or its workflow rejects them, or fails, the request is answered with 500, without trying that handler's responders. Parameters that don't fit the workflow are a mistake in the script, not in the request: check the request with [validators](#validators), which answer the client with 400.
+A handler written in the listener's `Handlers`, with an id, runs only where a route refers to it, as `Handler(@check-token)`; written without the `@`, `Handler(check-token)` is a new handler, which `tessere validate` warns about. If a handler can't map its parameters, or its workflow rejects them, or fails, the request is answered with 500, without trying that handler's responders. Parameters that don't fit the workflow are a mistake in the script, not in the request: check the request with [validators](#validators), which answer the client with 400.
 
 ### Responders
 
-After a handler's workflow finishes, its `Responders` are tried from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put it last as a fallback. If none matches, the next handler runs, and after the last one, the request is answered with 500.
+After a handler's workflow finishes, its `Responders` are tried from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put it last as a fallback. If none matches, the request is answered with 500: the workflow's result is only for the responders of the handler that called it, so handlers never chain workflows, and a request that needs several runs one that calls the others. Only after a handler that calls no workflow does the next handler run, and after the last one, the request is answered with 500.
 
 | Attribute    | Default | Meaning                                                            |
 | ------------ | ------- | ------------------------------------------------------------------ |
@@ -158,7 +161,7 @@ A validator gives at least one part or a `condition`.
 - **`errors`.** The validator's responder reads `errors`: one entry for each value that is wrong, with `in` (`body`, `query`, `header` or `path`), the `name` of a parameter or a header, the `path` and `pointer` inside the value, and its `problems`, each a `code` and a `message` that never shows the value. It is undefined when it is the `condition` that doesn't hold.
 - **A condition that can't be evaluated,** such as one that reads a field of a body that isn't there, is a mistake in the script: the request is answered with 500.
 
-Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@my-validator)`. A handler that holds only `Validators` hands a request that passes over to the next handler, so one in the listener's `Handlers` gives several routes the same checks.
+Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@my-validator)`, so that several routes check requests the same way.
 
 ### Sessions
 

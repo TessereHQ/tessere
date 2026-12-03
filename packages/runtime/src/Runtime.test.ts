@@ -1086,6 +1086,9 @@ describe('Runtime.start', () => {
         Handlers
           Handler
             Workflow(@a)
+            Responders
+              Responder
+                body = {{ workflow }}
 ${indent(step('a', 'b'), 2)}
 ${indent(step('b', 'a'), 2)}
 ${indent(step('c', 'c'), 2)}`;
@@ -1118,6 +1121,9 @@ ${indent(step('c', 'c'), 2)}`;
         Handlers
           Handler
             Workflow(@ping)
+            Responders
+              Responder
+                body = {{ workflow }}
   Workflow(ping)
 ${indent(result, 4)}
     Steps

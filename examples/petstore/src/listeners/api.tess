@@ -46,9 +46,9 @@ OpenApiListener(api)
     // The security workflow requires a token, a UUID. The document can't
     // check the Authorization header, so this handler, which calls nothing,
     // answers a request without a bearer token that is a UUID with 401:
-    // the client's mistake. A request that passes gives the workflow what
-    // it requires; one that didn't would be the script's mistake, answered
-    // with 500.
+    // the client's mistake. A request that passes goes on to the next
+    // handler, and gives the workflow what it requires; one that didn't
+    // would be the script's mistake, answered with 500.
     Handler(bearer-token)
       Responders
         Responder(unauthorized)
@@ -58,35 +58,30 @@ OpenApiListener(api)
             code = "UNAUTHORIZED"
             message = "Authorization header missing, or not a bearer token"
 
-    // Example security handler: checks the token.
-    Handler(security)
-      Workflow(@security)
-        params
-          token = {{ request.headers.authorization.replace(/^Bearer /i, '') }}
-
-      Responders
-        Responder(unauthorized)
-          condition = {{ !workflow }}
-          statusCode = 401
-          body
-            code = "UNAUTHORIZED"
-            message = "Authorization header missing"
-
   Routes
     Route(findPets)
       Handlers
         Handler(@request-id)
         Handler(@bearer-token)
-        Handler(@security)
         Handler
+          // find-pets checks the token, with the security workflow it calls.
+          // A handler that calls a workflow answers, so it says what the
+          // client gets when the token is refused.
           Workflow(@find-pets)
             params
+              token = {{ request.headers.authorization.replace(/^Bearer /i, '') }}
               // Already a list of strings and an integer, or undefined:
               // the listener decoded the query as the document says.
               tags = {{ request.query.tags }}
               limit = {{ request.query.limit }}
 
           Responders
+            Responder(refused)
+              condition = {{ !workflow.authorized }}
+              statusCode = 401
+              body
+                code = "UNAUTHORIZED"
+                message = "The token was not accepted"
             Responder
               headers
                 x-request-id = {{ request.headers["x-request-id"] }}

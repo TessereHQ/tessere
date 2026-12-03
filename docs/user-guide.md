@@ -310,7 +310,7 @@ A reference, written `@id`, points to one of the project's definitions by its id
 
 - **An attribute's value.** In a step, `connector = @billing` refers to `HttpConnector(billing)`. The attribute decides what a reference must point to: a step's `connector` must point to a connector.
 - **The id of a call.** In a handler, `Workflow(@greet)`, with `params` below it, calls the workflow `greet` with those parameters.
-- **An alias.** A block written with a reference and no body is an **alias**: it stands for the block of the same type and id in a collection of one of the blocks around it. In a route's `Handlers`, `Handler(@check-token)` runs the listener's handler `check-token`, which is written once and used by several routes.
+- **An alias.** A block written with a reference and no body is an **alias**: it stands for the block of the same type and id in a collection of one of the blocks around it. In a route's `Handlers`, `Handler(@check-token)` runs the listener's handler `check-token`, which is written once and used by several routes. Without the `@`, `Handler(check-token)` would be a new handler of the route's own, which `tessere validate` warns about.
 
 ### Splitting a script into files
 
@@ -536,8 +536,8 @@ Each name holds this:
 | `request`  | The incoming request ([The request](#the-request) describes an HTTP request), or a gRPC call's request message ([Messages as values](#messages-as-values)) |
 | `metadata` | A gRPC call's metadata, by lower-case name ([Serving methods](#serving-methods))                                                                           |
 | `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records))           |
-| `workflow` | The result of the last workflow a handler ran                                                                                                              |
-| `agent`    | The result of the last agent a handler ran                                                                                                                 |
+| `workflow` | The result of the workflow the handler called                                                                                                              |
+| `agent`    | The result of the agent the handler called                                                                                                                 |
 | `vars`     | What handlers stored with `store`                                                                                                                          |
 | `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                                  |
 | `event`    | The event a stream is about to send ([Streaming a run to a client](#streaming-a-run-to-a-client))                                                          |
@@ -926,31 +926,28 @@ The expressions of a route can also read `session`, `workflow`, `agent` and `var
 
 ### Handlers
 
-A route's `Handlers` run in order. A handler calls a workflow with `Workflow(@id)`, and builds the workflow's parameters from the request in `params`. It can call an [agent](#agents) instead, with `Agent(@id)` and the same `params`; the agent's result is then `agent`. A handler has at most one of the two. When `params` is an object, `tessere validate` checks that each key is one of the workflow's parameters, and that every required parameter without a default is given. `params` can also be a single expression, such as `params = {{ request.body }}`, or a single value for a workflow whose parameters aren't an object. Validation can't check these as closely, so the workflow checks the parameters it receives when it runs.
+A route's `Handlers` run in order. A handler calls a workflow with `Workflow(@id)`, and builds the workflow's parameters from the request in `params`. It can call an [agent](#agents) instead, with `Agent(@id)` and the same `params`; the agent's result is then `agent`. A handler has at most one of the two, and at least one [responder](#responders). When `params` is an object, `tessere validate` checks that each key is one of the workflow's parameters, and that every required parameter without a default is given. `params` can also be a single expression, such as `params = {{ request.body }}`, or a single value for a workflow whose parameters aren't an object. Validation can't check these as closely, so the workflow checks the parameters it receives when it runs.
 
 The handler then proceeds as follows:
 
 1. If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or if the workflow rejects the parameters, the script has a mistake, and the listener answers 500. The log's `request.failed` says what is wrong, with the reason `mapping` or `parameters`. Make sure of what a request holds with a [validator](#validators) first.
 2. If the workflow fails, the listener answers 500.
 3. Otherwise the workflow's result becomes `workflow`. The handler's `store`, if it has one, then adds its values to `vars`, and the handler tries its [responders](#responders).
-4. If none of the responders matches, the next handler runs.
+4. If none of the responders matches, the listener answers 500. A handler that calls a workflow answers the request: the workflow's result is only for its own responders.
 
-So a first handler can check a request, such as its token, and answer only when the check fails. A check that needs no workflow, such as the shape of a body, is written as a [validator](#validators) instead, which a handler checks before these steps. A handler's `store` keeps values in `vars` for the handlers after it:
+So the handlers of a route never chain workflows: when a request needs several, one workflow calls the others, as in [Calling another workflow](#calling-another-workflow). A handler after one that calls a workflow never runs, and `tessere validate` warns about it. A handler that calls nothing is different: when none of its responders matches, the next handler runs. So a first handler can refuse some requests, such as those without a token, before the handler that calls the workflow. A check of what a request holds, such as the shape of its body, is written as a [validator](#validators) instead, which a handler checks before these steps. A handler's `store` keeps values in `vars`, for its responders and, in a handler that calls nothing, for the handlers after it:
 
 ```text
 HttpListener(api)
   // Written once, with an id, and run where a route refers to it.
   Handlers
     Handler(check-token)
-      Workflow(@check-token)
-        params
-          token = {{ request.headers.authorization }}
       // What the handlers after this one need, kept in vars.
       store
-        customerId = {{ workflow.customerId }}
+        token = {{ request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
       Responders
         Responder
-          condition = {{ !workflow.valid }}
+          condition = {{ !vars.token }}
           statusCode = 401
 
   Routes
@@ -960,17 +957,23 @@ HttpListener(api)
       Handlers
         Handler(@check-token)
         Handler
+          // list-orders checks the token first, with a workflow it calls.
           Workflow(@list-orders)
             params
-              customerId = {{ vars.customerId }}
+              token = {{ vars.token }}
 
           Responders
             Responder
-              body = {{ workflow }}
+              condition = {{ !workflow.authorized }}
+              statusCode = 401
+            Responder
+              body = {{ workflow.orders }}
   // ...
 ```
 
 When no handler answers, the listener answers 500.
+
+A route's `Handler(check-token)`, written without the `@`, is a new handler of its own, not the listener's, which doesn't run there. `tessere validate` warns about a block with the id of one of the listener's handlers, responders or validators, as `DSL_SHADOWED_ID`, and an editor offers the `@` as its fix.
 
 A handler can also call nothing and only respond, as for a health check, a redirect or a page:
 
@@ -1098,7 +1101,7 @@ For `GET /bookings?page=2`, the workflow gets `page` as the number 2 and `size` 
 
 `in` says which part the value is in, `path` and `pointer` where inside it, and a query parameter, a path parameter or a header also has its `name`. A message never shows the value. `errors` is undefined when it is the `condition` that doesn't hold, so a responder that serves both writes `errors ?? []`.
 
-**Reusing validators.** Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@id)`. A handler that holds only validators hands a request that passes over to the next handler, so a handler in the listener's `Handlers` gives several routes the same checks:
+**Reusing validators.** Write a validator once in the listener's `Validators`, with an id, and refer to it in a handler as `Validator(@id)`, so that several routes check requests the same way:
 
 ```text
 HttpListener(api)
@@ -1110,22 +1113,19 @@ HttpListener(api)
         body
           message = "Send a valid x-request-id header"
 
-  Handlers
-    Handler(checks)
-      Validators
-        Validator(@valid-request-id)
-
   Routes
     Route(book)
       method = "POST"
       path = "/bookings"
       Handlers
-        Handler(@checks)
         Handler
+          Validators
+            Validator(@valid-request-id)
+          Workflow(@book)
           // ...
 ```
 
-A validator doesn't call anything. A check that needs another system, such as whether a token is valid, is a handler that calls a workflow, as in [Handlers](#handlers). The validators of a second handler are checked after the first handler has run, so they can read its result as `workflow`, and what it stored as `vars`.
+A validator doesn't call anything. A check that needs another system, such as whether a token is valid, belongs to the workflow the handler calls, which calls a workflow of its own for it first, as in [Handlers](#handlers). The validators of a handler are checked after the handlers before it have run, so they can read what those stored as `vars`.
 
 The app log records a request that a validator refuses as `request.rejected`, with the reason `validation`, the validator's id and the problems.
 
@@ -1271,7 +1271,7 @@ Requests are always checked, since they come from outside.
 
 ### What the listener leaves to you
 
-- **Credentials.** The listener doesn't enforce the document's `security`. Check them in a handler, and put it in the listener's `Handlers` to use it in several routes, as `Handler(@check-token)`. Each operation that uses it must document the 401 it answers, or the service doesn't start.
+- **Credentials.** The listener doesn't enforce the document's `security`. Check them in a handler that calls nothing, before the one that calls the operation's workflow, and put it in the listener's `Handlers` to use it in several routes, as `Handler(@check-token)`. Each operation that uses it must document the 401 it answers, or the service doesn't start. A check that needs a workflow, such as whether a token is valid, is the operation's workflow's to make, by calling another ([Handlers](#handlers)).
 - **Operations you haven't written yet** are answered with `501 Not Implemented`; a `Responder(not-implemented)` in the listener's `Responders` gives them your own body. An operation needs an `operationId` to get a route.
 - **A prefix.** `basePath = "/v1"` in `Config` serves every path of the document under `/v1`. The document's `servers` are not read.
 - **The format of a 400.** With `checkResponses`, your `bad-request` responder is held to what the document says the operation's `400` looks like. Describe your error format in the document, or leave the `400` out of it.
@@ -2303,7 +2303,7 @@ A `GrpcListener` listens on its `port`, and serves the services declared in its 
 - `metadata`: the call's metadata, gRPC's headers, by lower-case name, such as `metadata["x-request-id"]`.
 - `session`, `workflow`, `agent` and `vars`, as for an HTTP request.
 
-A route's `Handlers` answer its calls, as an HTTP route's do ([Handlers](#handlers)): each runs its workflow or agent, with `params` from the call, and the first of its `Responders` whose `condition` holds, or that has none, answers. When none of a handler's responders answers, the next handler runs. A responder answers `OK`, with its `body` as the response message, unless it gives another `code`, with a `message` for the client:
+A route's `Handlers` answer its calls, as an HTTP route's do ([Handlers](#handlers)): each runs its workflow or agent, if it calls one, with `params` from the call, and the first of its `Responders` whose `condition` holds, or that has none, answers. When none of the responders of a handler that calls a workflow or an agent answers, the listener answers `INTERNAL`; when none of those of a handler that calls nothing does, the next handler runs. A responder answers `OK`, with its `body` as the response message, unless it gives another `code`, with a `message` for the client:
 
 ```text
 Responders
@@ -2325,7 +2325,7 @@ The listener answers some calls itself, with a message that names only the statu
 
 - **`INVALID_ARGUMENT`**, `Invalid argument`, to a call whose request message can't be read, or whose parameters can't be mapped, or don't fit the workflow's `Params`. Nothing runs.
 - **`UNIMPLEMENTED`**, `Method not implemented`, to a call of a method that no route serves.
-- **`INTERNAL`**, `Internal error`, to a call whose workflow or `store` failed, that no handler answered, or whose responder gave a body that doesn't fit.
+- **`INTERNAL`**, `Internal error`, to a call whose workflow or `store` failed, that the handler that called its workflow didn't answer, that no handler answered, or whose responder gave a body that doesn't fit.
 
 What went wrong is in the app log, never in the answer. A responder of the listener, in its own `Responders`, replaces one of these answers, named by its id: `invalid-argument`, `unimplemented` or `internal`. It keeps the status unless it gives a `code`:
 
@@ -2343,29 +2343,25 @@ When the service stops, the listener takes no more calls, and lets those in prog
 
 ### Checking calls with handlers
 
-A check that every route needs, such as a caller's token, is a handler of the listener, in its own `Handlers`, with an id. It runs only where a route refers to it, as `Handler(@check-token)`, before the route's own handler, and answers a call that doesn't pass; one that does goes on to the next handler. Its `store` keeps what the handlers after it need in `vars`, and a responder of the listener with an id of your own, such as `unauthenticated`, is one that handlers reuse, as `Responder(@unauthenticated)`:
+A check that every route needs, such as one of a caller's token, is a handler of the listener, in its own `Handlers`, with an id. It runs only where a route refers to it, as `Handler(@check-token)`, before the route's own handler. It calls nothing: it answers a call that doesn't pass, and one that does goes on to the next handler. Its `store` keeps what the handlers after it need in `vars`, and a responder of the listener with an id of your own, such as `unauthenticated`, is one that handlers reuse, as `Responder(@unauthenticated)`:
 
 ```text
 GrpcListener(catalog)
   …
   Handlers
     Handler(check-token)
-      Workflow(@check-token)
-        params
-          token = {{ metadata.authorization?.replace(/^Bearer /i, "") }}
-
       // What the handlers after this one need, kept in vars.
       store
-        customerId = {{ workflow.customerId }}
+        token = {{ metadata.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
 
       Responders
         Responder(@unauthenticated)
 
   Responders
     Responder(unauthenticated)
-      condition = {{ !vars.customerId }}
+      condition = {{ !vars.token }}
       code = "UNAUTHENTICATED"
-      message = "A valid bearer token is required"
+      message = "A bearer token is required"
 
   Routes
     Route(get-product)
@@ -2374,17 +2370,22 @@ GrpcListener(catalog)
       Handlers
         Handler(@check-token)
         Handler
+          // find-product checks the token first, with a workflow it calls.
           Workflow(@find-product)
             params
               sku = {{ request.sku }}
-              customerId = {{ vars.customerId }}
+              token = {{ vars.token }}
 
           Responders
+            Responder
+              condition = {{ !workflow.authorized }}
+              code = "UNAUTHENTICATED"
+              message = "A valid bearer token is required"
             Responder
               body = {{ workflow.product }}
 ```
 
-A handler that only checks the call, without a workflow, has only `Responders`, such as one that refuses a call without a request id with `condition = {{ !metadata["x-request-id"] }}` and `code = "INVALID_ARGUMENT"`. The `.proto` already checks every request message, so a gRPC handler has no validators.
+The handler that calls `find-product` answers every call it gets, so its own responders say whether the token was valid: handlers don't chain workflows. Another check of the call, without a workflow, has only `Responders`, such as one that refuses a call without a request id with `condition = {{ !metadata["x-request-id"] }}` and `code = "INVALID_ARGUMENT"`. The `.proto` already checks every request message, so a gRPC handler has no validators.
 
 ### Health, reflection and TLS
 

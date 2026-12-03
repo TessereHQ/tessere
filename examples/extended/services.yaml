@@ -99,7 +99,7 @@ services:
           # builds, with the workflow and step it belongs to as `log.workflow`;
           # `session`, of the request it belongs to, with the attributes its
           # listener's Session block gave beside its id; `workflow`, the result
-          # of the last workflow a handler ran; `agent`, of the last agent;
+          # of the workflow a handler called; `agent`, of the agent;
           # `vars`, what handlers stored;
           # and `config`, the project's config. Outside a request, `session` is
           # undefined, and a field whose value is undefined, or an object left
