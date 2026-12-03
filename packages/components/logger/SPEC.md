@@ -32,6 +32,7 @@ session context (from the runtime): session, workflow and step
 
 - **LOG-001** (MUST) The logger MUST keep two streams, `system` and `app`, and MUST mark each record with the stream it belongs to.
 - **LOG-002** (MUST) Each stream MUST be configurable on its own, with its own minimum level and its own sinks.
+- **LOG-035** (MUST) The logger MUST NOT depend on any `@tessere` package but `@tessere/core`, nor name another component, its types or its events: components and the logger meet only in Core's contracts (CORE-005, CORE-034, CORE-040). It receives events as a subscriber (CORE-041) and delivers records to any type of kind `sink` (LOG-017), so that a component can be added or changed without changing the logger.
 
 ## 2. Log records
 
