@@ -14,7 +14,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type { Schedule } from './Schedule';
 import { checkTimezone } from './Timetable';
 import type { Timetable } from './Timetable';
@@ -326,14 +326,20 @@ export class ScheduleListener implements IListener, IInjectable {
           this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
         }
         this.events.emit('run.skipped', { schedule: value.id, time: value.time });
-        this.skipped.add(1, { 'tessere.schedule.id': value.id, 'tessere.reason': 'overlap' });
+        if (this.telemetry.enabled) {
+          this.skipped.add(1, { 'tessere.schedule.id': value.id, 'tessere.reason': 'overlap' });
+        }
         return { outcome: 'skipped' };
       }
       // Each run starts a trace of its own: nothing calls it (OBS-003).
-      const span = this.telemetry.startSpan(`schedule ${value.id}`, {
-        root: true,
-        attributes: { 'tessere.schedule.id': value.id, 'tessere.session.id': execution.session.id },
-      });
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const on = this.telemetry.enabled;
+      const span = on
+        ? this.telemetry.startSpan(`schedule ${value.id}`, {
+            root: true,
+            attributes: { 'tessere.schedule.id': value.id, 'tessere.session.id': execution.session.id },
+          })
+        : NOOP_SPAN;
       const start = performance.now();
       const reply = await span.run(async (): Promise<ScheduleReply> => {
         if (execution.sessionError !== undefined) {
@@ -350,13 +356,15 @@ export class ScheduleListener implements IListener, IInjectable {
           return { outcome: 'failed' };
         }
       });
-      span.setAttributes({ 'tessere.outcome': reply.outcome });
+      if (on) {
+        span.setAttributes({ 'tessere.outcome': reply.outcome });
+        this.durations.record(since(start), {
+          'tessere.component.id': this.id,
+          'tessere.schedule.id': value.id,
+          'tessere.outcome': reply.outcome,
+        });
+      }
       span.end();
-      this.durations.record(since(start), {
-        'tessere.component.id': this.id,
-        'tessere.schedule.id': value.id,
-        'tessere.outcome': reply.outcome,
-      });
       return reply;
     });
   }

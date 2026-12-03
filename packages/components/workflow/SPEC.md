@@ -14,7 +14,7 @@ The requirements here apply to every workflow implementation, such as `Workflow`
 - **WF-047** (MUST) A workflow MUST be able to run as it does for a caller and give how the run ended, `completed`, `rejected` or `failed`, with the state its steps left, also when a step halted it or failed, so that a test can check the state (TEST-007).
 - **WF-048** (MUST) A workflow MUST be able to run one of its steps, at any depth, given the state the steps before it would leave, as the workflow would run it, with its parameters checked as the workflow's, and give how the step ended: `completed`, `skipped` or `halted`, with the result checked against `Result`, `rejected` or `failed` (TEST-007).
 - **NFR-005** (MUST) A failure in one execution MUST NOT affect other executions in the same process.
-- **NFR-006** (SHOULD) The engine's overhead per step SHOULD be small compared with typical connector latency. Concrete targets for overhead, throughput and start-up time are TBD and will be set once the engine has a baseline.
+- **NFR-006** (SHOULD) The engine's overhead per step SHOULD be small compared with typical connector latency. It has no numeric target: how long a run takes depends on what its steps do, such as the systems they call and the data they transform, which no target of the engine's can bound. The engine's own share, the work it does around each step, is kept small by profiling and review.
 
 ## 2. Step types
 

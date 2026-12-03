@@ -18,7 +18,7 @@ import type {
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
@@ -494,7 +494,9 @@ export class HttpListener implements IListener, IInjectable {
             if (stream?.isClosed() === true) {
               const { handler, workflow, agent } = answered.data;
               // The stream had started, with a 200, when its client went away.
-              span.setAttributes({ 'tessere.outcome': 'cancelled' });
+              if (span.isRecording()) {
+                span.setAttributes({ 'tessere.outcome': 'cancelled' });
+              }
               this.answered(span, request, route, 200, answered.data);
               this.events.emit('request.cancelled', {
                 ...fields,
@@ -640,6 +642,10 @@ export class HttpListener implements IListener, IInjectable {
   ): Promise<T> {
     const values = this.extension.errorsInScope === true ? { request, errors: undefined } : { request };
     return execute({ values, session: this.sessionMapping }, (execution) => {
+      // While telemetry is off, nothing is built for it (OBS-006).
+      if (!this.telemetry.enabled) {
+        return this.inSpan(execution, request, fields, NOOP_SPAN, fn);
+      }
       const { method, path } = request;
       const span = this.telemetry.startSpan(route === undefined ? method : `${method} ${route.getPath()}`, {
         kind: 'server',
@@ -660,16 +666,7 @@ export class HttpListener implements IListener, IInjectable {
       this.active.add(1, counted);
       return span.run(async () => {
         try {
-          const { sessionError } = execution;
-          if (sessionError !== undefined) {
-            this.events.emit('session.unmapped', {
-              ...fields,
-              method,
-              path,
-              error: sessionError,
-            });
-          }
-          return await fn(execution, span);
+          return await this.inSpan(execution, request, fields, span, fn);
         } catch (error) {
           span.fail(error);
           throw error;
@@ -679,6 +676,27 @@ export class HttpListener implements IListener, IInjectable {
         }
       });
     });
+  }
+
+  // What a request's execution runs, in its span: the session's error, if
+  // its session could not be mapped, and then `fn`.
+  private async inSpan<T>(
+    execution: Execution,
+    request: HttpRequest,
+    fields: Readonly<Record<string, string>>,
+    span: ISpan,
+    fn: (execution: Execution, span: ISpan) => Promise<T>,
+  ): Promise<T> {
+    const { sessionError } = execution;
+    if (sessionError !== undefined) {
+      this.events.emit('session.unmapped', {
+        ...fields,
+        method: request.method,
+        path: request.path,
+        error: sessionError,
+      });
+    }
+    return await fn(execution, span);
   }
 
   // What a request's span and the duration of requests say once it is
@@ -691,6 +709,9 @@ export class HttpListener implements IListener, IInjectable {
     statusCode: number,
     data: Readonly<Record<string, unknown>>,
   ): void {
+    if (!this.telemetry.enabled) {
+      return;
+    }
     const failed = statusCode >= 500;
     span.setAttributes({
       'http.response.status_code': statusCode,

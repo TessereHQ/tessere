@@ -981,6 +981,25 @@ describe('GrpcListener', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    telemetry = new RecordingTelemetry(false);
+    const { resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-1' }));
+    const client = await startOf(listenerOf(), contextOf(resolve));
+    const traceId = '0af7651916cd43dd8448eb211c80319c';
+
+    const reply = await call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [
+      ['traceparent', `00-${traceId}-b7ad6b7169203331-01`],
+    ]);
+    await expect(call(client, 'shop.v1.Orders/CancelOrder', {})).rejects.toMatchObject({
+      code: 'GRPC_UNIMPLEMENTED',
+    });
+
+    expect(reply.body).toMatchObject({ orderId: 'o-1', status: 'ORDER_STATUS_PLACED' });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('sends nothing to a client that went away, and says so', async () => {
     let finish: (value: unknown) => void = () => undefined;
     const { resolve } = resolverOf(

@@ -526,6 +526,28 @@ describe('KafkaListener', () => {
     await shop.stop();
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    telemetry = new RecordingTelemetry(false);
+    const { calls, resolve } = resolverOf();
+    const shop = listener();
+    await shop.start(contextOf(resolve));
+    handlers().message(
+      message(
+        0,
+        7,
+        { orderId: 'o-7' },
+        { type: 'OrderPlaced', traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' },
+      ),
+    );
+    await until(() => events.names().includes('message.completed'));
+    expect(calls).toEqual([['placed-workflow', { orderId: 'o-7' }]]);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+    await shop.stop();
+    expect(commits()).toEqual([{ topic: 'shop.orders', partition: 0, offset: 8 }]);
+  });
+
   it('skips a message no route takes, with neither a span nor a run, and commits it', async () => {
     const { calls, resolve } = resolverOf();
     const shop = listener();

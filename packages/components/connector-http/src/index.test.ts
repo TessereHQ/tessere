@@ -1124,4 +1124,12 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     });
     expect(duration?.options).toEqual({ description: 'Duration of HTTP client requests', duration: true });
   });
+
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const response = await traced(telemetry).do({ method: HttpConnectorMethod.POST, path: '/status/201' });
+    expect(response.status).toBe(201);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
 });

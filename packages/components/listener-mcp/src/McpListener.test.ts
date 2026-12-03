@@ -673,6 +673,19 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    const telemetry = new RecordingTelemetry(false);
+    const { rpc } = await serve([plain], () => Promise.resolve({ orders: [] }), {
+      telemetry: telemetry.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/list', {}, { traceparent });
+    const reply = await rpc('tools/call', { name: 'find-orders', arguments: ORDERS, _meta: { traceparent } });
+    expect(reply.result).toMatchObject({ structuredContent: { orders: [] } });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('calls a tool it is given to handle in a span too', async () => {
     const telemetry = new RecordingTelemetry();
     const listener = new McpListener(

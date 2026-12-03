@@ -17,7 +17,15 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, errorType, NOOP_TELEMETRY, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import {
+  APP_LOG_LEVEL,
+  errorType,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  parseLogLevel,
+  PROGRESS,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { redact, toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { assertSchema, ParamsChecker, WorkflowResultError } from '@tessere/workflow';
@@ -201,13 +209,17 @@ export class Agent implements IWorkflow {
     // tools run, and its events are emitted (OBS-003).
     const scoped = () =>
       this.context.within({ workflowId: this.id, stepId: undefined }, () => {
-        const span = this.telemetry.startSpan(`invoke_agent ${this.id}`, {
-          attributes: {
-            'gen_ai.operation.name': 'invoke_agent',
-            'gen_ai.agent.name': this.id,
-            'tessere.session.id': this.context.session()?.id,
-          },
-        });
+        // While telemetry is off, nothing is built for it (OBS-006).
+        const on = this.telemetry.enabled;
+        const span = on
+          ? this.telemetry.startSpan(`invoke_agent ${this.id}`, {
+              attributes: {
+                'gen_ai.operation.name': 'invoke_agent',
+                'gen_ai.agent.name': this.id,
+                'tessere.session.id': this.context.session()?.id,
+              },
+            })
+          : NOOP_SPAN;
         return span.run(async () => {
           const start = performance.now();
           // A client following the run sees it start once its parameters are
@@ -220,8 +232,10 @@ export class Agent implements IWorkflow {
             const { result, turns } = await this.converse(params, config, progress, run);
             const duration = since(start);
             this.events.emit('agent.completed', () => ({ result: redact(this.result, result), turns, duration }));
-            span.setAttributes({ 'tessere.outcome': 'completed', 'tessere.agent.turns': turns });
-            this.durations.record(duration, { 'gen_ai.agent.name': this.id, 'tessere.outcome': 'completed' });
+            if (on) {
+              span.setAttributes({ 'tessere.outcome': 'completed', 'tessere.agent.turns': turns });
+              this.durations.record(duration, { 'gen_ai.agent.name': this.id, 'tessere.outcome': 'completed' });
+            }
             return result;
           } catch (error) {
             const duration = since(start);
@@ -231,13 +245,15 @@ export class Agent implements IWorkflow {
             } else {
               this.events.emit('agent.failed', () => ({ error: errorData(error), duration }));
             }
-            span.fail(error);
-            span.setAttributes({ 'tessere.outcome': outcome });
-            this.durations.record(duration, {
-              'gen_ai.agent.name': this.id,
-              'tessere.outcome': outcome,
-              'error.type': errorType(error),
-            });
+            if (on) {
+              span.fail(error);
+              span.setAttributes({ 'tessere.outcome': outcome });
+              this.durations.record(duration, {
+                'gen_ai.agent.name': this.id,
+                'tessere.outcome': outcome,
+                'error.type': errorType(error),
+              });
+            }
             throw error;
           } finally {
             span.end();
@@ -488,13 +504,16 @@ export class Agent implements IWorkflow {
     config: Config,
     signal: AbortSignal,
   ): Promise<ToolResultPart> {
-    const span = this.telemetry.startSpan(`execute_tool ${call.name}`, {
-      attributes: {
-        'gen_ai.operation.name': 'execute_tool',
-        'gen_ai.tool.name': call.name,
-        'gen_ai.tool.call.id': call.id,
-      },
-    });
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const span = this.telemetry.enabled
+      ? this.telemetry.startSpan(`execute_tool ${call.name}`, {
+          attributes: {
+            'gen_ai.operation.name': 'execute_tool',
+            'gen_ai.tool.name': call.name,
+            'gen_ai.tool.call.id': call.id,
+          },
+        })
+      : NOOP_SPAN;
     try {
       return await span.run(() => this.runTool(call, byName, turn, config, signal, span));
     } finally {

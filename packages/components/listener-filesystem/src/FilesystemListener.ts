@@ -14,7 +14,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import { Queue } from './Queue';
 import type { ChangeKind, Watcher } from './Watcher';
@@ -399,14 +399,18 @@ export class FilesystemListener implements IListener, IInjectable {
   private async handle(context: ListenerContext, { watcher, file }: Task): Promise<FilesystemOutcome> {
     try {
       return await context.execute({ values: { file }, session: this.session }, async (execution) => {
-        const span = this.telemetry.startSpan(`watch ${file.watcher}`, {
-          root: true,
-          attributes: {
-            'tessere.watcher.id': file.watcher,
-            'tessere.file.event': file.event,
-            'tessere.session.id': execution.session.id,
-          },
-        });
+        // While telemetry is off, nothing is built for it (OBS-006).
+        const on = this.telemetry.enabled;
+        const span = on
+          ? this.telemetry.startSpan(`watch ${file.watcher}`, {
+              root: true,
+              attributes: {
+                'tessere.watcher.id': file.watcher,
+                'tessere.file.event': file.event,
+                'tessere.session.id': execution.session.id,
+              },
+            })
+          : NOOP_SPAN;
         const start = performance.now();
         const outcome = await span.run(async (): Promise<FilesystemOutcome> => {
           if (execution.sessionError !== undefined) {
@@ -432,13 +436,15 @@ export class FilesystemListener implements IListener, IInjectable {
             return { outcome: 'failed' };
           }
         });
-        span.setAttributes({ 'tessere.outcome': outcome.outcome });
+        if (on) {
+          span.setAttributes({ 'tessere.outcome': outcome.outcome });
+          this.durations.record(since(start), {
+            'tessere.component.id': this.id,
+            'tessere.watcher.id': file.watcher,
+            'tessere.outcome': outcome.outcome,
+          });
+        }
         span.end();
-        this.durations.record(since(start), {
-          'tessere.component.id': this.id,
-          'tessere.watcher.id': file.watcher,
-          'tessere.outcome': outcome.outcome,
-        });
         return outcome;
       });
     } catch (error) {

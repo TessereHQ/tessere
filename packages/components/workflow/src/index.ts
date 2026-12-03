@@ -16,7 +16,15 @@ import type {
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
-import { DomainError, errorType, NOOP_TELEMETRY, parseLogLevel, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import {
+  DomainError,
+  errorType,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  parseLogLevel,
+  PROGRESS,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
 import type { IStep, StepOutcome } from './Context';
 import { assertSchema, ParamsChecker } from './Params';
@@ -213,13 +221,17 @@ export class Workflow implements IWorkflow {
     // The run has a span, in which its events are emitted and its steps run
     // (OBS-003).
     return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, () => {
-      const span = this.telemetry.startSpan(`workflow ${this.id}`, {
-        attributes: {
-          'tessere.workflow.id': this.id,
-          'tessere.session.id': this.context.session()?.id,
-          ...sourceAttributes(this.source),
-        },
-      });
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const on = this.telemetry.enabled;
+      const span = on
+        ? this.telemetry.startSpan(`workflow ${this.id}`, {
+            attributes: {
+              'tessere.workflow.id': this.id,
+              'tessere.session.id': this.context.session()?.id,
+              ...sourceAttributes(this.source),
+            },
+          })
+        : NOOP_SPAN;
       return span.run(async (): Promise<WorkflowRun> => {
         const start = performance.now();
         // A client following the run sees it start once its parameters are
@@ -232,8 +244,10 @@ export class Workflow implements IWorkflow {
           const result = await this.runSteps(params, config, state);
           const duration = since(start);
           this.events.emit('workflow.completed', () => ({ result: redact(this.result, result), duration }));
-          span.setAttributes({ 'tessere.outcome': 'completed' });
-          this.durations.record(duration, { 'tessere.workflow.id': this.id, 'tessere.outcome': 'completed' });
+          if (on) {
+            span.setAttributes({ 'tessere.outcome': 'completed' });
+            this.durations.record(duration, { 'tessere.workflow.id': this.id, 'tessere.outcome': 'completed' });
+          }
           return { kind: 'completed', result, state: state.values };
         } catch (thrown) {
           const failure = thrown instanceof StepFailure ? thrown : undefined;
@@ -244,13 +258,15 @@ export class Workflow implements IWorkflow {
             error: errorData(error),
             duration,
           }));
-          span.fail(error);
-          span.setAttributes({ 'tessere.outcome': 'failed' });
-          this.durations.record(duration, {
-            'tessere.workflow.id': this.id,
-            'tessere.outcome': 'failed',
-            'error.type': errorType(error),
-          });
+          if (on) {
+            span.fail(error);
+            span.setAttributes({ 'tessere.outcome': 'failed' });
+            this.durations.record(duration, {
+              'tessere.workflow.id': this.id,
+              'tessere.outcome': 'failed',
+              'error.type': errorType(error),
+            });
+          }
           return { kind: 'failed', error, state: failure?.values ?? state.values };
         } finally {
           span.end();

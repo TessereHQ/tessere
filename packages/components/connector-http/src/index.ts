@@ -34,6 +34,18 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// One request, and its response, read in full, within `timeout`.
+async function send(url: URL, init: RequestInit, timeout: number): Promise<HttpConnectorResponse> {
+  const response = await fetch(url, { ...init, signal: AbortSignal.timeout(timeout) });
+  const data = await parseResponseBody(response);
+  return {
+    status: response.status,
+    statusText: response.statusText,
+    headers: parseResponseHeaders(response.headers),
+    data,
+  };
+}
+
 export type HttpConnectorHeaders = Record<string, string | string[] | undefined>;
 
 export enum HttpConnectorMethod {
@@ -295,6 +307,10 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     call: Call,
     options: HttpCallOptions,
   ): Promise<HttpConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return send(url, init, timeout);
+    }
     const method = String(init.method);
     const port = url.port === '' ? (url.protocol === 'https:' ? 443 : 80) : Number(url.port);
     const counted = { 'http.request.method': method, 'server.address': url.hostname, 'server.port': port };
@@ -319,18 +335,12 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
           for (const [name, value] of Object.entries(carrier)) {
             headers.set(name, value);
           }
-          const fetchResponse = await fetch(url, { ...init, headers, signal: AbortSignal.timeout(timeout) });
-          const data = await parseResponseBody(fetchResponse);
-          span.setAttributes({ 'http.response.status_code': fetchResponse.status });
-          if (fetchResponse.status >= 400) {
-            span.fail(String(fetchResponse.status));
+          const response = await send(url, { ...init, headers }, timeout);
+          span.setAttributes({ 'http.response.status_code': response.status });
+          if (response.status >= 400) {
+            span.fail(String(response.status));
           }
-          return {
-            status: fetchResponse.status,
-            statusText: fetchResponse.statusText,
-            headers: parseResponseHeaders(fetchResponse.headers),
-            data,
-          };
+          return response;
         },
       );
       this.durations.record(since(begun), {

@@ -1843,6 +1843,18 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('http.server.active_requests').map(({ value }) => value)).toEqual([1, -1, 1, -1]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const { url } = await serve([route()], () => ({}), { telemetry: telemetry.handle('HttpListener', 'my-listener') });
+    const response = await fetch(`${url}/things`, {
+      method: 'POST',
+      headers: { traceparent: `00-${TRACE_ID}-${PARENT_ID}-01` },
+    });
+    expect(response.status).toBe(200);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('records nothing without telemetry', async () => {
     const { url } = await serve([route()]);
     expect((await fetch(`${url}/things`, { method: 'POST' })).status).toBe(200);

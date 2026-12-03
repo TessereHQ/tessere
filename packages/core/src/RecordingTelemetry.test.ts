@@ -260,11 +260,14 @@ describe('RecordingTelemetry', () => {
     expect(recording.flushes).toBe(1);
   });
 
-  it('gives handles that record nothing while it is disabled', async () => {
+  it('gives handles that are off while it is disabled, but still record what they are asked to', async () => {
     const recording = new RecordingTelemetry(false);
     const telemetry = recording.handle('Workflow');
     expect(telemetry.enabled).toBe(false);
     await telemetry.span('work', {}, () => undefined);
-    expect(recording.spans).toEqual([]);
+    telemetry.histogram('work.duration', { description: 'How long work takes', duration: true }).record(1);
+    // A component that checks `enabled` records nothing; one that doesn't is seen.
+    expect(recording.spans.map(({ name }) => name)).toEqual(['work']);
+    expect(recording.measurements.map(({ instrument }) => instrument)).toEqual(['work.duration']);
   });
 });

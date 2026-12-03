@@ -230,6 +230,10 @@ export class FilesystemConnector implements IConnector<FilesystemConnectorReques
   async do(request: FilesystemConnectorRequest): Promise<FilesystemConnectorResponse> {
     const raw: Record<string, unknown> = isRecord(request) ? request : {};
     const operation = typeof raw.operation === 'string' ? raw.operation : undefined;
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return this.perform(raw, operation);
+    }
     // A failure, or a refusal, fails the span with the connector's code.
     return this.telemetry.span(
       operation === undefined ? 'fs' : `fs ${operation}`,

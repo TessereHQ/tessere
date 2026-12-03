@@ -204,6 +204,15 @@ describe('KafkaConnector', () => {
     expect(telemetry.named('send shop.orders')[0]?.attributes['messaging.batch.message_count']).toBe(2);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for.
+    telemetry = new RecordingTelemetry(false);
+    const response = await connector().do({ topic: 'shop.orders', messages: [{ value: 1 }, { value: 2 }] });
+    expect(response).toMatchObject({ topic: 'shop.orders', partition: 2, offset: 40 });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('writes a value as text, from Base64, or not at all, and a key as JSON, to the partition a step names', async () => {
     const events = connector();
     await events.do({ topic: 't', format: 'text', value: 'not an order' });

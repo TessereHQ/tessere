@@ -703,7 +703,9 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
         cause: error,
       });
     } finally {
-      this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
+      if (this.telemetry.enabled) {
+        this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
+      }
     }
     return this.traced(sql, label, () => this.runOn(connection, release, sql, params, deadline));
   }
@@ -718,6 +720,10 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
     label: Label,
     fn: () => Promise<MysqlConnectorResponse>,
   ): Promise<MysqlConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn();
+    }
     const operation = operationOf(sql);
     const query = 'query' in label ? label.query : undefined;
     const attributes: TelemetryAttributes = {

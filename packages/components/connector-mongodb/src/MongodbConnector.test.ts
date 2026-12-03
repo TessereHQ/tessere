@@ -1235,6 +1235,19 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for.
+    const telemetry = new RecordingTelemetry(false);
+    const query = byId();
+    server.reply = () => ({ documents: [{ _id: ObjectId.createFromHexString(orderId), status: 'open' }] });
+    await expect(traced(telemetry, [query]).do({ query, params: { id: orderId } })).resolves.toMatchObject({
+      count: 1,
+      document: { _id: orderId, status: 'open' },
+    });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it("fails the span of an operation that fails, with the connector's code and MongoDB's", async () => {
     const telemetry = new RecordingTelemetry();
     server.reply = () => ({ error: serverError(11000, 'DuplicateKey', 'E11000 duplicate key error') });

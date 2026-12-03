@@ -719,6 +719,10 @@ export class MongodbConnector implements IConnector<MongodbConnectorRequest, Mon
     label: Label,
     fn: () => Promise<MongodbConnectorResponse>,
   ): Promise<MongodbConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn();
+    }
     const server = serverOf(this.config.uri);
     const attributes: TelemetryAttributes = {
       'db.system.name': 'mongodb',

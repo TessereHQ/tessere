@@ -274,6 +274,17 @@ describe('GrpcConnector', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for.
+    telemetry = new RecordingTelemetry(false);
+    const port = await serve(() => reservation('r-4'));
+    const response = await connector({ address: `localhost:${String(port)}` }).do({ method: 'Reserve' });
+
+    expect(response).toMatchObject({ code: 'OK', body: { reservationId: 'r-4' } });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('gives a status other than OK as the answer, with its message and trailers, and fails only the span', async () => {
     const port = await serve(() => ({
       status: 'FAILED_PRECONDITION',

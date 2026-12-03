@@ -316,6 +316,10 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
       'db.client.connection.count',
       { description: 'The connections of the pool, idle or used', unit: '{connection}' },
       (record) => {
+        // While telemetry is off, nothing is recorded (OBS-006).
+        if (!telemetry.enabled) {
+          return;
+        }
         record(this.pool.idleCount, { ...pool, 'db.client.connection.state': 'idle' });
         record(this.pool.totalCount - this.pool.idleCount, { ...pool, 'db.client.connection.state': 'used' });
       },
@@ -324,6 +328,9 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
       'db.client.connection.pending_requests',
       { description: 'The operations waiting for a connection of the pool', unit: '{request}' },
       (record) => {
+        if (!telemetry.enabled) {
+          return;
+        }
         record(this.pool.waitingCount, pool);
       },
     );
@@ -649,7 +656,9 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     } catch (error) {
       throw new AttemptError('connect', /timeout/i.test(messageOf(error)), { cause: error });
     } finally {
-      this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
+      if (this.telemetry.enabled) {
+        this.waits.record(since(waiting), { 'db.client.connection.pool.name': this.id });
+      }
     }
     return this.traced(sql, label, () => this.runOn(client, release, sql, params, deadline));
   }
@@ -664,6 +673,10 @@ export class PostgresConnector implements IConnector<PostgresConnectorRequest, P
     label: Label,
     fn: () => Promise<PostgresConnectorResponse>,
   ): Promise<PostgresConnectorResponse> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn();
+    }
     const operation = operationOf(sql);
     const query = 'query' in label ? label.query : undefined;
     const attributes: TelemetryAttributes = {

@@ -1,5 +1,5 @@
 import type { IEventEmitter, IHistogram, ITelemetry, TelemetryAttributes } from '@tessere/core';
-import { errorType, NOOP_TELEMETRY } from '@tessere/core';
+import { errorType, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { AgentError } from './Errors';
 import type { IModel, ModelReply, ModelRequest } from './Model';
 
@@ -85,12 +85,16 @@ export abstract class AbstractModel implements IModel {
   async generate(request: ModelRequest): Promise<ModelReply> {
     const start = performance.now();
     const model = this.getModel();
-    const attributes: TelemetryAttributes = {
-      'gen_ai.operation.name': 'chat',
-      'gen_ai.provider.name': this.getProvider(),
-      'gen_ai.request.model': model,
-    };
-    const span = this.telemetry.startSpan(`chat ${model}`, { kind: 'client', attributes });
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const on = this.telemetry.enabled;
+    const attributes: TelemetryAttributes = on
+      ? {
+          'gen_ai.operation.name': 'chat',
+          'gen_ai.provider.name': this.getProvider(),
+          'gen_ai.request.model': model,
+        }
+      : {};
+    const span = on ? this.telemetry.startSpan(`chat ${model}`, { kind: 'client', attributes }) : NOOP_SPAN;
     let reply: ModelReply;
     try {
       reply = await span.run(() => this.call(request));
@@ -98,7 +102,9 @@ export abstract class AbstractModel implements IModel {
       this.events.emit('call.failed', { model, error: messageOf(error), duration: since(start) });
       span.fail(error);
       span.end();
-      this.durations.record(since(start), { ...attributes, 'error.type': errorType(error) });
+      if (on) {
+        this.durations.record(since(start), { ...attributes, 'error.type': errorType(error) });
+      }
       if (error instanceof AgentError) {
         throw error;
       }
@@ -109,16 +115,18 @@ export abstract class AbstractModel implements IModel {
     const { stop, usage } = reply;
     const duration = since(start);
     this.events.emit('call.completed', { model, stop, tokens: { ...usage }, duration });
-    span.setAttributes({
-      'gen_ai.response.finish_reasons': [stop],
-      'gen_ai.usage.input_tokens': usage.input,
-      'gen_ai.usage.output_tokens': usage.output,
-      'gen_ai.usage.cache_read.input_tokens': usage.cached,
-    });
+    if (on) {
+      span.setAttributes({
+        'gen_ai.response.finish_reasons': [stop],
+        'gen_ai.usage.input_tokens': usage.input,
+        'gen_ai.usage.output_tokens': usage.output,
+        'gen_ai.usage.cache_read.input_tokens': usage.cached,
+      });
+      this.durations.record(duration, attributes);
+      this.tokens.record(usage.input, { ...attributes, 'gen_ai.token.type': 'input' });
+      this.tokens.record(usage.output, { ...attributes, 'gen_ai.token.type': 'output' });
+    }
     span.end();
-    this.durations.record(duration, attributes);
-    this.tokens.record(usage.input, { ...attributes, 'gen_ai.token.type': 'input' });
-    this.tokens.record(usage.output, { ...attributes, 'gen_ai.token.type': 'output' });
     return reply;
   }
 

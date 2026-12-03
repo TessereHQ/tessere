@@ -181,7 +181,10 @@ export class StepRunner implements IStepRunner {
           this.events.emit('step.skipped', { type: step.getType() });
           return { kind: 'skipped' };
         }
-        span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) });
+        // While telemetry is off, nothing is built for it (OBS-006).
+        if (this.telemetry.enabled) {
+          span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) });
+        }
         const current = span;
         current.run(() => {
           this.events.emit('step.started', { type: step.getType() });
@@ -200,7 +203,7 @@ export class StepRunner implements IStepRunner {
         throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
       }
       const duration = since(start);
-      if (outcome.kind === 'halt') {
+      if (outcome.kind === 'halt' && span.isRecording()) {
         span.setAttributes({ 'tessere.step.halted': true });
       }
       // Without what a schema marks sensitive (WF-024): for a halt, whose

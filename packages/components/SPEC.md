@@ -31,6 +31,18 @@ Every duration a component exposes is in milliseconds (NFR-014). For components 
 
 A component that has a specific need for another unit records the reason in its own `SPEC.md`, and names the setting with its unit, such as `ttlSeconds` (NFR-014).
 
+## Telemetry
+
+While a component's `$telemetry` is not `enabled`, as while telemetry is off, the component builds nothing for it (OBS-006): it starts no span, but uses `NOOP_SPAN`, or runs the work itself rather than through `span`; it records no measurement; and it builds no span name, attributes or carrier for them. It reads `enabled` where it would record, each time, since a handle is off until the service starts:
+
+```ts
+const span = this.telemetry.enabled
+  ? this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) })
+  : NOOP_SPAN;
+```
+
+Attributes set on a span after it starts are built only when `span.isRecording()` is true, which is false while telemetry is off and while the trace isn't sampled. The component's tests check the rule with `new RecordingTelemetry(false)`, whose handles are off but still record what they are asked to: a component that follows it records nothing.
+
 ## Constructors
 
 A script never calls a constructor: the service locator does, with the arguments `construct.args` lists (CORE-020). Code that creates components with `new` calls it directly, such as with `@tessere/framework` (FW-009), so a constructor is written to be read at its call site, where its types are checked (FW-010):

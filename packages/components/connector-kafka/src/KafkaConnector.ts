@@ -191,36 +191,44 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
     } catch (error) {
       throw this.failed(topic, start, error);
     }
-    const attributes: TelemetryAttributes = {
-      'messaging.system': 'kafka',
-      'messaging.operation.name': 'send',
-      'messaging.destination.name': topic,
-      'tessere.component.id': this.id,
-    };
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const on = this.telemetry.enabled;
+    const attributes: TelemetryAttributes = on
+      ? {
+          'messaging.system': 'kafka',
+          'messaging.operation.name': 'send',
+          'messaging.destination.name': topic,
+          'tessere.component.id': this.id,
+        }
+      : {};
     try {
-      const positions = await this.telemetry.span(
-        `send ${topic}`,
-        {
-          kind: 'producer',
-          attributes: {
-            ...attributes,
-            'messaging.operation.type': 'send',
-            'messaging.batch.message_count': records.length > 1 ? records.length : undefined,
-          },
-        },
-        async (span) => {
-          // The trace of the send goes on with each message, to whoever reads it.
-          const carrier: Record<string, string> = {};
-          this.telemetry.inject(carrier);
-          const traced =
-            Object.keys(carrier).length === 0 ? records : records.map((record) => withTrace(record, carrier));
-          const written = await this.producer.send(topic, traced);
-          span.setAttributes({ 'messaging.destination.partition.id': String(written[0]?.partition) });
-          return written;
-        },
-      );
-      this.durations.record(since(start), attributes);
-      this.sent.add(positions.length, attributes);
+      const positions = on
+        ? await this.telemetry.span(
+            `send ${topic}`,
+            {
+              kind: 'producer',
+              attributes: {
+                ...attributes,
+                'messaging.operation.type': 'send',
+                'messaging.batch.message_count': records.length > 1 ? records.length : undefined,
+              },
+            },
+            async (span) => {
+              // The trace of the send goes on with each message, to whoever reads it.
+              const carrier: Record<string, string> = {};
+              this.telemetry.inject(carrier);
+              const traced =
+                Object.keys(carrier).length === 0 ? records : records.map((record) => withTrace(record, carrier));
+              const written = await this.producer.send(topic, traced);
+              span.setAttributes({ 'messaging.destination.partition.id': String(written[0]?.partition) });
+              return written;
+            },
+          )
+        : await this.producer.send(topic, records);
+      if (on) {
+        this.durations.record(since(start), attributes);
+        this.sent.add(positions.length, attributes);
+      }
       const [first] = positions;
       if (first === undefined) {
         throw new Error('Kafka gave no position for the messages');
@@ -235,7 +243,9 @@ export class KafkaConnector implements IConnector<KafkaConnectorRequest, KafkaCo
       return { topic, partition: first.partition, offset: first.offset, messages: positions };
     } catch (error) {
       const failure = this.failed(topic, start, error);
-      this.durations.record(since(start), { ...attributes, 'error.type': errorType(failure) });
+      if (on) {
+        this.durations.record(since(start), { ...attributes, 'error.type': errorType(failure) });
+      }
       throw failure;
     }
   }

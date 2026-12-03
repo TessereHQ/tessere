@@ -21,7 +21,7 @@ import type {
   TraceCarrier,
   WorkflowRequest,
 } from '@tessere/core';
-import { errorType, NOOP_TELEMETRY, PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
+import { errorType, NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import type { CallToolResult, McpHttpHandler, Notification } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -430,6 +430,10 @@ export class McpListener implements IListener, IInjectable {
     meta: Readonly<Record<string, unknown>> | undefined,
     fn: (span: ISpan) => Promise<T>,
   ): Promise<T> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn(NOOP_SPAN);
+    }
     const execution = this.current.getStore();
     const headers = (execution?.values().request as McpRequest | undefined)?.headers ?? {};
     const parent = this.telemetry.extract(carrierOf(meta)) ?? this.telemetry.extract(headers);
@@ -493,7 +497,9 @@ export class McpListener implements IListener, IInjectable {
       params = tool.paramsFor(args, await tool.getBound(values));
     } catch (error) {
       this.events.emit('tool.rejected', { tool: name, reason: 'mapping', problems: [messageOf(error)] });
-      span.setAttributes({ 'tessere.outcome': 'rejected' });
+      if (span.isRecording()) {
+        span.setAttributes({ 'tessere.outcome': 'rejected' });
+      }
       return errorOf('The arguments could not be mapped');
     }
     // A client that asks for progress, on a tool that sends it, is told of
@@ -525,12 +531,16 @@ export class McpListener implements IListener, IInjectable {
       await channel?.drained();
       if (error instanceof WorkflowParamsError) {
         this.events.emit('tool.rejected', { tool: name, reason: 'parameters', problems: error.problems });
-        span.setAttributes({ 'tessere.outcome': 'rejected' });
+        if (span.isRecording()) {
+          span.setAttributes({ 'tessere.outcome': 'rejected' });
+        }
         return errorOf('The arguments are not valid', error.problems);
       }
       this.events.emit('tool.failed', { tool: name, error: messageOf(error), duration: since(start) });
       span.fail(error);
-      span.setAttributes({ 'tessere.outcome': 'failed' });
+      if (span.isRecording()) {
+        span.setAttributes({ 'tessere.outcome': 'failed' });
+      }
       return errorOf('The tool failed');
     }
   }

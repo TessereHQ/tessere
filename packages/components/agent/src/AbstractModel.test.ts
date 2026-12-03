@@ -128,6 +128,14 @@ describe('AbstractModel telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.values('gen_ai.client.operation.duration')[0]?.attributes['error.type']).toBe('TypeError');
   });
 
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const model = new Stub(new Recorder(), () => Promise.resolve(reply), telemetry.handle('StubModel', 'stub'));
+    expect(await model.generate(request)).toBe(reply);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('names no provider unless the model type gives one', () => {
     expect(new Stub(new Recorder(), () => Promise.resolve(reply)).getProvider()).toBeUndefined();
   });

@@ -447,6 +447,27 @@ describe('AmqpListener', () => {
     await shop.stop();
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    telemetry = new RecordingTelemetry(false);
+    const { calls, resolve } = resolverOf();
+    const shop = listener();
+    await shop.start(contextOf(resolve));
+    const delivery = deliver(
+      message(
+        'm-9',
+        { orderId: 'o-9' },
+        { properties: { traceparent: '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01' } },
+      ),
+    );
+    await until(() => delivery.settled.length === 1);
+    expect(delivery.settled).toEqual([['accept', undefined]]);
+    expect(calls).toEqual([['placed-workflow', { orderId: 'o-9' }]]);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+    await shop.stop();
+  });
+
   it("reads a trace from a message's annotations before its properties", async () => {
     const shop = listener();
     await shop.start(contextOf(resolverOf().resolve));

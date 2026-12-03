@@ -321,6 +321,10 @@ export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConne
     attempt: number,
   ): Promise<ClientReply> {
     const { method } = call;
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return this.client.call(method, call.bytes, call.metadata, call.timeout);
+    }
     const attributes = {
       'rpc.system': 'grpc',
       'rpc.service': method.service,

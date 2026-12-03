@@ -1001,6 +1001,26 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const shipping = new Workflow('shipping-cost', store, new Events(), {
+      params: { schema: shippingParams },
+      result: { resolver: resolver(() => ({ cost: 9.5 })) },
+      telemetry: telemetry.handle('Workflow', 'shipping-cost'),
+    });
+    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined);
+    expect(await agent(model, { tools: [tool], telemetry }).run(ask('What does it cost?'), {})).toEqual({
+      answer: '€9.50',
+    });
+    // Neither the run nor the tool it calls starts a span, and no duration is recorded.
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('fails the span of a tool that fails, or that does not exist, and the run goes on', async () => {
     const telemetry = new RecordingTelemetry();
     const broken = new Workflow('broken', store, new Events(), {

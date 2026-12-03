@@ -215,44 +215,54 @@ export class AmqpConnector implements IConnector<AmqpConnectorRequest, AmqpConne
     } catch (error) {
       throw this.failed(address, start, error);
     }
-    const attributes: TelemetryAttributes = {
-      'messaging.system': 'amqp',
-      'messaging.operation.name': 'send',
-      'messaging.destination.name': address,
-      'tessere.component.id': this.id,
-    };
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const on = this.telemetry.enabled;
+    const attributes: TelemetryAttributes = on
+      ? {
+          'messaging.system': 'amqp',
+          'messaging.operation.name': 'send',
+          'messaging.destination.name': address,
+          'tessere.component.id': this.id,
+        }
+      : {};
     const [first] = messages;
     try {
-      await this.telemetry.span(
-        `send ${address}`,
-        {
-          kind: 'producer',
-          attributes: {
-            ...attributes,
-            'messaging.operation.type': 'send',
-            'messaging.batch.message_count': messages.length > 1 ? messages.length : undefined,
-            'messaging.message.id': messages.length === 1 ? first?.messageId : undefined,
-            'messaging.message.conversation_id': messages.length === 1 ? first?.correlationId : undefined,
+      if (on) {
+        await this.telemetry.span(
+          `send ${address}`,
+          {
+            kind: 'producer',
+            attributes: {
+              ...attributes,
+              'messaging.operation.type': 'send',
+              'messaging.batch.message_count': messages.length > 1 ? messages.length : undefined,
+              'messaging.message.id': messages.length === 1 ? first?.messageId : undefined,
+              'messaging.message.conversation_id': messages.length === 1 ? first?.correlationId : undefined,
+            },
           },
-        },
-        async () => {
-          // The trace of the send goes on with each message, to whoever reads it.
-          const carrier: Record<string, string> = {};
-          this.telemetry.inject(carrier);
-          const traced =
-            Object.keys(carrier).length === 0 ? messages : messages.map((message) => withTrace(message, carrier));
-          await this.producer.send(address, traced);
-        },
-      );
-      this.durations.record(since(start), attributes);
-      this.sent.add(messages.length, attributes);
+          async () => {
+            // The trace of the send goes on with each message, to whoever reads it.
+            const carrier: Record<string, string> = {};
+            this.telemetry.inject(carrier);
+            const traced =
+              Object.keys(carrier).length === 0 ? messages : messages.map((message) => withTrace(message, carrier));
+            await this.producer.send(address, traced);
+          },
+        );
+        this.durations.record(since(start), attributes);
+        this.sent.add(messages.length, attributes);
+      } else {
+        await this.producer.send(address, messages);
+      }
       const ids = messages.map(({ messageId }) => ({ messageId }));
       const messageId = ids[0]?.messageId ?? '';
       this.events.emit('call.completed', { address, messageId, count: messages.length, duration: since(start) });
       return { address, messageId, messages: ids };
     } catch (error) {
       const failure = this.failed(address, start, error);
-      this.durations.record(since(start), { ...attributes, 'error.type': errorType(failure) });
+      if (on) {
+        this.durations.record(since(start), { ...attributes, 'error.type': errorType(failure) });
+      }
       throw failure;
     }
   }
