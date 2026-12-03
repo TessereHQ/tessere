@@ -539,6 +539,16 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     );
   });
 
+  it('records no telemetry while it is off', async () => {
+    const server = await serve();
+    const telemetry = new RecordingTelemetry(false);
+    const remote = traced(server, telemetry);
+    expect(await remote.callTool('echo', { text: 'hi' })).toEqual({ output: 'hi', isError: false });
+    await remote.listTools();
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('sends no _meta without telemetry', async () => {
     const server = await serve();
     await connector({ url: server.url }).connector.callTool('echo', { text: 'hi' });

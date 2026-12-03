@@ -769,6 +769,24 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    const telemetry = new RecordingTelemetry(false);
+    const { calls, resolve } = resolverOf();
+    const { context } = contextOf(resolve);
+    const { listener, events, fileWatcher } = listenerOf([watcherOf('orders', ['inbox/*.json'])], {
+      telemetry: telemetry.handle('FilesystemListener', 'inbox'),
+    });
+    await listener.start(context);
+    fileWatcher.change('created', 'inbox/order-1.json');
+    await flush();
+
+    expect(calls).toEqual([['import-order', { path: 'inbox/order-1.json', name: 'order-1.json' }]]);
+    expect(events.names()).toEqual(['run.started', 'run.completed']);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('fails the span of a run whose workflow fails', async () => {
     const telemetry = new RecordingTelemetry();
     const { resolve } = resolverOf(() => Promise.reject(new TypeError('not a function')));

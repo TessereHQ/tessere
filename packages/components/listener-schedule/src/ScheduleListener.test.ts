@@ -728,6 +728,26 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ).toEqual([[3, { 'tessere.schedule.id': 'hourly', 'tessere.reason': 'missed' }]]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Its handles still record what they are asked for, so any span or measurement shows.
+    const telemetry = new RecordingTelemetry(false);
+    const running = deferred();
+    const { calls, resolve } = resolverOf(() => running.promise);
+    const { listener, events } = listenerOf([scheduleOf('sync', '* * * * * *')], {
+      telemetry: telemetry.handle('ScheduleListener', 'jobs'),
+    });
+    await listener.start(contextOf(resolve));
+    // One run, and a time skipped while it is still going.
+    await jest.advanceTimersByTimeAsync(2_000);
+    running.resolve('synced');
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(calls).toHaveLength(1);
+    expect(events.names()).toEqual(['run.started', 'run.skipped', 'run.completed']);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('counts no missed times while telemetry is off', async () => {
     const telemetry = new RecordingTelemetry(false);
     const { resolve } = resolverOf();

@@ -810,6 +810,20 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for; this covers
+    // the wait for a connection too.
+    const telemetry = new RecordingTelemetry(false);
+    const query = byId();
+    server.reply = () => ({ fields: orderFields, rows: [[1, 'open', '12.50']] });
+    await expect(traced(telemetry, [query]).do({ query, params: { id: 7 } })).resolves.toMatchObject({
+      rowCount: 1,
+      row: { id: 1, status: 'open', total: 12.5 },
+    });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it("fails the span of an operation that fails, with the connector's code and MySQL's error number", async () => {
     const telemetry = new RecordingTelemetry();
     server.reply = () => ({ error: serverError(1146, '42S02', "Table 'shop.orderz' doesn't exist") });

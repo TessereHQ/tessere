@@ -14,7 +14,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
   CommitOffset,
   ConsumedMessage,
@@ -514,23 +514,27 @@ export class KafkaListener implements IListener, IInjectable {
         route = taken.route;
         rejection = taken.rejection;
       }
-      const span = this.telemetry.startSpan(`process ${message.topic}`, {
-        kind: 'consumer',
-        parent: this.telemetry.extract(carrierOf(message)),
-        startTime: received,
-        attributes: {
-          'messaging.system': 'kafka',
-          'messaging.operation.name': 'process',
-          'messaging.operation.type': 'process',
-          'messaging.destination.name': message.topic,
-          'messaging.destination.partition.id': String(message.partition),
-          'messaging.kafka.offset': message.offset,
-          'messaging.consumer.group.name': this.config.groupId,
-          'messaging.message.body.size': message.value?.byteLength ?? 0,
-          'tessere.route.id': route.getId(),
-          'tessere.session.id': execution.session.id,
-        },
-      });
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const on = this.telemetry.enabled;
+      const span = on
+        ? this.telemetry.startSpan(`process ${message.topic}`, {
+            kind: 'consumer',
+            parent: this.telemetry.extract(carrierOf(message)),
+            startTime: received,
+            attributes: {
+              'messaging.system': 'kafka',
+              'messaging.operation.name': 'process',
+              'messaging.operation.type': 'process',
+              'messaging.destination.name': message.topic,
+              'messaging.destination.partition.id': String(message.partition),
+              'messaging.kafka.offset': message.offset,
+              'messaging.consumer.group.name': this.config.groupId,
+              'messaging.message.body.size': message.value?.byteLength ?? 0,
+              'tessere.route.id': route.getId(),
+              'tessere.session.id': execution.session.id,
+            },
+          })
+        : NOOP_SPAN;
       const start = performance.now();
       let decision: Decision;
       try {
@@ -544,23 +548,25 @@ export class KafkaListener implements IListener, IInjectable {
         decision = this.fault(route, message, error, mode);
       }
       const { outcome } = decision.reply;
-      span.setAttributes({ 'tessere.outcome': outcome });
+      if (on) {
+        span.setAttributes({ 'tessere.outcome': outcome });
+        this.durations.record(since(start), {
+          'messaging.system': 'kafka',
+          'messaging.operation.name': 'process',
+          'messaging.destination.name': message.topic,
+          'messaging.consumer.group.name': this.config.groupId,
+          'tessere.route.id': route.getId(),
+          'tessere.outcome': outcome,
+          'error.type':
+            outcome === 'completed'
+              ? undefined
+              : decision.again === undefined
+                ? (rejection?.reason ?? route.getCall().kind)
+                : 'internal',
+          'tessere.component.id': this.id,
+        });
+      }
       span.end();
-      this.durations.record(since(start), {
-        'messaging.system': 'kafka',
-        'messaging.operation.name': 'process',
-        'messaging.destination.name': message.topic,
-        'messaging.consumer.group.name': this.config.groupId,
-        'tessere.route.id': route.getId(),
-        'tessere.outcome': outcome,
-        'error.type':
-          outcome === 'completed'
-            ? undefined
-            : decision.again === undefined
-              ? (rejection?.reason ?? route.getCall().kind)
-              : 'internal',
-        'tessere.component.id': this.id,
-      });
       return decision;
     });
   }

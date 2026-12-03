@@ -746,6 +746,21 @@ describe('telemetry (OBS-003)', () => {
     expect(JSON.stringify(telemetry.spans)).not.toContain('ada');
   });
 
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const connector = new FilesystemConnector(
+      'files',
+      'Files',
+      { root },
+      new Events(),
+      telemetry.handle('FilesystemConnector', 'files'),
+    );
+    await connector.do({ operation: 'write', path: 'inbox/ada.txt', content: 'order', format: 'text' });
+    expect(await connector.do({ operation: 'read', path: 'inbox/ada.txt' })).toMatchObject({ content: 'order' });
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('names an operation it is not given only as fs', async () => {
     const telemetry = new RecordingTelemetry();
     const connector = new FilesystemConnector(

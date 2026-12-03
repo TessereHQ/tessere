@@ -624,12 +624,12 @@ The variables can be set in a `.env` file too, which the `tessere` command reads
 
 | How the distribution has it         | What it costs                                                                                                   |
 | ----------------------------------- | --------------------------------------------------------------------------------------------------------------- |
-| No provider                         | A call through the no-op for each span: `span` runs its function, and nothing more                              |
+| No provider                         | A read of `enabled` where a component would record: components build nothing for telemetry that is off          |
 | A provider, with the switch off     | The same: the SDK is never imported                                                                             |
 | On, with a trace that isn't sampled | Spans that record nothing, whose ids still propagate. Components check `isRecording` before building attributes |
 | On, with a trace that is sampled    | What OpenTelemetry costs: spans and their attributes, batched and exported in the background                    |
 
-A benchmark of a simple request will compare the first two rows with the code as it is today, which is what OBS-006 is about (section 15).
+The first two rows are what OBS-006 is about. It is a rule rather than a number: components build nothing for telemetry that isn't `enabled`, which their tests check (section 15).
 
 **Logs twice.** A platform that collects stdout, as most container platforms do, gets every record twice when `sink-otel` exports them too. Choose one: turn `sink-otel` off with `OTEL_LOGS_EXPORTER=none`, or have the platform leave the service's stdout alone.
 
@@ -779,7 +779,7 @@ Phase 1 is useful on its own: with trace ids in the records, the logs that a pla
 - **Propagation while off.** With telemetry off, should listeners still pass an incoming trace context on, so that the records carry the caller's trace id and the calls the service makes stay in the caller's trace?
 - **Which packages of the SDK.** OpenTelemetry's `NodeSDK` reads every `OTEL_*` variable itself, but brings every exporter with it, gRPC's included. The separate packages keep the image small, but leave the engine to read some variables itself. Which, and is gRPC worth its weight? The engine is built on the separate packages, of version 3, which no longer read the sampler's, the batching's or the limits' variables, so the engine reads those itself ([its SPEC, section 4](../../packages/components/telemetry-otel/SPEC.md#4-configuration)), without gRPC.
 - **Pull exporters.** Is scraping by Prometheus needed? On more than one worker, it needs the primary to serve the metrics of every worker.
-- **What "no significant overhead" means** (OBS-006). A number, such as 1% of the throughput of a simple request, measured by a benchmark that CI runs?
+- **What "no significant overhead" means** (OBS-006). Answered: a rule rather than a number. While a component's handle isn't `enabled`, it starts no span, records nothing and builds nothing for them, which its tests check with a `RecordingTelemetry` that is off ([the components SPEC](../../packages/components/SPEC.md#telemetry)). A benchmark that CI runs was considered and left out: a service's speed depends on what its script does, and a shared runner's noise is larger than the overhead it would measure.
 
 ## 16. Accepting the proposal
 

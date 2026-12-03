@@ -2199,6 +2199,27 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(durations.every(({ value }) => value >= 0)).toBe(true);
   });
 
+  it('records no telemetry while it is off', async () => {
+    const telemetry = new RecordingTelemetry(false);
+    const order = traced(
+      [
+        new DataStep(
+          'stock',
+          resolver(() => 3),
+        ),
+        new DataStep(
+          'price',
+          resolver(() => 12),
+        ),
+      ],
+      telemetry,
+    );
+    expect(await order.run({}, {})).toBe(12);
+    // Neither the run nor its steps start a span, and no duration is recorded.
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it('records nothing without telemetry', async () => {
     const events = new Events(store);
     expect(

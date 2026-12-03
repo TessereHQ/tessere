@@ -263,6 +263,15 @@ describe('AmqpConnector', () => {
     ]);
   });
 
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for.
+    telemetry = new RecordingTelemetry(false);
+    await connector().do({ address: '/queues/orders', value: 1 });
+    expect(fake.sent.map(({ address }) => address)).toEqual(['/queues/orders']);
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
+
   it.each([
     ['no address', { value: 1 }, 'the request has no address'],
     ['an unknown format', { address: 'q', value: 1, format: 'xml' }, 'format must be one of json, text, base64'],

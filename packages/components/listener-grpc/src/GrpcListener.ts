@@ -13,7 +13,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
   GrpcMethod,
   MetadataValues,
@@ -399,19 +399,23 @@ export class GrpcListener implements IListener, IInjectable {
       }
     }
     return context.execute({ values: { request, metadata }, session: this.options.session }, (execution) => {
-      const span = this.telemetry.startSpan(method.fullName, {
-        kind: 'server',
-        parent: this.telemetry.extract(metadata),
-        startTime: arrivedAt,
-        attributes: {
-          'rpc.system': 'grpc',
-          'rpc.service': method.service,
-          'rpc.method': method.name,
-          'server.port': this.port,
-          'tessere.session.id': execution.session.id,
-          'tessere.route.id': route?.getId(),
-        },
-      });
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const on = this.telemetry.enabled;
+      const span = on
+        ? this.telemetry.startSpan(method.fullName, {
+            kind: 'server',
+            parent: this.telemetry.extract(metadata),
+            startTime: arrivedAt,
+            attributes: {
+              'rpc.system': 'grpc',
+              'rpc.service': method.service,
+              'rpc.method': method.name,
+              'server.port': this.port,
+              'tessere.session.id': execution.session.id,
+              'tessere.route.id': route?.getId(),
+            },
+          })
+        : NOOP_SPAN;
       return span.run(async () => {
         try {
           const fields = { ...(route === undefined ? {} : { route: route.getId() }), method: method.fullName };
@@ -431,7 +435,9 @@ export class GrpcListener implements IListener, IInjectable {
               reason: 'internal',
             });
           }
-          this.answered(span, outcome);
+          if (on) {
+            this.answered(span, outcome);
+          }
           if (signal.aborted) {
             // The client went away, or its deadline passed: nothing is sent.
             this.events.emit('request.cancelled', {
@@ -446,14 +452,16 @@ export class GrpcListener implements IListener, IInjectable {
               duration: since(arrivedAt),
             });
           }
-          this.durations.record(since(arrivedAt), {
-            'rpc.system': 'grpc',
-            'rpc.service': method.service,
-            'rpc.method': method.name,
-            'rpc.grpc.status_code': statusCode(outcome.answer.status),
-            'error.type': isServerFault(outcome.answer.status) ? outcome.answer.status : undefined,
-            'tessere.component.id': this.id,
-          });
+          if (on) {
+            this.durations.record(since(arrivedAt), {
+              'rpc.system': 'grpc',
+              'rpc.service': method.service,
+              'rpc.method': method.name,
+              'rpc.grpc.status_code': statusCode(outcome.answer.status),
+              'error.type': isServerFault(outcome.answer.status) ? outcome.answer.status : undefined,
+              'tessere.component.id': this.id,
+            });
+          }
           return outcome.answer;
         } finally {
           span.end();

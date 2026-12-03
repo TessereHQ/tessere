@@ -12,7 +12,11 @@
     "allowUnsandboxedCommands": false,
     "filesystem": {
       "denyRead": ["~/"],
-      "allowRead": [".", "~/.nvm"]
+      "allowRead": [
+        ".",
+        "~/.nvm",
+        "/home/lschreur/projects/tessere/tessere/.bare"
+      ]
     },
     "network": {
       "allowLocalBinding": true

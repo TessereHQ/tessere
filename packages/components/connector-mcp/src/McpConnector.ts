@@ -425,6 +425,10 @@ export class McpConnector implements IConnector<McpConnectorRequest, McpConnecto
   // server in the request's `_meta` (SEP-414). An attempt that fails fails the
   // span, and so does a tool that reports a failure, as `tool_error`.
   private async traced<T>(call: Call, fn: (meta: Record<string, string>) => Promise<T>): Promise<T> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    if (!this.telemetry.enabled) {
+      return fn({});
+    }
     const attributes = {
       'mcp.method.name': call.operation,
       'gen_ai.tool.name': call.tool,

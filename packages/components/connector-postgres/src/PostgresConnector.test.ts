@@ -656,4 +656,18 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     ]);
     expect(telemetry.values('db.client.connection.pending_requests').map(({ value }) => value)).toEqual([0]);
   });
+
+  it('records no telemetry while it is off', async () => {
+    // Handles that are off still record what they are asked for; this covers
+    // the wait for a connection and the pool's observers too.
+    const telemetry = new RecordingTelemetry(false);
+    const query = byId();
+    await expect(traced(telemetry, [query]).do({ query, params: { id: 1 } })).resolves.toMatchObject({
+      rowCount: 1,
+      row: { id: 1, status: 'open', total: 12.5 },
+    });
+    telemetry.collect();
+    expect(telemetry.spans).toEqual([]);
+    expect(telemetry.measurements).toEqual([]);
+  });
 });

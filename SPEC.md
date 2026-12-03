@@ -340,7 +340,7 @@ Requirements for every component:
 - **DBG-011** (MUST) Each component MUST implement the debugging requirements of the Core interfaces it implements (CORE-011), and its `SPEC.md` MUST describe how.
 - **OBS-003** (SHOULD) Components SHOULD have OpenTelemetry tracing built in where it applies: a span per workflow execution and per step, and spans for connector calls. Listeners SHOULD extract, and connectors inject, trace context where the protocol supports it ([Appendix B](#appendix-b-opentelemetry)).
 - **OBS-004** (SHOULD) Components SHOULD record OpenTelemetry metrics where they apply: execution counts, durations and outcomes per workflow, and calls, latency and errors per connector.
-- **OBS-006** (MUST) When telemetry is turned off (OBS-005), instrumentation in components MUST add no significant overhead.
+- **OBS-006** (MUST) When telemetry is turned off (OBS-005), instrumentation in components MUST add no significant overhead. While a component's telemetry handle is not `enabled`, the component MUST NOT start spans or record measurements, and MUST NOT build anything for them, such as their names and attributes: what remains is a read of `enabled` where it would record. It is a rule rather than a number, since a service's speed depends on what its script does, which no benchmark of Tessere's can bound, and each component's tests check it ([packages/components/SPEC.md](packages/components/SPEC.md#telemetry)).
 
 ### 3.2 Workflow
 
@@ -1201,7 +1201,7 @@ Tessere supports OpenTelemetry. For an end user it is a switch: turn it on, poin
 | Listeners ([3.4](#34-listeners))                         | A span per incoming event; trace context extracted from the event where the protocol supports it.        | OBS-003, LSN-007 |
 | Workflow ([3.2](#32-workflow))                           | A span per execution and per step; execution counts, durations and outcomes.                             | OBS-003, OBS-004 |
 | Connectors ([3.3](#33-connectors))                       | A span per call; trace context injected where the protocol supports it; call, latency and error metrics. | OBS-003, OBS-004 |
-| All components                                           | No significant overhead when telemetry is off.                                                           | OBS-006          |
+| All components                                           | Nothing built for telemetry while it is off.                                                             | OBS-006          |
 | Runtime ([4.7](#47-observability))                       | The on/off switch, configuration through `OTEL_*` variables.                                             | OBS-005          |
 | Logs ([logger SPEC](packages/components/logger/SPEC.md)) | Log records exported by a sink, `sink-otel`, with trace and span ids from the execution context.         | LOG-018, OBS-002 |
 

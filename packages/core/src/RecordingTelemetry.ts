@@ -16,7 +16,7 @@ import type {
   TraceIds,
   TraceParent,
 } from './Telemetry';
-import { errorType, NOOP_TELEMETRY } from './Telemetry';
+import { errorType } from './Telemetry';
 
 /** A span as `RecordingTelemetry` keeps it, which changes until the span ends. */
 export type RecordedSpan = {
@@ -114,11 +114,16 @@ export class RecordingTelemetry implements ITelemetryProvider {
   private readonly parents = new WeakMap<TraceParent, TraceIds>();
   private readonly observers: Observer[] = [];
 
-  /** @param enabled False to give handles that record nothing, as while telemetry is off. */
+  /**
+   * @param enabled False to give handles that are off, as while telemetry is
+   *   off: their `enabled` is false, but they still record what they are
+   *   asked to, so that a test sees a component that builds telemetry while
+   *   it is off (OBS-006). A component that follows the rule records nothing.
+   */
   constructor(private readonly enabled = true) {}
 
   forComponent(component: TelemetryComponent): ITelemetry {
-    return this.enabled ? this.handleFor(component) : NOOP_TELEMETRY;
+    return this.handleFor(component);
   }
 
   /** The handle of a component of a type, for the test of one component. */
@@ -183,7 +188,7 @@ export class RecordingTelemetry implements ITelemetryProvider {
       record: recorder(name, 'histogram', options),
     });
     return {
-      enabled: true,
+      enabled: this.enabled,
       span: async (name, options, fn) => {
         const span = this.startSpan(component, name, options);
         try {
