@@ -4281,26 +4281,38 @@ PromptStep(category)
 
 Lets agents elsewhere use workflows and agents as tools, over the Model Context Protocol. It takes an id, which is also the name the server gives itself. [An McpListener at a glance](#an-mcplistener-at-a-glance) shows every entry in its place. [Manifest](../packages/components/listener-mcp/manifest.yaml)
 
-| Entry                 | Value                                                                                                           | Required | Default   | Expression  |
-| --------------------- | --------------------------------------------------------------------------------------------------------------- | -------- | --------- | ----------- |
-| `description`         | String                                                                                                          |          |           | —           |
-| `Session`             | Attributes of each request's session, from `request`                                                            |          |           | Per request |
-| `Config.port`         | Integer, 0 to 65535. With `0` the system picks a free port, which the system log names when the listener starts | Yes      |           | At start    |
-| `Config.host`         | The address to listen on                                                                                        |          | `0.0.0.0` | At start    |
-| `Config.path`         | The path MCP requests are sent to. Starts with `/`                                                              |          | `/mcp`    | At start    |
-| `Config.drainTimeout` | Milliseconds that requests in progress get to finish when the service stops, 0 or more                          |          | `10000`   | At start    |
-| `Tools`               | One or more of `Workflow(@id)` and `Agent(@id)`, each once, below                                               | Yes      |           |             |
+| Entry                   | Value                                                                                                           | Required | Default                           | Expression  |
+| ----------------------- | --------------------------------------------------------------------------------------------------------------- | -------- | --------------------------------- | ----------- |
+| `description`           | String                                                                                                          |          |                                   | —           |
+| `Session`               | Attributes of each request's session, from `request`                                                            |          |                                   | Per request |
+| `Config.port`           | Integer, 0 to 65535. With `0` the system picks a free port, which the system log names when the listener starts | Yes      |                                   | At start    |
+| `Config.host`           | The address to listen on                                                                                        |          | `0.0.0.0`                         | At start    |
+| `Config.path`           | The path MCP requests are sent to. Starts with `/`                                                              |          | `/mcp`                            | At start    |
+| `Config.drainTimeout`   | Milliseconds that requests in progress get to finish when the service stops, 0 or more                          |          | `10000`                           | At start    |
+| `Config.allowedHosts`   | The host names clients reach the listener by, below                                                             |          | Below                             | At start    |
+| `Config.allowedOrigins` | The host names of the web pages that may call it, below                                                         |          | `localhost`, `127.0.0.1`, `[::1]` | At start    |
+| `Tools`                 | One or more of `Workflow(@id)` and `Agent(@id)`, each once, below                                               | Yes      |                                   |             |
 
 The listener serves MCP's Streamable HTTP transport at `http://<host>:<port><path>`, and nothing else: a client sends each request as a `POST` to exactly that path, and gets its answer as a stream of server-sent events. It keeps no sessions between requests, so every request stands alone, and a client needs no `initialize` first. It introduces itself with its id as its name, and offers tools only: `initialize`, `ping`, `tools/list` and `tools/call` are answered, any other method with the error `Method not found`.
 
 | A request                                                           | Gets                                  |
 | ------------------------------------------------------------------- | ------------------------------------- |
 | To another path, also the path with a `/` after it                  | 404, `{ "message": "Not Found" }`     |
+| From a web page, or for a host, that it doesn't allow, below        | 403, with the JSON-RPC error `-32000` |
 | A `GET` or a `DELETE`                                               | 405, with `Allow: POST`               |
 | That doesn't accept both `application/json` and `text/event-stream` | 406                                   |
 | Whose body isn't JSON                                               | 400, with the JSON-RPC error `-32700` |
 
-The listener doesn't check who calls it: put it behind a gateway that does, or give it a `host` that only trusted clients reach. When the service stops, it takes no new requests, lets those in progress finish for `drainTimeout` milliseconds, and then closes the connections still open, with a warning in the system log.
+**Host and Origin.** A web page in a browser on the listener's machine, or its network, could reach the listener under a name of its own, through DNS rebinding, and call its tools. So the listener refuses a request whose `Origin` header names a web page that `allowedOrigins` doesn't allow, or isn't an origin, such as `null`, and one whose `Host` header names a host that `allowedHosts` doesn't allow. It answers with a 403 and `{ "jsonrpc": "2.0", "error": { "code": -32000, "message": "Invalid Origin: evil.example" }, "id": null }`, without reading its body, and reports it as `request.rejected`, a warning, with the `reason`, `host` or `origin`, and the request's `host` and `origin`. A request without an `Origin` header passes, since only browsers send one: a client that is not a web page, such as Claude Code or another service, isn't refused for it.
+
+| Setting          | Holds                                                                                                                                                                                                                                                                                                                          | Unless given                                                                                                                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `allowedHosts`   | Host names, such as `mcp.example.com`, and IP addresses, an IPv6 one with or without brackets, compared with the `Host` header without its port, in any case                                                                                                                                                                   | On a loopback address, in `127.0.0.0/8` or `::1`, such as with `host = "127.0.0.1"` or `"localhost"`: `localhost`, `127.0.0.1` and `[::1]`. On another, such as `0.0.0.0`: every host, since DNS or a gateway gives it names it can't know |
+| `allowedOrigins` | The host names of web pages, compared with the `Origin` header's without its scheme and port, so `app.example.com` allows `https://app.example.com` and `http://app.example.com:8080`. A browser extension by its id, or every extension of a browser by its scheme, as `moz-extension://*`, but not `http://*` or `https://*` | `localhost`, `127.0.0.1` and `[::1]`, on any address                                                                                                                                                                                       |
+
+Each is a list, as `["mcp.example.com", "localhost"]`, or one text with commas between them, as an environment variable holds it. An entry with a scheme, a port or a path, such as `https://mcp.example.com` or `localhost:8090`, and a setting without entries, are errors: the service doesn't start. A listener on a loopback address behind a gateway on the same machine that passes on the name it was called by allows that name: `allowedHosts = "mcp.example.com"`. A test's call of a tool isn't checked (`inject`), since it is no HTTP request.
+
+These checks keep web pages out, not other clients. The listener doesn't check who calls it: put it behind a gateway that does, or give it a `host` that only trusted clients reach. When the service stops, it takes no new requests, lets those in progress finish for `drainTimeout` milliseconds, and then closes the connections still open, with a warning in the system log.
 
 Each MCP request, a `tools/list` as much as a `tools/call`, is handled in an execution of its own, with a session id of its own: the session ties together the records of one request, not the requests of one client. `Session` adds values to it from `request`, as an [HttpListener](#httplistener)'s does, and every record of the request holds them, those of the tool's workflow and of its connectors too. To tell clients apart, map a header they send, as in `client = {{ request.headers["x-client-id"] }}`. An attribute whose value is undefined is left out. One named `id` is left out too, and reported as `session.unmapped`, since the id is Tessere's; `tessere validate` doesn't report it. If `Session` fails, the request is still handled, in a session with only its `id`, the listener reports `session.unmapped`, and a tool whose `params` read the session is rejected.
 
@@ -4383,6 +4395,11 @@ McpListener(tools)
     path = "/mcp"
     // Optional. Milliseconds, 0 or more. Default 10000.
     drainTimeout = 1000
+    // Optional. Host names, a list or one text with commas. Default: on a loopback address localhost,
+    // 127.0.0.1 and [::1], on another every host.
+    allowedHosts = ["localhost", "mcp.example.com"]
+    // Optional. Host names of web pages, or a scheme as moz-extension://*. Default localhost, 127.0.0.1, [::1].
+    allowedOrigins = "localhost, app.example.com"
 
   // Optional. Per request, reading config and request (method, path, headers). Not an attribute named id.
   Session

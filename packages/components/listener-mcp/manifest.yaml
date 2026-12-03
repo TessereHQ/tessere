@@ -72,6 +72,28 @@ types:
               default: 10000
               description: Milliseconds to let requests in flight finish when the service stops.
               x-tessere: { expression: instantiation }
+            allowedHosts:
+              type: [array, string]
+              minItems: 1
+              minLength: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The host names clients reach the listener by, as the Host header of a request gives them, without the
+                port: a list, or one text with commas between them. A request for another host is refused, as one a web
+                page could send through DNS rebinding. Without it, a listener on a loopback address, such as 127.0.0.1,
+                allows localhost, 127.0.0.1 and [::1], and one on another address, such as 0.0.0.0, every host.
+              x-tessere: { expression: instantiation }
+            allowedOrigins:
+              type: [array, string]
+              minItems: 1
+              minLength: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The host names of the web pages that may call the listener, of any scheme and port, or every origin of
+                a browser's extensions, as moz-extension://*: a list, or one text with commas between them. A request
+                from another web page is refused; one without an Origin header, which only browsers send, is not.
+                Without it, localhost, 127.0.0.1 and [::1].
+              x-tessere: { expression: instantiation }
           required: [port]
           additionalProperties: false
         Tools:
@@ -92,6 +114,18 @@ types:
           type: object
           properties:
             error: { type: string }
+      request.rejected:
+        level: warn
+        message: A request was rejected for its Host or Origin header
+        description: >-
+          It named a host that allowedHosts doesn't allow, or came from a web page whose origin allowedOrigins doesn't
+          allow, as a page that reaches the listener through DNS rebinding does. It was answered with a 403.
+        data:
+          type: object
+          properties:
+            reason: { enum: [host, origin] }
+            host: { type: string, description: "The request's Host header" }
+            origin: { type: string, description: "The request's Origin header, if it has one" }
       tool.completed:
         level: info
         message: A tool was called

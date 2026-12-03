@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { request as httpRequest } from 'node:http';
 import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
@@ -20,6 +21,7 @@ import type {
 } from '@tessere/core';
 import { PROGRESS, ProgressEventForm, ProgressOptions, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { McpListener } from './McpListener';
+import type { McpListenerConfig, McpRequest } from './McpListener';
 import { McpTool } from './Tool';
 
 // A system log that keeps what it is given.
@@ -105,14 +107,26 @@ afterEach(async () => {
 async function serve(
   tools: McpTool[],
   resolve: WorkflowResolver,
-  options: { session?: IResolver; path?: string; context?: IExecutionContext; telemetry?: ITelemetry } = {},
+  options: {
+    session?: IResolver;
+    path?: string;
+    context?: IExecutionContext;
+    telemetry?: ITelemetry;
+    config?: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>;
+  } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
   const listener = new McpListener(
     'order-tools',
     'Order tools',
-    { port: 0, host: '127.0.0.1', drainTimeout: 50, ...(options.path === undefined ? {} : { path: options.path }) },
+    {
+      port: 0,
+      host: '127.0.0.1',
+      drainTimeout: 50,
+      ...(options.path === undefined ? {} : { path: options.path }),
+      ...options.config,
+    },
     options.session,
     logs,
     events,
@@ -156,6 +170,44 @@ const boundCustomer = new McpTool(
   'Lists the customer orders',
   { resolve: (context) => Promise.resolve({ customerId: (context.session as { customerId?: string }).customerId }) },
 );
+
+// A tools/list request with the headers given, the Host header too, which
+// fetch sends as the address it connects to, whatever it is given.
+function post(port: number, headers: Record<string, string>): Promise<{ status: number; body: string }> {
+  return new Promise((resolve, reject) => {
+    const request = httpRequest(
+      {
+        host: '127.0.0.1',
+        port,
+        path: '/mcp',
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+          ...headers,
+        },
+      },
+      (response) => {
+        let body = '';
+        response.setEncoding('utf8');
+        response.on('data', (chunk: string) => {
+          body += chunk;
+        });
+        response.on('end', () => {
+          resolve({ status: response.statusCode ?? 0, body });
+        });
+      },
+    );
+    request.on('error', reject);
+    request.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+  });
+}
+
+// What the listener answers a request it refuses with (LMCP-009).
+function refused(message: string) {
+  return { status: 403, body: JSON.stringify({ jsonrpc: '2.0', error: { code: -32000, message }, id: null }) };
+}
 
 describe('McpListener', () => {
   it('lists its tools, without the parameters the script binds', async () => {
@@ -382,6 +434,115 @@ describe('McpListener', () => {
   });
 });
 
+describe('the Host and Origin headers (LMCP-009, LMCP-010)', () => {
+  const call = { name: 'find-orders', arguments: { status: 'open' } };
+
+  it('refuses a web page whose origin it does not allow, in an execution of its own, without calling the tool', async () => {
+    const calls: string[] = [];
+    const { base, events, context } = await serve(
+      [boundCustomer],
+      (id) => {
+        calls.push(id);
+        return Promise.resolve({ orders: [] });
+      },
+      { session: { resolve: () => Promise.resolve({ customerId: 'c1' }) } },
+    );
+    const send = async (origin: string) => {
+      const response = await fetch(`${base}/mcp`, {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          accept: 'application/json, text/event-stream',
+          'mcp-protocol-version': '2025-06-18',
+          origin,
+        },
+        body: JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: call }),
+      });
+      return { status: response.status, type: response.headers.get('content-type'), body: await response.text() };
+    };
+
+    // A page of another site, and one of an opaque origin, such as a
+    // sandboxed frame.
+    expect(await send('https://evil.example')).toEqual({
+      ...refused('Invalid Origin: evil.example'),
+      type: 'application/json',
+    });
+    expect(await send('null')).toEqual({ ...refused('Invalid Origin header: null'), type: 'application/json' });
+    expect(calls).toEqual([]);
+    // A page of this machine, such as the MCP Inspector's.
+    const allowed = await send('http://localhost:6274');
+    expect(allowed.status).toBe(200);
+    expect(allowed.body).toContain('"structuredContent":{"orders":[]}');
+    expect(calls).toEqual(['find-orders']);
+
+    const host = new URL(base).host;
+    expect(events.emitted).toEqual([
+      { name: 'request.rejected', data: { reason: 'origin', host, origin: 'https://evil.example' } },
+      { name: 'request.rejected', data: { reason: 'origin', host, origin: 'null' } },
+      { name: 'tool.completed', data: expect.objectContaining({ tool: 'find-orders' }) },
+    ]);
+    // Each in an execution of its own, with its session.
+    expect(context.values.map(({ request, session }) => [(request as McpRequest).headers.origin, session])).toEqual([
+      ['https://evil.example', { id: 's1', customerId: 'c1' }],
+      ['null', { id: 's1', customerId: 'c1' }],
+      ['http://localhost:6274', { id: 's1', customerId: 'c1' }],
+    ]);
+  });
+
+  it('refuses a request for another host while it listens on a loopback address, as one through DNS rebinding is', async () => {
+    const { listener, events } = await serve([boundCustomer], () => Promise.resolve({}));
+    const port = listener.getPort() ?? 0;
+
+    // The page names its own host, and sends its own origin.
+    expect(await post(port, { host: `evil.example:${port}`, origin: `http://evil.example:${port}` })).toEqual(
+      refused('Invalid Host: evil.example'),
+    );
+    for (const host of [`localhost:${port}`, `LocalHost:${port}`, `127.0.0.1:${port}`, `[::1]:${port}`]) {
+      expect((await post(port, { host })).status).toBe(200);
+    }
+    expect(events.emitted).toEqual([
+      {
+        name: 'request.rejected',
+        data: { reason: 'host', host: `evil.example:${port}`, origin: `http://evil.example:${port}` },
+      },
+    ]);
+  });
+
+  it('allows the hosts and origins the script names in place of those of the loopback address', async () => {
+    const { listener, events } = await serve([boundCustomer], () => Promise.resolve({}), {
+      config: { allowedHosts: 'mcp.example.com, LOCALHOST', allowedOrigins: ['app.example.com', 'moz-extension://*'] },
+    });
+    const port = listener.getPort() ?? 0;
+
+    expect((await post(port, { host: 'mcp.example.com' })).status).toBe(200);
+    expect((await post(port, { host: `localhost:${port}` })).status).toBe(200);
+    expect(await post(port, { host: `127.0.0.1:${port}` })).toEqual(refused('Invalid Host: 127.0.0.1'));
+    for (const origin of ['https://app.example.com', 'http://app.example.com:8080', 'moz-extension://8f2d0c35-5b9f']) {
+      expect((await post(port, { host: 'mcp.example.com', origin })).status).toBe(200);
+    }
+    expect(await post(port, { host: 'mcp.example.com', origin: 'http://localhost:6274' })).toEqual(
+      refused('Invalid Origin: localhost'),
+    );
+    expect(events.emitted.map(({ data }) => (data as { reason: string }).reason)).toEqual(['host', 'origin']);
+  });
+
+  it('fails to be built with a setting that names no host, or an entry that is not a host name', () => {
+    const build = (config: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>) => () =>
+      new McpListener('order-tools', undefined, { port: 0, ...config }, undefined, new Logs(), new Events());
+    expect(build({ allowedHosts: 'mcp.example.com, https://mcp.example.com' })).toThrow(
+      "The MCP listener 'order-tools': each of allowedHosts must be a host name or an IP address, such as " +
+        "mcp.example.com, without a scheme or a port, not 'https://mcp.example.com'",
+    );
+    expect(build({ allowedOrigins: 'https://*' })).toThrow(
+      "The MCP listener 'order-tools': each of allowedOrigins must be the host name of an origin",
+    );
+    expect(build({ allowedHosts: ' , ' })).toThrow(
+      "The MCP listener 'order-tools': allowedHosts must name at least one host",
+    );
+    expect(build({ allowedHosts: ['localhost'], allowedOrigins: 'localhost' })).not.toThrow();
+  });
+});
+
 // The values the runtime keeps for the code a listener runs, such as a
 // progress channel, and the scope that code runs in.
 class Values implements IExecutionContext {
@@ -590,6 +751,20 @@ describe('a call of a tool it is given to handle (inject)', () => {
     const { listener: empty } = listenerOf();
     empty.setTools(undefined);
     await expect(empty.inject(context, null)).rejects.toThrow("has no tool 'undefined'. Its tools: none");
+  });
+
+  it('checks neither the Host nor the Origin header, since it has no HTTP request (LMCP-009)', async () => {
+    const { listener, events } = listenerOf({ session });
+    const reply = await listener.inject(
+      contextOf(() => Promise.resolve({ orders: [] })),
+      {
+        tool: 'find-orders',
+        arguments: { status: 'open' },
+        headers: { 'x-customer-id': 'c1', host: 'evil.example', origin: 'https://evil.example' },
+      },
+    );
+    expect(reply).toMatchObject({ structuredContent: { orders: [] } });
+    expect(events.emitted.map(({ name }) => name)).toEqual(['tool.completed']);
   });
 });
 

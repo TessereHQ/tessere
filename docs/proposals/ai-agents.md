@@ -589,7 +589,8 @@ McpListener(order-tools)
 - A tool's `params` bind as an agent's tools' do, from `request` and `session`. A request without the header above has no `customerId`: the parameter stays out of the tool's schema, and a call of the tool is rejected, rather than run for the customer the client names, or for none (LMCP-003).
 - Its events follow the HTTP listener's: `tool.completed`, `tool.rejected`, with why, and `tool.failed`, and `session.unmapped` for a session mapping that fails.
 - A tool's `Progress` block tells a client that asks for progress of the run's events ([the streaming proposal](streaming.md)).
-- Not built yet: authorization with OAuth 2.1, as the MCP specification describes; the stdio transport, which needs the logs kept off standard output (CLI-008); and checking the `Host` and `Origin` headers. Until the listener authorizes its callers, a header such as the one above is only as good as what stands in front of the listener: it identifies a customer where a gateway sets it, and not where a client can.
+- It refuses a request that a web page could send it through DNS rebinding, by its `Host` and `Origin` headers (LMCP-009).
+- Not built yet: authorization with OAuth 2.1, as the MCP specification describes; and the stdio transport, which needs the logs kept off standard output (CLI-008). Until the listener authorizes its callers, a header such as the one above is only as good as what stands in front of the listener: it identifies a customer where a gateway sets it, and not where a client can.
 
 ## 10. Adding a provider
 

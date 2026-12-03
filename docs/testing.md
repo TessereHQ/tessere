@@ -900,7 +900,7 @@ A `FilesystemListener` is sent one change. `event` and `path` are required; `siz
 
 A mock of a `FilesystemConnector` reads no file and applies none of its rules: it answers a path that leaves the root like any other. To show what a workflow does when the connector refuses or fails, give the call an `error` with the code, such as `code = "FS_NOT_FOUND"`. A `request` is compared with what the step gives, so a path is matched as the step wrote it.
 
-An `McpListener`'s event is one call of a tool: `tool`, the id of its workflow or agent, its `arguments`, and the `headers` of the request, which the listener's `Session` and the tools' `params` read. The reply is what the calling agent would get: `content`, with `structuredContent` for a result that is an object, and `isError` when the call was rejected or failed. A `tool` the listener doesn't offer fails the test. No progress is sent, so a `Progress` block is not something a test can check.
+An `McpListener`'s event is one call of a tool: `tool`, the id of its workflow or agent, its `arguments`, and the `headers` of the request, which the listener's `Session` and the tools' `params` read. The listener doesn't check their `Host` and `Origin`, as it checks those of an HTTP request. The reply is what the calling agent would get: `content`, with `structuredContent` for a result that is an object, and `isError` when the call was rejected or failed. A `tool` the listener doesn't offer fails the test. No progress is sent, so a `Progress` block is not something a test can check.
 
 ```text
 Test(listener-call)

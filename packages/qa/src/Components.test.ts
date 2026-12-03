@@ -1,5 +1,5 @@
 import { mkdir, mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
-import { createServer as createHttpServer } from 'node:http';
+import { createServer as createHttpServer, request as httpRequest } from 'node:http';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -629,6 +629,93 @@ describe('an MCP server', () => {
     expect(await rpc(4, 'tools/call', { name: 'delivery-time', arguments: { country: 'BE' } })).toMatchObject({
       isError: true,
     });
+  });
+
+  // An MCP server on a loopback address, for the hosts its environment
+  // names, and the web pages its script does.
+  const LOCAL_MCP_SERVER = `Project
+  title = "Shipping tools"
+
+  Config
+    port = %env(PORT, "8080")%
+    mcp_hosts = %env(MCP_HOSTS, "localhost")%
+
+  McpListener(shipping)
+    Config
+      port = {{ config.port }}
+      host = "127.0.0.1"
+      allowedHosts = {{ config.mcp_hosts }}
+      allowedOrigins = ["app.example.com", "moz-extension://*"]
+
+    Tools
+      Workflow(@delivery-time)
+
+  Workflow(delivery-time)
+    description = "The delivery time to a country"
+
+    Params
+      country: "NL" | "DE" | "FR"
+
+    Result
+      days: integer
+
+      resolver = {{ ({ days: { NL: 1, DE: 2, FR: 3 }[params.country] }) }}
+`;
+
+  it('refuses a web page or a host that its Config does not allow (LMCP-009)', async () => {
+    const script = await writeScript(LOCAL_MCP_SERVER);
+    const [port, { diagnostics }] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { ...env, PORT: String(port), MCP_HOSTS: 'localhost, mcp.example.com' },
+      });
+      running.push(runtime);
+      return runtime.start(script);
+    });
+    expect(diagnostics).toEqual([]);
+
+    // The status of a tools/list with the headers given, the Host header
+    // too, which fetch sends as the address it connects to.
+    const status = (headers: Record<string, string>) =>
+      new Promise<number | undefined>((resolve, reject) => {
+        const request = httpRequest(
+          {
+            host: '127.0.0.1',
+            port,
+            path: '/mcp',
+            method: 'POST',
+            headers: {
+              'content-type': 'application/json',
+              accept: 'application/json, text/event-stream',
+              'mcp-protocol-version': '2025-06-18',
+              ...headers,
+            },
+          },
+          (response) => {
+            response.resume();
+            response.on('end', () => {
+              resolve(response.statusCode);
+            });
+          },
+        );
+        request.on('error', reject);
+        request.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
+      });
+
+    expect(await status({ host: 'mcp.example.com' })).toBe(200);
+    expect(await status({ host: `localhost:${port}`, origin: 'https://app.example.com' })).toBe(200);
+    expect(await status({ host: `127.0.0.1:${port}` })).toBe(403);
+    expect(await status({ host: `localhost:${port}`, origin: 'https://evil.example' })).toBe(403);
+  });
+
+  it("doesn't start with an entry of allowedHosts that is not a host name (LMCP-010)", async () => {
+    const runtime = await Runtime.create(distribution, {
+      env: { ...env, PORT: '0', MCP_HOSTS: 'localhost, https://mcp.example.com' },
+    });
+    running.push(runtime);
+    await expect(runtime.start(await writeScript(LOCAL_MCP_SERVER))).rejects.toThrow(
+      "The MCP listener 'shipping': each of allowedHosts must be a host name or an IP address, such as " +
+        "mcp.example.com, without a scheme or a port, not 'https://mcp.example.com'",
+    );
   });
 });
 
