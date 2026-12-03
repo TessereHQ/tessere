@@ -253,7 +253,7 @@ function read(cursor: Cursor, count: number): Promise<{ rows: unknown[][]; resul
  * changed nothing. Each operation is reported as an event, without the value
  * of a parameter or a row.
  */
-export class PostgresConnector implements IConnector {
+export class PostgresConnector implements IConnector<PostgresConnectorRequest, PostgresConnectorResponse> {
   private readonly pool: pg.Pool;
   private readonly durations: IHistogram;
   private readonly waits: IHistogram;
@@ -283,7 +283,7 @@ export class PostgresConnector implements IConnector {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: PostgresConnectorConfig,
     queries: readonly PostgresQuery[] | undefined,
     private readonly events: IEventEmitter<PostgresConnectorEvent>,
@@ -337,7 +337,7 @@ export class PostgresConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

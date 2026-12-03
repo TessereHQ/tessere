@@ -117,6 +117,10 @@ A listener of another component can run an `HttpListener`, as the [OpenAPI liste
 - **Options**, the constructor's last argument: the listener's name in its log messages and errors; more responses it gives itself, by the ids that replace them, such as `not-implemented` for 501; the errors of a refused request in the body of the response it gives itself, as `{ message, errors }`; `errors` in every execution's values, undefined unless a route's check refused the request, so that the expressions of a listener whose manifest puts it in scope can always read it; bodies of every media type, JSON for those that say they are JSON, so that a route's check answers those it doesn't take; and the message of the 400 it gives a body it can't read, such as JSON that isn't valid, in place of `Bad Request`, which it then always gives itself, without a `bad-request` responder replacing it.
 - **`HttpResponder.getStatusCode()`** gives the status a responder sets, so that a listener can read, when the service starts, the statuses its routes can give.
 
+### Handling one request for a test
+
+- **LHTTP-020** (MUST) The listener MUST implement `IInjectable` (CORE-048): `inject` MUST handle one request through the same routes, hooks, parsers and limits as a request it receives, without listening on a port and without keeping a server, and MUST give the response's status, headers and body, parsed when it is JSON. Its manifest MUST declare the request and the reply as `inject` (CORE-016), so that a test's request is checked against it (TEST-007).
+
 ### Logging
 
 - **LHTTP-010** (MUST) The listener MUST log only through the injected `ILogger` (CORE-005), to the system stream, and MUST NOT let its HTTP server log on its own. Every log event MUST name the listener, and the route where there is one.
@@ -137,7 +141,7 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 `HttpListener`, `Route`, `Handler`, `WorkflowCall`, `HttpResponder` and `EventStream` implement LHTTP-001 to LHTTP-019, apart from the withdrawn LHTTP-007, on [Fastify](https://fastify.dev). `Validator` and `ValidatorResponder` implement the validators of [the section above](#validators), a draft, with `checkPart` ([src/Parts.ts](src/Parts.ts)) for the shape of a part; they are tested with stand-in workflows over real HTTP, and end to end in `packages/qa`. They are tested with stand-in workflows and executions over real HTTP, and the runtime runs them end to end for [examples/hello](../../../examples/hello/index.tess), and with a stream for the chat page of [examples/hello-agent](../../../examples/hello-agent/index.tess). Not yet done:
 
-`HttpListener` implements Core's `IInjectable`: `inject` builds the same Fastify server as `start`, without listening and without keeping it, and sends one request with Fastify's `inject`, through the same routes, hooks, parsers and limits, and gives the response's status, headers and body, parsed when it is JSON. Its manifest declares the request and the reply as `inject`. A test sends it a request so, as [the draft proposal for testing scripts](../../../docs/proposals/testing.md) describes.
+`HttpListener.inject` (LHTTP-020) builds the same Fastify server as `start`, without listening and without keeping it, and sends the request with Fastify's `inject`.
 
 - Conditions of reused responders at the place they are reused ([OQ-25](../../../SPEC.md#oq-25-conditions-of-reused-responders)).
 - Debug points (CORE-011).

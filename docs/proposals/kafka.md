@@ -316,7 +316,7 @@ Each message ends in exactly one of `message.skipped`, `message.completed`, `mes
 
 ## 11. What a step gives and gets
 
-A connector type declares what a `ConnectorStep` gives it in `options` (proposed CONN-008), which `tessere validate` checks. The `KafkaConnector`'s request:
+A connector type declares what a `ConnectorStep` gives it in `options` (CONN-008), which `tessere validate` checks. The `KafkaConnector`'s request:
 
 | Option                | Meaning                                                                                                                                    |
 | --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -632,7 +632,7 @@ If the proposal is accepted:
   - testing with `inject`, and the events;
   - its debug point (CORE-011, DBG-011): each message a route takes, before its workflow starts, exposing `message` and the mapped parameters.
 - A new section of requirements, `CKAF-`, is added to the [connector-kafka SPEC](../../packages/components/connector-kafka/SPEC.md):
-  - the request (proposed CONN-008) and what a step stores;
+  - the request (CONN-008) and what a step stores;
   - idempotence, partitioning, and topics that don't exist;
   - the timeout and retries; starting and closing;
   - the events;

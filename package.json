@@ -42,7 +42,7 @@
     "test:packages": "node scripts/test-packages.mjs",
     "test:image": "node scripts/test-image.mjs",
     "vsix": "node scripts/vscode.mjs",
-    "prepare": "node scripts/install-hooks.mjs"
+    "prepare": "node scripts/install-hooks.mjs && node scripts/install-kafka-client.mjs"
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",

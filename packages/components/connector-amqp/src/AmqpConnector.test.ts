@@ -111,7 +111,9 @@ describe('AmqpConnector', () => {
       logFields: { connector: 'events' },
       timeout: 5_000,
     });
-    expect(new AmqpConnector('quiet', { brokers: 'rabbit' }, logger(), emitter(emitted)).getDescription()).toBe('');
+    expect(
+      new AmqpConnector('quiet', { brokers: 'rabbit' }, logger(), emitter(emitted)).getDescription(),
+    ).toBeUndefined();
   });
 
   it('refuses settings that are not right, and warns of a password sent unencrypted', () => {

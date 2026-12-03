@@ -393,7 +393,7 @@ Validator:
 
 If the proposal is accepted:
 
-- New requirements are added to the [listener-http SPEC](../../packages/components/listener-http/SPEC.md), from LHTTP-020 on: a handler's validators and when they are checked, the parts and what each checks, conversion, what `request` holds afterwards, conditions, the required responder with its status and `errors`, reuse, and the events. They get their ids then, since ids are never reused. LHTTP-007 stays withdrawn, and its note points to them.
+- New requirements are added to the [listener-http SPEC](../../packages/components/listener-http/SPEC.md), from LHTTP-021 on: a handler's validators and when they are checked, the parts and what each checks, conversion, what `request` holds afterwards, conditions, the required responder with its status and `errors`, reuse, and the events. They get their ids then, since ids are never reused. LHTTP-007 stays withdrawn, and its note points to them.
 - LHTTP-012 gets the validators as the first step of a handler. LHTTP-006 says that a validator's condition that can't be evaluated is answered with 500. The table of types in section 1 of that SPEC gains `HttpListener/Validator` and its `Responder`.
 - CORE-018 and DSL-112 gain `atLeastOne`. DSL-092's table of what expressions read adds `errors` for a validator's responder.
 - The [logger SPEC](../../packages/components/logger/SPEC.md) describes the reasons `validation` and `validator` of the HTTP listener's events without referring to a draft.

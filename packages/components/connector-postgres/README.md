@@ -4,8 +4,6 @@ PostgreSQL connector component for Tessere: runs SQL against a database whose ta
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing its types in a Tessere script.
 
-> A draft: the design is in [the proposal](../../../docs/proposals/postgres.md).
-
 ## Usage
 
 Declare a `PostgresConnector` once, directly in `Project`, with where the database is and the statements the service runs:

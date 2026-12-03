@@ -85,4 +85,4 @@ The listener's requests are handled by the HTTP listener it runs, which it gives
 
 `OpenApiListener`, `OpenApiRoute` and the check of each operation implement section 2, on the HTTP listener, for OpenAPI 3.0 and 3.1 in one file. They are tested with stand-in workflows and executions over real HTTP, and the runtime's tests run a script and a document like those of [examples/hello-openapi](../../../examples/hello-openapi/index.tess) end to end. Not yet done, as section 15 of the proposal lists: documents in several files, other media types of bodies, `security`, `Accept`, serving the document, and checking routes against the document when the script is validated.
 
-`OpenApiListener` implements `IInjectable` through its HTTP listener: a request it is given is checked against the document, as one on a socket is, and so is its response with `checkResponses` ([the draft proposal for testing scripts](../../../docs/proposals/testing.md)).
+`OpenApiListener` implements `IInjectable` through its HTTP listener: a request it is given is checked against the document, as one on a socket is, and so is its response with `checkResponses` (CORE-048).

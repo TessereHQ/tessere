@@ -107,7 +107,7 @@ function messageOf(error: unknown): string {
  * that gets no answer fails the step, with the status's code, such as
  * `GRPC_UNAVAILABLE`.
  */
-export class GrpcConnector implements IConnector {
+export class GrpcConnector implements IConnector<GrpcConnectorRequest, GrpcConnectorResponse> {
   private readonly what: string;
   private readonly service: GrpcService;
   private readonly client: GrpcClient;
@@ -187,8 +187,8 @@ export class GrpcConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
-    return this.description ?? '';
+  getDescription(): string | undefined {
+    return this.description;
   }
 
   getType(): string {

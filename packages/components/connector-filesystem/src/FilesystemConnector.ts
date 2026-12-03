@@ -170,7 +170,7 @@ type Parsed =
  * link, so paths that come from data are safe to give it. Each operation is
  * reported as an event, without what the file holds.
  */
-export class FilesystemConnector implements IConnector {
+export class FilesystemConnector implements IConnector<FilesystemConnectorRequest, FilesystemConnectorResponse> {
   private readonly sandbox: Sandbox;
   private readonly readOnly: boolean;
   private readonly maxReadSize: number;
@@ -186,7 +186,7 @@ export class FilesystemConnector implements IConnector {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: FilesystemConnectorConfig,
     private readonly events: IEventEmitter<FilesystemConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
@@ -213,7 +213,7 @@ export class FilesystemConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

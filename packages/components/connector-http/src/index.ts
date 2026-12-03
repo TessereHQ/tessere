@@ -141,7 +141,7 @@ export class HttpConnectorRequestError extends HttpConnectorError {
  * Calls HTTP APIs. The script type `HttpConnector`. Each call is reported as
  * an event, with its URL without the query string, which can hold secrets.
  */
-export class HttpConnector implements IConnector {
+export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConnectorResponse> {
   protected readonly config: HttpConnectorConfig;
   protected readonly headers: HttpConnectorHeaders;
   protected readonly baseUrl: string;
@@ -156,7 +156,7 @@ export class HttpConnector implements IConnector {
    */
   constructor(
     protected readonly id: string,
-    protected readonly description: string,
+    protected readonly description: string | undefined,
     config: HttpConnectorConfig,
     private readonly events: IEventEmitter<HttpConnectorEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
@@ -203,7 +203,7 @@ export class HttpConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

@@ -6,7 +6,7 @@ This document specifies the Tessere VS Code extension in detail. It is part of t
 
 ## 1. Debugging
 
-To be specified: how the extension connects to a service's debug session (DBG-012) over the Debug Adapter Protocol, locally and in a container (DBG-001, DBG-007), and how it presents breakpoints, stepping and inspection (DBG-002 to DBG-006).
+To be specified: how the extension connects to a service's debug session (DBG-012) over the Debug Adapter Protocol, locally and in a container (DBG-001, DBG-007), and how it presents breakpoints, stepping and inspection (DBG-002 to DBG-006). A draft, in which the extension connects VS Code to the session in the service, which speaks the Debug Adapter Protocol itself, is in [the debugging proposal](../../docs/proposals/debugging.md#10-the-vs-code-extension).
 
 ## 2. Editing
 

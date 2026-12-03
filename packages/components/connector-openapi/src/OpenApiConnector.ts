@@ -54,7 +54,7 @@ function labelOf(request: OpenApiConnectorRequest): string | undefined {
  * connector's, which it calls through: the timeout, the retries, the
  * response, and the events of a call.
  */
-export class OpenApiConnector implements IConnector {
+export class OpenApiConnector implements IConnector<OpenApiConnectorRequest, HttpConnectorResponse> {
   private readonly http: HttpConnector;
   private reading: Promise<Operations> | undefined;
 
@@ -65,7 +65,7 @@ export class OpenApiConnector implements IConnector {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: OpenApiConnectorConfig,
     private readonly events: IEventEmitter<OpenApiConnectorEvent>,
     telemetry?: ITelemetry,
@@ -78,7 +78,7 @@ export class OpenApiConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 

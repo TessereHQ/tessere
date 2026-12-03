@@ -4,7 +4,7 @@ This guide is for people who write Tessere scripts and want to know that they wo
 
 Its examples are the tests of [examples/tea-shop](../examples/tea-shop), a small shop whose script is split into files, and, for agents, those of [examples/extended](../examples/extended/index.test.tess).
 
-> Tessere is in early development, and testing follows [a draft proposal](proposals/testing.md), so the language of test files may still change. This guide describes what works today, and marks what is planned as **Not available yet**.
+> Tessere is in early development. This guide describes what works today, and marks what is planned as **Not available yet**.
 
 ## Contents
 

@@ -178,7 +178,7 @@ describe('GrpcConnector', () => {
         logger(),
         emitter(emitted),
       ).getDescription(),
-    ).toBe('');
+    ).toBeUndefined();
   });
 
   it.each([

@@ -335,7 +335,7 @@ function inserted(error: ServerError): number {
  * read it as a value, never as an operator or a field. Each operation is
  * reported as an event, without the value of a parameter or a document.
  */
-export class MongodbConnector implements IConnector {
+export class MongodbConnector implements IConnector<MongodbConnectorRequest, MongodbConnectorResponse> {
   private readonly client: MongoClient;
   private readonly db: Db;
   private readonly database: string;
@@ -366,7 +366,7 @@ export class MongodbConnector implements IConnector {
    */
   constructor(
     private readonly id: string,
-    private readonly description: string,
+    private readonly description: string | undefined,
     private readonly config: MongodbConnectorConfig,
     queries: readonly MongodbQuery[] | undefined,
     private readonly events: IEventEmitter<MongodbConnectorEvent>,
@@ -437,7 +437,7 @@ export class MongodbConnector implements IConnector {
     return this.id;
   }
 
-  getDescription(): string {
+  getDescription(): string | undefined {
     return this.description;
   }
 
