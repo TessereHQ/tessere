@@ -15,7 +15,7 @@ Rather than producing documents that describe what software should do, Tessere e
 
 Software engineers remain an integral part of the equation, providing the technical foundations, reusable capabilities, guardrails and specialist expertise that enable others to build reliable, enterprise-grade solutions.
 
-The result is a more direct relationship between business intent and operational software, fewer handoffs, faster delivery and better utilisation of an organisation's collective expertise.
+The result is a more direct relationship between business, engineering and operational teams with fewer handoffs, faster delivery and better utilisation of an organisation's collective expertise.
 
 ## What it offers
 
@@ -28,8 +28,9 @@ Out of the box Tessere comes as the **Standard Distribution**, which includes:
 - **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
 - **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
 - **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
+- **VSCode Extension** Full syntax highlighting, code completion and debugging supported.
 
-Tessere doesn't have a plugin system but works on a model distributions instead. An organization that needs other components, such as a connector to a system of its own, or fewer components, builds a distribution of its own: see [Building a distribution](docs/distro.md).
+Tessere doesn't have a plugin system but works on a model of distributions instead. An organization that needs components other then the ones in the Standard Distribution, such as integrations to a system unique to their environment, or, fewer components, is when you build a distribution of your own: see [Building a distribution](docs/distro.md).
 
 ## Installing
 
@@ -37,12 +38,20 @@ The preferred way of running Tessere is with Docker, but you can also install it
 
 ### With Docker
 
-The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into a folder on your `PATH`, such as `/usr/local/bin`, and it is the `tessere` command in every folder. It pulls the image before its first run:
+The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project directory or a folder on your `PATH`, such as `/usr/local/bin`, and the `tessere` command pulls the image before its first run:
 
+Install in your project directory:
+```bash
+curl -fsSL -o tessere https://tessere.dev/tessere
+chmod +x ./tessere
+./tessere
+```
+
+Or install globally:
 ```bash
 sudo curl -fsSL -o /usr/local/bin/tessere https://tessere.dev/tessere
 sudo chmod +x /usr/local/bin/tessere
-tessere --version
+tessere
 ```
 
 Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
