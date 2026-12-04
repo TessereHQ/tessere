@@ -45,6 +45,6 @@
     "@grpc/proto-loader": "^0.8.1",
     "@grpc/reflection": "^1.0.4",
     "@tessere/core": "^0",
-    "protobufjs": "^7.6.6"
+    "protobufjs": "^8.8.1"
   }
 }
