@@ -376,7 +376,7 @@ types:
           errors: { type: array }
         additionalProperties: false
     construct:
-      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry }]
+      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry, debug: $debug }]
       calls:
         - method: setErrors
           args: [Errors]
@@ -398,7 +398,19 @@ types:
         id: required
         schema: { $ref: '#/$defs/resolver' }
         construct:
-          args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+          args:
+            [
+              $id,
+              {
+                description,
+                handlers: Handlers,
+                workflow: Workflow,
+                agent: Agent,
+                errors: Errors,
+                value,
+                source: $source,
+              },
+            ]
 
       Mutation:
         kind: route
@@ -409,7 +421,19 @@ types:
         id: required
         schema: { $ref: '#/$defs/resolver' }
         construct:
-          args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+          args:
+            [
+              $id,
+              {
+                description,
+                handlers: Handlers,
+                workflow: Workflow,
+                agent: Agent,
+                errors: Errors,
+                value,
+                source: $source,
+              },
+            ]
 
       # The routes of one object type's fields.
       Type:
@@ -443,7 +467,19 @@ types:
             id: required
             schema: { $ref: '#/$defs/resolver' }
             construct:
-              args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+              args:
+                [
+                  $id,
+                  {
+                    description,
+                    handlers: Handlers,
+                    workflow: Workflow,
+                    agent: Agent,
+                    errors: Errors,
+                    value,
+                    source: $source,
+                  },
+                ]
 
       # Inside a GraphqlListener, "Handler" means this type. It runs before a
       # resolver's call, and answers only with an error: the field's value is
@@ -497,7 +533,7 @@ types:
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
-          args: [{ id: $id, description, workflow: Workflow, agent: Agent, store, errors: Errors }]
+          args: [{ id: $id, description, workflow: Workflow, agent: Agent, store, errors: Errors, source: $source }]
 
       # Inside a GraphqlListener, "Error" means this type: one of GraphQL's
       # errors, which answers a field.
@@ -531,7 +567,7 @@ types:
               x-tessere: { expression: runtime }
           additionalProperties: false
         construct:
-          args: [{ id: $id, condition, message, code, extensions }]
+          args: [{ id: $id, condition, message, code, extensions, source: $source }]
 
       # Inside a GraphqlListener, "Workflow" means the call of a workflow, by
       # a resolver or a handler, whose result is kept as workflow.
@@ -554,7 +590,7 @@ types:
                 keysOf: { reference: $id, schema: Params }
           additionalProperties: false
         construct:
-          args: [$id, params]
+          args: [$id, params, $source]
       # And "Agent" the call of an agent, whose result is kept as agent.
       Agent:
         kind: call
@@ -575,4 +611,4 @@ types:
                 keysOf: { reference: $id, schema: Params }
           additionalProperties: false
         construct:
-          args: [$id, params]
+          args: [$id, params, $source]

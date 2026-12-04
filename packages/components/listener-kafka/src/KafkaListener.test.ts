@@ -10,7 +10,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type {
   CommitOffset,
   ConsumedMessage,
@@ -1057,5 +1057,105 @@ describe('KafkaListener', () => {
         "KafkaListener 'shop' has no route for the topic 'shop.ordrs'. Its topics: shop.orders",
       );
     });
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  function debugged(recording: RecordingDebugger, options: Partial<RouteOptions> = {}, params: IResolver = order) {
+    const made = new KafkaListener('shop', { brokers: 'kafka:9092', groupId: 'fulfilment' }, logs, events, {
+      debug: recording.handle('KafkaListener', 'shop'),
+    });
+    made.setRoutes([
+      new KafkaRoute('placed', 'shop.orders', {
+        workflow: new WorkflowCall('placed-workflow', params, at(5)),
+        retryDelay: 1,
+        source: at(4),
+        ...options,
+      }),
+    ]);
+    return made;
+  }
+
+  it('runs each message a route takes in a frame at the route, with a point at it and at each attempt of its call', async () => {
+    const recording = new RecordingDebugger();
+    await debugged(recording).inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      key: 'o-7',
+      value: { orderId: 'o-7' },
+      partition: 3,
+      offset: 12,
+    });
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Route(placed)', source: at(4), parent: undefined, threadName: 'shop.orders[3]@12' },
+    ]);
+    const [event, call] = recording.points;
+    expect(event).toMatchObject({
+      name: 'event',
+      source: at(4),
+      values: { message: { topic: 'shop.orders', partition: 3, offset: 12, key: 'o-7', value: { orderId: 'o-7' } } },
+    });
+    expect(call).toMatchObject({ name: 'call', source: at(5), values: { params: { orderId: 'o-7' } } });
+    expect(call?.values).toHaveProperty('message');
+    expect(call?.note).toBeUndefined();
+
+    // A later attempt says which it is.
+    const retried = new RecordingDebugger();
+    await debugged(retried).inject(contextOf(resolverOf(() => Promise.reject(new Error('down'))).resolve), {
+      topic: 'shop.orders',
+      value: { orderId: 'o-1' },
+      attempt: 3,
+    });
+    expect(retried.named('call')[0]?.note).toBe('attempt 3');
+  });
+
+  it("reports a failure at the route for a message it can't read or a condition that fails, and at the call for its parameters", async () => {
+    const recording = new RecordingDebugger();
+    const context = contextOf(resolverOf().resolve);
+    await debugged(recording).inject(context, { topic: 'shop.orders', value: 'not json' });
+    const broken = new Error('No such name');
+    await debugged(recording, { condition: { resolve: () => Promise.reject(broken) } }).inject(context, {
+      topic: 'shop.orders',
+      value: {},
+    });
+    const unmapped = new Error('Not mapped');
+    await debugged(recording, {}, { resolve: () => Promise.reject(unmapped) }).inject(context, {
+      topic: 'shop.orders',
+      value: {},
+    });
+    const rejected = new WorkflowParamsError('placed-workflow', []);
+    await debugged(recording).inject(contextOf(resolverOf(() => Promise.reject(rejected)).resolve), {
+      topic: 'shop.orders',
+      value: { orderId: 'o-1' },
+    });
+
+    expect(recording.trace()).toEqual([
+      'event Route(placed)',
+      'failure Route(placed)',
+      'event Route(placed)',
+      'failure Route(placed)',
+      'event Route(placed)',
+      'failure Route(placed)',
+      'event Route(placed)',
+      'call Route(placed)',
+      'failure Route(placed)',
+    ]);
+    const [unread, condition, mapping, rejection] = recording.named('failure');
+    expect(unread?.source).toEqual(at(4));
+    expect(unread?.error).toBeInstanceOf(Error);
+    expect(condition).toMatchObject({ source: at(4), error: broken });
+    expect(mapping).toMatchObject({ source: at(5), error: unmapped });
+    expect(rejection).toMatchObject({ source: at(5), error: rejected, values: { params: { orderId: 'o-1' } } });
+  });
+
+  it('reports nothing while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    await debugged(recording).inject(contextOf(resolverOf().resolve), {
+      topic: 'shop.orders',
+      value: { orderId: 'o' },
+    });
+    expect(recording.points).toEqual([]);
   });
 });

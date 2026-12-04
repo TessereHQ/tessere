@@ -18,7 +18,7 @@ import { Neo4jQuery } from './Neo4jQuery';
 import type { Neo4jConnectorResponse, Neo4jCounters, Neo4jRow } from './Responses';
 import { fromNeo4j, InvalidValueError, toNeo4j, UnsafeNumberError } from './Values';
 
-export const TYPE = 'Neo4j';
+export const TYPE = 'Neo4jConnector';
 
 // The manifest's defaults.
 const DEFAULT_POOL_SIZE = 10;

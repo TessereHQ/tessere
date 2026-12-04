@@ -16,7 +16,14 @@ import type {
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, PROGRESS, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import {
+  APP_LOG_LEVEL,
+  PROGRESS,
+  RecordingDebugger,
+  RecordingTelemetry,
+  SENSITIVE_MASK,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { Workflow, WorkflowResultError } from '@tessere/workflow';
 import { Agent } from './Agent';
 import type { AgentParams, AgentResult, AgentTool } from './Agent';
@@ -195,6 +202,8 @@ type Options = {
   events?: Events;
   logLevel?: 'debug';
   telemetry?: RecordingTelemetry;
+  debug?: RecordingDebugger;
+  source?: { file: string; importChain: string[]; line: number; column: number };
 };
 
 function agent(model: IModel, options: Options = {}): Agent {
@@ -217,6 +226,8 @@ function agent(model: IModel, options: Options = {}): Agent {
     options.logLevel,
     undefined,
     options.telemetry?.handle('Agent', options.id ?? 'shipping-assistant'),
+    options.source,
+    options.debug?.handle('Agent', options.id ?? 'shipping-assistant'),
   );
 }
 
@@ -1046,5 +1057,359 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(run?.failure?.type).toMatch(/^AGENT_/);
     expect(run?.attributes['tessere.outcome']).toBe('failed');
     expect(telemetry.values('tessere.agent.duration')[0]?.attributes['error.type']).toBe(run?.failure?.type);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  it('reports the start of a run, each turn and reply, each tool and its end, and its end, in its frame', async () => {
+    const recording = new RecordingDebugger();
+    const shipping = new Workflow('shipping-cost', store, new Events(), {
+      description: 'Calculates the cost of shipping a parcel, in euros',
+      params: { schema: shippingParams },
+      result: { resolver: resolver(() => ({ cost: 9.5, currency: 'EUR' })) },
+      debug: recording.handle('Workflow', 'shipping-cost'),
+      source: at(20),
+    });
+    const tool = new ToolCall('shipping-cost', shipping, undefined, undefined, at(5));
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const assistant = agent(model, { tools: [tool], debug: recording, source: at(2) });
+    expect(await assistant.run(ask('What does it cost?'), {})).toEqual({ answer: '€9.50' });
+
+    // The tool's frame holds its workflow's run, on the run's thread.
+    const [run, toolFrame, shippingRun] = recording.frames;
+    expect(run).toMatchObject({ name: 'Agent(shipping-assistant)', source: at(2), parent: undefined });
+    expect(toolFrame).toMatchObject({ name: 'Workflow(shipping-cost)', source: at(5), concurrent: false });
+    expect(toolFrame?.parent).toBe(run);
+    expect(toolFrame?.threadId).toBe(run?.threadId);
+    expect(shippingRun).toMatchObject({ name: 'Workflow(shipping-cost)', source: at(20) });
+    expect(shippingRun?.parent).toBe(toolFrame);
+    expect(recording.trace()).toEqual([
+      'start Agent(shipping-assistant)',
+      'turn Agent(shipping-assistant)',
+      'reply Agent(shipping-assistant)',
+      'tool Workflow(shipping-cost)',
+      'start Workflow(shipping-cost)',
+      'end Workflow(shipping-cost)',
+      'end Workflow(shipping-cost)',
+      'turn Agent(shipping-assistant)',
+      'reply Agent(shipping-assistant)',
+      'end Agent(shipping-assistant)',
+    ]);
+
+    // Breakpoints pause at its start and at its tools; the rest only stepping reaches.
+    expect(recording.points.filter(({ source }) => source !== undefined).map(({ name }) => name)).toEqual([
+      'start',
+      'tool',
+      'start',
+    ]);
+    expect(recording.named('start')[0]).toMatchObject({ source: at(2), values: { params: ask('What does it cost?') } });
+    const [first, second] = recording.named('turn');
+    expect(first?.values).toEqual({
+      turn: 1,
+      request: {
+        instructions: 'You answer questions about shipping costs.',
+        messages: [{ role: 'user', text: 'What does it cost?' }],
+        tools: [
+          {
+            name: 'shipping-cost',
+            description: 'Calculates the cost of shipping a parcel, in euros',
+            inputSchema: shippingInput,
+          },
+        ],
+      },
+    });
+    expect(second?.values).toMatchObject({
+      turn: 2,
+      request: {
+        messages: [
+          { role: 'user', text: 'What does it cost?' },
+          { role: 'assistant', text: '', calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+          {
+            role: 'tool',
+            results: [{ id: 'call-shipping-cost', output: '{"cost":9.5,"currency":"EUR"}', isError: false }],
+          },
+        ],
+      },
+    });
+    expect(recording.named('reply')[0]?.values).toEqual({
+      turn: 1,
+      reply: {
+        text: '',
+        calls: [call('shipping-cost', { weight: 2, country: 'DE' })],
+        stop: 'tool_calls',
+        usage: { input: 10, output: 0, cached: 0 },
+      },
+    });
+    expect(recording.named('tool')[0]).toMatchObject({
+      source: at(5),
+      values: { tool: 'shipping-cost', args: { weight: 2, country: 'DE' }, params: { weight: 2, country: 'DE' } },
+    });
+    const [shippingEnd, toolEnd, runEnd] = recording.named('end');
+    expect(shippingEnd?.frame).toBe(shippingRun);
+    expect(toolEnd?.frame).toBe(toolFrame);
+    expect(toolEnd?.values).toEqual({ result: { cost: 9.5, currency: 'EUR' } });
+    expect(runEnd?.frame).toBe(run);
+    expect(runEnd?.values).toEqual({ result: { answer: '€9.50' }, turns: 2 });
+    expect(recording.timeouts).toEqual([120_000]);
+  });
+
+  it('masks what the schemas mark sensitive in its parameters, its tools and its result', async () => {
+    const recording = new RecordingDebugger();
+    const lookup = new Workflow('lookup', store, new Events(), {
+      params: { schema: object({ code: { type: 'string' }, pin: { type: 'string', sensitive: true } }) },
+      result: {
+        schema: object({ status: { type: 'string' }, owner: { type: 'string', sensitive: true } }),
+        resolver: resolver(() => ({ status: 'shipped', owner: 'Ada' })),
+      },
+    });
+    const model = scripted(
+      { calls: [call('lookup', { code: 'A1', pin: '1234' })] },
+      { text: '{"answer":"Shipped","token":"t0k"}' },
+    );
+    const assistant = agent(model, {
+      tools: [new ToolCall('lookup', lookup, undefined, undefined)],
+      params: { schema: object({ question: { type: 'string' }, account: { type: 'string', sensitive: true } }) },
+      result: { schema: object({ answer: { type: 'string' }, token: { type: 'string', sensitive: true } }) },
+      debug: recording,
+    });
+    expect(await assistant.run({ question: 'Where?', account: 'NL01' }, {})).toEqual({
+      answer: 'Shipped',
+      token: 't0k',
+    });
+
+    expect(recording.named('start')[0]?.values).toEqual({ params: { question: 'Where?', account: SENSITIVE_MASK } });
+    expect(recording.named('tool')[0]?.values).toEqual({
+      tool: 'lookup',
+      args: { code: 'A1', pin: SENSITIVE_MASK },
+      params: { code: 'A1', pin: SENSITIVE_MASK },
+    });
+    const [toolEnd, runEnd] = recording.named('end');
+    expect(toolEnd?.values).toEqual({ result: { status: 'shipped', owner: SENSITIVE_MASK } });
+    expect(runEnd?.values).toEqual({ result: { answer: 'Shipped', token: SENSITIVE_MASK }, turns: 2 });
+  });
+
+  it("runs tools called at once each on a thread of its own, and a tool called alone on the run's", async () => {
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined, at(5));
+    const turns = () => [
+      {
+        calls: [
+          call('shipping-cost', { weight: 2, country: 'DE' }, 'a'),
+          call('shipping-cost', { weight: 1, country: 'NL' }, 'b'),
+        ],
+      },
+      { calls: [call('shipping-cost', { weight: 3, country: 'FR' })] },
+      { text: '{"answer":"done"}' },
+    ];
+    const recording = new RecordingDebugger();
+    await agent(scripted(...turns()), { tools: [tool], debug: recording }).run(ask('?'), {});
+
+    const [run, ...tools] = recording.frames;
+    expect(tools.map(({ concurrent, threadName }) => ({ concurrent, threadName }))).toEqual([
+      { concurrent: true, threadName: 'Agent(shipping-assistant) › Workflow(shipping-cost)' },
+      { concurrent: true, threadName: 'Agent(shipping-assistant) › Workflow(shipping-cost)' },
+      { concurrent: false, threadName: 'Agent(shipping-assistant)' },
+    ]);
+    expect(new Set(tools.map(({ threadId }) => threadId)).size).toBe(3);
+    expect(tools[2]?.threadId).toBe(run?.threadId);
+
+    // With parallel tools off, they run one after another on the run's thread.
+    const serial = new RecordingDebugger();
+    await agent(scripted(...turns()), { tools: [tool], debug: serial, parallelTools: false }).run(ask('?'), {});
+    expect(serial.frames.slice(1).map(({ concurrent, threadId }) => ({ concurrent, threadId }))).toEqual([
+      { concurrent: false, threadId: 1 },
+      { concurrent: false, threadId: 1 },
+      { concurrent: false, threadId: 1 },
+    ]);
+  });
+
+  it('holds its run while it is paused at a point, and gets its timeout from the debugger', async () => {
+    const recording = new RecordingDebugger();
+    recording.pauseAt((point) => point.name === 'tool');
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined, at(5));
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const running = agent(model, { tools: [tool], debug: recording, timeout: 5000 }).run(ask('?'), {});
+
+    const paused = await recording.nextPause();
+    expect(paused.values).toMatchObject({ tool: 'shipping-cost' });
+    expect(model.requests).toHaveLength(1);
+    recording.resume();
+    expect(await running).toEqual({ answer: '€9.50' });
+    // The debugger's timeout leaves out the time paused (DBG-016).
+    expect(recording.timeouts).toEqual([5000]);
+  });
+
+  it("reports a tool's failure at its end, and a run's at its end, but nothing of a tool it doesn't have", async () => {
+    const recording = new RecordingDebugger();
+    const broken = new Workflow('broken', store, new Events(), {
+      result: {
+        resolver: resolver(() => {
+          throw new TypeError('not a function');
+        }),
+      },
+    });
+    const model = scripted({ calls: [call('broken', {}), call('nope', {})] }, { text: 'no JSON' }, { text: 'none' });
+    const assistant = agent(model, {
+      tools: [new ToolCall('broken', broken, undefined, undefined, at(5))],
+      debug: recording,
+    });
+    await expect(assistant.run(ask('?'), {})).rejects.toBeInstanceOf(WorkflowResultError);
+
+    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(shipping-assistant)', 'Workflow(broken)']);
+    expect(recording.named('tool').map(({ values }) => values.tool)).toEqual(['broken']);
+    const [toolEnd, runEnd] = recording.named('end');
+    expect(toolEnd?.values).toEqual({});
+    expect(toolEnd?.error).toBeInstanceOf(Error);
+    expect(runEnd?.values).toEqual({ turns: 3 });
+    expect(runEnd?.error).toBeInstanceOf(WorkflowResultError);
+  });
+
+  it("reports a tool whose parameters can't be made, with the model's arguments", async () => {
+    const recording = new RecordingDebugger();
+    const tool = new ToolCall(
+      'shipping-cost',
+      shippingCost(),
+      undefined,
+      resolver(() => ({ country: undefined })),
+      at(5),
+    );
+    const model = scripted({ calls: [call('shipping-cost', { weight: 2 })] }, { text: '{"answer":"sorry"}' });
+    await agent(model, { tools: [tool], debug: recording }).run(ask('?'), {});
+
+    expect(recording.named('tool')[0]?.values).toEqual({ tool: 'shipping-cost', args: { weight: 2 } });
+    expect(recording.named('end')[0]?.error).toEqual(
+      new Error("The params of the tool 'shipping-cost' give no value for 'country'"),
+    );
+  });
+
+  it("reports the call of a connector's tool in the connector's frame, inside the tool's", async () => {
+    const recording = new RecordingDebugger();
+    const tracker = Object.assign(
+      new Tracker(undefined, (name) =>
+        Promise.resolve(
+          name === 'track'
+            ? { output: '{"at":"Utrecht"}', isError: false }
+            : { output: 'This parcel has left', isError: true },
+        ),
+      ),
+      { getType: () => 'McpConnector' },
+    );
+    const model = scripted(
+      { calls: [call('parcels_track', { code: 'NL123' })] },
+      { calls: [call('parcels_cancel', { code: 'NL123' })] },
+      { text: '{"answer":"In Utrecht."}' },
+    );
+    const tools = new ConnectorTools('parcels', tracker, undefined, 'parcels_', at(7));
+    await agent(model, { tools: [tools], debug: recording }).run(ask('Where is it?'), {});
+
+    expect(recording.trace().slice(3, 7)).toEqual([
+      'tool Connector(parcels)',
+      'call McpConnector(parcels)',
+      'response McpConnector(parcels)',
+      'end Connector(parcels)',
+    ]);
+    const [toolFrame, callFrame] = recording.frames.slice(1);
+    expect(toolFrame).toMatchObject({ name: 'Connector(parcels)', source: at(7) });
+    expect(callFrame).toMatchObject({ name: 'McpConnector(parcels)', source: at(7) });
+    expect(callFrame?.parent).toBe(toolFrame);
+    expect(recording.named('tool')[0]).toMatchObject({
+      source: at(7),
+      values: { tool: 'parcels_track', args: { code: 'NL123' }, params: { code: 'NL123' } },
+    });
+    expect(recording.named('call')[0]?.values).toEqual({ request: { tool: 'track', args: { code: 'NL123' } } });
+    expect(recording.named('response')[0]?.values).toEqual({
+      response: { output: '{"at":"Utrecht"}', isError: false },
+    });
+    const [tracked, cancelled] = recording.named('end');
+    expect(tracked?.values).toEqual({ result: '{"at":"Utrecht"}' });
+    // What a tool says of a failure it reports is its failure.
+    expect(cancelled).toMatchObject({ values: { result: 'This parcel has left' }, error: 'This parcel has left' });
+  });
+
+  it("reports a prompt step's calls of its model in the model's frame, at the step", async () => {
+    const recording = new RecordingDebugger();
+    const stepModel = Object.assign(scripted({ text: 'orders' }), { getType: () => 'AnthropicModel' });
+    const team = new PromptStep(
+      'team',
+      undefined,
+      stepModel,
+      'Be brief',
+      resolver(() => 'Which team?'),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      store,
+      at(31),
+    );
+    const triage = new Workflow('triage', store, new Events(), {
+      steps: [team],
+      debug: recording.handle('Workflow', 'triage'),
+      source: at(30),
+    });
+    await triage.run({}, {});
+
+    expect(recording.trace()).toEqual([
+      'start Workflow(triage)',
+      'step Workflow(triage)',
+      'call AnthropicModel(model)',
+      'reply AnthropicModel(model)',
+      'end Workflow(triage)',
+    ]);
+    const [run, calls] = recording.frames;
+    expect(calls).toMatchObject({ name: 'AnthropicModel(model)', source: at(31) });
+    expect(calls?.parent).toBe(run);
+    expect(recording.named('call')[0]?.values).toEqual({
+      request: { instructions: 'Be brief', messages: [{ role: 'user', text: 'Which team?' }], tools: [] },
+    });
+    expect(recording.named('reply')[0]?.values).toEqual({
+      reply: { text: 'orders', calls: [], stop: 'end', usage: { input: 10, output: 0, cached: 0 } },
+    });
+
+    // A model that gives no type is a Model, and a call that fails is reported at its reply.
+    const failing = new RecordingDebugger();
+    const unscripted = new Workflow('triage', store, new Events(), {
+      steps: [
+        new PromptStep(
+          'team',
+          undefined,
+          scripted(),
+          undefined,
+          resolver(() => 'Which team?'),
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          store,
+          at(31),
+        ),
+      ],
+      debug: failing.handle('Workflow', 'triage'),
+    });
+    await expect(unscripted.run({}, {})).rejects.toThrow('The script has no more turns');
+    expect(failing.frames[1]?.name).toBe('Model(model)');
+    expect(failing.named('reply')[0]).toMatchObject({
+      values: {},
+      error: new Error('The script has no more turns'),
+    });
+  });
+
+  it('reports nothing while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    const tool = new ToolCall('shipping-cost', shippingCost(), undefined, undefined, at(5));
+    const model = scripted(
+      { calls: [call('shipping-cost', { weight: 2, country: 'DE' }), call('parcels_track', { code: 'NL1' })] },
+      { text: '{"answer":"€9.50"}' },
+    );
+    const tools = new ConnectorTools('parcels', new Tracker(), undefined, 'parcels_', at(7));
+    await agent(model, { tools: [tool, tools], debug: recording }).run(ask('?'), {});
+    expect(recording.points).toEqual([]);
   });
 });

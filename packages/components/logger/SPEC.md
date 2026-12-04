@@ -2,7 +2,7 @@
 
 This document specifies logging in Tessere: the logger component, the log records it produces, the events components emit for the app log, and how records are delivered to log sinks. It is part of the Tessere specification: read [Logging in section 1.5 of the top-level SPEC.md](../../../SPEC.md#15-capabilities-that-span-layers) first. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts), [OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails) and [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions). [OQ-21](../../../SPEC.md#oq-21-log-delivery-limits-and-failures) is resolved in section 4.
+> The points still open are [OQ-19](../../../SPEC.md#oq-19-app-logging-in-scripts) and [OQ-20](../../../SPEC.md#oq-20-app-log-fields-and-guardrails). [OQ-21](../../../SPEC.md#oq-21-log-delivery-limits-and-failures) is resolved in section 4, and [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions) in section 10.
 
 ## 1. Two streams
 
@@ -121,7 +121,7 @@ The system log is for the people who keep a Tessere service running, and for tho
 
 A component reports what happens to the application as **events**. An event is a named occurrence, such as `request.completed` or `step.failed`, that the component's manifest declares together with its level and its message. The component emits the event when it happens. It does not decide who receives it, where it is written, or whether it is written at all.
 
-The logger is the first subscriber: it writes events as app records (section 7). Because components only emit, other subscribers can be added without changing them, such as the debugger ([OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions)) or a test run that checks what a workflow did.
+The logger is the first subscriber: it writes events as app records (section 7). Because components only emit, other subscribers can be added without changing them, such as the debug session, which writes the app log's records to the debug console (DBG-017), or a test run that checks what a workflow did.
 
 ### 6.1 Which stream
 
@@ -686,7 +686,9 @@ A sink delivers records to one destination. Sinks are components named `sink-<ty
 
 ## 10. Debugging
 
-Whether, in debug mode, log records go to the VS Code extension instead of, or as well as, the configured sinks is parked ([OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions)). Events make this possible without changing components: the debug session would be one more subscriber.
+The logger reports no debug points (DBG-011): it records what executions do, and takes part in none of their flow, so a script's `Logger`, of kind `logger`, takes no breakpoint ([core SPEC, section 5](../../core/SPEC.md#5-debugging)). While an execution is paused, the logger goes on writing the records of the others, and delivering them to its sinks.
+
+In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for, as well as to the sinks, which get them as before (DBG-017, [OQ-22](../../../SPEC.md#oq-22-logs-in-debug-sessions), resolved). The session is one more subscriber to events (CORE-041), so the logger changes nothing for it.
 
 ## Status
 

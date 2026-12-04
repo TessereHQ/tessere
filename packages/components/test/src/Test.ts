@@ -1,4 +1,5 @@
-import type { ILogSink, ListenerContext, LogEntry, LogRecord, SourceLocation } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER } from '@tessere/core';
+import type { IDebugger, ILogSink, ListenerContext, LogEntry, LogRecord, SourceLocation } from '@tessere/core';
 import type { AgentCall, ITestCall, ListenerCall, WorkflowCall } from './Calls';
 import { Expect } from './Expect';
 import type { IMock } from './Mocks';
@@ -10,6 +11,8 @@ export type TestContext = {
   readonly listener: ListenerContext;
   /** The mocks in place for the test, whose use it checks once its call has run. */
   readonly mocks: readonly IMock[];
+  /** Its fixtures, as its expressions read them, which its debug point exposes. */
+  readonly fixtures?: unknown;
 };
 
 /**
@@ -23,6 +26,8 @@ export class Test {
   /**
    * @param expect Undefined for none: the call must then complete, and what
    *   it finds wrong names the test's own place.
+   * @param debug Reports its points, and those of its call and its
+   *   expectations, in debug mode (`tessere test --debug`).
    * @throws Error if it gives no call, or several.
    */
   constructor(
@@ -33,6 +38,7 @@ export class Test {
     listener: ListenerCall | undefined,
     expect?: Expect,
     private readonly source?: SourceLocation,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {
     this.expect = expect ?? Expect.completes(source);
     const calls = [workflow, agent, listener].filter((call) => call !== undefined);
@@ -57,12 +63,33 @@ export class Test {
 
   /**
    * Runs its call and checks what it gave, and then how the mocks were used.
+   * In debug mode, it runs in a frame of its own, `Test(id)`, on a thread
+   * named after it, which holds what its call runs, with a point before its
+   * call, at the test, exposing its `fixtures`, and one at its call.
    *
    * @returns What it found wrong. Empty if the test passed.
    */
   async run(context: TestContext): Promise<TestFailure[]> {
+    const { debug } = this;
+    if (!debug.enabled) {
+      return this.check(context);
+    }
+    const name = debugName('Test', this.id);
+    return debug.frame({ name, thread: this.description ?? name, source: this.source }, async () => {
+      await debug.point({ name: 'test', source: this.source, values: { fixtures: context.fixtures ?? {} } });
+      await debug.point({ name: 'call', source: this.call.getSource(), values: this.call.debugValues() });
+      return this.check(context);
+    });
+  }
+
+  private async check(context: TestContext): Promise<TestFailure[]> {
     const outcome = await this.call.run(context.listener);
-    const failures = await this.expect.failures(outcome, context.listener.config);
+    const { debug } = this;
+    const failures = await this.expect.failures(
+      outcome,
+      context.listener.config,
+      debug.enabled ? { debug, shown: this.call.shown(outcome) } : undefined,
+    );
     for (const mock of context.mocks) {
       failures.push(...mock.verify());
     }

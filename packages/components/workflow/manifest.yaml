@@ -163,6 +163,7 @@ types:
             logLevel,
             formats: $formats,
             telemetry: $telemetry,
+            debug: $debug,
             source: $source,
           },
         ]

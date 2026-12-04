@@ -197,6 +197,24 @@ describe('ExecutionContextStore', () => {
     });
   });
 
+  it('carries the values of the keys that say so into the executions started inside, as a test does its frame', async () => {
+    const store = new ExecutionContextStore();
+    const FRAME = new ScopeKey<string>('frame', true);
+    await store.withValue(FRAME, 'Test(rounds)', () =>
+      store.withValue(LEVEL, 1, () =>
+        run(store, async () => {
+          expect(store.get(FRAME)).toBe('Test(rounds)');
+          expect(store.get(LEVEL)).toBeUndefined();
+          await store.withValue(FRAME, 'Workflow(quote)', () =>
+            run(store, () => {
+              expect(store.get(FRAME)).toBe('Workflow(quote)');
+            }),
+          );
+        }),
+      ),
+    );
+  });
+
   it('scopes code that runs outside an execution', () => {
     const store = new ExecutionContextStore();
     store.within({ workflowId: 'w' }, () => {

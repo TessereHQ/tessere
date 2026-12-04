@@ -107,6 +107,11 @@ export class OpenAIModel extends AbstractModel {
     });
   }
 
+  /** Its type as scripts write it (CORE-001), which names the debug frame of a prompt step's calls. */
+  getType(): string {
+    return 'OpenAIModel';
+  }
+
   getModel(): string {
     return this.config.model;
   }

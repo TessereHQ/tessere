@@ -11,7 +11,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { GraphqlError } from '@tessere/graphql';
 import { acceptsHtml, graphiqlPage } from './Graphiql';
 import type { GraphqlErrorFormOptions } from './GraphqlErrorForm';
@@ -1702,5 +1702,186 @@ describe('GraphqlListener, beside a port in use by another server', () => {
     } finally {
       await new Promise((resolve) => other.close(resolve));
     }
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  // Query.order at line 3, its call at 4 and its error at 6.
+  const order = (options: Partial<GraphqlResolverOptions> = {}): GraphqlResolver =>
+    new GraphqlResolver('order', {
+      workflow: new WorkflowCall(
+        'get-order',
+        expr((values) => ({ orderId: (values as Values).args?.id })),
+        at(4),
+      ),
+      errors: [
+        new GraphqlErrorForm({
+          id: 'missing',
+          condition: expr((values) => (values as Values).workflow?.order === null),
+          message: expr((values) => `No order ${String((values as Values).args?.id)}`),
+          code: 'NOT_FOUND',
+          source: at(6),
+        }),
+      ],
+      value: expr((values) => (values as Values).workflow?.order),
+      source: at(3),
+      ...options,
+    });
+  // Order.customer at line 10, its call at 11.
+  const customer = (): GraphqlResolver =>
+    new GraphqlResolver('customer', {
+      workflow: new WorkflowCall(
+        'get-customer',
+        expr((values) => ({ customerId: (values as Values).parent?.customerId })),
+        at(11),
+      ),
+      value: expr((values) => (values as Values).workflow?.customer),
+      source: at(10),
+    });
+
+  function debugged(recording: RecordingDebugger, given: Given): GraphqlListener {
+    const listener = new GraphqlListener('api', { port: 0, host: '127.0.0.1', schema: SCHEMA }, logger(), events, {
+      debug: recording.handle('GraphqlListener', 'api'),
+    });
+    listener.setErrors(given.errors);
+    listener.setQueries(given.queries);
+    listener.setMutations(given.mutations);
+    listener.setResolvers(given.types);
+    return listener;
+  }
+
+  it('runs each field a resolver resolves in a frame at the resolver, with points at the field, its call and its value', async () => {
+    const recording = new RecordingDebugger();
+    const listener = debugged(recording, { queries: [order()], types: [new GraphqlType('Order', [customer()])] });
+    const reply = await listener.inject(contextOf(shop().resolve), { query: ORDER_QUERY, variables: { id: 'o-17' } });
+    expect(reply.data).toEqual({ order: { id: 'o-17', status: 'PLACED', customer: { name: 'Ada' } } });
+
+    // A field without a resolver, such as Order.id, runs nothing of the script, and has no frame.
+    expect(recording.frames).toMatchObject([
+      { name: 'Query(order)', source: at(3), parent: undefined, threadName: 'Order order' },
+      { name: 'Field(Order.customer)', source: at(10), parent: undefined, threadName: 'Order order.customer' },
+    ]);
+    expect(recording.trace()).toEqual([
+      'event Query(order)',
+      'call Query(order)',
+      'reply Query(order)',
+      'event Field(Order.customer)',
+      'call Field(Order.customer)',
+      'reply Field(Order.customer)',
+    ]);
+    const [event, call, answered, nested] = recording.points;
+    expect(event).toMatchObject({
+      source: at(3),
+      values: { request: { operation: 'query', operationName: 'Order' }, args: { id: 'o-17' }, parent: null },
+    });
+    expect(call).toMatchObject({ source: at(4), values: { args: { id: 'o-17' }, params: { orderId: 'o-17' } } });
+    expect(call?.values).not.toHaveProperty('config');
+    expect(answered).toMatchObject({
+      source: at(3),
+      values: { workflow: { order: ORDER }, response: { value: ORDER } },
+    });
+    expect(nested?.values).toMatchObject({ parent: ORDER });
+  });
+
+  it("gives the reply at the error that answers a field, and reports a failure of the script's where it is written", async () => {
+    const recording = new RecordingDebugger();
+    await debugged(recording, { queries: [order()] }).inject(contextOf(shop().resolve), {
+      query: '{ order(id: "o-1") { id } }',
+    });
+    expect(recording.named('reply')).toMatchObject([
+      {
+        source: at(6),
+        values: { response: { error: { message: 'No order o-1', extensions: { code: 'NOT_FOUND' } } } },
+      },
+    ]);
+
+    const rejected = new WorkflowParamsError('get-order', []);
+    const cases: [string, Given, string, number][] = [
+      [
+        'mapping',
+        { queries: [order({ workflow: new WorkflowCall('get-order', failing('No id'), at(4)) })] },
+        'order',
+        4,
+      ],
+      ['parameters', { queries: [order()] }, 'order', 4],
+      [
+        'store',
+        { queries: [order({ handlers: [new GraphqlHandler({ store: failing('No store'), source: at(8) })] })] },
+        'order',
+        8,
+      ],
+      [
+        'error',
+        { queries: [order({ errors: [new GraphqlErrorForm({ message: failing('No message'), source: at(6) })] })] },
+        'order',
+        6,
+      ],
+      ['value', { queries: [order({ value: failing('No value') })] }, 'order', 3],
+      ['data', { queries: [new GraphqlResolver('health', { value: expr(() => 7), source: at(3) })] }, 'health', 3],
+    ];
+    for (const [reason, given, field, line] of cases) {
+      const failures = new RecordingDebugger();
+      const answer = reason === 'parameters' ? () => Promise.reject(rejected) : shop().resolve;
+      const query = field === 'health' ? '{ health }' : '{ order(id: "o-17") { id } }';
+      await debugged(failures, given).inject(contextOf(resolverOf((id, params) => answer(id, params)).resolve), {
+        query,
+      });
+      const [failure] = failures.named('failure');
+      expect([reason, failure?.source]).toEqual([reason, at(line)]);
+      // The listener's own error answers the field, at the resolver.
+      expect([reason, failures.trace().at(-1), failures.named('reply')[0]?.source]).toEqual([
+        reason,
+        `reply ${field === 'health' ? 'Query(health)' : 'Query(order)'}`,
+        at(3),
+      ]);
+      if (reason === 'parameters') {
+        expect(failure).toMatchObject({ error: rejected, values: { params: { orderId: 'o-17' } } });
+      }
+      if (reason === 'data') {
+        expect(failure?.values).toMatchObject({ value: 7 });
+      }
+    }
+
+    // An error of the listener's that replaces its own, and fails, is a failure too, where it is written.
+    const replaced = new RecordingDebugger();
+    await debugged(replaced, {
+      queries: [order({ value: failing('No value') })],
+      errors: [new GraphqlErrorForm({ id: 'internal', message: failing('Nor this'), source: at(20) })],
+    }).inject(contextOf(shop().resolve), { query: '{ order(id: "o-17") { id } }' });
+    expect(replaced.named('failure').map(({ source }) => source)).toEqual([at(3), at(20)]);
+  });
+
+  it('gives each field a thread of its own, so that one that is paused holds no other', async () => {
+    const recording = new RecordingDebugger();
+    recording.pauseAt(({ name, values }) => name === 'event' && (values.args as { id?: string }).id === 'o-17');
+    const listener = debugged(recording, { queries: [order()] });
+    const replying = listener.inject(contextOf(shop().resolve), {
+      query: '{ first: order(id: "o-17") { id } second: order(id: "o-1") { id } }',
+    });
+    await recording.nextPause();
+    for (let waited = 0; recording.named('reply').length === 0 && waited < 100; waited += 1) {
+      await new Promise((resolve_) => setTimeout(resolve_, 5));
+    }
+    expect(recording.named('reply')).toMatchObject([{ frame: { threadName: 'query second' } }]);
+    recording.resume();
+    await replying;
+    const [first, second] = recording.frames;
+    expect([first?.threadName, second?.threadName]).toEqual(['query first', 'query second']);
+    expect(first?.threadId).not.toBe(second?.threadId);
+  });
+
+  it('reports nothing for a request that runs no resolver, or while debugging is off', async () => {
+    const recording = new RecordingDebugger();
+    await debugged(recording, { queries: [order()] }).inject(contextOf(shop().resolve), { query: '{ order(' });
+    expect(recording.frames).toEqual([]);
+
+    const off = new RecordingDebugger(false);
+    await debugged(off, { queries: [order()] }).inject(contextOf(shop().resolve), {
+      query: ORDER_QUERY,
+      variables: { id: 'o-17' },
+    });
+    expect(off.points).toEqual([]);
   });
 });

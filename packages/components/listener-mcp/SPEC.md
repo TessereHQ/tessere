@@ -4,13 +4,13 @@ This document specifies the MCP listener, which lets agents elsewhere use a proj
 
 ## 1. Manifest
 
-| Script type            | Export              | Kind           | Constructed as                                                                           |
-| ---------------------- | ------------------- | -------------- | ---------------------------------------------------------------------------------------- |
-| `McpListener`          | `McpListener`       | `listener`     | `(id, description, Config, Session, @Logger, $events, $context)`, then `setTools(Tools)` |
-| `McpListener/Workflow` | `McpTool`           | `call`         | `(id, $target, description, params, Progress)`, with the id of the workflow it calls     |
-| `McpListener/Agent`    | `McpTool`           | `call`         | `(id, $target, description, params, Progress)`, with the id of the agent it calls        |
-| `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                       |
-| `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                              |
+| Script type            | Export              | Kind           | Constructed as                                                                                               |
+| ---------------------- | ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------ |
+| `McpListener`          | `McpListener`       | `listener`     | `(id, description, Config, Session, @Logger, $events, $context, $telemetry, $debug)`, then `setTools(Tools)` |
+| `McpListener/Workflow` | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the workflow it calls                |
+| `McpListener/Agent`    | `McpTool`           | `call`         | `(id, $target, description, params, Progress, $source)`, with the id of the agent it calls                   |
+| `McpListener/Progress` | `ProgressOptions`   | `stream`       | `(events, nested, Events)`; it has no `nestedText`                                                           |
+| `McpListener/Event`    | `ProgressEventForm` | `stream-event` | `(id, on, condition, data)`                                                                                  |
 
 Its `Config` holds `port`, `host` (`0.0.0.0`), `path` (`/mcp`), `drainTimeout` (10000 milliseconds), and `allowedHosts` and `allowedOrigins` (LMCP-010), each a list, or one text with commas between them, as an environment variable holds it. Its `Session` reads `request`; its tools' `params` read `request` and `session`. A `Progress` block's `Events` declare `x-tessere.firstMatch` with `per: on` (CORE-018), so that `tessere validate` warns about an `Event` block whose events the blocks above it, without a condition, always take first (DSL-127).
 
@@ -31,7 +31,18 @@ Its type declares `workers: all` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011).
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. It has no routes: its tools take the events themselves, so each `tools/call` of a tool is a frame of its own, at the tool, named after it as the script writes it, `Workflow(id)` or `Agent(id)`, the first of its execution, whose thread is named as its span is, `tools/call find-orders`; and the tool's call point is its event's too. The workflow or agent it calls runs in the same execution, so its frames are held by the tool's, the first of them named as the tool's is, at its own definition. A `tools/list` request, and a call of a tool the listener doesn't have, run nothing of the script's but its tools' `params`, and have no frame.
+
+| Point     | At                                                                                                                                | Exposes                                                                                                               |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `call`    | The tool, at each call of it, once its parameters are mapped, before its workflow or agent runs                                   | What the tool's expressions read, `request` and `session`, the client's `arguments`, and the `params` it runs with    |
+| `reply`   | The tool, once its workflow or agent has ended, or the call has been refused, before the result is sent                           | The same values, and the `response`, as the client gets it: the result as content, or what went wrong, with `isError` |
+| `failure` | The tool, when its `params` fail, or give no value for a parameter they bind (LMCP-003), before the call is refused because of it | What the tool's expressions read, the client's `arguments`, and the `error`                                           |
+
+- **Breakpoints** go on the tools, of kind `call` (`BREAKPOINT_KINDS`), whose types take `$source`. A breakpoint on a tool pauses at its call point, and at its reply.
+- **Arguments that what the tool calls rejects** are the client's mistake, not the script's, so they have no failure point: the reply gives the problems, as the client gets them.
+- **Masking.** `arguments` and `params` are masked where the target's `Params` mark them `sensitive`, and the `response` where its `Result` marks them, both in the structured content and in the text, which is its JSON (WF-024).
+- **While a call is paused,** the listener goes on answering the others, and its client goes on waiting for the result, with the timeouts of its own, which the debugger doesn't stop. A client that asked for progress is sent the events of the run as it goes on, and none while it is paused. Stopping the listener gives a paused call the drain timeout, after which its connection is closed, and the call goes on to its end when it is resumed, with nobody to send the result to.
 
 ## Telemetry
 
@@ -46,7 +57,7 @@ MCP's conventions are still in development, so these names may change (OBS-008).
 
 ## Status
 
-Implemented and tested over real HTTP, and end to end in the runtime, with a script of the runtime's tests like [examples/hello-mcp](../../../examples/hello-mcp/index.tess), with JSON-RPC requests of the 2025-06-18 revision, which the SDK's stateless fallback serves; the 2026-07-28 revision is served by the same handlers. Not yet done: authorization with OAuth 2.1, and the stdio transport, which needs the logs kept off standard output (CLI-008).
+Implemented and tested over real HTTP, and end to end in the runtime, with a script of the runtime's tests like [examples/hello-mcp](../../../examples/hello-mcp/index.tess), with JSON-RPC requests of the 2025-06-18 revision, which the SDK's stateless fallback serves; the 2026-07-28 revision is served by the same handlers. Debugging works as section 3 describes, tested with Core's `RecordingDebugger`. Not yet done: authorization with OAuth 2.1, and the stdio transport, which needs the logs kept off standard output (CLI-008).
 
 The checks of the `Host` and `Origin` headers are implemented (LMCP-009, LMCP-010), and tested over real HTTP on a loopback address, and the hosts allowed on other addresses with a table of them, since the tests listen on no other.
 

@@ -1,6 +1,13 @@
 # Proposal: debugging scripts in VS Code
 
-Status: draft, 2026-12-03.
+Status: accepted, 2026-12-04, and implemented, in both its phases ([#149](https://github.com/TessereHQ/tessere/issues/149)). The specification now holds its requirements: CORE-011 and CORE-014, amended, in [section 2.4 of SPEC.md](../../SPEC.md#24-debugging); FW-019 in [section 4.3](../../SPEC.md#43-instantiating-components); DBG-008 and DBG-012, amended, and DBG-013 to DBG-018 in [section 4.6](../../SPEC.md#46-debug-sessions); CLI-004 and CLI-005 in [section 5.3](../../SPEC.md#53-the-tessere-command); DBG-001 to DBG-007 and EXT-002, which refer to [section 1 of the vscode SPEC](../../packages/vscode/SPEC.md#1-debugging); the debug points of every kind, the rules for those added later, and the contract, as CORE-049, with CORE-050 for the service definition, in the [Core SPEC](../../packages/core/SPEC.md#5-debugging); `$debug` in CORE-020 and `debugger: true` in CORE-044, in the [manifest SPEC](../../packages/components/manifest/SPEC.md); the session in [the debugger-dap SPEC](../../packages/components/debugger-dap/SPEC.md); `tessere debug` in the [distro SPEC](../../packages/distro/SPEC.md), and `tessere test --debug` there and in TEST-014 and section 3 of the [test SPEC](../../packages/components/test/SPEC.md#3-debugging); [OQ-13](../../SPEC.md#oq-13-shared-abstractions-and-base-classes-in-core), resolved for debugging and the execution context, and [OQ-22](../../SPEC.md#oq-22-logs-in-debug-sessions), resolved; and the open questions of section 16 as [OQ-61](../../SPEC.md#oq-61-the-debug-port) to [OQ-72](../../SPEC.md#oq-72-failures-that-a-catch-handles). Where the implementation differs from this text, the specification is authoritative. Building phase 1 changed these details:
+
+- **A connection becomes the debugger with its first request,** not when it connects, so that the extension's check that the port listens takes nothing, and one that asks nothing is closed after 10 seconds (section 8).
+- **The session frames DAP's messages itself,** a few dozen lines, rather than with `@vscode/debugadapter`, so that it depends on nothing but Core (section 8).
+- **Each launch gets a token of its own,** which the extension chooses and gives in its `launch` request, so that no other program on the machine can take the session first (section 10).
+- **An attach connects to `127.0.0.1`** by default, as `tessere debug` listens, rather than `localhost`, which may resolve to `::1` (section 10).
+- **A connector's `getType()`** gives its type as scripts write it, such as `HttpConnector` rather than `HTTP`, since the frame of its call is named after it (section 12).
+- **Left for phase 2:** a launch on `tessere.image`, which fails, saying to run the image with `debug` and attach; the launch's `test`, `only` and `logLevel`, with `tessere test --debug` and the app log; and the OpenAPI listener's points, whose definitions have their places, but which doesn't take `$debug` yet.
 
 This proposal lets an author debug a script in VS Code as a developer steps through code: pause at a route, a call, a workflow, a step or an agent's turn, step over, into and out, see the parameters, the state and what a connector was sent and answered, and evaluate expressions where the script is paused. It specifies the debug points of Core's interfaces (CORE-011, [#147](https://github.com/TessereHQ/tessere/issues/147)), answers whether Core provides base classes for them (CORE-014, OQ-13, [#101](https://github.com/TessereHQ/tessere/issues/101)), and designs the debug session and `tessere debug` ([#148](https://github.com/TessereHQ/tessere/issues/148)), the points of each component ([#149](https://github.com/TessereHQ/tessere/issues/149)) and the extension's debugger ([#150](https://github.com/TessereHQ/tessere/issues/150)).
 
@@ -57,7 +64,7 @@ It is written for the people who review changes to the [specification](../../SPE
 - **Where things are.** `IExecutionContext.scope()` gives the current workflow and step, not the stack that led there. A listener's routes, calls and responders, an agent and an agent's tools don't receive their places.
 - **Timeouts of Tessere's own.** An agent's run times out after 120 seconds by default. An author who paused in it for longer would find it failed on going on.
 - **Secrets lose their marking.** A `%secret()%` placeholder is resolved to a plain string when the script is built, after which its value can't be told from any other. What a schema marks `sensitive` (WF-024) is left out of events by `redact`, which removes it, rather than show that it is there.
-- **The clocks of other systems.** A client waiting for an answer may give up while its request is paused, and a Kafka consumer that doesn't poll in time leaves its group. Tessere can't stop those.
+- **The clocks of other systems.** A client waiting for an answer may give up while its request is paused, and a broker delivers a message again when the listener that holds it unacknowledged loses its partition or its connection. Tessere can't stop those.
 
 ## 3. What an author gets
 
@@ -228,6 +235,17 @@ A breakpoint can go on a definition of kind `route`, `call`, `responder`, `workf
 
 The other kinds have no points of their own: `project`, `config`, `listener`, `connector`, `handler`, `validator`, `query`, `model`, `stream`, `stream-event`, `sink`, `logger` and `suite`. They either take no part in an execution, or their part is a point of another kind: a handler's are those of its call and its responders, a validator's that of the responder that refuses, a connector's those of its caller.
 
+### As Tessere grows
+
+The tables above cover the kinds, the step types and the components that exist. Those added later get their points by the same rules, so that neither the session nor the extension changes for them (DBG-011):
+
+- **A new kind** (CORE-019) is added to the kinds that breakpoints go on, with its points, or to the others, with why it has none. A kind with a Core interface has the points that interface defines (CORE-011); one without has those that the component accepting it defines, as a route has its listener's.
+- **A new listener**, whatever its protocol, has the event, call, reply and failure points of the listeners' table, with its event by the name its routes' expressions read it as. One that doesn't answer has no reply point.
+- **A new step type** has its step's point from the runner, as every step does. One that runs other steps opens a frame for them, as a bundle does, and one that calls something opens the call's frame, as `ConnectorStep` does.
+- **New code that calls a connector or a model** for a script, such as an agent's tool, or a lock taken through a connector ([#176](https://github.com/TessereHQ/tessere/issues/176)), reports the call's points, as `ConnectorStep` does.
+- **A new timeout of Tessere's own** takes its signal from `debug.timeout`, so that it doesn't count the time paused.
+- **The session knows no kind and no component.** It pauses at the points it is given, and the runtime finds the places that breakpoints go on from Core's list of the kinds with points, so that a new kind changes that list and nothing else.
+
 ## 6. Core's debugging contract
 
 Core defines what components report through, in a new module, `packages/core/src/Debugger.ts`. It names nothing of DAP, though its terms follow it:
@@ -355,9 +373,9 @@ Base classes would also tie components to a class hierarchy that Core avoids for
 
 ## 8. The debug session
 
-The session is a component, `@tessere/debugger-dap`, whose `DebugAdapter` implements `IDebuggerProvider` and speaks DAP. Microsoft's `@vscode/debugadapter` package (MIT), which VS Code's own sample adapters use, reads and writes the protocol's messages.
+The session is a component, `@tessere/debugger-dap`, whose `DebugAdapter` implements `IDebuggerProvider` and speaks DAP. It reads and writes the protocol's messages itself: each is JSON after a `Content-Length` header, which takes a few dozen lines, so that it depends on nothing but Core. Microsoft's `@vscode/debugadapter` package would bring a session class of its own, built for an adapter that runs a debuggee, not one that is part of the service.
 
-- **Connecting.** It listens on TCP, on `127.0.0.1` and port 4711, unless the command says otherwise (section 9), and accepts one debugger at a time. VS Code connects to it as to a debug adapter server. A debugger sends `initialize`, then `launch` or `attach`, its breakpoints, and `configurationDone`, after which a service that waits for it starts its listeners. While `TESSERE_DEBUG_TOKEN` is set, the session answers nothing but `initialize` until a `launch` or an `attach` gives that token as `token`.
+- **Connecting.** It listens on TCP, on `127.0.0.1` and port 4711, unless the command says otherwise (section 9), and accepts one debugger at a time. A connection becomes the debugger with its first request, so that a check that the port listens, which connects and closes, takes nothing; a connection that asks nothing is closed after 10 seconds, and one that asks while another debugger is connected is refused. VS Code connects to it as to a debug adapter server. A debugger sends `initialize`, then `launch` or `attach`, its breakpoints, and `configurationDone`, after which a service that waits for it starts its listeners. While `TESSERE_DEBUG_TOKEN` is set, the session answers nothing but `initialize`, `launch`, `attach` and `disconnect` until a `launch` or an `attach` gives that token as `token`.
 - **What it supports**, as it tells the debugger: conditional breakpoints, hit counts, logpoints, evaluating for hovers, copying a value, `terminate`, and one exception filter, **Failures**, off by default.
 - **Breakpoints** are checked against the places of section 5, by file and line. One elsewhere is unverified, with a message saying where breakpoints go. A condition is an expression, which pauses when its value is truthy; one that fails pauses, with its error, so that the author sees why. A hit count pauses from the nth time the point is reached. A logpoint writes its message, each `{expression}` in it evaluated, to the debug console, and doesn't pause.
 - **Failures.** While **Failures** is on, a failure pauses at the first point that reports it, and not again at the points that pass the same failure on, such as the step whose connector's call failed.
@@ -370,7 +388,7 @@ The session is a component, `@tessere/debugger-dap`, whose `DebugAdapter` implem
 - **Ending.** `disconnect` lets every paused thread go on and clears the breakpoints. For a session that the debugger launched, it stops the service too, as `terminate` does. A service whose debugger leaves keeps running in debug mode, and waits for another. A service that stops ends the session with `terminated`.
 - **Versions.** After `initialize`, a custom event, `tessere`, gives the names and versions of the service, its distribution and Tessere's runtime, for the extension's warning (VER-007).
 
-**Time while paused.** Timeouts that Tessere enforces itself don't count the time a thread spends paused: a component that has one, such as the agent's run timeout, takes its signal from `debug.timeout`, which leaves the paused time out (DBG-016). The clocks of other systems keep running: an HTTP client may give up on a paused request, and a Kafka consumer that doesn't poll in time leaves its group and gets its message again later. The user guide says so where it explains debugging.
+**Time while paused.** Timeouts that Tessere enforces itself don't count the time a thread spends paused: a component that has one, such as the agent's run timeout, takes its signal from `debug.timeout`, which leaves the paused time out (DBG-016). The clocks of other systems keep running: an HTTP client may give up on a paused request, and a message from Kafka or AMQP stays unacknowledged, so that a listener that loses its partition or its connection meanwhile gets it again. The user guide says so where it explains debugging.
 
 ## 9. Starting a session
 
@@ -381,7 +399,7 @@ tessere debug --script index.tess [--root .] [--debug-host 127.0.0.1] [--debug-p
 ```
 
 - It validates and builds the script, and starts the session. Unless `--no-wait`, it waits for a debugger to set its breakpoints before it starts the listeners, so that an event at the start, such as a schedule that is due, doesn't go past a breakpoint.
-- It writes to the system log, on stderr, where it waits: `Waiting for a debugger on 127.0.0.1:4711`.
+- It writes to the system log where it waits: `Waiting for a debugger on 127.0.0.1:4711`.
 - `--debug-host` other than a loopback address, without `TESSERE_DEBUG_TOKEN`, is accepted with a warning in the system log: anyone who reaches the port can run expressions in the service (section 11).
 - A distribution without a `debugger` refuses to start, saying so.
 
@@ -415,15 +433,15 @@ The extension contributes a debugger of type `tessere`, for the `tessere` langua
 - `root`, as `--root`; `cwd`, `env` and `envFile`, the command's working folder and environment; `args`, more arguments for the command;
 - `logLevel`, the level from which the debug console shows the app log.
 
-**Attach** takes `host`, `localhost` by default, `port`, 4711 by default, `token`, best written as `${env:TESSERE_DEBUG_TOKEN}`, `pathMappings` and `logLevel`.
+**Attach** takes `host`, `127.0.0.1` by default, as `tessere debug` listens, rather than `localhost`, which may resolve to `::1`, `port`, 4711 by default, `token`, best written as `${env:TESSERE_DEBUG_TOKEN}`, `pathMappings` and `logLevel`.
 
-**How it launches.** It runs the `tessere` that the language server checks the script with: `tessere.path`, or the one the search finds, the project's own first. The Standard Distribution built into the extension is an export, which can't run a script: without a `tessere`, the extension offers to select one. With `tessere.image`, it runs the image as the Docker script does: the folder mounted at the same path, on the host's network, or with the port published to the host's loopback where that isn't available. It chooses a free port, runs the command in a terminal of its own, which shows what the command writes, connects once the port accepts, and hands VS Code the address. A command that ends before it listens ends the launch, with its output. When the debugging ends, the extension stops the command, if it is still running.
+**How it launches.** It runs the `tessere` that the language server checks the script with: `tessere.path`, or the one the search finds, the project's own first. The Standard Distribution built into the extension is an export, which can't run a script: without a `tessere`, the launch fails, saying how to select one. With `tessere.image`, it runs the image as the Docker script does: the folder mounted at the same path, on the host's network, or with the port published to the host's loopback where that isn't available. It chooses a free port, and a token of the launch's own, unless the configuration or its environment gives `TESSERE_DEBUG_TOKEN`, so that no other program on the machine can take the session before VS Code does. It runs the command in a terminal of its own, which shows what the command writes, connects once the port accepts, and hands VS Code the address; the `launch` request gives the token. A command that ends before it listens ends the launch, with its output. When the debugging ends, the session stops the service, and the extension stops the command if it is still running a few seconds later.
 
 **Commands.** **Tessere: Debug Script** debugs the script open in the editor, and **Tessere: Debug Tests** the test file open, or the folder's tests, each with a configuration of their own when `launch.json` has none (EXT-002).
 
 **Trust.** VS Code doesn't debug in Restricted Mode, and the extension looks for a project's own `tessere` only in a trusted workspace ([the language-server proposal, section 12](language-server.md#12-security-and-workspace-trust)).
 
-**Versions.** On the session's `tessere` event, the extension warns, as its language server does for an export, when the service's Tessere is of another major version than its own (VER-007).
+**Versions.** On the session's `tessere` event, the extension warns, as its language server does for an export, when the service's Tessere is of another line than its own, its major version, or its minor version before 1.0 (VER-007).
 
 The extension gains no dependency, since VS Code speaks DAP to the session itself. What it adds, resolving configurations, launching and waiting for the port, lives in modules that Jest tests, beside the entry points that run only in VS Code.
 
@@ -443,6 +461,7 @@ The extension gains no dependency, since VS Code speaks DAP to the session itsel
 
 - A new module, `Debugger.ts`: the contract of section 6, `NOOP_DEBUGGER` and `isDebuggerProvider`, with tests of the no-op.
 - `RecordingDebugger`, for the tests of components.
+- The list of the kinds with points (section 5), from which the runtime finds the places that breakpoints go on.
 
 **`@tessere/manifest`**
 
@@ -482,6 +501,7 @@ The extension gains no dependency, since VS Code speaks DAP to the session itsel
 **Connectors, models, sinks, the logger, `project` and `config`**
 
 - No code. Each SPEC's debugging section says why it has no points of its own (DBG-011).
+- A connector's `getType()` gives its type as scripts write it, such as `HttpConnector`, since the frame of its call is named after it. Only that frame reads it.
 
 **`@tessere/debugger-dap`**, new
 
@@ -535,10 +555,12 @@ Phase 1 is useful on its own: most services are HTTP routes whose workflows call
 - **Breakpoints on a listener's definition,** pausing at each of its events.
 - **Changing values while paused,** such as a parameter or a step's value, as DAP's `setVariable` allows.
 - **A connector's own points within a call,** such as the request the HTTP connector sends, after its `baseUrl` and headers, and each retry. Related: what the HTTP connector sends in tests ([OQ-52](../../SPEC.md#oq-52-what-the-http-connector-sends)).
-- **The clocks of other systems.** Should the Kafka and AMQP listeners pause their consumption while one of their messages is paused, so that a consumer doesn't leave its group?
+- **The clocks of other systems.** Should the Kafka and AMQP listeners stop consuming while one of their messages is paused? Both read on, so a Kafka consumer stays in its group, but other messages run meanwhile, and a rebalance gives the paused message to another member.
 - **Reloading a script while debugging** (CLI-009, OQ-8).
 - **Several processes.** Is a session for each worker ever worth it, or is one process always enough to debug?
 - **`config` beside every point.** Secrets are masked by value only, so a value derived from one shows. Should **Config** be left out, and only expressions read it?
+- **For each and Branch** ([#145](https://github.com/TessereHQ/tessere/issues/145)): the frames they open, such as one for each item of a For each, named after its index, and whether the steps a Branch chooses run in a frame of their own.
+- **Try/Catch** ([#143](https://github.com/TessereHQ/tessere/issues/143)): whether **Failures** pauses at a failure that a Catch handles, or only at one that reaches the listener, as a debugger's filters for caught and uncaught exceptions do. As section 8 has it, **Failures** pauses at every failure, at its first point, before a Catch could handle it.
 
 ## 17. Accepting the proposal
 
@@ -553,10 +575,10 @@ If the proposal is accepted:
 - **Appendix C** names the session's address and the masking.
 - **The roadmap**: P2's debugging becomes the phases of section 15.
 - **The glossary** gains **Frame** and **Thread**, and **Debug session** says that it is a component.
-- **[The core SPEC](../../packages/core/SPEC.md)**: section 5 holds the points of section 5; section 6 holds the contract, as **CORE-049** (MUST); section 8 gains **CORE-050** (MUST): a service definition MAY name its debugger under `debugger`, which MUST implement `IDebuggerProvider`.
+- **[The core SPEC](../../packages/core/SPEC.md)**: section 5 holds the points of section 5, with the rules of "As Tessere grows" and the list of the kinds with points; section 6 holds the contract, as **CORE-049** (MUST); section 8 gains **CORE-050** (MUST): a service definition MAY name its debugger under `debugger`, which MUST implement `IDebuggerProvider`.
 - **[The manifest SPEC](../../packages/components/manifest/SPEC.md)**: CORE-020 gains `$debug`, and CORE-044 `debugger: true`.
 - **[The components SPEC](../../packages/components/SPEC.md#naming)**: the table of names gains `debugger-<type>`.
-- **Every component's SPEC**: its debugging section says which points it reports and how, or why it has none (DBG-011). The workflow's meets WF-040.
+- **Every component's SPEC**: its debugging section says which points it reports and how, or why it has none (DBG-011), and the component leaves the exemptions of the `specs` step of `npm run lint`. The workflow's meets WF-040.
 - **[The test SPEC](../../packages/components/test/SPEC.md)**: section 3, and TEST-014 gains `--debug`.
 - **[The distro SPEC](../../packages/distro/SPEC.md)**: `tessere debug` and `tessere test --debug`.
 - **[The vscode SPEC](../../packages/vscode/SPEC.md)**: section 1.

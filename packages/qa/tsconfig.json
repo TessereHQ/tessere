@@ -52,6 +52,9 @@
       "path": "../components/connector-neo4j"
     },
     {
+      "path": "../components/debugger-dap"
+    },
+    {
       "path": "../components/dsl"
     },
     {

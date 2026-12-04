@@ -20,7 +20,7 @@ import type { Filled, Operation } from './Operation';
 import type { MongodbConnectorResponse, MongodbDocument } from './Responses';
 import { fromBson, UnsafeNumberError, ValueError } from './Values';
 
-export const TYPE = 'MongoDB';
+export const TYPE = 'MongodbConnector';
 
 // The manifest's defaults.
 const DEFAULT_POOL_SIZE = 10;

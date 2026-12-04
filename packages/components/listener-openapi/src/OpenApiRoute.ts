@@ -1,3 +1,4 @@
+import type { SourceLocation } from '@tessere/core';
 import type { Handler } from '@tessere/listener-http';
 
 /**
@@ -13,15 +14,22 @@ export class OpenApiRoute {
    *   Undefined for its id.
    * @param handlers Run in order until one answers, as an HTTP route's are
    *   (LHTTP-012).
+   * @param source Where the route is written, which the debug points of the
+   *   requests it takes are at (`$source`).
    */
   constructor(
     private readonly id: string,
     private readonly operation: string | undefined,
     private readonly handlers: readonly Handler[],
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   /** The operationId of the operation the route implements. */

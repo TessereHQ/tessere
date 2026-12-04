@@ -1,4 +1,5 @@
 import { matchesGlob } from 'node:path';
+import type { SourceLocation } from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import type { WorkflowCall } from './WorkflowCall';
 
@@ -78,6 +79,8 @@ export class Watcher {
    * @param enabled Whether it matches anything. Undefined for true.
    * @param workflow The call of a workflow, if the watcher calls one.
    * @param agent The call of an agent, if it calls one.
+   * @param source Where the watcher is written, which the debug points of the
+   *   changes it handles are at (`$source`).
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if a pattern is not one, or a kind of change is not one.
    */
@@ -91,6 +94,7 @@ export class Watcher {
     enabled: boolean | undefined,
     workflow: WorkflowCall | undefined,
     agent: WorkflowCall | undefined,
+    private readonly source?: SourceLocation,
   ) {
     const call = workflow ?? agent;
     if (call === undefined || (workflow !== undefined && agent !== undefined)) {
@@ -114,6 +118,10 @@ export class Watcher {
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   getDescription(): string | undefined {

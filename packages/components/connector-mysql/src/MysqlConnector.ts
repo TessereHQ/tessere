@@ -10,7 +10,7 @@ import { lineAndColumn, originOf, parseSql, SqlError } from './Sql';
 import type { Sql, Statement } from './Sql';
 import { fromMysql, toMysql, UnsafeNumberError } from './Values';
 
-export const TYPE = 'MySQL';
+export const TYPE = 'MysqlConnector';
 
 // The manifest's defaults.
 const DEFAULT_PORT = 3306;

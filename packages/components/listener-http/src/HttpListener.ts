@@ -3,6 +3,7 @@ import type {
   Config,
   Execution,
   ExecutionStarter,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   IHistogram,
@@ -14,11 +15,12 @@ import type {
   ITelemetry,
   IUpDownCounter,
   ListenerContext,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResolver,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, WorkflowParamsError } from '@tessere/core';
 import Fastify from 'fastify';
 import type { FastifyInstance, FastifyReply, FastifyRequest, InjectOptions } from 'fastify';
 import { DEFAULT_KEEP_ALIVE, EventStream } from './EventStream';
@@ -59,6 +61,12 @@ export type HttpListenerOptions = {
    * Undefined to record nothing.
    */
   telemetry?: ITelemetry | undefined;
+  /**
+   * The listener's `$debug`, through which each request that a route takes
+   * reports its debug points (DBG-011): its event, each call, the reply, and
+   * a failure of the script's expressions. Undefined to report none.
+   */
+  debug?: IDebugger | undefined;
 };
 
 /**
@@ -111,7 +119,8 @@ export type HttpListenerEvent =
 
 // How a request ended: the event that says so, what it adds to the fields
 // every outcome has, and the response, with where it came from when a route's
-// check is to check it.
+// check is to check it, and where the responder that gave it is written, for
+// the reply's debug point.
 type Outcome = {
   event: Exclude<
     HttpListenerEvent,
@@ -120,6 +129,7 @@ type Outcome = {
   data: Record<string, unknown>;
   response: HttpResponse;
   origin?: ResponseOrigin;
+  source?: SourceLocation | undefined;
 };
 
 const DEFAULT_HOST = '0.0.0.0';
@@ -232,6 +242,12 @@ function acceptsEventStream(request: HttpRequest): boolean {
 
 // The ids of what answered or failed, for an event, leaving out those that
 // have none.
+// What the debug points of a request expose of its execution (EXC-002): its
+// values, without the project's config, which the debugger shows beside them.
+function executionValues(execution: Execution): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
+
 function idsOf(ids: Record<string, string | undefined>): Record<string, string> {
   return Object.fromEntries(Object.entries(ids).filter((entry): entry is [string, string] => entry[1] !== undefined));
 }
@@ -326,6 +342,7 @@ export class HttpListener implements IListener, IInjectable {
   private readonly name: string;
   private readonly builtInResponses: Readonly<Record<string, number>>;
   private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
   private readonly durations: IHistogram;
   private readonly active: IUpDownCounter;
 
@@ -348,6 +365,7 @@ export class HttpListener implements IListener, IInjectable {
     this.name = extension.name ?? 'HTTP';
     this.builtInResponses = { ...BUILT_IN_RESPONSES, ...extension.builtInResponses };
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
     this.durations = this.telemetry.histogram('http.server.request.duration', {
       description: 'Duration of HTTP server requests',
       duration: true,
@@ -513,6 +531,15 @@ export class HttpListener implements IListener, IInjectable {
             // hasn't is checked.
             const streamed = stream?.isOpen() === true;
             const outcome = streamed ? answered : await this.checked(route, answered, execution);
+            // The reply is at the responder that gave it, or at the route for
+            // a response of the listener's own (DBG-011).
+            if (this.debug.enabled) {
+              await this.debug.point({
+                name: 'reply',
+                source: outcome.source ?? route.getSource(),
+                values: { ...executionValues(execution), response: outcome.response },
+              });
+            }
             this.answered(span, request, route, outcome.response.statusCode, outcome.data);
             this.events.emit(outcome.event, {
               ...fields,
@@ -646,7 +673,7 @@ export class HttpListener implements IListener, IInjectable {
     return execute({ values, session: this.sessionMapping }, (execution) => {
       // While telemetry is off, nothing is built for it (OBS-006).
       if (!this.telemetry.enabled) {
-        return this.inSpan(execution, request, fields, NOOP_SPAN, fn);
+        return this.inSpan(execution, request, route, fields, NOOP_SPAN, fn);
       }
       const { method, path } = request;
       const span = this.telemetry.startSpan(route === undefined ? method : `${method} ${route.getPath()}`, {
@@ -668,7 +695,7 @@ export class HttpListener implements IListener, IInjectable {
       this.active.add(1, counted);
       return span.run(async () => {
         try {
-          return await this.inSpan(execution, request, fields, span, fn);
+          return await this.inSpan(execution, request, route, fields, span, fn);
         } catch (error) {
           span.fail(error);
           throw error;
@@ -681,10 +708,13 @@ export class HttpListener implements IListener, IInjectable {
   }
 
   // What a request's execution runs, in its span: the session's error, if
-  // its session could not be mapped, and then `fn`.
+  // its session could not be mapped, and then `fn`. A request that a route
+  // takes runs in a debug frame of its own, at the route, on a thread named
+  // after the request (DBG-011).
   private async inSpan<T>(
     execution: Execution,
     request: HttpRequest,
+    route: Route | undefined,
     fields: Readonly<Record<string, string>>,
     span: ISpan,
     fn: (execution: Execution, span: ISpan) => Promise<T>,
@@ -698,7 +728,26 @@ export class HttpListener implements IListener, IInjectable {
         error: sessionError,
       });
     }
-    return await fn(execution, span);
+    if (route === undefined) {
+      return await fn(execution, span);
+    }
+    const source = route.getSource();
+    const frame = { name: debugName('Route', route.getId()), thread: `${request.method} ${request.path}`, source };
+    return this.debug.frame(frame, () => fn(execution, span));
+  }
+
+  // Reports a failure of one of the script's expressions to the debugger, at
+  // the definition that holds it, before the listener answers because of it
+  // (DBG-011).
+  private async failed(
+    source: SourceLocation | undefined,
+    execution: Execution,
+    error: unknown,
+    values: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'failure', source, values: { ...executionValues(execution), ...values }, error });
+    }
   }
 
   // What a request's span and the duration of requests say once it is
@@ -762,6 +811,16 @@ export class HttpListener implements IListener, IInjectable {
     const refused = await this.checkRequest(route, execution);
     if (refused !== undefined) {
       return refused;
+    }
+    // The route's point, which exposes the request as its handlers read it,
+    // after the check (DBG-011). A request the check refuses has none: its
+    // reply exposes it, as it came, with the check's errors.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'event',
+        source: route.getSource(),
+        values: { request: execution.values().request },
+      });
     }
     for (const handler of route.getHandlers()) {
       const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream);
@@ -875,6 +934,7 @@ export class HttpListener implements IListener, IInjectable {
         execution.set('vars', { ...vars, ...Object.fromEntries(given) });
       }
     } catch (error) {
+      await this.failed(handler.getSource(), execution, error);
       return this.builtIn(500, execution, 'request.failed', {
         ...idsOf(ids),
         reason: 'store',
@@ -894,9 +954,11 @@ export class HttpListener implements IListener, IInjectable {
             data: answered,
             response: await responder.respond(values),
             origin: 'responder',
+            source: responder.getSource?.(),
           };
         }
       } catch (error) {
+        await this.failed(responder.getSource?.(), execution, error);
         return this.builtIn(500, execution, 'request.failed', {
           ...answered,
           reason: 'responder',
@@ -922,6 +984,7 @@ export class HttpListener implements IListener, IInjectable {
     try {
       result = await validator.check(execution.values());
     } catch (error) {
+      await this.failed(validator.getSource(), execution, error);
       return this.builtIn(500, execution, 'request.failed', { ...ids, reason: 'validator', error: messageOf(error) });
     }
     if (result.passed) {
@@ -939,8 +1002,10 @@ export class HttpListener implements IListener, IInjectable {
         data: { ...answered, reason: 'validation', problems: problemsOf(result.errors ?? []) },
         response: await responder.respond({ ...execution.values(), errors: result.errors }, 400),
         origin: 'responder',
+        source: responder.getSource?.(),
       };
     } catch (error) {
+      await this.failed(responder.getSource?.(), execution, error, { errors: result.errors });
       return this.builtIn(500, execution, 'request.failed', {
         ...answered,
         reason: 'responder',
@@ -970,10 +1035,20 @@ export class HttpListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      await this.failed(call.getSource(), execution, error);
       return this.builtIn(500, execution, 'request.failed', {
         ...idsOf(ids),
         reason: 'mapping',
         error: messageOf(error),
+      });
+    }
+    // The call's point, once its parameters are mapped (DBG-011). The run of
+    // what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: call.getSource(),
+        values: { ...executionValues(execution), params },
       });
     }
 
@@ -994,7 +1069,8 @@ export class HttpListener implements IListener, IInjectable {
 
     // The workflow reports its own failure, with the error (WF-041). One that
     // rejects its parameters hasn't started, and reports nothing, so the
-    // request's outcome says what is wrong with them.
+    // request's outcome says what is wrong with them, and the call's failure
+    // point the parameters, a mistake in the script (LSN-009).
     let result: WorkflowResult;
     try {
       result = await (channel === undefined || context === undefined
@@ -1002,6 +1078,7 @@ export class HttpListener implements IListener, IInjectable {
         : context.withValue(PROGRESS, channel, run));
     } catch (error) {
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call.getSource(), execution, error, { params });
         return await this.builtIn(500, execution, 'request.failed', {
           ...idsOf(ids),
           reason: 'parameters',
@@ -1045,8 +1122,10 @@ export class HttpListener implements IListener, IInjectable {
         data: { ...data, responder },
         response: await override.respond(values, statusCode),
         origin: 'replacement',
+        source: override.getSource?.(),
       };
     } catch (error) {
+      await this.failed(override.getSource?.(), execution, error);
       return {
         event: 'request.failed',
         data: { ...data, reason: 'responder', responder, error: messageOf(error) },

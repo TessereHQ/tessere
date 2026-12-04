@@ -510,7 +510,7 @@ Phases 1 to 4 are implemented. The listener's first version had routes, as the H
 - **Checking resolvers and documents when a script is validated**, which would need the DSL to read GraphQL.
 - **Uploads**, as [GraphQL's multipart request](https://github.com/jaydenseric/graphql-multipart-request-spec) sends files.
 - **`294`**, which the draft introduced lately: whether clients and proxies take it as `200`, as HTTP says of a status they don't know, or `200` should answer every response.
-- **Health and readiness** (CONN-006, RT-006), and the debug points of the listener and the connector (CORE-011).
+- **Health and readiness** (CONN-006, RT-006). The listener's debug points (CORE-011, DBG-011) are in [its SPEC](../../packages/components/listener-graphql/SPEC.md#3-debugging): a frame for each field a resolver resolves. The connector, as every connector, reports none of its own.
 
 ## 22. Accepting the proposal
 

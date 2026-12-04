@@ -1,0 +1,40 @@
+# The distribution of the runtime's tests of debug mode (DBG-008, FW-019): the
+# same as services.yaml, with Core's RecordingDebugger as its debug session,
+# so that a test can see when the runtime starts and stops it, with what, and
+# the points the components report.
+
+root: Project
+testRoot: TestSuite
+
+components:
+  - '@tessere/project'
+  - '@tessere/config'
+  - '@tessere/workflow'
+  - '@tessere/listener-http'
+  - '@tessere/listener-schedule'
+  - '@tessere/connector-http'
+  - '@tessere/logger'
+  - '@tessere/sink-console'
+  - '@tessere/test'
+
+services:
+  SystemConsole:
+    class: '@tessere/sink-console#ConsoleSink'
+    args: ['Writes the system log to stdout.', true, 'stdout', '%env(LOG_FORMAT)%']
+  Logger:
+    class: '@tessere/logger#Logger'
+    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
+  JavaScriptExpressions:
+    class: '@tessere/expression-javascript#ExpressionEngine'
+  Debugger:
+    class: '@tessere/core#RecordingDebugger'
+
+expressions:
+  default: js
+  engines:
+    js: '@JavaScriptExpressions'
+
+events:
+  subscribers: ['@Logger']
+
+debugger: '@Debugger'

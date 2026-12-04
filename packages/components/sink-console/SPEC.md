@@ -41,7 +41,7 @@ Dim, not gray: some terminal themes, such as Solarized Dark, draw gray in the co
 
 ## 3. Debugging
 
-To be specified: how the component implements the debug points of the Core interfaces it implements (CORE-011, DBG-011).
+The sink reports no debug points (DBG-011): it delivers the records of the app log, and takes no part in an execution's flow, so a script's `ConsoleSink`, of kind `sink`, takes no breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for (DBG-017), and the sink gets them as before, since the session is one more subscriber to events (CORE-041). While an execution is paused, the sink goes on writing the records of the others.
 
 ## Status
 

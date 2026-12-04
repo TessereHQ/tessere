@@ -1,5 +1,6 @@
 import type {
   Config,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   IInjectable,
@@ -110,6 +111,9 @@ export class OpenApiListener implements IListener, IInjectable {
   /**
    * @param sessionMapping The `Session` block, as an `HttpListener`'s.
    * @param context The execution context, as an `HttpListener`'s.
+   * @param debug Its debugger handle, `$debug`, which the HTTP listener it
+   *   runs reports the points of each request through, at the routes, calls
+   *   and responders of the script (DBG-011).
    */
   constructor(
     private readonly id: string,
@@ -120,6 +124,7 @@ export class OpenApiListener implements IListener, IInjectable {
     private readonly events: IEventEmitter<OpenApiListenerEvent>,
     private readonly context?: IExecutionContext,
     private readonly telemetry?: ITelemetry,
+    private readonly debug?: IDebugger,
   ) {}
 
   getId(): string {
@@ -287,6 +292,7 @@ export class OpenApiListener implements IListener, IInjectable {
             {
               check,
               fields: route === undefined ? named : { route: route.getId(), ...named },
+              source: route?.getSource(),
             },
           ),
         );
@@ -304,7 +310,7 @@ export class OpenApiListener implements IListener, IInjectable {
       this.logger,
       this.events,
       this.context,
-      { description: this.description, session: this.sessionMapping, telemetry: this.telemetry },
+      { description: this.description, session: this.sessionMapping, telemetry: this.telemetry, debug: this.debug },
       {
         name: 'OpenAPI',
         builtInResponses: NOT_IMPLEMENTED,

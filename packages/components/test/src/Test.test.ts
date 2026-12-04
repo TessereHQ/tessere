@@ -1,7 +1,8 @@
 import { describe, expect, it } from '@jest/globals';
-import type { Execution, IWorkflow, ListenerContext, LogRecord } from '@tessere/core';
-import { AgentCall, WorkflowCall } from './Calls';
-import { Expect } from './Expect';
+import type { Execution, IDebugger, IWorkflow, ListenerContext, LogRecord, SourceLocation } from '@tessere/core';
+import { RecordingDebugger, SENSITIVE_MASK } from '@tessere/core';
+import { AgentCall, ListenerCall, WorkflowCall } from './Calls';
+import { Check, Expect } from './Expect';
 import type { IMock } from './Mocks';
 import { LogRecorder, Test, TestLog, TestSuite } from './Test';
 
@@ -51,6 +52,114 @@ describe('Test', () => {
     );
     const call = new AgentCall('a', workflowOf(1), {});
     expect(() => new Test('t', undefined, undefined, call, undefined).getId()).not.toThrow();
+  });
+});
+
+describe('Test in debug mode', () => {
+  const at = (line: number): SourceLocation => ({ file: '/app/quote.test.tess', importChain: [], line, column: 2 });
+
+  // A workflow whose run opens its frame, as the workflow component does,
+  // and whose Params and Result mark a value sensitive.
+  function debugged(debug: IDebugger): IWorkflow {
+    return {
+      getId: () => 'quote',
+      getDescription: () => undefined,
+      getSignature: () => ({
+        id: 'quote',
+        params: { type: 'object', properties: [{ name: 'card', schema: { type: 'string', sensitive: true } }] },
+        result: { type: 'object', properties: [{ name: 'token', schema: { type: 'string', sensitive: true } }] },
+      }),
+      run: () =>
+        debug.frame({ name: 'Workflow(quote)' }, async () => {
+          await debug.point({ name: 'start', values: {} });
+          return { cost: 1, token: 'tok' };
+        }),
+    };
+  }
+
+  it('runs in a frame of its own, on a thread named after it, which holds what its call runs, with its points', async () => {
+    const recording = new RecordingDebugger();
+    const debug = recording.handle('TestSuite/Test', 'rounds');
+    const check = new Check('cost', { value: { resolve: () => Promise.resolve(1) }, equals: 1 }, at(9));
+    const test = new Test(
+      'rounds',
+      'Rounds a quote up',
+      new WorkflowCall('quote', debugged(debug), { card: '4242', weight: 2 }, undefined, undefined, at(4)),
+      undefined,
+      undefined,
+      new Expect(undefined, { cost: 1 }, undefined, undefined, undefined, undefined, undefined, [check], at(7)),
+      at(2),
+      debug,
+    );
+    expect(await test.run({ listener: context, mocks: [], fixtures: { weight: 2 } })).toEqual([]);
+    expect(recording.trace()).toEqual([
+      'test Test(rounds)',
+      'call Test(rounds)',
+      'start Workflow(quote)',
+      'expect Test(rounds)',
+      'check Test(rounds)',
+    ]);
+    const [first] = recording.frames;
+    expect(first).toMatchObject({ name: 'Test(rounds)', threadName: 'Rounds a quote up', source: at(2) });
+    expect(recording.frames[1]?.parent).toBe(first);
+    expect(recording.points.map(({ source }) => source?.line)).toEqual([2, 4, undefined, 7, 9]);
+    expect(recording.named('test')[0]?.values).toEqual({ fixtures: { weight: 2 } });
+    expect(recording.named('call')[0]?.values).toEqual({ params: { card: SENSITIVE_MASK, weight: 2 } });
+    const outcome = {
+      outcome: 'completed',
+      result: { cost: 1, token: SENSITIVE_MASK },
+      value: undefined,
+      state: undefined,
+      reply: undefined,
+      error: undefined,
+    };
+    expect(recording.named('expect')[0]?.values).toEqual(outcome);
+    expect(recording.named('check')[0]?.values).toEqual(outcome);
+  });
+
+  it("names a step's call's step and state, and a listener's event, and names its thread after its id without a description", async () => {
+    const recording = new RecordingDebugger();
+    const debug = recording.handle('TestSuite/Test', 'one');
+    const stepped = new Test(
+      'one',
+      undefined,
+      new WorkflowCall('quote', workflowOf(1), { a: 1 }, 'price', { rates: 2 }, at(4)),
+      undefined,
+      undefined,
+      undefined,
+      at(2),
+      debug,
+    );
+    await stepped.run({ listener: context, mocks: [] });
+    expect(recording.frames[0]?.threadName).toBe('Test(one)');
+    expect(recording.named('test')[0]?.values).toEqual({ fixtures: {} });
+    expect(recording.named('call')[0]?.values).toEqual({ params: { a: 1 }, step: 'price', state: { rates: 2 } });
+    // Without Expect, the expectation that it completes is at the test.
+    expect(recording.named('expect')[0]?.source).toEqual(at(2));
+    const listener = new ListenerCall('api', { getId: () => 'api', getType: () => 'HttpListener' } as never, {
+      path: '/',
+    });
+    expect(listener.debugValues()).toEqual({ event: { path: '/' } });
+    expect(listener.getSource()).toBeUndefined();
+    expect(new AgentCall('a', workflowOf(1), {}, at(5)).getSource()).toEqual(at(5));
+  });
+
+  it('reports nothing outside debug mode', async () => {
+    const recording = new RecordingDebugger(false);
+    const debug = recording.handle('TestSuite/Test', 't');
+    const test = new Test(
+      't',
+      undefined,
+      new WorkflowCall('w', workflowOf(1), {}),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      debug,
+    );
+    expect(await test.run({ listener: context, mocks: [] })).toEqual([]);
+    expect(recording.frames).toEqual([]);
+    expect(recording.points).toEqual([]);
   });
 });
 

@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { GraphqlErrorForm } from './GraphqlErrorForm';
 import type { AgentCall, WorkflowCall } from './WorkflowCall';
 
@@ -14,6 +14,8 @@ export type GraphqlHandlerOptions = {
   readonly store?: IResolver | undefined;
   /** Tried in order: the first whose condition holds answers the field. Undefined for none. */
   readonly errors?: readonly GraphqlErrorForm[] | undefined;
+  /** Where it is written, at which a failure of its store is reported to the debugger (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -45,6 +47,10 @@ export class GraphqlHandler {
 
   getId(): string | undefined {
     return this.options.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   getDescription(): string | undefined {

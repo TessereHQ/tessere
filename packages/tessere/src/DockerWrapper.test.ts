@@ -295,6 +295,46 @@ describe('docker/tessere', () => {
     expect(runCall(await run([])).slice(-2)).toEqual(['ghcr.io/tesserehq/tessere:latest', '--help']);
   });
 
+  it("publishes the debug port of debug and test --debug to the host's loopback, on a network of the container's own", async () => {
+    const bridge = { TESSERE_NETWORK: 'bridge' };
+    const image = 'ghcr.io/tesserehq/tessere:latest';
+    // The session listens on the container's addresses, unless the command says where.
+    expect(withoutEnv(runCall(await run(['debug', '--script', 'index.tess'], bridge))).slice(-8)).toEqual([
+      '--publish',
+      '127.0.0.1:4711:4711',
+      image,
+      'debug',
+      '--script',
+      'index.tess',
+      '--debug-host',
+      '0.0.0.0',
+    ]);
+    const tests = ['test', '--debug', '--path', 'tests', '--debug-port', '4712', '--debug-host', '10.0.0.5'];
+    expect(withoutEnv(runCall(await run(tests, bridge))).slice(-(tests.length + 3))).toEqual([
+      '--publish',
+      '127.0.0.1:4712:4712',
+      image,
+      ...tests,
+    ]);
+    // Nothing is published for a command that doesn't debug, nor on the host's network.
+    for (const [args, env] of [
+      [['test', '--path', 'tests'], bridge],
+      [['run', '--script', 'index.tess', '--debug'], bridge],
+      [['debug', '--script', 'index.tess'], {}],
+    ] as const) {
+      const call = withoutEnv(runCall(await run([...args], env)));
+      expect(call).not.toContain('--publish');
+      expect(call.slice(call.indexOf(image) + 1)).toEqual(args);
+    }
+  });
+
+  it("refuses a debug port that can't be published from the container", async () => {
+    const result = await run(['debug', '--script', 'index.tess', '--debug-port', '0'], { TESSERE_NETWORK: 'bridge' });
+    expect(result.status).toBe(2);
+    expect(result.stderr).toContain("tessere: the debug port can't be published from the container");
+    expect(result.calls.map(([command]) => command)).not.toContain('run');
+  });
+
   it('exits with the exit code of the command', async () => {
     expect((await run(['validate', '--script', 'broken.tess'], { RUN_EXIT: '1' })).status).toBe(1);
   });

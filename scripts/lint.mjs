@@ -2,13 +2,14 @@
  * Runs repository lint checks for all packages or selected packages.
  *
  * Usage:
- *   npm run lint [<package> ...] [eslint|prettier|circular|examples|distributions ...]
+ *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no package
  * selectors, checks cover the whole repository. With no step names, every step runs: `eslint`
  * performs type-aware linting, `prettier` checks formatting, `circular` uses madge to detect
- * runtime import cycles, `examples` validates the scripts of `examples/` and `docs/` against
- * their distributions (see `check-examples.mjs`), and `distributions` checks that the
+ * runtime import cycles, `specs` checks that the SPEC.md of each component specifies its
+ * debugging (see `check-specs.mjs`), `examples` validates the scripts of `examples/` and `docs/`
+ * against their distributions (see `check-examples.mjs`), and `distributions` checks that the
  * services.yaml of each distribution in the repository is in step with its package.json (see
  * `check-distributions.mjs`). `examples` and `distributions` check no package, so package
  * selectors skip them unless they are named. Unknown arguments fail the command.
@@ -17,11 +18,12 @@
  *   npm run lint
  *   npm run lint core
  *   npm run lint workflow runtime eslint prettier
+ *   npm run lint listener-http specs
  *   npm run lint examples distributions
  *
  * The script builds before ESLint and the repository's checks, because type-aware rules need
  * current declarations from package dependencies, and the checks run the built packages. Selecting only
- * `prettier` or `circular` skips the build.
+ * `prettier`, `circular` or `specs` skips the build.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -48,6 +50,7 @@ const steps = {
       '(^|/)dist/',
       ...(paths.length ? paths : ['packages']),
     ]),
+  specs: () => script('scripts/check-specs.mjs', paths),
   // In a process of its own, as the other steps are, so that nothing the runtime leaves open can
   // keep lint running.
   examples: () => script('scripts/check-examples.mjs'),
@@ -57,9 +60,9 @@ const steps = {
 // The steps that check no package, which naming packages leaves out.
 const repositorySteps = ['examples', 'distributions'];
 
-// Runs one of the repository's check scripts, and exits if it fails.
-function script(path) {
-  const { status } = spawnSync(process.execPath, [join(root, path)], { cwd: root, stdio: 'inherit' });
+// Runs one of the repository's check scripts, with the arguments given, and exits if it fails.
+function script(path, args = []) {
+  const { status } = spawnSync(process.execPath, [join(root, path), ...args], { cwd: root, stdio: 'inherit' });
   if (status !== 0) {
     process.exit(status ?? 1);
   }

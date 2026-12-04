@@ -231,6 +231,8 @@ types:
         - logLevel
         - $formats
         - $telemetry
+        - $source
+        - $debug
     types:
       # Inside an agent's Tools, Workflow means the call of a workflow, not a
       # workflow: Workflow(@my-workflow).
@@ -243,7 +245,7 @@ types:
         id: { reference: workflow }
         schema: { $ref: '#/$defs/toolSchema' }
         construct:
-          args: [$id, $target, description, params]
+          args: [$id, $target, description, params, $source]
       # And Agent means the call of another agent: Agent(@my-agent).
       Agent:
         kind: call
@@ -254,7 +256,7 @@ types:
         id: { reference: agent }
         schema: { $ref: '#/$defs/toolSchema' }
         construct:
-          args: [$id, $target, description, params]
+          args: [$id, $target, description, params, $source]
       # And Connector means the tools of a connector that provides tools:
       # Connector(@my-server).
       Connector:
@@ -283,7 +285,7 @@ types:
                 connectors keep apart.
           additionalProperties: false
         construct:
-          args: [$id, $target, include, prefix]
+          args: [$id, $target, include, prefix, $source]
 
   # Runs an agent in a workflow, and stores its result under the step's id
   # (AGT-020).

@@ -1,5 +1,6 @@
-import type { ExpressionContext, IResolver, IWorkflow } from '@tessere/core';
-import { toJsonSchema, withoutProperties } from '@tessere/schema';
+import type { ExpressionContext, IResolver, IWorkflow, SourceLocation } from '@tessere/core';
+import { SENSITIVE_MASK } from '@tessere/core';
+import { redact, toJsonSchema, withoutProperties } from '@tessere/schema';
 import type { ToolDefinition } from './Model';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -20,16 +21,23 @@ export class ToolCall {
    *   model. Undefined to keep it.
    * @param params Produces the parameters the script binds, which the model
    *   neither chooses nor sees. Undefined for none.
+   * @param source Where the call is written in the agent's `Tools`, which
+   *   its debug points are at (`$source`).
    */
   constructor(
     private readonly id: string,
     private readonly target: IWorkflow,
     private readonly description: string | undefined,
     private readonly params: IResolver | undefined,
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   getTarget(): IWorkflow {
@@ -103,5 +111,25 @@ export class ToolCall {
       throw new Error(`The params of the tool '${this.id}' give no value for ${names}`);
     }
     return this.isWrapped() ? args.value : { ...args, ...bound };
+  }
+
+  /**
+   * What the tool's debug point shows (DBG-011): the model's arguments, and
+   * the parameters the target receives, when they could be made, masked
+   * where the target's `Params` mark them `sensitive` (WF-024).
+   */
+  shownCall(args: Readonly<Record<string, unknown>>, params?: { readonly value: unknown }): Record<string, unknown> {
+    const schema = this.target.getSignature().params;
+    const shown = this.isWrapped()
+      ? { ...args, value: redact(schema, args.value, { mask: SENSITIVE_MASK }) }
+      : redact(schema, args, { mask: SENSITIVE_MASK });
+    return params === undefined
+      ? { args: shown }
+      : { args: shown, params: redact(schema, params.value, { mask: SENSITIVE_MASK }) };
+  }
+
+  /** The target's result, as the tool's debug point shows it: masked where its `Result` marks it `sensitive`. */
+  shownResult(result: unknown): unknown {
+    return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK });
   }
 }

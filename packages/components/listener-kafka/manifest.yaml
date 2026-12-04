@@ -309,7 +309,14 @@ types:
           result: {}
         additionalProperties: false
     construct:
-      args: [$id, Config, '@Logger', $events, { description, enabled, session: Session, telemetry: $telemetry }]
+      args:
+        [
+          $id,
+          Config,
+          '@Logger',
+          $events,
+          { description, enabled, session: Session, telemetry: $telemetry, debug: $debug },
+        ]
       calls:
         - method: setRoutes
           args: [Routes]
@@ -396,6 +403,7 @@ types:
                 deadLetter,
                 workflow: Workflow,
                 agent: Agent,
+                source: $source,
               }
         types:
           # Its result is kept as workflow.
@@ -420,7 +428,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, $source]
           # Its result is kept as agent.
           Agent:
             kind: call
@@ -443,4 +451,4 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, $source]

@@ -638,7 +638,7 @@ describe('Neo4jConnector settings', () => {
     const built = connector({ user: undefined, password: undefined }, []);
     await built.checkQueries();
     expect(fake.named('LOGON')[0]?.fields[0]).toEqual({ scheme: 'none' });
-    expect(built.getType()).toBe('Neo4j');
+    expect(built.getType()).toBe('Neo4jConnector');
     expect(built.getId()).toBe('graph');
     expect(built.getDescription()).toBe('The shop');
     expect(built.getConfig().uri).toBe(uri);

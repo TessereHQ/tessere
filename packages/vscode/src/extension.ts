@@ -1,15 +1,33 @@
 // The extension's entry point, in VS Code's extension host: the language
-// client, the choice of distribution, the status bar and the commands. What
-// can be tested without VS Code is in the modules it uses.
+// client, the choice of distribution, the status bar, the commands and the
+// debugger. What can be tested without VS Code is in the modules it uses.
 import { access, constants, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
 import type { LanguageClientOptions, ServerOptions } from 'vscode-languageclient/node';
+import {
+  attachTarget,
+  configurationToDebug,
+  DEBUG_TYPE,
+  DEFAULT_DEBUG_HOST,
+  freePort,
+  isTestFile,
+  LaunchPlans,
+  launchRun,
+  planLaunch,
+  scriptConfiguration,
+  testsConfiguration,
+  versionWarning,
+} from './Debug';
+import type { Configuration } from './Debug';
 import { describeSource, findCommands, findSource, isInside, serviceImageOf } from './Distribution';
 import type { LookupOptions, Probe, Source } from './Distribution';
 import { Exporter, MissingImage, warningsOf } from './Exporter';
 import type { Exported } from './Exporter';
+import { launch, LaunchOutput, PUBLISHED_SETTLE, stopAfter } from './Launcher';
+import type { Launched } from './Launcher';
 import { run } from './Process';
 import { DISTRIBUTION_REQUEST, DISTRIBUTIONS_CHANGED } from './Protocol';
 import type { DistributionParams, DistributionResult } from './Protocol';
@@ -181,10 +199,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     storage: context.globalStorageUri.fsPath,
     builtin: context.asAbsolutePath(join('out', 'standard.json')),
     run,
-    docker: () => {
-      const command = vscode.workspace.getConfiguration('tessere').get<string>('docker.command')?.trim() ?? '';
-      return command === '' ? 'docker' : command;
-    },
+    docker: () => dockerCommand(),
     changed: () => {
       changed();
     },
@@ -309,6 +324,9 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('tessere.showOutput', () => {
       output.show();
     }),
+    vscode.commands.registerCommand('tessere.debugScript', (uri?: vscode.Uri) => debugFrom('script', uri)),
+    vscode.commands.registerCommand('tessere.debugTests', (uri?: vscode.Uri) => debugFrom('tests', uri)),
+    ...registerDebugger(distributions, output),
   );
 
   await languageClient.start();
@@ -317,6 +335,219 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
 
 export async function deactivate(): Promise<void> {
   await client?.stop();
+}
+
+// How long a launched command has to stop by itself once its debugging has
+// ended, as the session stops the service, before it is stopped.
+const STOP_GRACE = 5_000;
+
+// The Docker command, `tessere.docker.command`, of a folder's settings.
+function dockerCommand(scope?: vscode.Uri): string {
+  const command = vscode.workspace.getConfiguration('tessere', scope).get<string>('docker.command')?.trim() ?? '';
+  return command === '' ? 'docker' : command;
+}
+
+// Tessere: Debug Script and Tessere: Debug Tests (EXT-002): the script or the
+// tests given, as from the explorer or the editor's title, or else the file
+// open in the editor, or, for tests, the workspace folder's, each with the
+// launch configuration of the folder's launch.json that launches them, or
+// one of their own.
+async function debugFrom(kind: 'script' | 'tests', given: vscode.Uri | undefined): Promise<void> {
+  const document = vscode.window.activeTextEditor?.document;
+  const open = document?.uri.scheme === 'file' ? document.uri : undefined;
+  let target = given?.scheme === 'file' ? given : open;
+  if (kind === 'tests' && given === undefined && (target === undefined || !isTestFile(target.fsPath))) {
+    let folder = target === undefined ? undefined : vscode.workspace.getWorkspaceFolder(target);
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folder === undefined && folders.length === 1) {
+      folder = folders[0];
+    } else if (folder === undefined && folders.length > 1) {
+      folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: 'The folder whose tests to debug' });
+    }
+    target = folder?.uri;
+  }
+  if (target === undefined) {
+    void vscode.window.showInformationMessage(
+      kind === 'script' ? 'Open a Tessere script to debug it.' : 'Open a test file, or a folder, to debug its tests.',
+    );
+    return;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(target);
+  const configurations = vscode.workspace.getConfiguration('launch', folder?.uri).get<unknown>('configurations');
+  let config: Configuration;
+  try {
+    config =
+      kind === 'script'
+        ? scriptConfiguration(target.fsPath, folder?.uri.fsPath, configurations)
+        : testsConfiguration(target.fsPath, folder?.uri.fsPath, configurations);
+  } catch (error) {
+    void vscode.window.showErrorMessage(messageOf(error));
+    return;
+  }
+  await vscode.debug.startDebugging(folder, config as vscode.DebugConfiguration);
+}
+
+// The debugger (DBG-012): VS Code speaks the Debug Adapter Protocol to the
+// debug session in the service itself. A launch runs `tessere debug` with the
+// command whose distribution checks the script, in a terminal of its own,
+// and connects once its session listens; an attach connects to a session
+// that runs already, such as in a container.
+function registerDebugger(distributions: Distributions, output: vscode.LogOutputChannel): vscode.Disposable[] {
+  const plans = new LaunchPlans();
+  const launched = new Map<string, Launched>();
+  let terminal: LaunchTerminal | undefined;
+
+  const provider: vscode.DebugConfigurationProvider = {
+    // Without a launch.json, F5 debugs the script open in the editor.
+    resolveDebugConfiguration(_folder, config) {
+      const document = vscode.window.activeTextEditor?.document;
+      const resolved = configurationToDebug(config, document?.uri.scheme === 'file' ? document.uri.fsPath : undefined);
+      if (resolved === undefined) {
+        void vscode.window.showInformationMessage(
+          'Open a Tessere script or test file to debug it, or add a launch configuration of type tessere.',
+        );
+        return undefined;
+      }
+      return resolved as vscode.DebugConfiguration;
+    },
+    // A launch's session listens on a port of its own, and wants a token of
+    // its own (DBG-018), which the launch request gives it.
+    async resolveDebugConfigurationWithSubstitutedVariables(folder, config) {
+      try {
+        if (config.request === 'attach') {
+          attachTarget(config);
+          return config;
+        }
+        const port = await freePort();
+        const plan = await planLaunch(config, {
+          folder: folder?.uri.fsPath,
+          port,
+          env: process.env,
+          read: (path) => readFile(path, 'utf8'),
+        });
+        return plans.add(config, plan) as vscode.DebugConfiguration;
+      } catch (error) {
+        void vscode.window.showErrorMessage(messageOf(error));
+        return undefined;
+      }
+    },
+  };
+
+  const factory: vscode.DebugAdapterDescriptorFactory = {
+    async createDebugAdapterDescriptor(session) {
+      const config = session.configuration;
+      if (config.request === 'attach') {
+        const { host, port } = attachTarget(config);
+        output.info(`Attaching to the debug session on ${host}:${String(port)}`);
+        return new vscode.DebugAdapterServer(port, host);
+      }
+      const plan = plans.take(config);
+      // The command whose distribution checks the script or the tests runs
+      // them, or its image does, as the Docker script runs it.
+      const source = await findSource(distributions.lookupOptions(plan.directory));
+      const run = launchRun(plan, source, {
+        docker: dockerCommand(vscode.Uri.file(plan.directory)),
+        platform: process.platform,
+        home: homedir(),
+        user:
+          process.getuid === undefined || process.getgid === undefined
+            ? undefined
+            : { uid: process.getuid(), gid: process.getgid() },
+      });
+      if (terminal?.output.ended === true) {
+        terminal.dispose();
+      }
+      const shown = launchTerminal(`Tessere: ${session.name}`, plan.title, () => {
+        launchedCommand.stop();
+      });
+      terminal = shown;
+      const launchedCommand = launch(run.command, run.args, {
+        cwd: plan.cwd,
+        env: run.env,
+        host: DEFAULT_DEBUG_HOST,
+        port: plan.port,
+        settle: run.published ? PUBLISHED_SETTLE : 0,
+        title: plan.title,
+        output: (text) => {
+          shown.output.write(text);
+        },
+      });
+      void launchedCommand.ended.then((code) => {
+        shown.output.end(code);
+      });
+      launched.set(session.id, launchedCommand);
+      try {
+        await launchedCommand.listening;
+      } catch (error) {
+        launched.delete(session.id);
+        launchedCommand.stop();
+        throw error;
+      }
+      const what = plan.test === undefined ? (plan.script ?? '') : `the tests of ${plan.test}`;
+      const how = source.kind === 'image' ? `the image ${source.image}` : run.command;
+      output.info(`Debugging ${what} with ${how}, on ${DEFAULT_DEBUG_HOST}:${String(plan.port)}`);
+      return new vscode.DebugAdapterServer(plan.port, DEFAULT_DEBUG_HOST);
+    },
+  };
+
+  return [
+    vscode.debug.registerDebugConfigurationProvider(DEBUG_TYPE, provider),
+    vscode.debug.registerDebugAdapterDescriptorFactory(DEBUG_TYPE, factory),
+    // A launched command stops when its debugging ends: the session stops the
+    // service, and the command is stopped if it hasn't ended a while later.
+    vscode.debug.onDidTerminateDebugSession((session) => {
+      const command = launched.get(session.id);
+      launched.delete(session.id);
+      if (command !== undefined) {
+        void stopAfter(command, STOP_GRACE);
+      }
+    }),
+    // A session says what it runs once a debugger is admitted (VER-007).
+    vscode.debug.onDidReceiveDebugSessionCustomEvent((event) => {
+      if (event.session.type === DEBUG_TYPE && event.event === 'tessere') {
+        const warning = versionWarning(event.body, DSL_VERSION);
+        if (warning !== undefined) {
+          output.warn(warning);
+          void vscode.window.showWarningMessage(warning);
+        }
+      }
+    }),
+  ];
+}
+
+// A terminal that shows what a launched command writes, and stops it when it
+// is closed, or on Ctrl+C. It stays open once the command has ended, so
+// that its output can be read, until the next launch.
+type LaunchTerminal = { readonly output: LaunchOutput; readonly dispose: () => void };
+
+function launchTerminal(name: string, title: string, stop: () => void): LaunchTerminal {
+  const writes = new vscode.EventEmitter<string>();
+  const output = new LaunchOutput(
+    (text) => {
+      writes.fire(text);
+    },
+    stop,
+    title,
+  );
+  const pty: vscode.Pseudoterminal = {
+    onDidWrite: writes.event,
+    open: () => {
+      output.open();
+    },
+    close: stop,
+    handleInput: (data) => {
+      output.input(data);
+    },
+  };
+  const terminal = vscode.window.createTerminal({ name, pty, iconPath: new vscode.ThemeIcon('debug') });
+  terminal.show(true);
+  return {
+    output,
+    dispose: () => {
+      terminal.dispose();
+      writes.dispose();
+    },
+  };
 }
 
 async function askToPull(image: string): Promise<boolean> {

@@ -1,4 +1,5 @@
-import type { IResolver } from '@tessere/core';
+import type { DebugFrame, IResolver } from '@tessere/core';
+import { debugName } from '@tessere/core';
 import type { IStep, IStepRunner, StepContext, StepOutcome } from '../../Context';
 import { storedValue } from '../../Runner';
 import { State, StateDuplicateError } from '../../State';
@@ -29,9 +30,14 @@ export type BundleStepOptions = StepOptions & {
  * halts ends the workflow, and the resolver does not run; in a concurrent
  * bundle, the first in the order the steps are given wins, so that the result
  * does not depend on timing.
+ *
+ * In debug mode, its steps run in a frame of its own, and each step of a
+ * concurrent bundle in a frame, and on a thread, of its own (DBG-011).
  */
 export class BundleStep extends AbstractStep {
   private readonly concurrent: boolean;
+  private readonly frame: DebugFrame;
+  private readonly frames: readonly DebugFrame[];
 
   /**
    * @param concurrent Whether the steps run all at once. Undefined for one
@@ -46,6 +52,12 @@ export class BundleStep extends AbstractStep {
   ) {
     super(id, TYPE, options);
     this.concurrent = options.concurrent ?? false;
+    this.frame = { name: debugName(TYPE, id), source: options.source };
+    this.frames = steps.map((step) => ({
+      name: debugName(step.getType(), step.getId()),
+      source: step.getSource?.(),
+      concurrent: true,
+    }));
   }
 
   isConcurrent(): boolean {
@@ -56,10 +68,18 @@ export class BundleStep extends AbstractStep {
     return this.steps;
   }
 
-  async run(context: StepContext, runner: IStepRunner): Promise<StepOutcome> {
+  run(context: StepContext, runner: IStepRunner): Promise<StepOutcome> {
+    return runner.debug.frame(this.frame, () => this.runSteps(context, runner));
+  }
+
+  private async runSteps(context: StepContext, runner: IStepRunner): Promise<StepOutcome> {
     let values: Readonly<Record<string, unknown>>;
     if (this.concurrent) {
-      const outcomes = await Promise.all(this.steps.map((step) => runner.runStep(step, context)));
+      const outcomes = await Promise.all(
+        this.steps.map((step, index) =>
+          runner.debug.frame(this.frames[index] ?? { name: step.getId() }, () => runner.runStep(step, context)),
+        ),
+      );
       const halt = outcomes.find((outcome) => outcome.kind === 'halt');
       if (halt !== undefined) {
         return halt;

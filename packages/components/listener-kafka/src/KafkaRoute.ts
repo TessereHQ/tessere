@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { KafkaFormat } from '@tessere/kafka';
 import { KAFKA_FORMATS } from '@tessere/kafka';
 import type { AgentCall, WorkflowCall } from './WorkflowCall';
@@ -31,6 +31,8 @@ export type KafkaRouteOptions = {
   /** The call of a workflow: exactly one of `workflow` and `agent`. */
   readonly workflow?: WorkflowCall | undefined;
   readonly agent?: AgentCall | undefined;
+  /** Where it is written, which the debug points of the messages it takes are at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 const ON_FAILURE: readonly string[] = ['retry', 'skip', 'dead-letter'];
@@ -112,6 +114,10 @@ export class KafkaRoute {
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   getDescription(): string | undefined {

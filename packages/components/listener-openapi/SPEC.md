@@ -8,16 +8,16 @@ The design is in [the proposal](../../../docs/proposals/openapi-listener.md), a 
 
 The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
 
-| Script type                        | Export              | Kind           | Constructed as                                                                                                                                  |
-| ---------------------------------- | ------------------- | -------------- | ----------------------------------------------------------------------------------------------------------------------------------------------- |
-| `OpenApiListener`                  | `OpenApiListener`   | `listener`     | `(id, description, Config, Session, @Logger, $events, $context)`, then `setResponders(Responders)`, `setRoutes(Routes)` and `checkOperations()` |
-| `OpenApiListener/Route`            | `OpenApiRoute`      | `route`        | `(id, operation, Handlers)`                                                                                                                     |
-| `OpenApiListener/Handler`          | `Handler`           | `handler`      | As `HttpListener/Handler`                                                                                                                       |
-| `OpenApiListener/Handler/Workflow` | `WorkflowCall`      | `call`         | As `HttpListener/Handler/Workflow`                                                                                                              |
-| `OpenApiListener/Handler/Agent`    | `AgentCall`         | `call`         | As `HttpListener/Handler/Agent`                                                                                                                 |
-| `OpenApiListener/Stream`           | `ProgressOptions`   | `stream`       | As `HttpListener/Stream`                                                                                                                        |
-| `OpenApiListener/Event`            | `ProgressEventForm` | `stream-event` | As `HttpListener/Event`                                                                                                                         |
-| `OpenApiListener/Responder`        | `HttpResponder`     | `responder`    | As `HttpListener/Responder`                                                                                                                     |
+| Script type                        | Export              | Kind           | Constructed as                                                                                                                                                      |
+| ---------------------------------- | ------------------- | -------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `OpenApiListener`                  | `OpenApiListener`   | `listener`     | `(id, description, Config, Session, @Logger, $events, $context, $telemetry, $debug)`, then `setResponders(Responders)`, `setRoutes(Routes)` and `checkOperations()` |
+| `OpenApiListener/Route`            | `OpenApiRoute`      | `route`        | `(id, operation, Handlers, $source)`                                                                                                                                |
+| `OpenApiListener/Handler`          | `Handler`           | `handler`      | As `HttpListener/Handler`                                                                                                                                           |
+| `OpenApiListener/Handler/Workflow` | `WorkflowCall`      | `call`         | As `HttpListener/Handler/Workflow`                                                                                                                                  |
+| `OpenApiListener/Handler/Agent`    | `AgentCall`         | `call`         | As `HttpListener/Handler/Agent`                                                                                                                                     |
+| `OpenApiListener/Stream`           | `ProgressOptions`   | `stream`       | As `HttpListener/Stream`                                                                                                                                            |
+| `OpenApiListener/Event`            | `ProgressEventForm` | `stream-event` | As `HttpListener/Event`                                                                                                                                             |
+| `OpenApiListener/Responder`        | `HttpResponder`     | `responder`    | As `HttpListener/Responder`                                                                                                                                         |
 
 The types nested in the listener, other than `Route`, and its `Session`, `Handlers` and the HTTP listener's part of its `Config`, are copies of the HTTP listener's, whose classes this package exports, since a manifest can't refer to another's types (CORE-029, CORE-031). [src/Manifest.test.ts](src/Manifest.test.ts) compares them, and the events, with the HTTP listener's manifest. The listener's `Responders` have `errors` in scope beside the HTTP listener's names. `Config.spec` is data, never an expression.
 
@@ -73,7 +73,13 @@ The HTTP listener's events, with `operation` beside `route`; `response.invalid` 
 
 ## 3. Debugging
 
-To be specified: how the component implements the debug points of the listener interface (CORE-011, DBG-011).
+The listener's requests are handled by the HTTP listener it runs, which it gives its handle, `$debug`, so they have the HTTP listener's frames and points ([listener-http SPEC](../listener-http/SPEC.md#4-debugging)), at the definitions of the script: each request a route takes is a frame, `Route(id)`, at the `Route` that implements its operation, and the calls, responders and failures are those of its handlers and responders, whose types take `$source` as the HTTP listener's do.
+
+- **The event** comes once the document's check accepts the request, so `request` is as the handlers read it: its parameters by the document's names, converted, with its defaults, and its `operation`.
+- **A request the check refuses** has no event point. It is answered with the response for its status, whose reply point is at the responder that replaces the listener's own, or at the route, and exposes the request as it came, with the check's `errors`.
+- **An operation that no route implements** is answered with 501 in a frame of its own, `Route(operationId)`, at no place of the script, unless a responder replaces the response, whose reply is at that responder. Breakpoints can't go on it.
+- **A response that `checkResponses` refuses** is replaced with the 500 before the reply point, which exposes the 500; the `response.invalid` event, in the debug console (DBG-017), gives the status it had and its problems.
+- **While a request is paused,** the listener goes on as the HTTP listener does.
 
 ## Telemetry
 
@@ -86,3 +92,5 @@ The listener's requests are handled by the HTTP listener it runs, which it gives
 `OpenApiListener`, `OpenApiRoute` and the check of each operation implement section 2, on the HTTP listener, for OpenAPI 3.0 and 3.1 in one file. They are tested with stand-in workflows and executions over real HTTP, and the runtime's tests run a script and a document like those of [examples/hello-openapi](../../../examples/hello-openapi/index.tess) end to end. Not yet done, as section 15 of the proposal lists: documents in several files, other media types of bodies, `security`, `Accept`, serving the document, and checking routes against the document when the script is validated.
 
 `OpenApiListener` implements `IInjectable` through its HTTP listener: a request it is given is checked against the document, as one on a socket is, and so is its response with `checkResponses` (CORE-048).
+
+Debugging works as section 3 describes, tested with Core's `RecordingDebugger`: a request a route takes, one the check refuses, and an operation that no route implements.

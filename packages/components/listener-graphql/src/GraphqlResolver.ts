@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { GraphqlErrorForm } from './GraphqlErrorForm';
 import type { GraphqlHandler } from './GraphqlHandler';
 import type { AgentCall, WorkflowCall } from './WorkflowCall';
@@ -15,6 +15,8 @@ export type GraphqlResolverOptions = {
   readonly errors?: readonly GraphqlErrorForm[] | undefined;
   /** Produces the field's value. Undefined for the result of its call. */
   readonly value?: IResolver | undefined;
+  /** Where it is written, which the debug points of the fields it resolves are at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -57,6 +59,10 @@ export class GraphqlResolver {
   /** The name of the field it resolves. */
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   getDescription(): string | undefined {

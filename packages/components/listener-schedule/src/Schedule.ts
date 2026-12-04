@@ -1,3 +1,4 @@
+import type { SourceLocation } from '@tessere/core';
 import { Timetable } from './Timetable';
 import type { WorkflowCall } from './WorkflowCall';
 
@@ -27,6 +28,8 @@ export class Schedule {
    * @param enabled Whether it is ever due. Undefined for true.
    * @param workflow The call of a workflow, if the schedule calls one.
    * @param agent The call of an agent, if it calls one.
+   * @param source Where the schedule is written, which the debug points of
+   *   the times it runs are at (`$source`).
    * @throws Error unless exactly one of `workflow` and `agent` is given, or
    *   if the cron expression or the time zone is not valid.
    */
@@ -39,6 +42,7 @@ export class Schedule {
     enabled: boolean | undefined,
     workflow: WorkflowCall | undefined,
     agent: WorkflowCall | undefined,
+    private readonly source?: SourceLocation,
   ) {
     const call = workflow ?? agent;
     if (call === undefined || (workflow !== undefined && agent !== undefined)) {
@@ -52,6 +56,10 @@ export class Schedule {
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   getDescription(): string | undefined {

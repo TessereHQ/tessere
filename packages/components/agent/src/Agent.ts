@@ -1,5 +1,7 @@
 import type {
   Config,
+  DebugFrame,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   IHistogram,
@@ -11,19 +13,24 @@ import type {
   LogLevel,
   LogLevelName,
   ProgressRun,
+  ProvidedToolResult,
   Schema,
   SchemaFormats,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
   WorkflowSignature,
 } from '@tessere/core';
 import {
   APP_LOG_LEVEL,
+  debugName,
   errorType,
+  NOOP_DEBUGGER,
   NOOP_SPAN,
   NOOP_TELEMETRY,
   parseLogLevel,
   PROGRESS,
+  SENSITIVE_MASK,
   WorkflowParamsError,
 } from '@tessere/core';
 import { redact, toJsonSchema } from '@tessere/schema';
@@ -31,8 +38,17 @@ import type { JsonSchema } from '@tessere/schema';
 import { assertSchema, ParamsChecker, WorkflowResultError } from '@tessere/workflow';
 import type { WorkflowParams } from '@tessere/workflow';
 import { checkStop, readAnswer, repairText } from './Answer';
+import { replyValue, requestValue } from './Debug';
 import { AgentError } from './Errors';
-import type { IModel, ModelMessage, ModelReply, ToolCallPart, ToolDefinition, ToolResultPart } from './Model';
+import type {
+  IModel,
+  ModelMessage,
+  ModelReply,
+  ModelRequest,
+  ToolCallPart,
+  ToolDefinition,
+  ToolResultPart,
+} from './Model';
 import { parsePartial } from './Partial';
 import { ConnectorTools } from './ConnectorTools';
 import { RUN_SIGNAL, TOKEN_BUDGET, TokenBudget, tokensOf } from './Run';
@@ -101,9 +117,19 @@ function historyOf(value: unknown, id: string): ModelMessage[] {
 // One tool, as a run uses it, with what the model sees: the call of a
 // workflow or an agent, with the parameters it binds, or a tool of a
 // connector, with its name there.
-type Tool =
+type Tool = { frames: ToolFrames } & (
   | { kind: 'workflow'; call: ToolCall; bound: Readonly<Record<string, unknown>>; definition: ToolDefinition }
-  | { kind: 'connector'; tools: ConnectorTools; remote: string; definition: ToolDefinition };
+  | { kind: 'connector'; tools: ConnectorTools; remote: string; definition: ToolDefinition }
+);
+
+// The debug frames of a tool's calls, named after its entry in the agent's
+// Tools as the script writes it, such as `Workflow(find-order)`, at the
+// entry: one on the run's thread, and one on a thread of its own, for a call
+// that runs beside others (DBG-011).
+type ToolFrames = { readonly alone: DebugFrame; readonly parallel: DebugFrame };
+
+// How far a run got, for its end's debug point: the turns it took.
+type RunCount = { turns: number };
 
 /** One entry of an agent's `Tools`: `Workflow(@id)`, `Agent(@id)` or `Connector(@id)`. */
 export type AgentTool = ToolCall | ConnectorTools;
@@ -127,7 +153,9 @@ export class Agent implements IWorkflow {
   private readonly signature: WorkflowSignature;
   private readonly logLevel: LogLevel | undefined;
   private readonly tools: readonly AgentTool[];
+  private readonly toolFrames: ReadonlyMap<AgentTool, ToolFrames>;
   private readonly durations: IHistogram;
+  private readonly frame: DebugFrame;
 
   /**
    * @param instructions The system prompt, the same on every run.
@@ -146,6 +174,12 @@ export class Agent implements IWorkflow {
    *   turn. True if not given.
    * @param context The execution context, in which the agent sets its scope.
    * @param formats The formats of the distribution, `$formats` (SCH-021).
+   * @param source Where the agent is written, which its debug points are at
+   *   (`$source`).
+   * @param debug Its debugger handle, `$debug`: in debug mode, each run is a
+   *   frame, with points at its start, each turn and reply, each tool and
+   *   its end, and its end, and its timeout leaves out the time it spends
+   *   paused (DBG-011, DBG-016).
    * @throws Error if a schema is not valid, or `logLevel` is not a level.
    */
   constructor(
@@ -167,6 +201,8 @@ export class Agent implements IWorkflow {
     logLevel?: LogLevelName,
     private readonly formats?: SchemaFormats,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly source?: SourceLocation,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {
     this.durations = telemetry.histogram('tessere.agent.duration', {
       description: 'How long the runs of an agent take',
@@ -180,7 +216,9 @@ export class Agent implements IWorkflow {
     this.format = result?.schema === undefined ? undefined : toJsonSchema(result.schema, formats);
     this.signature = Object.freeze({ id, description, params: params?.schema, result: result?.schema, formats });
     this.tools = tools ?? [];
+    this.toolFrames = new Map(this.tools.map((entry) => [entry, this.framesOf(entry)]));
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
+    this.frame = { name: debugName('Agent', id), source };
   }
 
   getId(): string {
@@ -205,62 +243,98 @@ export class Agent implements IWorkflow {
     // started, so it emits nothing.
     const params = await this.params.check(request, config);
 
-    // The run is in a span, `invoke_agent support`, in which its turns and
-    // tools run, and its events are emitted (OBS-003).
+    // The run has a debug frame, in which its turns and tools report their
+    // points (DBG-011).
     const scoped = () =>
-      this.context.within({ workflowId: this.id, stepId: undefined }, () => {
-        // While telemetry is off, nothing is built for it (OBS-006).
-        const on = this.telemetry.enabled;
-        const span = on
-          ? this.telemetry.startSpan(`invoke_agent ${this.id}`, {
-              attributes: {
-                'gen_ai.operation.name': 'invoke_agent',
-                'gen_ai.agent.name': this.id,
-                'tessere.session.id': this.context.session()?.id,
-              },
-            })
-          : NOOP_SPAN;
-        return span.run(async () => {
-          const start = performance.now();
-          // A client following the run sees it start once its parameters are
-          // accepted, and gets its text through the channel.
-          const progress = this.context.get(PROGRESS);
-          const run = progress?.started(this.id);
-          // Values the schemas mark sensitive are left out of the events (WF-024).
-          this.events.emit('agent.started', () => ({ params: redact(this.params.getSchema(), params) }));
-          try {
-            const { result, turns } = await this.converse(params, config, progress, run);
-            const duration = since(start);
-            this.events.emit('agent.completed', () => ({ result: redact(this.result, result), turns, duration }));
-            if (on) {
-              span.setAttributes({ 'tessere.outcome': 'completed', 'tessere.agent.turns': turns });
-              this.durations.record(duration, { 'gen_ai.agent.name': this.id, 'tessere.outcome': 'completed' });
-            }
-            return result;
-          } catch (error) {
-            const duration = since(start);
-            const outcome = error instanceof AgentError && error.code === 'AGENT_CANCELLED' ? 'cancelled' : 'failed';
-            if (outcome === 'cancelled') {
-              this.events.emit('agent.cancelled', () => ({ duration }));
-            } else {
-              this.events.emit('agent.failed', () => ({ error: errorData(error), duration }));
-            }
-            if (on) {
-              span.fail(error);
-              span.setAttributes({ 'tessere.outcome': outcome });
-              this.durations.record(duration, {
-                'gen_ai.agent.name': this.id,
-                'tessere.outcome': outcome,
-                'error.type': errorType(error),
-              });
-            }
-            throw error;
-          } finally {
-            span.end();
-          }
-        });
-      });
+      this.context.within({ workflowId: this.id, stepId: undefined }, () =>
+        this.debug.frame(this.frame, () => this.runChecked(params, config)),
+      );
     return this.logLevel === undefined ? scoped() : this.context.withValue(APP_LOG_LEVEL, this.logLevel, scoped);
+  }
+
+  // Runs the agent with parameters it has checked, in its scope and its
+  // frame. The run is in a span, `invoke_agent support`, in which its turns
+  // and tools run, and its events are emitted (OBS-003).
+  private runChecked(params: WorkflowRequest, config: Config): Promise<WorkflowResult> {
+    // While telemetry is off, nothing is built for it (OBS-006).
+    const on = this.telemetry.enabled;
+    const span = on
+      ? this.telemetry.startSpan(`invoke_agent ${this.id}`, {
+          attributes: {
+            'gen_ai.operation.name': 'invoke_agent',
+            'gen_ai.agent.name': this.id,
+            'tessere.session.id': this.context.session()?.id,
+          },
+        })
+      : NOOP_SPAN;
+    return span.run(async () => {
+      const start = performance.now();
+      // A client following the run sees it start once its parameters are
+      // accepted, and gets its text through the channel.
+      const progress = this.context.get(PROGRESS);
+      const run = progress?.started(this.id);
+      // Values the schemas mark sensitive are left out of the events, and
+      // masked in what the debug points show (WF-024).
+      this.events.emit('agent.started', () => ({ params: redact(this.params.getSchema(), params) }));
+      if (this.debug.enabled) {
+        await this.debug.point({
+          name: 'start',
+          source: this.source,
+          values: { params: redact(this.params.getSchema(), params, { mask: SENSITIVE_MASK }) },
+        });
+      }
+      const count: RunCount = { turns: 0 };
+      try {
+        const result = await this.converse(params, config, progress, run, count);
+        const { turns } = count;
+        const duration = since(start);
+        this.events.emit('agent.completed', () => ({ result: redact(this.result, result), turns, duration }));
+        if (this.debug.enabled) {
+          await this.debug.point({
+            name: 'end',
+            values: { result: redact(this.result, result, { mask: SENSITIVE_MASK }), turns },
+          });
+        }
+        if (on) {
+          span.setAttributes({ 'tessere.outcome': 'completed', 'tessere.agent.turns': turns });
+          this.durations.record(duration, { 'gen_ai.agent.name': this.id, 'tessere.outcome': 'completed' });
+        }
+        return result;
+      } catch (error) {
+        const duration = since(start);
+        // The end of a run that failed reports its failure, first here unless
+        // a tool's workflow reported it before (DBG-011).
+        if (this.debug.enabled) {
+          await this.debug.point({ name: 'end', values: { turns: count.turns }, error });
+        }
+        const outcome = error instanceof AgentError && error.code === 'AGENT_CANCELLED' ? 'cancelled' : 'failed';
+        if (outcome === 'cancelled') {
+          this.events.emit('agent.cancelled', () => ({ duration }));
+        } else {
+          this.events.emit('agent.failed', () => ({ error: errorData(error), duration }));
+        }
+        if (on) {
+          span.fail(error);
+          span.setAttributes({ 'tessere.outcome': outcome });
+          this.durations.record(duration, {
+            'gen_ai.agent.name': this.id,
+            'tessere.outcome': outcome,
+            'error.type': errorType(error),
+          });
+        }
+        throw error;
+      } finally {
+        span.end();
+      }
+    });
+  }
+
+  // The debug frames of the calls of one of the agent's tools.
+  private framesOf(entry: AgentTool): ToolFrames {
+    const type =
+      entry instanceof ConnectorTools ? 'Connector' : entry.getTarget() instanceof Agent ? 'Agent' : 'Workflow';
+    const alone: DebugFrame = { name: debugName(type, entry.getId()), source: entry.getSource() };
+    return { alone, parallel: { ...alone, concurrent: true } };
   }
 
   // The conversation of one run: the model's turns, and the tools it asks
@@ -270,13 +344,15 @@ export class Agent implements IWorkflow {
     config: Config,
     progress: IProgress | undefined,
     run: ProgressRun | undefined,
-  ): Promise<{ result: unknown; turns: number }> {
+    count: RunCount,
+  ): Promise<unknown> {
     const who = `agent '${this.id}'`;
     const context = { config, params };
     // The run ends when it is out of time, when nobody follows it any more,
     // or when the run of the agent that called it ends, which no longer
-    // waits for it.
-    const timeout = AbortSignal.timeout(this.timeout ?? 120_000);
+    // waits for it. Its time leaves out the time it spends paused in a
+    // debugger (DBG-016).
+    const timeout = this.debug.timeout(this.timeout ?? 120_000);
     const outer = this.context.get(RUN_SIGNAL);
     const signal = AbortSignal.any(
       [timeout, progress?.signal, outer].filter((each): each is AbortSignal => each !== undefined),
@@ -309,25 +385,29 @@ export class Agent implements IWorkflow {
       if (budget !== undefined && budget.remaining() <= 0) {
         throw new AgentError('AGENT_BUDGET', `The ${who} used up its token budget`);
       }
-      const start = performance.now();
+      count.turns = turn;
       const text = this.textSink(progress, run);
-      const reply = await this.inTime(
-        this.model.generate({
-          instructions: this.instructions,
-          messages,
-          tools: tools.map(({ definition }) => definition),
-          output: this.format,
-          parallelTools: this.parallelTools ?? true,
-          signal,
-          onText: text?.onText,
-        }),
+      const request: ModelRequest = {
+        instructions: this.instructions,
+        messages,
+        tools: tools.map(({ definition }) => definition),
+        output: this.format,
+        parallelTools: this.parallelTools ?? true,
         signal,
-        stopped,
-      );
+        onText: text?.onText,
+      };
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'turn', values: { turn, request: requestValue(request) } });
+      }
+      const start = performance.now();
+      const reply = await this.inTime(this.model.generate(request), signal, stopped);
       text?.end();
       budget?.spend(tokensOf(reply.usage));
       messages.push(reply.message);
       this.report(turn, reply, start);
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'reply', values: { turn, reply: replyValue(reply) } });
+      }
       checkStop(reply, who);
 
       const { calls } = reply.message;
@@ -343,7 +423,7 @@ export class Agent implements IWorkflow {
 
       const answer = readAnswer(reply.message.text, this.result, this.formats);
       if (answer.ok) {
-        return { result: answer.value, turns: turn };
+        return answer.value;
       }
       if (repaired) {
         throw new WorkflowResultError(this.id, answer.problems);
@@ -431,12 +511,20 @@ export class Agent implements IWorkflow {
             { cause: error },
           );
         }
+        const frames = this.toolFrames.get(entry) ?? this.framesOf(entry);
         tools.push(
-          ...listed.map(({ remote, definition }) => ({ kind: 'connector' as const, tools: entry, remote, definition })),
+          ...listed.map(({ remote, definition }) => ({
+            kind: 'connector' as const,
+            tools: entry,
+            remote,
+            definition,
+            frames,
+          })),
         );
       } else {
         const bound = await entry.getBound(context);
-        tools.push({ kind: 'workflow', call: entry, bound, definition: entry.definition(bound) });
+        const frames = this.toolFrames.get(entry) ?? this.framesOf(entry);
+        tools.push({ kind: 'workflow', call: entry, bound, definition: entry.definition(bound), frames });
       }
     }
     const seen = new Set<string>();
@@ -469,6 +557,7 @@ export class Agent implements IWorkflow {
   }
 
   // Runs the tools of one turn, all at once unless the agent turns that off.
+  // In debug mode, tools that run at once each run on a thread of their own.
   private async callTools(
     calls: readonly ToolCallPart[],
     byName: ReadonlyMap<string, Tool>,
@@ -476,14 +565,14 @@ export class Agent implements IWorkflow {
     config: Config,
     signal: AbortSignal,
   ): Promise<ToolResultPart[]> {
-    if (this.parallelTools === false) {
+    if (this.parallelTools === false || calls.length === 1) {
       const results: ToolResultPart[] = [];
       for (const call of calls) {
-        results.push(await this.callTool(call, byName, turn, config, signal));
+        results.push(await this.callTool(call, byName, turn, config, signal, false));
       }
       return results;
     }
-    return Promise.all(calls.map((call) => this.callTool(call, byName, turn, config, signal)));
+    return Promise.all(calls.map((call) => this.callTool(call, byName, turn, config, signal, true)));
   }
 
   // Runs one tool: a workflow with the model's arguments and the parameters
@@ -497,43 +586,61 @@ export class Agent implements IWorkflow {
   // Each call is in a span of its own, `execute_tool find-order`, in which
   // the tool's workflow runs (OBS-003). A tool that fails fails the span,
   // though the model is told and the run goes on.
-  private async callTool(
+  //
+  // In debug mode, each call of a tool of the agent's is a frame, at the
+  // tool's entry in its Tools, in which its workflow or agent runs, or its
+  // connector is called (DBG-011). A tool the model names but the agent
+  // doesn't have has no place, and so no frame.
+  private callTool(
     call: ToolCallPart,
     byName: ReadonlyMap<string, Tool>,
     turn: number,
     config: Config,
     signal: AbortSignal,
+    parallel: boolean,
   ): Promise<ToolResultPart> {
-    // While telemetry is off, nothing is built for it (OBS-006).
-    const span = this.telemetry.enabled
-      ? this.telemetry.startSpan(`execute_tool ${call.name}`, {
-          attributes: {
-            'gen_ai.operation.name': 'execute_tool',
-            'gen_ai.tool.name': call.name,
-            'gen_ai.tool.call.id': call.id,
-          },
-        })
-      : NOOP_SPAN;
-    try {
-      return await span.run(() => this.runTool(call, byName, turn, config, signal, span));
-    } finally {
-      span.end();
+    const tool = byName.get(call.name);
+    const traced = async (): Promise<ToolResultPart> => {
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const span = this.telemetry.enabled
+        ? this.telemetry.startSpan(`execute_tool ${call.name}`, {
+            attributes: {
+              'gen_ai.operation.name': 'execute_tool',
+              'gen_ai.tool.name': call.name,
+              'gen_ai.tool.call.id': call.id,
+            },
+          })
+        : NOOP_SPAN;
+      try {
+        return await span.run(() => this.runTool(call, tool, turn, config, signal, span));
+      } finally {
+        span.end();
+      }
+    };
+    if (tool === undefined) {
+      return traced();
     }
+    return this.debug.frame(parallel ? tool.frames.parallel : tool.frames.alone, traced);
   }
 
+  // Runs a tool: in debug mode, with a point before it, exposing the model's
+  // arguments and the parameters the tool receives, and one at its end,
+  // exposing its result or its failure (DBG-011).
   private async runTool(
     call: ToolCallPart,
-    byName: ReadonlyMap<string, Tool>,
+    tool: Tool | undefined,
     turn: number,
     config: Config,
     signal: AbortSignal,
     span: ISpan,
   ): Promise<ToolResultPart> {
     const start = performance.now();
-    const tool = byName.get(call.name);
-    const failed = (output: Record<string, unknown>, error: string, cause: unknown): ToolResultPart => {
+    const failed = async (output: Record<string, unknown>, error: string, cause: unknown): Promise<ToolResultPart> => {
       this.events.emit('tool.failed', { tool: call.name, turn, error, duration: since(start) });
       span.fail(cause);
+      if (this.debug.enabled && tool !== undefined) {
+        await this.debug.point({ name: 'end', values: {}, error: cause });
+      }
       return { id: call.id, output: JSON.stringify(output), isError: true };
     };
     if (tool === undefined) {
@@ -544,10 +651,29 @@ export class Agent implements IWorkflow {
     if (tool.kind === 'connector') {
       return this.callConnectorTool(tool, call, args, turn, signal, start, span, failed);
     }
+    let params: { readonly value: unknown } | undefined;
+    let unbound: unknown;
     try {
-      const params = tool.call.paramsFor(args, tool.bound) as WorkflowRequest;
-      const value = await tool.call.getTarget().run(params, config);
+      params = { value: tool.call.paramsFor(args, tool.bound) };
+    } catch (error) {
+      unbound = error;
+    }
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'tool',
+        source: tool.call.getSource(),
+        values: { tool: call.name, ...tool.call.shownCall(args, params) },
+      });
+    }
+    if (params === undefined) {
+      return failed({ error: 'The tool failed' }, messageOf(unbound), unbound);
+    }
+    try {
+      const value = await tool.call.getTarget().run(params.value as WorkflowRequest, config);
       this.events.emit('tool.completed', { tool: call.name, turn, duration: since(start) });
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'end', values: { result: tool.call.shownResult(value) } });
+      }
       // JSON.stringify gives undefined for undefined, which the model reads as null.
       return { id: call.id, output: value === undefined ? 'null' : JSON.stringify(value), isError: false };
     } catch (error) {
@@ -566,25 +692,66 @@ export class Agent implements IWorkflow {
     signal: AbortSignal,
     start: number,
     span: ISpan,
-    failed: (output: Record<string, unknown>, error: string, cause: unknown) => ToolResultPart,
+    failed: (output: Record<string, unknown>, error: string, cause: unknown) => Promise<ToolResultPart>,
   ): Promise<ToolResultPart> {
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'tool',
+        source: tool.tools.getSource(),
+        values: { tool: call.name, args, params: args },
+      });
+    }
+    let result: ProvidedToolResult;
     try {
-      const result = await tool.tools.call(tool.remote, args, signal);
-      if (result.isError) {
-        this.events.emit('tool.failed', {
-          tool: call.name,
-          turn,
-          error: 'The tool reported a failure',
-          duration: since(start),
-        });
-        span.fail('tool_error');
-        return { id: call.id, output: result.output, isError: true };
-      }
-      this.events.emit('tool.completed', { tool: call.name, turn, duration: since(start) });
-      return { id: call.id, output: result.output, isError: false };
+      result = await this.debug.frame(tool.tools.callFrame(), () => this.callConnector(tool, args, signal));
     } catch (error) {
       return failed({ error: 'The tool failed' }, messageOf(error), error);
     }
+    if (result.isError) {
+      this.events.emit('tool.failed', {
+        tool: call.name,
+        turn,
+        error: 'The tool reported a failure',
+        duration: since(start),
+      });
+      span.fail('tool_error');
+      // What the tool says of the failure it reports is its failure.
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'end', values: { result: result.output }, error: result.output });
+      }
+      return { id: call.id, output: result.output, isError: true };
+    }
+    this.events.emit('tool.completed', { tool: call.name, turn, duration: since(start) });
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'end', values: { result: result.output } });
+    }
+    return { id: call.id, output: result.output, isError: false };
+  }
+
+  // Calls a connector's tool: in debug mode, in the call's frame, with a
+  // point before the call, exposing the request, and one after it, exposing
+  // the response or the error, as a connector step's call has (DBG-011).
+  private async callConnector(
+    tool: Extract<Tool, { kind: 'connector' }>,
+    args: Readonly<Record<string, unknown>>,
+    signal: AbortSignal,
+  ): Promise<ProvidedToolResult> {
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'call', values: { request: { tool: tool.remote, args } } });
+    }
+    let result: ProvidedToolResult;
+    try {
+      result = await tool.tools.call(tool.remote, args, signal);
+    } catch (error) {
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'response', values: {}, error });
+      }
+      throw error;
+    }
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'response', values: { response: result } });
+    }
+    return result;
   }
 
   // Runs `fn`, the tools of a turn, with what this run shares with the code

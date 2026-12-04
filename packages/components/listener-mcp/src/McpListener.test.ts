@@ -6,6 +6,7 @@ import type {
   ExecutionScope,
   ExecutionStarter,
   ExecutionValues,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   ILogger,
@@ -19,7 +20,15 @@ import type {
   Session,
   WorkflowResolver,
 } from '@tessere/core';
-import { PROGRESS, ProgressEventForm, ProgressOptions, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import {
+  PROGRESS,
+  ProgressEventForm,
+  ProgressOptions,
+  RecordingDebugger,
+  RecordingTelemetry,
+  SENSITIVE_MASK,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { McpListener } from './McpListener';
 import type { McpListenerConfig, McpRequest } from './McpListener';
 import { McpTool } from './Tool';
@@ -112,6 +121,7 @@ async function serve(
     path?: string;
     context?: IExecutionContext;
     telemetry?: ITelemetry;
+    debug?: IDebugger;
     config?: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>;
   } = {},
 ) {
@@ -132,6 +142,7 @@ async function serve(
     events,
     options.context,
     options.telemetry,
+    options.debug,
   );
   listener.setTools(tools);
   const context = contextOf(resolve);
@@ -885,5 +896,144 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     expect(telemetry.spans).toEqual([
       expect.objectContaining({ name: 'tools/call find-orders', traceId: TRACE_ID, parentSpanId: PARENT_ID }),
     ]);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  // Params that mark the customer's token sensitive, and a Result that marks its key.
+  const signed: Schema = {
+    type: 'object',
+    properties: [
+      { name: 'customerId', schema: { type: 'string' }, required: true },
+      { name: 'token', schema: { type: 'string', sensitive: true } },
+    ],
+  };
+  const keyed: Schema = {
+    type: 'object',
+    properties: [
+      { name: 'count', schema: { type: 'integer' } },
+      { name: 'key', schema: { type: 'string', sensitive: true } },
+    ],
+  };
+
+  function debugged(recording: RecordingDebugger, tools: McpTool[]): McpListener {
+    const listener = new McpListener(
+      'order-tools',
+      undefined,
+      { port: 0 },
+      undefined,
+      new Logs(),
+      new Events(),
+      undefined,
+      undefined,
+      recording.handle('McpListener', 'order-tools'),
+    );
+    listener.setTools(tools);
+    return listener;
+  }
+
+  it('runs each call of a tool in a frame at the tool, with a point once its parameters are mapped and one at its result', async () => {
+    const recording = new RecordingDebugger();
+    const bound: IResolver = { resolve: () => Promise.resolve({ customerId: 'c1' }) };
+    const tool = new McpTool('find-orders', workflow('find-orders', signed, keyed), undefined, bound, undefined, at(4));
+    await debugged(recording, [tool]).inject(
+      contextOf(() => Promise.resolve({ count: 2, key: 'k-1' })),
+      {
+        tool: 'find-orders',
+        arguments: { token: 't-1' },
+        headers: { 'x-customer-id': 'c1' },
+      },
+    );
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Workflow(find-orders)', source: at(4), parent: undefined, threadName: 'tools/call find-orders' },
+    ]);
+    expect(recording.trace()).toEqual(['call Workflow(find-orders)', 'reply Workflow(find-orders)']);
+    const [call, reply] = recording.points;
+    // The call's point is its event's too: it shows the request, and the client's arguments.
+    expect(call).toMatchObject({
+      source: at(4),
+      values: {
+        request: { method: 'POST', headers: { 'x-customer-id': 'c1' } },
+        session: { id: 's1' },
+        arguments: { token: SENSITIVE_MASK },
+        params: { customerId: 'c1', token: SENSITIVE_MASK },
+      },
+    });
+    expect(call?.values).not.toHaveProperty('config');
+    expect(reply).toMatchObject({
+      source: at(4),
+      values: { response: { structuredContent: { count: 2, key: SENSITIVE_MASK } } },
+    });
+    expect(JSON.stringify(recording.points)).not.toMatch(/t-1|k-1/);
+  });
+
+  it('reports a mapping that fails at the tool, and gives what went wrong as the reply', async () => {
+    const recording = new RecordingDebugger();
+    const broken = new Error('No such header');
+    const listener = debugged(recording, [
+      new McpTool('find-orders', workflow('find-orders', signed), undefined, { resolve: () => Promise.reject(broken) }),
+      new McpTool('lookup', workflow('lookup', signed), undefined, undefined),
+    ]);
+    await listener.inject(
+      contextOf(() => Promise.resolve({})),
+      { tool: 'find-orders', arguments: { token: 't-1' } },
+    );
+    // Arguments that what the tool calls rejects are the client's: the reply says so, and nothing fails.
+    const rejected = new WorkflowParamsError('lookup', []);
+    await listener.inject(
+      contextOf(() => Promise.reject(rejected)),
+      { tool: 'lookup', arguments: {} },
+    );
+
+    expect(recording.trace()).toEqual([
+      'failure Workflow(find-orders)',
+      'reply Workflow(find-orders)',
+      'call Workflow(lookup)',
+      'reply Workflow(lookup)',
+    ]);
+    expect(recording.named('failure')[0]).toMatchObject({
+      error: broken,
+      values: { arguments: { token: SENSITIVE_MASK } },
+    });
+    expect(recording.named('reply').map(({ values }) => values.response)).toMatchObject([
+      { isError: true },
+      { isError: true },
+    ]);
+  });
+
+  it('reports nothing for tools/list, or a tool it does not have', async () => {
+    const recording = new RecordingDebugger();
+    const plain = new McpTool('find-orders', workflow('find-orders', orders), undefined, undefined);
+    const { rpc } = await serve([plain], () => Promise.resolve({ orders: [] }), {
+      debug: recording.handle('McpListener', 'order-tools'),
+    });
+    await rpc('tools/list');
+    await rpc('tools/call', { name: 'nothing', arguments: {} });
+    expect(recording.frames).toEqual([]);
+
+    await rpc('tools/call', { name: 'find-orders', arguments: { customerId: 'c1', status: 'open' } });
+    expect(recording.trace()).toEqual(['call Workflow(find-orders)', 'reply Workflow(find-orders)']);
+  });
+
+  it("names a tool's frame after what it calls, and reports nothing while debugging is off", async () => {
+    const assistant: IWorkflow & { getType(): string } = {
+      ...workflow('assistant', { type: 'object', properties: [] }),
+      getType: () => 'Agent',
+    };
+    const recording = new RecordingDebugger();
+    await debugged(recording, [new McpTool('assistant', assistant, undefined, undefined)]).inject(
+      contextOf(() => Promise.resolve('Hello')),
+      { tool: 'assistant', arguments: {} },
+    );
+    expect(recording.frames.map(({ name }) => name)).toEqual(['Agent(assistant)']);
+
+    const off = new RecordingDebugger(false);
+    await debugged(off, [new McpTool('assistant', assistant, undefined, undefined)]).inject(
+      contextOf(() => Promise.resolve('Hello')),
+      { tool: 'assistant', arguments: {} },
+    );
+    expect(off.points).toEqual([]);
   });
 });

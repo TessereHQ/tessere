@@ -6,7 +6,8 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, describe, expect, it, jest } from '@jest/globals';
-import { RecordingTelemetry } from '@tessere/core';
+import type { DebugService } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry } from '@tessere/core';
 import { decodeDataUrl } from '@tessere/dsl';
 import type { Distribution } from './Distribution';
 import { Runtime } from './Runtime';
@@ -1444,6 +1445,170 @@ describe('the telemetry of a service (FW-017)', () => {
       await expect(runtime.startTelemetry(model, { primary: true })).resolves.toBeUndefined();
     }
     await runtime.close();
+  });
+});
+
+describe('debug mode (DBG-008, FW-019)', () => {
+  // The same distribution, with Core's recording debugger as its debug session.
+  const debuggable: Distribution = {
+    ...distribution,
+    services: fileURLToPath(new URL('../test/debugger.yaml', import.meta.url)),
+  };
+  const recorded = (runtime: Runtime): RecordingDebugger => {
+    const { debugger: session } = runtime;
+    if (!(session instanceof RecordingDebugger)) {
+      throw new Error('The distribution has no recording debugger');
+    }
+    return session;
+  };
+  const options = { host: '127.0.0.1', port: 0, wait: false };
+  // HELLO, with a version and a secret in its Config.
+  const SECRET = HELLO.replace('  title = "Hello"', '  title = "Hello"\n  version = "1.4.0"').replace(
+    '    greeting = "Hello"',
+    '    greeting = "Hello"\n    token = %secret(TOKEN)%',
+  );
+
+  it('starts the debug session once the service is built, before its listeners, with what it debugs', async () => {
+    const script = await writeScript(SECRET);
+    let answered: boolean | undefined;
+    const [port, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: String(port), TOKEN: 't0ken' } });
+      running.push(runtime);
+      jest.spyOn(recorded(runtime), 'start').mockImplementation(async (service: DebugService) => {
+        recorded(runtime).services.push(service);
+        answered = await fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' }).then(
+          () => true,
+          () => false,
+        );
+      });
+      await runtime.start(script, { debug: options });
+      return runtime;
+    });
+    expect(answered).toBe(false);
+    const [service] = recorded(runtime).services;
+    expect(service?.options).toEqual(options);
+    expect(service?.config).toEqual({ port: String(port), greeting: 'Hello', token: 't0ken' });
+    expect(service?.secrets).toEqual(['t0ken']);
+    expect(service?.engines.default).toBe('js');
+    expect(service?.versions).toEqual({
+      service: { name: 'Hello', version: '1.4.0' },
+      distribution: { name: '@tessere/test-distribution', version: '0.0.0' },
+      runtime: expect.stringMatching(/^\d+\.\d+\.\d+/) as unknown,
+    });
+    const place = (kind: string, type: string, id?: string) => {
+      const found = service?.places.find((each) => each.kind === kind && each.type === type && each.id === id);
+      return found === undefined ? undefined : { line: found.source.line, file: found.source.file };
+    };
+    expect(service?.places.map(({ kind }) => kind).sort()).toEqual(
+      ['call', 'responder', 'route', 'step', 'workflow'].sort(),
+    );
+    const lines = SECRET.split('\n');
+    expect(place('route', 'HttpListener/Route', 'hello')).toEqual({
+      line: lines.indexOf('      Route(hello)'),
+      file: script,
+    });
+    expect(place('call', 'HttpListener/Handler/Workflow', 'greet')?.line).toBe(
+      lines.indexOf('            Workflow(@greet)'),
+    );
+    expect(place('responder', 'HttpListener/Responder', 'greeting')?.line).toBe(
+      lines.indexOf('              Responder(greeting)'),
+    );
+    expect(place('workflow', 'Workflow', 'greet')?.line).toBe(lines.indexOf('  Workflow(greet)'));
+    expect(place('step', 'DataStep', 'message')?.line).toBe(lines.indexOf('      DataStep(message)'));
+
+    expect((await fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST', body: '{}' })).status).toBe(500);
+    expect(recorded(runtime).stops).toBe(0);
+    await runtime.close();
+    expect(recorded(runtime).stops).toBe(1);
+    await runtime.close();
+    expect(recorded(runtime).stops).toBe(1);
+  });
+
+  it('gives the session what stops the service: what the command gives, or else closing the runtime', async () => {
+    const stop = jest.fn(() => Promise.resolve());
+    const [, given] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: String(port), TOKEN: 'x' } });
+      running.push(runtime);
+      await runtime.start(await writeScript(SECRET), { debug: { ...options, stop } });
+      return runtime;
+    });
+    await recorded(given).services[0]?.stop();
+    expect(stop).toHaveBeenCalledTimes(1);
+    expect(recorded(given).stops).toBe(0);
+
+    const [port, closing] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: String(port), TOKEN: 'x' } });
+      running.push(runtime);
+      await runtime.start(await writeScript(SECRET), { debug: options });
+      return runtime;
+    });
+    await recorded(closing).services[0]?.stop();
+    expect(recorded(closing).stops).toBe(1);
+    await expect(fetch(`http://127.0.0.1:${port}/hello`, { method: 'POST' })).rejects.toThrow();
+  });
+
+  it('starts no session outside debug mode, though the distribution has a debugger', async () => {
+    const [, runtime] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: String(port), TOKEN: 'x' } });
+      running.push(runtime);
+      await runtime.start(await writeScript(SECRET));
+      return runtime;
+    });
+    expect(recorded(runtime).services).toEqual([]);
+    await runtime.close();
+    expect(recorded(runtime).stops).toBe(0);
+  });
+
+  it('stops the service starting when its session fails to start, and closes what it built', async () => {
+    const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: '8080', TOKEN: 'x' } });
+    jest.spyOn(recorded(runtime), 'start').mockRejectedValue(new Error('port 4711 is taken'));
+    await expect(runtime.start(await writeScript(SECRET), { debug: options })).rejects.toThrow('port 4711 is taken');
+    await runtime.close();
+    expect(recorded(runtime).stops).toBe(0);
+  });
+
+  it('stops a session that waits for a debugger when the runtime closes, which ends the start', async () => {
+    const runtime = await Runtime.create(debuggable, { env: { ...env, PORT: '8080', TOKEN: 'x' } });
+    const session = recorded(runtime);
+    // A session that waits until it stops, as one does for a debugger.
+    let stopped = (): void => undefined;
+    const start = jest.spyOn(session, 'start').mockImplementation(
+      () =>
+        new Promise((_resolve, reject) => {
+          stopped = () => {
+            reject(new Error('The service stopped before a debugger set its breakpoints'));
+          };
+        }),
+    );
+    const stop = session.stop.bind(session);
+    jest.spyOn(session, 'stop').mockImplementation(async () => {
+      stopped();
+      await stop();
+    });
+    const starting = runtime.start(await writeScript(SECRET), { debug: { ...options, wait: true } });
+    while (start.mock.calls.length === 0) {
+      await new Promise((resolve) => setTimeout(resolve, 10));
+    }
+    await runtime.close();
+    await expect(starting).rejects.toThrow('The service stopped before a debugger set its breakpoints');
+    expect(session.stops).toBe(1);
+    await runtime.close();
+    expect(session.stops).toBe(1);
+  });
+
+  it('refuses to debug in a distribution without a debugger, or on several workers', async () => {
+    const plain = await Runtime.create(distribution, { env });
+    expect(plain.debugger).toBeUndefined();
+    await expect(plain.start(await writeScript(HELLO), { debug: options })).rejects.toThrow(
+      "The distribution can't debug scripts: its service definition names no debugger",
+    );
+    await plain.close();
+
+    const several = await Runtime.create(debuggable, { env });
+    await expect(
+      several.start(await writeScript(HELLO), { debug: options, worker: { number: 1, count: 2 } }),
+    ).rejects.toThrow('A service runs in debug mode in one process, not in 2 workers');
+    await several.close();
   });
 });
 

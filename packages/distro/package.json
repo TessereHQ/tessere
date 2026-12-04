@@ -50,6 +50,7 @@
   },
   "devDependencies": {
     "@tessere/config": "^0",
+    "@tessere/debugger-dap": "^0",
     "@tessere/expression-javascript": "^0",
     "@tessere/expression-mustache": "^0",
     "@tessere/listener-http": "^0",

@@ -12,7 +12,7 @@ import { lineAndColumn, originOf, parseSql, SqlError } from './Sql';
 import type { Sql, Statement } from './Sql';
 import { fromPostgres, toPostgres, UnsafeNumberError } from './Values';
 
-export const TYPE = 'Postgres';
+export const TYPE = 'PostgresConnector';
 
 // The manifest's defaults.
 const DEFAULT_PORT = 5432;

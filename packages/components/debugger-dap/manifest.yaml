@@ -1,0 +1,12 @@
+# The component manifest of @tessere/debugger-dap (CORE-016). It provides no
+# types to scripts. Its service is the debug session a distribution names
+# under `debugger` (CORE-050), which `tessere-distro update` wires. It takes
+# the service's execution context, in which it keeps each execution's
+# current frame (EXC-006).
+types: {}
+
+services:
+  Debugger:
+    export: DebugAdapter
+    args: [$context]
+    debugger: true

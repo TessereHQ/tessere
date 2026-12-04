@@ -25,7 +25,9 @@ Its `Config` holds `address`, `proto` and `service`, which are required, `tls` (
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011).
+The connector reports no debug points of its own (DBG-011): its calls are reported by the code that makes them, a workflow's `ConnectorStep` (WF-040) and an agent's tools, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) gives connectors, so that it has them without code of its own. Each call runs in a frame named after the connector as scripts write it, such as `GrpcConnector(orders)`, which its `getType()` gives, with a point before the operation, `call`, exposing the `request`, and one after it, `response`, exposing the `response`, or the `error` of a call that failed. A script's `GrpcConnector`, of kind `connector`, takes no breakpoint: one on the step that calls it pauses before the step, and step into goes to the call. The connector masks nothing in what the points expose, since its manifest marks nothing `sensitive` (WF-024); the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002).
+
+While an execution is paused at one of these points, the connector is not in the middle of an operation for it, since the points come before and after one: its channel to the server stays open, and the other executions call through it as usual.
 
 ## Telemetry
 
@@ -36,4 +38,4 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 ## Status
 
-Implemented as above. The connector is tested against a server of the test's own, a `GrpcServer` of `@tessere/grpc` on a free port: its settings and their checks; a call with its request message and metadata, and the response's; the empty message; the trace, the span and the duration; statuses other than `OK` as answers, with their messages and trailers; the statuses of a call that got no answer, from the server too; deadlines, the connector's and a step's; retries, and the methods it never tries again; each request it refuses before anything is sent; a response it can't read; connecting with and without `verify`; TLS and mutual TLS; and closing. The runtime runs it end to end in [`packages/qa`](../../qa/src/Grpc.test.ts), against a gRPC listener (NFR-019). Not yet done: debug points and health, and what the [proposal's open questions](../../../docs/proposals/grpc.md#21-open-questions) leave open, such as streaming methods.
+Implemented as above. The connector is tested against a server of the test's own, a `GrpcServer` of `@tessere/grpc` on a free port: its settings and their checks; a call with its request message and metadata, and the response's; the empty message; the trace, the span and the duration; statuses other than `OK` as answers, with their messages and trailers; the statuses of a call that got no answer, from the server too; deadlines, the connector's and a step's; retries, and the methods it never tries again; each request it refuses before anything is sent; a response it can't read; connecting with and without `verify`; TLS and mutual TLS; and closing. The runtime runs it end to end in [`packages/qa`](../../qa/src/Grpc.test.ts), against a gRPC listener (NFR-019). Not yet done: health, and what the [proposal's open questions](../../../docs/proposals/grpc.md#21-open-questions) leave open, such as streaming methods.

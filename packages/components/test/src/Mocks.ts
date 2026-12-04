@@ -1,9 +1,10 @@
-import { DomainError, WorkflowParamsError } from '@tessere/core';
+import { DomainError, NOOP_DEBUGGER, SENSITIVE_MASK, WorkflowParamsError } from '@tessere/core';
 import type {
   Config,
   ConnectorRequest,
   ConnectorResponse,
   IConnector,
+  IDebugger,
   IExecutionContext,
   IResolver,
   IToolProvider,
@@ -18,9 +19,9 @@ import type {
 import type { IModel, ModelReply, ModelRequest, ToolCallPart } from '@tessere/agent';
 import { ValuesChecker } from '@tessere/manifest';
 import type { ManifestSchema, ManifestType } from '@tessere/manifest';
-import { checkValue } from '@tessere/schema';
+import { checkValue, redact } from '@tessere/schema';
 import type { TestFailure } from './Report';
-import { differences, isPlainObject, plainData, show } from './Values';
+import { differences, errorValue, isPlainObject, plainData, show } from './Values';
 
 /**
  * A definition of the script that a test replaces, by its id: it answers as
@@ -71,6 +72,31 @@ export class MockedError extends DomainError {
   }
 }
 
+/**
+ * Reports the point of a mock's answer (`answer`), in debug mode: at the call
+ * or the reply that answered, exposing what the mock was given and its
+ * `answer`, or the `error` a call gives, as the test writes it, where a
+ * breakpoint pauses; or, for a mock that couldn't answer, at the mock, as a
+ * failure, which pauses for Failures.
+ */
+async function reportAnswer(
+  debug: IDebugger,
+  source: SourceLocation | undefined,
+  given: Readonly<Record<string, unknown>>,
+  outcome: { answer: unknown } | { error: unknown },
+): Promise<void> {
+  if (!debug.enabled) {
+    return;
+  }
+  if ('answer' in outcome) {
+    await debug.point({ name: 'answer', source, values: { ...given, answer: outcome.answer } });
+  } else if (outcome.error instanceof MockedError) {
+    await debug.point({ name: 'answer', source, values: { ...given, error: errorValue(outcome.error) } });
+  } else {
+    await debug.point({ name: 'answer', source, values: given, error: outcome.error });
+  }
+}
+
 // A count, as a report says it.
 function times(count: number): string {
   return count === 1 ? '1 time' : `${count} times`;
@@ -95,6 +121,10 @@ class Counted {
 
   getId(): string | undefined {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   usedUp(): boolean {
@@ -181,6 +211,8 @@ export class ConnectorMock implements IConnector, IToolProvider, IMock {
   /**
    * @param tools The tools its system offers, if it offers any.
    * @param context The execution context, whose `config` its calls' expressions read.
+   * @param debug Reports its points in debug mode: when it is asked, at the
+   *   mock, and when it answers, at the call that answers.
    */
   constructor(
     private readonly id: string,
@@ -188,6 +220,7 @@ export class ConnectorMock implements IConnector, IToolProvider, IMock {
     private readonly calls: readonly ConnectorCall[] = [],
     private readonly context?: IExecutionContext,
     private readonly source?: SourceLocation,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {}
 
   getId(): string {
@@ -211,12 +244,24 @@ export class ConnectorMock implements IConnector, IToolProvider, IMock {
   }
 
   async do(request: ConnectorRequest): Promise<ConnectorResponse> {
+    const { debug } = this;
+    if (debug.enabled) {
+      await debug.point({ name: 'mock', source: this.source, values: { request } });
+    }
     const config = (this.context?.values().config ?? {}) as Config;
     const reasons: string[] = [];
     for (const [index, call] of this.calls.entries()) {
       const mismatch = await call.mismatch(request, config);
       if (mismatch === undefined) {
-        return this.checked(await call.answer(request, config), index, call.getId());
+        let response: ConnectorResponse;
+        try {
+          response = this.checked(await call.answer(request, config), index, call.getId());
+        } catch (error) {
+          await reportAnswer(debug, call.getSource(), { request }, { error });
+          throw error;
+        }
+        await reportAnswer(debug, call.getSource(), { request }, { answer: response });
+        return response;
       }
       reasons.push(`its ${callLabel(call.getId(), index)}: ${mismatch}`);
     }
@@ -225,7 +270,9 @@ export class ConnectorMock implements IConnector, IToolProvider, IMock {
         ? `No mock answers the call of @${this.id}, with the request ${show(request)}: mock it with Connector(@${this.id})`
         : `No call of the mock of @${this.id} answers the request ${show(request)}:\n${reasons.map((reason) => `- ${reason}`).join('\n')}`;
     this.unanswered.push({ message, source: this.source });
-    throw new MockError(message);
+    const error = new MockError(message);
+    await reportAnswer(debug, this.source, { request }, { error });
+    throw error;
   }
 
   listTools(): Promise<readonly ProvidedTool[]> {
@@ -355,13 +402,19 @@ export class WorkflowMockCall extends Counted {
 export class WorkflowMock implements IWorkflow, IMock {
   private readonly unanswered: TestFailure[] = [];
 
-  /** @param target The workflow or agent it replaces. */
+  /**
+   * @param target The workflow or agent it replaces.
+   * @param debug Reports its points in debug mode: when it is asked, at the
+   *   mock, and when it answers, at the call that answers, with what the
+   *   schemas of the definition it replaces mark `sensitive` masked (WF-024).
+   */
   constructor(
     private readonly id: string,
     private readonly target: IWorkflow,
     private readonly calls: readonly WorkflowMockCall[] = [],
     private readonly context?: IExecutionContext,
     private readonly source?: SourceLocation,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {}
 
   getId(): string {
@@ -378,11 +431,18 @@ export class WorkflowMock implements IWorkflow, IMock {
 
   async run(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowResult> {
     const { params: schema, result: resultSchema, formats } = this.getSignature();
+    const { debug } = this;
+    const shown = (params: unknown) => ({ params: redact(schema, params, { mask: SENSITIVE_MASK }) });
+    if (debug.enabled) {
+      await debug.point({ name: 'mock', source: this.source, values: shown(request) });
+    }
     let params = request;
     if (schema !== undefined) {
       const checked = checkValue(schema, request ?? {}, { formats, what: 'The parameters' });
       if (!checked.ok) {
-        throw new WorkflowParamsError(this.id, checked.problems);
+        const error = new WorkflowParamsError(this.id, checked.problems);
+        await reportAnswer(debug, this.source, shown(request), { error });
+        throw error;
       }
       params = checked.value as WorkflowRequest;
     }
@@ -394,24 +454,48 @@ export class WorkflowMock implements IWorkflow, IMock {
         reasons.push(`its ${callLabel(call.getId(), index)}: ${mismatch}`);
         continue;
       }
-      const result = await call.answer(params, values);
-      if (resultSchema === undefined) {
-        return result;
+      let result: WorkflowResult;
+      try {
+        result = await this.answered(call, index, params, values);
+      } catch (error) {
+        await reportAnswer(debug, call.getSource(), shown(params), { error });
+        throw error;
       }
-      const checked = checkValue(resultSchema, result, { formats, what: 'The result' });
-      if (!checked.ok) {
-        const message = `The result of the ${callLabel(call.getId(), index)} of the mock of @${this.id} doesn't match its Result: ${checked.problems.map(({ message: problem }) => problem).join('; ')}`;
-        this.unanswered.push({ message, source: this.source });
-        throw new MockError(message);
-      }
-      return checked.value;
+      await reportAnswer(debug, call.getSource(), shown(params), {
+        answer: redact(resultSchema, result, { mask: SENSITIVE_MASK }),
+      });
+      return result;
     }
     const message =
       this.calls.length === 0
         ? `The mock of @${this.id} answers no call, but was called with ${show(params)}`
         : `No call of the mock of @${this.id} answers the params ${show(params)}:\n${reasons.map((reason) => `- ${reason}`).join('\n')}`;
     this.unanswered.push({ message, source: this.source });
-    throw new MockError(message);
+    const error = new MockError(message);
+    await reportAnswer(debug, this.source, shown(params), { error });
+    throw error;
+  }
+
+  // The result of a call that answers, checked against the Result of the
+  // definition the mock replaces.
+  private async answered(
+    call: WorkflowMockCall,
+    index: number,
+    params: WorkflowRequest | undefined,
+    config: Config,
+  ): Promise<WorkflowResult> {
+    const { result: resultSchema, formats } = this.getSignature();
+    const result = await call.answer(params, config);
+    if (resultSchema === undefined) {
+      return result;
+    }
+    const checked = checkValue(resultSchema, result, { formats, what: 'The result' });
+    if (!checked.ok) {
+      const message = `The result of the ${callLabel(call.getId(), index)} of the mock of @${this.id} doesn't match its Result: ${checked.problems.map(({ message: problem }) => problem).join('; ')}`;
+      this.unanswered.push({ message, source: this.source });
+      throw new MockError(message);
+    }
+    return checked.value;
   }
 
   verify(): TestFailure[] {
@@ -456,9 +540,7 @@ export class ModelMockReply {
     if (this.condition === undefined) {
       return true;
     }
-    const { instructions, messages, tools, output } = request;
-    const copy = plainData({ instructions, messages, tools, output });
-    return (await this.condition.resolve({ config, request: copy })) === true;
+    return (await this.condition.resolve({ config, request: asked(request) })) === true;
   }
 
   /** The reply, as a model gives it, its calls with ids made of the model's id, the turn and their place. */
@@ -488,11 +570,16 @@ export class ModelMock implements IModel, IMock {
   private asked = 0;
   private readonly unanswered: TestFailure[] = [];
 
+  /**
+   * @param debug Reports its points in debug mode: when it is asked, at the
+   *   mock, and when it replies, at the reply.
+   */
   constructor(
     private readonly id: string,
     private readonly replies: readonly ModelMockReply[] = [],
     private readonly context?: IExecutionContext,
     private readonly source?: SourceLocation,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {}
 
   getId(): string {
@@ -500,6 +587,12 @@ export class ModelMock implements IModel, IMock {
   }
 
   async generate(request: ModelRequest): Promise<ModelReply> {
+    const { debug } = this;
+    // What the model is asked, as data, as a reply's condition reads it.
+    const given = debug.enabled ? { request: asked(request) } : {};
+    if (debug.enabled) {
+      await debug.point({ name: 'mock', source: this.source, values: given });
+    }
     const turn = this.asked + 1;
     const reply = this.replies[this.asked];
     if (reply === undefined) {
@@ -508,7 +601,9 @@ export class ModelMock implements IModel, IMock {
           ? `No mock replies for the model @${this.id}: mock it with Model(@${this.id})`
           : `The model @${this.id} was asked ${times(turn)}, but its mock has ${this.replies.length === 1 ? '1 reply' : `${this.replies.length} replies`}`;
       this.unanswered.push({ message, source: this.source });
-      throw new MockError(message);
+      const error = new MockError(message);
+      await reportAnswer(debug, this.source, given, { error });
+      throw error;
     }
     this.asked = turn;
     const config = (this.context?.values().config ?? {}) as Config;
@@ -516,13 +611,16 @@ export class ModelMock implements IModel, IMock {
       const label = reply.getId() === undefined ? `reply ${turn}` : `reply '${reply.getId() ?? ''}'`;
       const message = `The condition of the ${label} of the mock of @${this.id} gave false for what the model was asked`;
       this.unanswered.push({ message, source: reply.getSource() ?? this.source });
-      throw new MockError(message);
+      const error = new MockError(message);
+      await reportAnswer(debug, reply.getSource() ?? this.source, given, { error });
+      throw error;
     }
-    const given = reply.reply(this.id, turn);
-    if (given.message.text !== '') {
-      request.onText?.(given.message.text);
+    const answer = reply.reply(this.id, turn);
+    await reportAnswer(debug, reply.getSource() ?? this.source, given, { answer });
+    if (answer.message.text !== '') {
+      request.onText?.(answer.message.text);
     }
-    return given;
+    return answer;
   }
 
   verify(): TestFailure[] {
@@ -537,6 +635,13 @@ export class ModelMock implements IModel, IMock {
       },
     ];
   }
+}
+
+// What a model is asked, as data: an expression's values are read-only, and
+// the request's messages are the asker's own.
+function asked(request: ModelRequest): unknown {
+  const { instructions, messages, tools, output } = request;
+  return plainData({ instructions, messages, tools, output });
 }
 
 /** The mocks of a test or a test file: the script type `TestSuite/Mocks`. */

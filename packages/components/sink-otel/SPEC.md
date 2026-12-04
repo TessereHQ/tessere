@@ -45,7 +45,11 @@ The sink batches as OpenTelemetry's own batch processor for logs does, and reads
 
 The runtime flushes the engine after the other shared services, the logger among them, so that the sink's last batch is exported before the engine stops (FW-017).
 
-## 4. Unit tests
+## 4. Debugging
+
+The sink reports no debug points (DBG-011): it delivers the records of the app log, and takes no part in an execution's flow, so a script's `OpenTelemetrySink`, of kind `sink`, takes no breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). In debug mode, the debug session writes the records that the app log writes to the debug console, from the level the debugger asks for (DBG-017), and the sink gets them as before, since the session is one more subscriber to events (CORE-041). While an execution is paused, the sink goes on exporting the records of the others, in its batches.
+
+## 5. Unit tests
 
 The sink is tested with an engine of the tests' own, which keeps what it is given to export, for its delivery, and once through the real engine, to a receiver of the test's own that speaks OTLP over HTTP (NFR-017).
 

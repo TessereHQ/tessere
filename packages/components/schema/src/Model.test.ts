@@ -122,6 +122,27 @@ describe('redact', () => {
     ).toEqual({ user: 'ada', cards: [{}], keys: {}, other: 1 });
   });
 
+  it('masks the values a schema marks sensitive, at any depth, when given a mask', () => {
+    const mask = { mask: '‹sensitive›' };
+    expect(
+      redact(
+        login,
+        { user: 'ada', password: 'hunter2', cards: [{ number: '4111' }], tokens: ['t1', 't2'], keys: { a: 'k1' } },
+        mask,
+      ),
+    ).toEqual({
+      user: 'ada',
+      password: '‹sensitive›',
+      cards: [{ number: '‹sensitive›' }],
+      tokens: ['‹sensitive›', '‹sensitive›'],
+      keys: { a: '‹sensitive›' },
+    });
+    expect(redact({ type: 'string', sensitive: true }, 'secret', mask)).toBe('‹sensitive›');
+    // A value that isn't there isn't masked.
+    expect(redact({ type: 'string', sensitive: true }, undefined, mask)).toBeUndefined();
+    expect(redact(login, { user: 'ada' }, mask)).toEqual({ user: 'ada' });
+  });
+
   it('gives undefined for a value that is sensitive as a whole, and the value without a schema', () => {
     expect(redact({ type: 'string', sensitive: true }, 'secret')).toBeUndefined();
     expect(redact(undefined, { a: 1 })).toEqual({ a: 1 });

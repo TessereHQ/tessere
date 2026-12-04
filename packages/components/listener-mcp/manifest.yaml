@@ -189,7 +189,7 @@ types:
           isError: { type: boolean }
         additionalProperties: false
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry]
+      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry, $debug]
       calls:
         - method: setTools
           args: [Tools]
@@ -204,7 +204,7 @@ types:
         id: { reference: workflow }
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params, Progress]
+          args: [$id, $target, description, params, Progress, $source]
       # And Agent means the call of an agent.
       Agent:
         kind: call
@@ -215,7 +215,7 @@ types:
         id: { reference: agent }
         schema: { $ref: '#/$defs/tool' }
         construct:
-          args: [$id, $target, description, params, Progress]
+          args: [$id, $target, description, params, Progress, $source]
 
       Progress:
         kind: stream

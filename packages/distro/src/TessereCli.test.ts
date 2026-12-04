@@ -1,12 +1,15 @@
 import cluster from 'node:cluster';
 import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { request } from 'node:http';
-import { createServer } from 'node:net';
+import { connect, createServer } from 'node:net';
+import type { Socket } from 'node:net';
 import { tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { stripVTControlCharacters } from 'node:util';
 import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
+import { encode, MessageReader } from '@tessere/debugger-dap';
+import type { Response as DapResponse } from '@tessere/debugger-dap';
 import type { Distribution } from '@tessere/runtime';
 import { main } from './TessereCli';
 
@@ -180,7 +183,7 @@ describe('the tessere command', () => {
     const help = output.results.join('\n');
     expect(help).toContain('@tessere/test-distribution version 0.0.0');
     expect(help).toContain('tessere <command> [arguments] [options]');
-    for (const command of ['validate', 'run', 'bundle', 'test', '--version', '--help']) {
+    for (const command of ['validate', 'run', 'debug', 'bundle', 'test', '--version', '--help']) {
       expect(help).toContain(command);
     }
     expect(output.errors).toEqual([]);
@@ -339,6 +342,214 @@ describe('the tessere command', () => {
 
 // A route that answers with the worker that handled the request, and the
 // process it runs in, on the port PORT gives.
+// A debugger of the test's own, which speaks the Debug Adapter Protocol to
+// the debug session of `tessere debug`.
+class Debugger {
+  private seq = 0;
+  private readonly reader = new MessageReader();
+  private readonly waiting = new Map<number, (response: DapResponse) => void>();
+  private readonly unread: { name: string; body: Record<string, unknown> }[] = [];
+  private readonly listening: { name: string; resolve: (body: Record<string, unknown>) => void }[] = [];
+
+  private constructor(private readonly socket: Socket) {
+    socket.on('data', (chunk: Buffer) => {
+      for (const message of this.reader.push(chunk)) {
+        if (message.type === 'response') {
+          this.waiting.get(message.request_seq)?.(message);
+        } else if (message.type === 'event') {
+          const event = { name: message.event, body: (message.body ?? {}) as Record<string, unknown> };
+          const index = this.listening.findIndex(({ name }) => name === event.name);
+          const [listener] = index === -1 ? [] : this.listening.splice(index, 1);
+          if (listener === undefined) {
+            this.unread.push(event);
+          } else {
+            listener.resolve(event.body);
+          }
+        }
+      }
+    });
+  }
+
+  /** The body of the next event of a name, of those not read yet. */
+  event(name: string): Promise<Record<string, unknown>> {
+    const index = this.unread.findIndex((event) => event.name === name);
+    const [event] = index === -1 ? [] : this.unread.splice(index, 1);
+    if (event !== undefined) {
+      return Promise.resolve(event.body);
+    }
+    return new Promise((resolve) => this.listening.push({ name, resolve }));
+  }
+
+  // Connects once the session listens, which it does once the service is built.
+  static async attach(port: number): Promise<Debugger> {
+    for (let attempt = 1; ; attempt += 1) {
+      try {
+        return await new Promise<Debugger>((resolve, reject) => {
+          const socket = connect(port, '127.0.0.1', () => {
+            resolve(new Debugger(socket));
+          });
+          socket.once('error', reject);
+        });
+      } catch (error) {
+        if (attempt === 250) {
+          throw error;
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20));
+      }
+    }
+  }
+
+  request(command: string, args: unknown = {}): Promise<DapResponse> {
+    const seq = ++this.seq;
+    return new Promise((resolve) => {
+      this.waiting.set(seq, resolve);
+      this.socket.write(encode({ seq, type: 'request', command, arguments: args }));
+    });
+  }
+
+  close(): void {
+    this.socket.destroy();
+  }
+}
+
+describe('tessere debug (CLI-005)', () => {
+  function greet(port: number): Promise<Response> {
+    return fetch(`http://127.0.0.1:${String(port)}/hello`, {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({ name: 'Ada' }),
+    });
+  }
+
+  // Starts `tessere debug` on HELLO, with the service's port and the debug
+  // session's free, and the environment it is given.
+  async function debug(args: string[], env: Record<string, string> = {}) {
+    const dir = await writeProject({ 'index.tess': HELLO });
+    const port = await freePort();
+    const debugPort = await freePort();
+    Object.assign(process.env, { PORT: String(port), ...env });
+    const state = { ended: false };
+    const running = main(distribution, [
+      'debug',
+      '--script',
+      join(dir, 'index.tess'),
+      '--debug-port',
+      String(debugPort),
+      ...args,
+    ]);
+    void running.finally(() => {
+      state.ended = true;
+    });
+    // Once the service answers, its listeners have started.
+    const started = async () => {
+      await until(
+        async () =>
+          state.ended ||
+          (await greet(port).then(
+            () => true,
+            () => false,
+          )),
+      );
+      if (state.ended) {
+        throw new Error(`The service did not start: ${output.errors.join('\n')}`);
+      }
+    };
+    return { port, debugPort, running, started };
+  }
+
+  it('waits for a debugger to set its breakpoints before its listeners start, and stops when the debugger stops it', async () => {
+    const { port, debugPort, running, started } = await debug([]);
+    const client = await Debugger.attach(debugPort);
+    expect((await client.request('initialize', { adapterID: 'tessere' })).success).toBe(true);
+    expect((await client.request('launch')).success).toBe(true);
+    // Nothing answers on the service's port until the debugger is ready.
+    await expect(greet(port)).rejects.toThrow();
+    expect((await client.request('configurationDone')).success).toBe(true);
+    await started();
+    expect(await (await greet(port)).json()).toEqual({ message: 'Hello, Ada!' });
+    // A debugger that launched the service stops it when it leaves.
+    await client.request('disconnect');
+    expect(await running).toBe(0);
+    expect(output.logs.join('')).toContain('The debugger stopped the service');
+    client.close();
+  });
+
+  it('stops while it waits for a debugger, on a signal or when the debugger ends it', async () => {
+    const signalled = await debug([]);
+    // The session listens once the service is built.
+    (await Debugger.attach(signalled.debugPort)).close();
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await signalled.running).toBe(0);
+    expect(output.logs.join('')).toContain('Received SIGTERM, stopping');
+
+    const ended = await debug([]);
+    const client = await Debugger.attach(ended.debugPort);
+    await client.request('initialize');
+    await client.request('launch');
+    await client.request('disconnect');
+    expect(await ended.running).toBe(0);
+    expect(output.logs.join('')).toContain('The debugger stopped the service');
+    await expect(greet(ended.port)).rejects.toThrow();
+    client.close();
+  });
+
+  it('starts at once with --no-wait, in one process whatever TESSERE_WORKERS says, and runs until a signal', async () => {
+    const { port, running, started } = await debug(['--no-wait'], { TESSERE_WORKERS: '4' });
+    await started();
+    expect(await (await greet(port)).json()).toEqual({ message: 'Hello, Ada!' });
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+    const logs = output.logs.join('');
+    expect(logs).toContain('tessere debug runs the service in one process, whatever TESSERE_WORKERS says');
+    expect(logs).toContain('Received SIGTERM, stopping');
+  });
+
+  it('gives the debug session the token of TESSERE_DEBUG_TOKEN, which a debugger must give (DBG-018)', async () => {
+    const { debugPort, running, started } = await debug(['--no-wait'], { TESSERE_DEBUG_TOKEN: 'letmein' });
+    await started();
+    const refused = await Debugger.attach(debugPort);
+    await refused.request('initialize');
+    expect(await refused.request('attach')).toMatchObject({
+      success: false,
+      message: expect.stringContaining('The debug session needs a token') as unknown,
+    });
+    refused.close();
+    const admitted = await Debugger.attach(debugPort);
+    await admitted.request('initialize');
+    expect((await admitted.request('attach', { token: 'letmein' })).success).toBe(true);
+    admitted.close();
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+  });
+
+  it("warns in the system log when the session listens on an address that isn't a loopback one, without a token", async () => {
+    const written: string[] = [];
+    jest.spyOn(process.stdout, 'write').mockImplementation((chunk: unknown, ...rest: unknown[]) => {
+      written.push(text([chunk]));
+      const done = rest.find((arg) => typeof arg === 'function') as (() => void) | undefined;
+      done?.();
+      return true;
+    });
+    const { running, started } = await debug(['--no-wait', '--debug-host', '0.0.0.0'], { LOG_LEVEL: 'warn' });
+    await started();
+    process.emit('SIGTERM', 'SIGTERM');
+    expect(await running).toBe(0);
+    expect(written.join('')).toContain(
+      "The debug session listens on 0.0.0.0, which isn't a loopback address, without a token",
+    );
+  });
+
+  it('refuses a debug port that is not a port, and a script with errors', async () => {
+    const dir = await writeProject({ 'index.tess': HELLO, 'broken.tess': BROKEN });
+    expect(await main(distribution, ['debug', '--script', join(dir, 'index.tess'), '--debug-port', '99999'])).toBe(1);
+    expect(output.errors).toEqual(["--debug-port must be a port, a whole number from 0 to 65535, not '99999'"]);
+    expect(
+      await main(distribution, ['debug', '--script', join(dir, 'broken.tess'), '--no-wait', '--debug-port', '0']),
+    ).toBe(1);
+    expect(output.errors.join('\n')).toContain('Nonsense');
+  });
+});
+
 const WHO = `Project
   title = "Who"
 
@@ -829,5 +1040,80 @@ describe('tessere components (CLI-003)', () => {
       engines: { js: { package: '@tessere/expression-javascript', scan: 'code' } },
     });
     expect(output.errors).toEqual([]);
+  });
+});
+
+describe('tessere test --debug (TEST-014)', () => {
+  it('runs the tests once a debugger has set its breakpoints, each on a thread of its own, pausing at them', async () => {
+    const dir = await writeProject({ 'index.tess': HELLO, 'index.test.tess': TESTS });
+    const debugPort = await freePort();
+    const running = main(distribution, ['test', '--path', dir, '--debug', '--debug-port', String(debugPort)]);
+    const client = await Debugger.attach(debugPort);
+    await client.request('initialize', { adapterID: 'tessere' });
+    await client.request('launch');
+    // The test, Test(ada), is on line 4 of its file, and the workflow's step
+    // on line 31 of its script.
+    const tests = await client.request('setBreakpoints', {
+      source: { path: join(dir, 'index.test.tess') },
+      breakpoints: [{ line: 4 }],
+    });
+    expect(tests.body).toEqual({ breakpoints: [{ id: 1, verified: true, line: 4 }] });
+    const script = await client.request('setBreakpoints', {
+      source: { path: join(dir, 'index.tess') },
+      breakpoints: [{ line: 31 }],
+    });
+    expect(script.body).toEqual({ breakpoints: [{ id: 2, verified: true, line: 31 }] });
+    await client.request('configurationDone');
+    const atTest = await client.event('stopped');
+    expect(atTest).toMatchObject({ reason: 'breakpoint', hitBreakpointIds: [1] });
+    expect((await client.request('threads')).body).toEqual({ threads: [{ id: atTest.threadId, name: 'Test(ada)' }] });
+    await client.request('continue', { threadId: atTest.threadId });
+    // The step its call runs pauses on the test's thread, in its frame.
+    const atStep = await client.event('stopped');
+    expect(atStep).toMatchObject({ reason: 'breakpoint', threadId: atTest.threadId, hitBreakpointIds: [2] });
+    const trace = await client.request('stackTrace', { threadId: atStep.threadId });
+    expect((trace.body as { stackFrames: { name: string }[] }).stackFrames.map(({ name }) => name)).toEqual([
+      'Workflow(greet)',
+      'Test(ada)',
+    ]);
+    await client.request('continue', { threadId: atStep.threadId });
+    expect(await running).toBe(0);
+    expect(output.results.join('\n')).toContain('ada');
+    // The session ends with the run.
+    expect(await client.event('terminated')).toEqual({});
+    client.close();
+  });
+
+  it('ends the run when the debugger ends it, and fails, naming the tests that did not run', async () => {
+    const dir = await writeProject({
+      'index.tess': HELLO,
+      'index.test.tess': `${TESTS}
+  Test(grace)
+    Workflow(@greet)
+      params
+        name = "Grace"
+`,
+    });
+    const debugPort = await freePort();
+    const running = main(distribution, ['test', '--path', dir, '--debug', '--debug-port', String(debugPort)]);
+    const client = await Debugger.attach(debugPort);
+    await client.request('initialize');
+    await client.request('launch');
+    await client.request('setBreakpoints', {
+      source: { path: join(dir, 'index.test.tess') },
+      breakpoints: [{ line: 4 }],
+    });
+    await client.request('configurationDone');
+    await client.event('stopped');
+    await client.request('terminate');
+    expect(await running).toBe(1);
+    expect(output.results.join('\n')).toContain('Not run: the debugger ended the tests');
+    client.close();
+  });
+
+  it('refuses a debug port that is not a port', async () => {
+    const dir = await writeProject({ 'index.tess': HELLO, 'index.test.tess': TESTS });
+    expect(await main(distribution, ['test', '--path', dir, '--debug', '--debug-port', 'x'])).toBe(1);
+    expect(output.errors).toEqual(["--debug-port must be a port, a whole number from 0 to 65535, not 'x'"]);
   });
 });

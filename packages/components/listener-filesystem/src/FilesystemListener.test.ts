@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import type {
   ExecutionStarter,
   ExecutionValues,
+  IDebugger,
   IEventEmitter,
   ILogger,
   IResolver,
@@ -14,7 +15,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { FilesystemListener } from './FilesystemListener';
 import type { FileValue, FilesystemListenerConfig } from './FilesystemListener';
 import { Watcher } from './Watcher';
@@ -220,6 +221,7 @@ function listenerOf(
     config?: Partial<FilesystemListenerConfig>;
     session?: IResolver;
     telemetry?: ITelemetry;
+    debug?: IDebugger;
   } = {},
 ) {
   const logs = new Logs();
@@ -234,6 +236,7 @@ function listenerOf(
     logs,
     events,
     options.telemetry,
+    options.debug,
     fileWatcher.factory,
   );
   listener.setWatchers(watchers);
@@ -799,5 +802,80 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     await flush();
     expect(telemetry.spans[0]?.failure).toEqual({ type: 'TypeError', message: 'not a function' });
     expect(telemetry.spans[0]?.attributes['tessere.outcome']).toBe('failed');
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  const change = { event: 'created', path: 'inbox/a.json', time: '2026-11-24T10:00:01.000Z' };
+
+  function debugged(recording: RecordingDebugger, params: IResolver = fromFile) {
+    const watcher = new Watcher(
+      'orders',
+      undefined,
+      ['inbox/*.json'],
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      new WorkflowCall('import-order', params, at(4)),
+      undefined,
+      at(3),
+    );
+    return listenerOf([watcher], { debug: recording.handle('FilesystemListener', 'inbox') }).listener;
+  }
+
+  it('runs each change in a frame at its watcher, with a point at the change and at its call', async () => {
+    const recording = new RecordingDebugger();
+    await debugged(recording).inject(contextOf(resolverOf().resolve).context, change);
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Watcher(orders)', source: at(3), parent: undefined, threadName: 'created inbox/a.json' },
+    ]);
+    const file = {
+      watcher: 'orders',
+      event: 'created',
+      path: 'inbox/a.json',
+      name: 'a.json',
+      dir: 'inbox',
+      ext: '.json',
+      time: '2026-11-24T10:00:01.000Z',
+    };
+    expect(recording.points.map(({ name, source, values }) => ({ name, source, values }))).toEqual([
+      { name: 'event', source: at(3), values: { file } },
+      {
+        name: 'call',
+        source: at(4),
+        values: { file, session: { id: 's1' }, params: { path: 'inbox/a.json', name: 'a.json' } },
+      },
+    ]);
+  });
+
+  it('reports a failure at the call whose parameters can not be mapped, or are rejected', async () => {
+    const recording = new RecordingDebugger();
+    const unmapped = new Error('No such name');
+    await debugged(recording, { resolve: () => Promise.reject(unmapped) }).inject(
+      contextOf(resolverOf().resolve).context,
+      change,
+    );
+    const rejected = new WorkflowParamsError('import-order', []);
+    await debugged(recording).inject(contextOf(resolverOf(() => Promise.reject(rejected)).resolve).context, change);
+
+    expect(recording.trace()).toEqual([
+      'event Watcher(orders)',
+      'failure Watcher(orders)',
+      'event Watcher(orders)',
+      'call Watcher(orders)',
+      'failure Watcher(orders)',
+    ]);
+    const [mapping, rejection] = recording.named('failure');
+    expect(mapping).toMatchObject({ source: at(4), error: unmapped });
+    expect(rejection).toMatchObject({ source: at(4), error: rejected, values: { params: { name: 'a.json' } } });
+  });
+
+  it('reports nothing while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    await debugged(recording).inject(contextOf(resolverOf().resolve).context, change);
+    expect(recording.points).toEqual([]);
   });
 });

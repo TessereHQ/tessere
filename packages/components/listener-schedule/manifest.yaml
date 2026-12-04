@@ -140,7 +140,7 @@ types:
           result: {}
         additionalProperties: false
     construct:
-      args: [$id, description, enabled, Config, Session, '@Logger', $events, $telemetry]
+      args: [$id, description, enabled, Config, Session, '@Logger', $events, $telemetry, $debug]
       calls:
         - method: setSchedules
           args: [Schedules]
@@ -191,7 +191,7 @@ types:
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent] }
         construct:
-          args: [$id, description, cron, timezone, overlap, enabled, Workflow, Agent]
+          args: [$id, description, cron, timezone, overlap, enabled, Workflow, Agent, $source]
         types:
           # Its result is kept as workflow.
           Workflow:
@@ -215,7 +215,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, $source]
           # Its result is kept as agent.
           Agent:
             kind: call
@@ -238,4 +238,4 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, params]
+              args: [$id, params, $source]

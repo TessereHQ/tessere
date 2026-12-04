@@ -3,14 +3,15 @@
   "displayName": "Tessere",
   "version": "0.1.0",
   "private": true,
-  "description": "Errors as you type, syntax highlighting and editing support for Tessere scripts (.tess), checked against the distribution each project uses.",
+  "description": "Errors as you type, syntax highlighting, editing support and debugging for Tessere scripts (.tess), checked against the distribution each project uses.",
   "keywords": [
     "tessere",
     "tess",
     "dsl",
     "syntax",
     "highlighting",
-    "diagnostics"
+    "diagnostics",
+    "debugging"
   ],
   "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/vscode#readme",
   "bugs": {
@@ -52,6 +53,11 @@
       "description": "Scripts are checked from the files on a disk."
     }
   },
+  "activationEvents": [
+    "onDebugResolve:tessere",
+    "onDebugInitialConfigurations",
+    "onDebugDynamicConfigurations:tessere"
+  ],
   "contributes": {
     "languages": [
       {
@@ -140,6 +146,223 @@
         "command": "tessere.showOutput",
         "title": "Show Output",
         "category": "Tessere"
+      },
+      {
+        "command": "tessere.debugScript",
+        "title": "Debug Script",
+        "category": "Tessere",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "tessere.debugTests",
+        "title": "Debug Tests",
+        "category": "Tessere",
+        "icon": "$(debug-alt)"
+      }
+    ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "tessere.debugScript",
+          "when": "editorLangId == tessere && !(resourceFilename =~ /\\.test\\.tess$/)"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "tessere.debugScript",
+          "when": "resourceLangId == tessere && !(resourceFilename =~ /\\.test\\.tess$/)"
+        },
+        {
+          "command": "tessere.debugTests",
+          "when": "resourceFilename =~ /\\.test\\.tess$/"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "tessere.debugScript",
+          "when": "resourceExtname == .tess && !(resourceFilename =~ /\\.test\\.tess$/)",
+          "group": "tessere"
+        },
+        {
+          "command": "tessere.debugTests",
+          "when": "explorerResourceIsFolder || resourceFilename =~ /\\.test\\.tess$/",
+          "group": "tessere"
+        }
+      ]
+    },
+    "breakpoints": [
+      {
+        "language": "tessere"
+      }
+    ],
+    "debuggers": [
+      {
+        "type": "tessere",
+        "label": "Tessere",
+        "languages": [
+          "tessere"
+        ],
+        "configurationAttributes": {
+          "launch": {
+            "properties": {
+              "script": {
+                "type": "string",
+                "default": "${file}",
+                "markdownDescription": "The script to debug, which `tessere debug --script` runs, such as `${workspaceFolder}/index.tess`. With `test`, the script to check the tests against, as `tessere test --script` takes it."
+              },
+              "test": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "markdownDescription": "The tests to debug, with `tessere test --debug` in place of running `script`: a test file, such as `${workspaceFolder}/quote.test.tess`, or a folder, whose test files are found at any depth, such as `${workspaceFolder}`."
+              },
+              "only": {
+                "type": [
+                  "string",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "markdownDescription": "The tests, or the suites of tests, to debug, by their ids, as `tessere test --only` takes them, such as `[\"quotes-a-parcel\"]`."
+              },
+              "root": {
+                "type": "string",
+                "markdownDescription": "The script's project root, as `--root` gives it. The directory of the script by default."
+              },
+              "cwd": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "markdownDescription": "The command's working folder, whose `.env` it reads. The workspace folder by default."
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "markdownDescription": "Variables for the command, over VS Code's own and those of `envFile`. `null` unsets one."
+              },
+              "envFile": {
+                "type": "string",
+                "markdownDescription": "A file of variables for the command, as a `.env` file writes them, such as `${workspaceFolder}/.env.debug`."
+              },
+              "args": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "markdownDescription": "More arguments for `tessere debug`, such as `[\"--no-wait\"]`, which starts the listeners without waiting for the breakpoints, or for `tessere test`."
+              },
+              "logLevel": {
+                "type": "string",
+                "enum": [
+                  "trace",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  "fatal"
+                ],
+                "default": "info",
+                "markdownDescription": "The level from which the debug console shows the service's app log, `info` by default."
+              }
+            }
+          },
+          "attach": {
+            "properties": {
+              "host": {
+                "type": "string",
+                "default": "127.0.0.1",
+                "markdownDescription": "The address of the debug session, which `tessere debug --debug-host` sets."
+              },
+              "port": {
+                "type": "number",
+                "default": 4711,
+                "markdownDescription": "The port of the debug session, which `tessere debug --debug-port` sets."
+              },
+              "token": {
+                "type": "string",
+                "markdownDescription": "The token the session wants, the `TESSERE_DEBUG_TOKEN` of the service, best written as `${env:TESSERE_DEBUG_TOKEN}`."
+              },
+              "pathMappings": {
+                "type": "array",
+                "markdownDescription": "Where the scripts of this machine are where the service runs, such as in a container, for breakpoints and the call stack.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "localRoot",
+                    "remoteRoot"
+                  ],
+                  "properties": {
+                    "localRoot": {
+                      "type": "string",
+                      "markdownDescription": "A folder of this machine, such as `${workspaceFolder}`."
+                    },
+                    "remoteRoot": {
+                      "type": "string",
+                      "markdownDescription": "The same folder where the service runs, such as `/srv/app`."
+                    }
+                  }
+                }
+              },
+              "logLevel": {
+                "type": "string",
+                "enum": [
+                  "trace",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  "fatal"
+                ],
+                "default": "info",
+                "markdownDescription": "The level from which the debug console shows the service's app log, `info` by default."
+              }
+            }
+          }
+        },
+        "initialConfigurations": [
+          {
+            "type": "tessere",
+            "request": "launch",
+            "name": "Debug the script",
+            "script": "${file}"
+          }
+        ],
+        "configurationSnippets": [
+          {
+            "label": "Tessere: Debug a script",
+            "description": "Runs a script with tessere debug, and debugs it.",
+            "body": {
+              "type": "tessere",
+              "request": "launch",
+              "name": "Debug ${1:the script}",
+              "script": "^\"\\${workspaceFolder}/${2:index.tess}\""
+            }
+          },
+          {
+            "label": "Tessere: Debug tests",
+            "description": "Runs tests with tessere test --debug, and debugs them.",
+            "body": {
+              "type": "tessere",
+              "request": "launch",
+              "name": "Debug ${1:the tests}",
+              "test": "^\"\\${workspaceFolder}${2}\""
+            }
+          },
+          {
+            "label": "Tessere: Attach to a service",
+            "description": "Debugs a service that runs with tessere debug, such as in a container.",
+            "body": {
+              "type": "tessere",
+              "request": "attach",
+              "name": "Attach to ${1:the service}",
+              "port": 4711
+            }
+          }
+        ]
       }
     ]
   },

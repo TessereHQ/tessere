@@ -25,6 +25,9 @@
       "path": "../components/config"
     },
     {
+      "path": "../components/debugger-dap"
+    },
+    {
       "path": "../components/expression-javascript"
     },
     {

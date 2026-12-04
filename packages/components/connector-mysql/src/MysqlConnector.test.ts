@@ -728,7 +728,7 @@ describe('the connector', () => {
   it('describes itself, and closes once', async () => {
     const { connector, pool } = connectorOf();
     expect([connector.getType(), connector.getId(), connector.getDescription(), connector.getConfig()]).toEqual([
-      'MySQL',
+      'MysqlConnector',
       'shop',
       'The shop',
       expect.objectContaining(where),

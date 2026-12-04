@@ -24,7 +24,9 @@ Its `Config` holds the connection settings of `@tessere/amqp`, `brokers`, which 
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011).
+The connector reports no debug points of its own (DBG-011): its calls are reported by the code that makes them, a workflow's `ConnectorStep` (WF-040) and an agent's tools, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) gives connectors, so that it has them without code of its own. Each call runs in a frame named after the connector as scripts write it, such as `AmqpConnector(orders)`, which its `getType()` gives, with a point before the operation, `call`, exposing the `request`, and one after it, `response`, exposing the `response`, or the `error` of a call that failed. A script's `AmqpConnector`, of kind `connector`, takes no breakpoint: one on the step that calls it pauses before the step, and step into goes to the call. The connector masks nothing in what the points expose, since its manifest marks nothing `sensitive` (WF-024); the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002).
+
+While an execution is paused at one of these points, the connector is not in the middle of an operation for it, since the points come before and after one: its connection to the brokers stays open, and the other executions send through it as usual.
 
 ## Telemetry
 
@@ -35,4 +37,4 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 ## Status
 
-Implemented as above. The connector is tested with a stand-in for the producer of `@tessere/amqp`: its settings and their checks, connecting with and without `verify`, a message with its formats, properties and annotations, several messages, the trace in each, the duration and count of what it sent, each request it refuses before anything is sent, the codes of the broker's failures, other failures, and closing. The producer is tested against a broker of the test's own, which rhea serves ([`@tessere/amqp`](../amqp/SPEC.md)), and the runtime runs the connector end to end in [`packages/qa`](../../qa/src/Amqp.test.ts), on such a broker (NFR-019). Not yet done: debug points and health, and what the [proposal's open questions](../../../docs/proposals/amqp.md#23-open-questions) leave open, such as request and reply.
+Implemented as above. The connector is tested with a stand-in for the producer of `@tessere/amqp`: its settings and their checks, connecting with and without `verify`, a message with its formats, properties and annotations, several messages, the trace in each, the duration and count of what it sent, each request it refuses before anything is sent, the codes of the broker's failures, other failures, and closing. The producer is tested against a broker of the test's own, which rhea serves ([`@tessere/amqp`](../amqp/SPEC.md)), and the runtime runs the connector end to end in [`packages/qa`](../../qa/src/Amqp.test.ts), on such a broker (NFR-019). Not yet done: health, and what the [proposal's open questions](../../../docs/proposals/amqp.md#23-open-questions) leave open, such as request and reply.

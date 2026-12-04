@@ -2,6 +2,7 @@ import { AsyncLocalStorage } from 'node:async_hooks';
 import { describe, expect, it, jest } from '@jest/globals';
 import type {
   ExpressionContext,
+  IConnector,
   IEventEmitter,
   IResolver,
   ExecutionScope,
@@ -12,13 +13,21 @@ import type {
   ScopeKey,
   Session,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, LogLevel, PROGRESS, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import {
+  APP_LOG_LEVEL,
+  LogLevel,
+  PROGRESS,
+  RecordingDebugger,
+  RecordingTelemetry,
+  WorkflowParamsError,
+} from '@tessere/core';
 import type { Schema } from '@tessere/core';
 import type { IStep, IStepRunner, ParamsRule, StepContext, StepOutcome, WorkflowResultSpec } from '.';
 import {
   AssertStep,
   AssertStepError,
   BundleStep,
+  ConnectorStep,
   DataStep,
   DelayStep,
   DelayStepError,
@@ -2234,5 +2243,369 @@ describe('telemetry (OBS-003, OBS-004)', () => {
       ).run({}, {}),
     ).toBe(1);
     expect(events.names()).toEqual(['workflow.started', 'step.started', 'step.completed', 'workflow.completed']);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  function debugged(
+    steps: IStep[],
+    recording: RecordingDebugger,
+    options: { params?: Schema; result?: WorkflowResultSpec } = {},
+    id = 'order',
+  ): Workflow {
+    const params = options.params === undefined ? undefined : { schema: options.params };
+    return new Workflow(id, store, new Events(store), {
+      steps,
+      params,
+      result: options.result,
+      debug: recording.handle('Workflow', id),
+      source: at(10),
+    });
+  }
+
+  // A connector that answers with what it was asked, or fails.
+  const connector = (failure?: Error): IConnector => ({
+    getId: () => 'hello',
+    getDescription: () => undefined,
+    getType: () => 'HttpConnector',
+    getConfig: () => ({}),
+    do: (request: unknown) =>
+      failure === undefined ? Promise.resolve({ status: 200, body: request }) : Promise.reject(failure),
+  });
+
+  it('runs a workflow in a frame, with points at its start, before each step, and at its end', async () => {
+    const recording = new RecordingDebugger();
+    const order = debugged(
+      [
+        new DataStep(
+          'stock',
+          resolver(() => 3),
+          { source: at(14) },
+        ),
+        new DataStep(
+          'skipped',
+          resolver(() => 'never'),
+          { condition: resolver(() => false), source: at(16) },
+        ),
+        new DataStep(
+          'price',
+          resolver(({ state }) => (state as { stock: number }).stock * 4),
+          { source: at(18) },
+        ),
+      ],
+      recording,
+      { params: object({ sku: { type: 'string' } }) },
+    );
+    expect(await order.run({ sku: 'A1' }, {})).toBe(12);
+
+    expect(recording.frames.map(({ name, source, threadName }) => ({ name, source, threadName }))).toEqual([
+      { name: 'Workflow(order)', source: at(10), threadName: 'Workflow(order)' },
+    ]);
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'step Workflow(order)',
+      'step Workflow(order)',
+      'end Workflow(order)',
+    ]);
+    const [start, stock, skipped, price, end] = recording.points;
+    expect(start).toMatchObject({ source: at(10), values: { params: { sku: 'A1' } } });
+    expect(stock).toMatchObject({ source: at(14), values: { params: { sku: 'A1' }, state: {} } });
+    expect(stock?.note).toBeUndefined();
+    // A step that is skipped has its point too, which says so.
+    expect(skipped).toMatchObject({
+      source: at(16),
+      values: { state: { stock: 3 } },
+      note: 'skipped: its condition is false',
+    });
+    expect(price).toMatchObject({ source: at(18), values: { state: { stock: 3, skipped: null } } });
+    expect(end).toMatchObject({
+      values: { params: { sku: 'A1' }, state: { stock: 3, skipped: null, price: 12 }, result: 12 },
+    });
+    // No breakpoint pauses at the end, which reports no failure.
+    expect(end?.source).toBeUndefined();
+    expect(end?.error).toBeUndefined();
+  });
+
+  it('masks what the schemas mark sensitive in what its points expose (WF-024)', async () => {
+    const recording = new RecordingDebugger();
+    const login = debugged(
+      [
+        new DataStep(
+          'token',
+          resolver(() => ({ value: 't0ken', user: 'ada' })),
+          { result: { schema: object({ value: { type: 'string', sensitive: true }, user: { type: 'string' } }) } },
+        ),
+        new DataStep(
+          'done',
+          resolver(() => 'ok'),
+        ),
+      ],
+      recording,
+      {
+        params: object({ user: { type: 'string' }, password: { type: 'string', sensitive: true } }),
+        result: {
+          schema: object({ session: { type: 'string', sensitive: true } }),
+          resolver: resolver(() => ({ session: 's3cret' })),
+        },
+      },
+    );
+    await login.run({ user: 'ada', password: 'hunter2' }, {});
+
+    const params = { user: 'ada', password: '‹sensitive›' };
+    const token = { value: '‹sensitive›', user: 'ada' };
+    expect(recording.named('start')[0]?.values).toEqual({ params });
+    expect(recording.named('step')[1]?.values).toEqual({ params, state: { token } });
+    expect(recording.named('end')[0]?.values).toEqual({
+      params,
+      state: { token, done: 'ok' },
+      result: { session: '‹sensitive›' },
+    });
+  });
+
+  it('reports a failure once, at the innermost step that failed, and the end of the run with it', async () => {
+    const recording = new RecordingDebugger();
+    const failure = new TypeError('not a function');
+    const order = debugged(
+      [
+        new DataStep(
+          'first',
+          resolver(() => 1),
+          { source: at(12) },
+        ),
+        new BundleStep(
+          'bundle',
+          [
+            new DataStep(
+              'inner',
+              resolver(() => {
+                throw failure;
+              }),
+              { source: at(16) },
+            ),
+          ],
+          resolver(({ state }) => state),
+          { source: at(14) },
+        ),
+      ],
+      recording,
+    );
+    await expect(order.run({}, {})).rejects.toBe(failure);
+
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'step Workflow(order)',
+      'step BundleStep(bundle)',
+      'failure BundleStep(bundle)',
+      'end Workflow(order)',
+    ]);
+    expect(recording.named('failure')).toHaveLength(1);
+    expect(recording.named('failure')[0]).toMatchObject({
+      source: at(16),
+      error: failure,
+      values: { params: {}, state: { first: 1 } },
+    });
+    expect(recording.named('end')[0]).toMatchObject({ error: failure, values: { params: {}, state: { first: 1 } } });
+  });
+
+  it("reports a failure outside the steps, of the run's Result, at its end", async () => {
+    const recording = new RecordingDebugger();
+    const order = debugged(
+      [
+        new DataStep(
+          'a',
+          resolver(() => 'text'),
+        ),
+      ],
+      recording,
+      { result: { schema: { type: 'integer' } } },
+    );
+    await expect(order.run({}, {})).rejects.toBeInstanceOf(WorkflowResultError);
+    expect(recording.named('failure')).toEqual([]);
+    expect(recording.named('end')[0]?.error).toBeInstanceOf(WorkflowResultError);
+  });
+
+  it("runs a bundle's steps in its frame, and each of a concurrent bundle's on a thread of its own", async () => {
+    const recording = new RecordingDebugger();
+    const order = debugged(
+      [
+        new BundleStep(
+          'serial',
+          [
+            new DataStep(
+              'a',
+              resolver(() => 1),
+            ),
+          ],
+          resolver(() => 'serial'),
+          { source: at(12) },
+        ),
+        new BundleStep(
+          'rates',
+          [
+            new DataStep(
+              'eur',
+              resolver(() => 1),
+              { source: at(16) },
+            ),
+            new DataStep(
+              'usd',
+              resolver(() => 2),
+              { source: at(18) },
+            ),
+          ],
+          resolver(() => 'rates'),
+          { concurrent: true, source: at(14) },
+        ),
+      ],
+      recording,
+    );
+    expect(await order.run({}, {})).toBe('rates');
+
+    expect(recording.frames.map(({ name, threadName, parent }) => [name, threadName, parent?.name])).toEqual([
+      ['Workflow(order)', 'Workflow(order)', undefined],
+      ['BundleStep(serial)', 'Workflow(order)', 'Workflow(order)'],
+      ['BundleStep(rates)', 'Workflow(order)', 'Workflow(order)'],
+      ['DataStep(eur)', 'Workflow(order) › DataStep(eur)', 'BundleStep(rates)'],
+      ['DataStep(usd)', 'Workflow(order) › DataStep(usd)', 'BundleStep(rates)'],
+    ]);
+    expect(recording.frames[1]).toMatchObject({ source: at(12), concurrent: false });
+    expect(recording.frames[3]).toMatchObject({ source: at(16), concurrent: true });
+    const threadAt = (line: number) => recording.points.find((point) => point.source?.line === line)?.threadId;
+    const run = recording.frames[0]?.threadId;
+    expect(new Set([run, threadAt(16), threadAt(18)]).size).toBe(3);
+    expect(threadAt(12)).toBe(run);
+  });
+
+  it('runs a workflow that a step calls in a frame held by the frame of the step', async () => {
+    const recording = new RecordingDebugger();
+    const inner = debugged(
+      [
+        new DataStep(
+          'greeting',
+          resolver(() => 'Hello'),
+        ),
+      ],
+      recording,
+      {},
+      'inner',
+    );
+    await debugged([new WorkflowStep('call', inner, { source: at(12) })], recording).run({}, {});
+
+    const [outer, called] = recording.frames;
+    expect(called).toMatchObject({ name: 'Workflow(inner)', parent: outer, threadId: outer?.threadId });
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'start Workflow(inner)',
+      'step Workflow(inner)',
+      'end Workflow(inner)',
+      'end Workflow(order)',
+    ]);
+  });
+
+  it('calls a connector in a frame of its own, at the step, with its request and its response (WF-040)', async () => {
+    const recording = new RecordingDebugger();
+    const order = debugged(
+      [new ConnectorStep('call', connector(), { options: resolver(() => ({ path: '/hi' })), source: at(12) })],
+      recording,
+    );
+    expect(await order.run({}, {})).toEqual({ status: 200, body: { path: '/hi' } });
+
+    const [run, call] = recording.frames;
+    expect(call).toMatchObject({ name: 'HttpConnector(hello)', source: at(12), parent: run });
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'call HttpConnector(hello)',
+      'response HttpConnector(hello)',
+      'end Workflow(order)',
+    ]);
+    // A breakpoint on the step pauses before it; the call's points are reached by stepping.
+    expect(recording.named('call')[0]).toMatchObject({ values: { request: { path: '/hi' } } });
+    expect(recording.named('call')[0]?.source).toBeUndefined();
+    expect(recording.named('response')[0]?.values).toEqual({ response: { status: 200, body: { path: '/hi' } } });
+  });
+
+  it("reports the error of a connector's call that failed, and the step's failure after it", async () => {
+    const recording = new RecordingDebugger();
+    const failure = new Error('refused');
+    await expect(
+      debugged([new ConnectorStep('call', connector(failure), { source: at(12) })], recording).run({}, {}),
+    ).rejects.toBe(failure);
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'call HttpConnector(hello)',
+      'response HttpConnector(hello)',
+      'failure Workflow(order)',
+      'end Workflow(order)',
+    ]);
+    expect(recording.named('response')[0]).toMatchObject({ values: {}, error: failure });
+    expect(recording.named('failure')[0]).toMatchObject({ source: at(12), error: failure });
+  });
+
+  it('calls a connector without reporting anything when no runner is given', async () => {
+    const step = new ConnectorStep('call', connector());
+    expect(await step.run({ config: {}, params: {}, state: {} })).toEqual({
+      kind: 'value',
+      value: { status: 200, body: {} },
+    });
+  });
+
+  it('pauses an execution at a point, while the others go on', async () => {
+    const recording = new RecordingDebugger();
+    const greet = debugged(
+      [
+        new DataStep(
+          'hello',
+          resolver(({ params }) => `Hello, ${(params as { name: string }).name}`),
+          { source: at(12) },
+        ),
+      ],
+      recording,
+      { params: object({ name: { type: 'string' } }) },
+    );
+    recording.pauseAt(
+      (point) => point.name === 'step' && (point.values.params as { name?: string } | undefined)?.name === 'Ada',
+    );
+    const ada = greet.run({ name: 'Ada' }, {});
+    const bob = greet.run({ name: 'Bob' }, {});
+    const paused = await recording.nextPause();
+    expect(await bob).toBe('Hello, Bob');
+    expect(paused.source).toEqual(at(12));
+    recording.resume(paused);
+    expect(await ada).toBe('Hello, Ada');
+  });
+
+  it('builds nothing for its points while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    const order = debugged(
+      [
+        new DataStep(
+          'a',
+          resolver(() => 1),
+        ),
+        new ConnectorStep('call', connector()),
+        new BundleStep(
+          'bundle',
+          [
+            new DataStep(
+              'b',
+              resolver(() => {
+                throw new Error('no');
+              }),
+            ),
+          ],
+          resolver(() => 2),
+        ),
+      ],
+      recording,
+    );
+    await expect(order.run({}, {})).rejects.toThrow('no');
+    expect(recording.points).toEqual([]);
   });
 });

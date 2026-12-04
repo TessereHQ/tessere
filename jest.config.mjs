@@ -8,4 +8,9 @@ export default {
   roots: ['<rootDir>/packages'],
   testMatch: ['**/src/**/*.test.ts'],
   passWithNoTests: true,
+  // A process that runs tests keeps memory from each test file it has run, so its heap grows with every file: in
+  // one process, as Jest runs them on a machine with two cores, the tests fill a 2 GB heap about halfway through.
+  // With a limit, Jest runs tests in workers even when it has only one, and restarts a worker whose heap is over the
+  // limit after a test file.
+  workerIdleMemoryLimit: '1GB',
 };

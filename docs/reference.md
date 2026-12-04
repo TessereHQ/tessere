@@ -23,23 +23,28 @@ The details of everything a script author uses: the `tessere` command, the scrip
 tessere <command> [arguments] [options]
 ```
 
-| Command      | Arguments                                                         | What it does                                                                                                                                                | Exit code                                                     |
-| ------------ | ----------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
-| `validate`   | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                                         | 0 if there are no errors, 1 otherwise                         |
-| `run`        | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                                  | 0 after it stops, 1 if the script has errors or doesn't start |
-| `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                                   | 0 if it was written, 1 if the script has errors               |
-| `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests)            | 0 if every test passes, 1 otherwise                           |
-| `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions, or shows one: see [Listing the components](#listing-the-components) | 0, 1 if the distribution doesn't load                         |
+| Command      | Arguments                                                         | What it does                                                                                                                                                                                 | Exit code                                                     |
+| ------------ | ----------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------- |
+| `validate`   | `--script`, `-s` `<file>`                                         | Checks the script and the files it imports, and prints each problem                                                                                                                          | 0 if there are no errors, 1 otherwise                         |
+| `run`        | `--script`, `-s` `<file>`                                         | Validates the script, starts the service, and runs it until `SIGINT` (Ctrl+C) or `SIGTERM`                                                                                                   | 0 after it stops, 1 if the script has errors or doesn't start |
+| `debug`      | `--script`, `-s` `<file>`                                         | Runs the service as `run` does, in debug mode, for a debugger to pause it at breakpoints: see [Debugging](#debugging)                                                                        | 0 after it stops, 1 if the script has errors or doesn't start |
+| `bundle`     | `--script`, `-s` `<file>`, `--target`, `-t` `<file or directory>` | Validates the script and writes it to the target as one file: see [Bundling a script](#bundling-a-script)                                                                                    | 0 if it was written, 1 if the script has errors               |
+| `test`       | `--path`, `-p` `<file or directory>`                              | Runs the tests of a path, in its `*.test.tess` files, with mocks in place of the systems their scripts call: see [Running tests](#running-tests), and with `--debug` [Debugging](#debugging) | 0 if every test passes, 1 otherwise                           |
+| `components` |                                                                   | Lists the blocks scripts can use in the distribution, by kind, with their descriptions, or shows one: see [Listing the components](#listing-the-components)                                  | 0, 1 if the distribution doesn't load                         |
 
-| Command option              | Commands                            | What it does                                                                                                                                                  |
-| --------------------------- | ----------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `--root`, `-r` `<dir>`      | `validate`, `run`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
-| `--script`, `-s` `<file>`   | `test`                              | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
-| `--only` `<ids>`            | `test`                              | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
-| `--workers`, `-w` `<count>` | `run`                               | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
-| `--watch`                   | `run`                               | Restarts the service when a file it reads changes, for development: see [Restarting on changes](#restarting-on-changes)                                       |
-| `--type` `<type>`           | `components`                        | Shows what one type is and what can be written in it, such as `--type HttpListener`, as the editor shows it over a block of it                                |
-| `--json`                    | `components`                        | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
+| Command option              | Commands                                     | What it does                                                                                                                                                  |
+| --------------------------- | -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `--root`, `-r` `<dir>`      | `validate`, `run`, `debug`, `bundle`, `test` | The project root, which the script's imports and files can't leave. By default the script's directory. `test` looks for no script above it                    |
+| `--script`, `-s` `<file>`   | `test`                                       | The script to check every test file against. By default, each is checked against the scripts that hold the file it tests: see [Running tests](#running-tests) |
+| `--only` `<ids>`            | `test`                                       | Runs only the tests, and the suites of tests, with these ids, separated by commas                                                                             |
+| `--workers`, `-w` `<count>` | `run`                                        | How many workers run the service, in place of `TESSERE_WORKERS`: see [Running on several workers](#running-on-several-workers)                                |
+| `--watch`                   | `run`                                        | Restarts the service when a file it reads changes, for development: see [Restarting on changes](#restarting-on-changes)                                       |
+| `--debug`                   | `test`                                       | Runs the tests in debug mode, one at a time, once a debugger has attached and set its breakpoints: see [Debugging](#debugging)                                |
+| `--debug-host` `<host>`     | `debug`, `test`                              | The address the debug session listens on. By default `127.0.0.1`, which only this machine reaches                                                             |
+| `--debug-port` `<port>`     | `debug`, `test`                              | The port the debug session listens on, `0` for any free one, which the system log names. By default `4711`                                                    |
+| `--no-wait`                 | `debug`                                      | Starts the listeners at once, without waiting for a debugger to set its breakpoints                                                                           |
+| `--type` `<type>`           | `components`                                 | Shows what one type is and what can be written in it, such as `--type HttpListener`, as the editor shows it over a block of it                                |
+| `--json`                    | `components`                                 | Prints the distribution's export instead, as JSON, for tools such as the VS Code extension                                                                    |
 
 | Option            | What it does                                       |
 | ----------------- | -------------------------------------------------- |
@@ -78,6 +83,16 @@ With more than one, the primary checks the script once, and reports its problems
 If a worker can't start, the primary stops the others and `tessere run` exits with 1, naming the worker and why. On `SIGINT` or `SIGTERM`, the primary stops every worker, each as `tessere run` stops a service of one, and exits with 0 once all have stopped. A worker that exits while the service runs has crashed: the primary writes an error to the system log and starts a new worker with its number. When workers crash five times within 60 seconds, the primary stops the others, and `tessere run` exits with 1.
 
 Each worker has its own connections, such as a connector's `poolSize`, and its own memory; a script divides them with `process.workers` ([process](#process)). The system log's records of the service starting and stopping name the `worker`.
+
+### Debugging
+
+`tessere debug` runs a service as `tessere run` does, in one process, whatever `TESSERE_WORKERS` says, with a debug session that speaks the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) over TCP, on `127.0.0.1:4711` unless `--debug-host` and `--debug-port` say otherwise. The system log says `Waiting for a debugger on 127.0.0.1:4711`: the service starts its listeners once a debugger has attached and set its breakpoints, or at once with `--no-wait`, and then `The debug session listens on 127.0.0.1:4711`. `tessere test --debug` runs the tests of `--path` with the same session, address and token: it waits for a debugger, then runs the tests one at a time, and a debugger that ends the session ends the run, the tests that hadn't started failing with `Not run: the debugger ended the tests`.
+
+- **One debugger at a time.** The session takes the first connection that asks it something, and refuses the others while it is attached. A connection that asks nothing within 10 seconds is closed.
+- **A token.** With `TESSERE_DEBUG_TOKEN` set, a debugger must give it, as the `token` of its `attach` or `launch` request, or the session closes the connection. On an address that isn't a loopback address without it, the system log warns, since whoever reaches the port can evaluate expressions in the service.
+- **Stopping.** It stops on `SIGINT` (Ctrl+C) or `SIGTERM`, and when the debugger ends the debugging and terminates the service, as VS Code's Stop does after a launch. When the debugger only disconnects, the service runs on, and another debugger can attach.
+
+`tessere run` never starts a debug session. What a debugger shows, and where breakpoints go, is in the User Guide's [Debugging](user-guide.md#debugging).
 
 ### Bundling a script
 
@@ -128,18 +143,19 @@ The report goes to stdout: each file, by its suite's `description`, if it gives 
 
 ### Environment
 
-| Name                | What it is                                                                                                                                                                                                         |
-| ------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
-| `LOG_LEVEL`         | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
-| `LOG_FORMAT`        | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
-| `TESSERE_WORKERS`   | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
-| `TESSERE_TELEMETRY` | `true` to record traces and metrics and export them with OpenTelemetry, configured by its `OTEL_*` variables: see [Telemetry](#telemetry). `true` or `false`, in any case. By default off                          |
-| `OTEL_*`            | OpenTelemetry's variables, which configure telemetry while it is on: see [Telemetry](#telemetry)                                                                                                                   |
-| Any other name      | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
+| Name                  | What it is                                                                                                                                                                                                         |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| `LOG_LEVEL`           | The system log's level, and the app log's until a script sets its own: `trace`, `debug`, `info`, `warn`, `error` or `fatal`, in any case. By default `info`                                                        |
+| `LOG_FORMAT`          | How the system log is written to stdout, and the app log until a script gives it sinks of its own: `json`, `pretty` or `auto`, as a [ConsoleSink](#consolesink)'s `format`, in any case. By default `auto`         |
+| `TESSERE_WORKERS`     | How many workers `tessere run` runs the service on: a whole number, `0` for one for each CPU, or a share of the CPUs, such as `50%`. By default one: see [Running on several workers](#running-on-several-workers) |
+| `TESSERE_TELEMETRY`   | `true` to record traces and metrics and export them with OpenTelemetry, configured by its `OTEL_*` variables: see [Telemetry](#telemetry). `true` or `false`, in any case. By default off                          |
+| `TESSERE_DEBUG_TOKEN` | The token a debugger must give the debug session of `tessere debug` and `tessere test --debug`: see [Debugging](#debugging). By default none                                                                       |
+| `OTEL_*`              | OpenTelemetry's variables, which configure telemetry while it is on: see [Telemetry](#telemetry)                                                                                                                   |
+| Any other name        | Read only by a script's `Config`, through `%env(NAME)%` or `%secret(NAME)%`                                                                                                                                        |
 
 A file named `.env` in the working directory sets environment variables before the script is read, without replacing those already set. It holds one `NAME=value` per line.
 
-> **Not available yet.** `tessere debug`, `tessere init` and `tessere format`; and reloading a script when it changes.
+> **Not available yet.** `tessere init` and `tessere format`; and reloading a script when it changes.
 
 ## Script syntax
 

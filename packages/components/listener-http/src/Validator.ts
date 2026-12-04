@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, Schema, SchemaFormats } from '@tessere/core';
+import type { ExpressionContext, IResolver, Schema, SchemaFormats, SourceLocation } from '@tessere/core';
 import { validateSchema } from '@tessere/schema';
 import type { CheckError, HttpRequest, IHttpResponder } from './Http';
 import { HttpResponder } from './HttpResponder';
@@ -41,7 +41,13 @@ export type ValidatorResponderOptions = Omit<HttpResponderOptions, 'condition'>;
  */
 export class ValidatorResponder extends HttpResponder {
   constructor(options: ValidatorResponderOptions = {}) {
-    super({ id: options.id, statusCode: options.statusCode, headers: options.headers, body: options.body });
+    super({
+      id: options.id,
+      statusCode: options.statusCode,
+      headers: options.headers,
+      body: options.body,
+      source: options.source,
+    });
   }
 }
 
@@ -64,6 +70,11 @@ export type ValidatorOptions = {
   condition?: IResolver | undefined;
   /** The formats of the distribution, besides the built-in ones. */
   formats?: SchemaFormats | undefined;
+  /**
+   * Where the validator is written, `$source`, at which a failure of its
+   * condition is a debug point (DBG-011). Undefined for one written in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -78,6 +89,7 @@ export class Validator {
   private readonly id: string | undefined;
   private readonly condition: IResolver | undefined;
   private readonly formats: SchemaFormats | undefined;
+  private readonly source: SourceLocation | undefined;
 
   /**
    * @param responder Answers a request that doesn't pass.
@@ -88,8 +100,9 @@ export class Validator {
     private readonly responder: IHttpResponder,
     options: ValidatorOptions = {},
   ) {
-    const { id, body, query, headers, path, condition, formats } = options;
+    const { id, body, query, headers, path, condition, formats, source } = options;
     this.id = id;
+    this.source = source;
     this.condition = condition;
     this.formats = formats;
     const owner = id === undefined ? 'a validator' : `validator '${id}'`;
@@ -124,6 +137,11 @@ export class Validator {
 
   getId(): string | undefined {
     return this.id;
+  }
+
+  /** Where the validator is written. Undefined for one written in code. */
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   /** The responder that answers a request that doesn't pass, with 400 unless it sets a status. */

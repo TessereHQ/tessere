@@ -103,7 +103,11 @@ The engine waits for the attributes the detectors find asynchronously, such as t
 - **TOTEL-019** (MUST) `exportLogs` MUST export records with the exporters `OTEL_LOGS_EXPORTER` names, each batch as it is given, and MUST settle when they are exported, or reject if they couldn't be, so that the sink can report the failure (LOG-019). It MUST export nothing, and resolve, unless `logs` is `exported`. A record's attributes may be lists and objects, as those of OpenTelemetry's log records may; undefined ones are left out. In library mode, the records go to the application's logger provider, whose outcome isn't known.
 - **TOTEL-020** (MUST) `logBatch` MUST give `sink-otel` how to batch the records it exports: the values of `OTEL_BLRP_MAX_QUEUE_SIZE`, `OTEL_BLRP_MAX_EXPORT_BATCH_SIZE` and `OTEL_BLRP_SCHEDULE_DELAY` that the engine read when it started, as TOTEL-008 reads them, and none before it started, or in library mode, where the sink uses OpenTelemetry's defaults (SOTEL-002, SOTEL-003).
 
-## 9. Unit tests
+## 9. Debugging
+
+The engine reports no debug points (DBG-011): it records what executions do, as spans, metrics and logs, and takes part in none of their flow, and it provides no type to scripts, so that nothing of it takes a breakpoint ([section 5 of the core SPEC](../../core/SPEC.md#5-debugging)). While an execution is paused, its spans stay open, so that their durations hold the time it spent paused, and the engine goes on recording the other executions, and exporting what they give.
+
+## 10. Unit tests
 
 The engine is tested against a receiver of the tests' own that speaks OTLP over HTTP, on a free port, so that the real SDK and exporters run (NFR-017): what each signal exports, the resource, the switch and `OTEL_SDK_DISABLED`, durations in seconds, propagation, a flush, and an export that fails. One test replaces `Sdk.ts`, to check that it is loaded only when telemetry starts on, and library mode is tested with an SDK the test registers itself.
 

@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { StatusName } from '@tessere/grpc';
 import { STATUS_NAMES, isStatusName } from '@tessere/grpc';
 
@@ -23,6 +23,8 @@ export type GrpcResponderOptions = {
   readonly body?: IResolver | undefined;
   /** Produces the metadata to send, by name. */
   readonly metadata?: IResolver | undefined;
+  /** Where it is written, which the reply it gives is at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** What a responder gives, not yet checked against the method's response type. */
@@ -53,6 +55,10 @@ export class GrpcResponder {
 
   getId(): string | undefined {
     return this.options.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   /** The status it sets, if it sets one. */

@@ -17,6 +17,12 @@ Its `Config` holds `apiKey`, `model`, `effort`, `maxTokens` (16000), `timeout` (
 - **MDL-012** (MUST) It MUST read the stop reasons `refusal` as a refusal, `max_tokens` and `model_context_window_exceeded` as a reply cut off, and any other as an answer, or as tool calls when the reply has them. Its usage MUST count the tokens read from and written to the cache as input, and those read from it as `cached`.
 - **MDL-013** (MUST) It MUST pass the stream's `text` events on to `onText` (MDL-007). The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
 
+## 3. Debugging
+
+The model reports no debug points of its own (DBG-011): `model` has no Core interface (CORE-019), and its calls are reported by the code that makes them, as [the agent SPEC, section 7](../agent/SPEC.md#7-debugging) describes: an agent's, at its `turn` point before each call, exposing the `request`, and its `reply` point after it, in the agent's run, and a `PromptStep`'s, in a frame at the step named after the model as scripts write it, such as `AnthropicModel(claude)`, which its `getType()` gives, with a `call` point before each call and a `reply` point after it. A script's `AnthropicModel`, of kind `model`, takes no breakpoint. What the points expose is the request and the reply in the form every model shares, without the provider's own form of a reply; the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002), and a value that a prompt puts in a message's text is shown as the model sees it.
+
+While an execution is paused at one of these points, the model is not called for it, since the points come before and after a call, so that its `timeout` and the provider's clock count only the call. The other executions call the provider as usual.
+
 ## Telemetry
 
 The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `anthropic` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes. The Anthropic SDK traces its own calls through OpenTelemetry's global tracer provider, which the engine registers, and writes trace headers into them; the client is given `openTelemetry: false`, so that a call has one span, the model's, as it has with every provider (AGT-041).

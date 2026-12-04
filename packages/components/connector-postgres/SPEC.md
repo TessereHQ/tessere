@@ -31,7 +31,9 @@ Its `Config` holds `connectionString`, or `host`, `port` (5432), `database`, `us
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011).
+The connector reports no debug points of its own (DBG-011): its calls are reported by the code that makes them, a workflow's `ConnectorStep` (WF-040) and an agent's tools, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) gives connectors, so that it has them without code of its own. Each call runs in a frame named after the connector as scripts write it, such as `PostgresConnector(orders)`, which its `getType()` gives, with a point before the operation, `call`, exposing the `request`, and one after it, `response`, exposing the `response`, or the `error` of a call that failed. A script's `PostgresConnector`, of kind `connector`, takes no breakpoint: one on the step that calls it pauses before the step, and step into goes to the call. The connector masks nothing in what the points expose, since its manifest marks nothing `sensitive` (WF-024); the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002).
+
+While an execution is paused at one of these points, the connector is not in the middle of an operation for it, since the points come before and after one: it holds none of its pool's connections for the paused execution, since an operation takes one and gives it back within the call, and the other executions use the pool as usual.
 
 ## Telemetry
 
@@ -44,6 +46,6 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 ## Status
 
-Implemented as above, and tested against Postgres itself, PGlite served over Postgres's protocol, or the database `TESSERE_TEST_PG_URL` names: reads, writes and `RETURNING`, transactions of several statements and their rollback, every type of value and the numbers that are refused, `maxRows`, parameters and the requests that are refused, the checks by Postgres when the service starts and on first use, constraints and type errors without their values, `readOnly`, timeouts, retries of conflicts and of connections that can't be had, connections lost while idle and while they run, the settings, and closing. The runtime runs it end to end for [examples/hello-postgres](../../../examples/hello-postgres/index.tess). Not yet done: health (CONN-006) and debug points. Tools for agents, declared parameters and the other questions its proposal left open are open questions of the specification, [OQ-37](../../../SPEC.md#oq-37-queries-as-tools-for-agents) to [OQ-47](../../../SPEC.md#oq-47-the-name-query).
+Implemented as above, and tested against Postgres itself, PGlite served over Postgres's protocol, or the database `TESSERE_TEST_PG_URL` names: reads, writes and `RETURNING`, transactions of several statements and their rollback, every type of value and the numbers that are refused, `maxRows`, parameters and the requests that are refused, the checks by Postgres when the service starts and on first use, constraints and type errors without their values, `readOnly`, timeouts, retries of conflicts and of connections that can't be had, connections lost while idle and while they run, the settings, and closing. The runtime runs it end to end for [examples/hello-postgres](../../../examples/hello-postgres/index.tess). Not yet done: health (CONN-006). Tools for agents, declared parameters and the other questions its proposal left open are open questions of the specification, [OQ-37](../../../SPEC.md#oq-37-queries-as-tools-for-agents) to [OQ-47](../../../SPEC.md#oq-47-the-name-query).
 
 Its manifest declares its `response`, which a test's mock of it is checked against (TEST-009).

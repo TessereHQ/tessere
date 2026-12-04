@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { AmqpFormat } from '@tessere/amqp';
 import { AMQP_FORMATS } from '@tessere/amqp';
 import type { AgentCall, WorkflowCall } from './WorkflowCall';
@@ -32,6 +32,8 @@ export type AmqpRouteOptions = {
   /** The call of a workflow: exactly one of `workflow` and `agent`. */
   readonly workflow?: WorkflowCall | undefined;
   readonly agent?: AgentCall | undefined;
+  /** Where it is written, which the debug points of the messages it takes are at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 const ON_FAILURE: readonly string[] = ['retry', 'requeue', 'reject', 'skip'];
@@ -102,6 +104,10 @@ export class AmqpRoute {
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   getDescription(): string | undefined {

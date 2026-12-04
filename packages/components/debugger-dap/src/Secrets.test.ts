@@ -1,0 +1,26 @@
+import { describe, expect, it } from '@jest/globals';
+import { SECRET_MASK } from '@tessere/core';
+import { Secrets } from './Secrets';
+
+describe('the secrets of a script', () => {
+  it('masks each secret wherever it appears, the longest first', () => {
+    const secrets = new Secrets(['abc', 'abcdef', '', 'abc']);
+    expect(secrets.mask('key abcdef, then abc and abcabc')).toBe(
+      `key ${SECRET_MASK}, then ${SECRET_MASK} and ${SECRET_MASK}${SECRET_MASK}`,
+    );
+    expect(secrets.mask('nothing here')).toBe('nothing here');
+  });
+
+  it("masks the strings of a value at any depth, but not the names of its entries, which are the protocol's", () => {
+    const secrets = new Secrets(['hunter2']);
+    expect(secrets.deep({ hunter2: ['a hunter2', { text: 'hunter2' }, 3, null], ok: true })).toEqual({
+      hunter2: [`a ${SECRET_MASK}`, { text: SECRET_MASK }, 3, null],
+      ok: true,
+    });
+  });
+
+  it('leaves everything as it is without secrets', () => {
+    const value = { text: 'anything' };
+    expect(new Secrets([]).deep(value)).toBe(value);
+  });
+});

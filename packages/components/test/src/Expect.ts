@@ -1,4 +1,5 @@
-import type { Config, IResolver, SourceLocation } from '@tessere/core';
+import { NOOP_DEBUGGER } from '@tessere/core';
+import type { Config, IDebugger, IResolver, SourceLocation } from '@tessere/core';
 import { failedMatchers, hasMatchers } from './Matchers';
 import type { Matchers } from './Matchers';
 import type { TestFailure } from './Report';
@@ -25,10 +26,10 @@ export type CallOutcome = {
 const UNANSWERED = 'TEST_UNANSWERED';
 
 // The names an expectation's expressions read, besides `config`, all of them
-// given, undefined for what the call didn't give (DSL-103).
-function contextOf(outcome: CallOutcome, config: Config): Record<string, unknown> {
+// given, undefined for what the call didn't give (DSL-103), which its debug
+// point exposes.
+function namesOf(outcome: CallOutcome): Record<string, unknown> {
   return {
-    config,
     outcome: outcome.outcome,
     result: outcome.result,
     value: outcome.value,
@@ -37,6 +38,19 @@ function contextOf(outcome: CallOutcome, config: Config): Record<string, unknown
     error: outcome.error,
   };
 }
+
+function contextOf(outcome: CallOutcome, config: Config): Record<string, unknown> {
+  return { config, ...namesOf(outcome) };
+}
+
+/**
+ * How the expectations of a test report their debug points: through the
+ * test's handle, with what the call gave as its points show it, masked.
+ */
+export type ExpectDebug = {
+  readonly debug: IDebugger;
+  readonly shown: CallOutcome;
+};
 
 /** Compares one value of what a test's call gave with matchers: the script type `TestSuite/Test/Expect/Check`. */
 export class Check {
@@ -63,8 +77,18 @@ export class Check {
     return hasMatchers(this.matchers);
   }
 
-  /** What the value fails of the matchers, as one failure. */
-  async failures(outcome: CallOutcome, config: Config): Promise<TestFailure[]> {
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  /**
+   * What the value fails of the matchers, as one failure. In debug mode, it
+   * reports its point first.
+   */
+  async failures(outcome: CallOutcome, config: Config, debug?: ExpectDebug): Promise<TestFailure[]> {
+    if (debug?.debug.enabled === true) {
+      await debug.debug.point({ name: 'check', source: this.source, values: namesOf(debug.shown) });
+    }
     const label = this.id === undefined ? 'Check' : `Check ${this.id}`;
     let value: unknown;
     try {
@@ -121,8 +145,23 @@ export class Expect {
     return this.checks;
   }
 
-  /** What the call's outcome fails of the expectations. Empty if it passes them all. */
-  async failures(outcome: CallOutcome, config: Config): Promise<TestFailure[]> {
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  /**
+   * What the call's outcome fails of the expectations. Empty if it passes
+   * them all. In debug mode, it reports its point first, and each check
+   * before it is checked.
+   */
+  async failures(
+    outcome: CallOutcome,
+    config: Config,
+    debug: ExpectDebug = { debug: NOOP_DEBUGGER, shown: outcome },
+  ): Promise<TestFailure[]> {
+    if (debug.debug.enabled) {
+      await debug.debug.point({ name: 'expect', source: this.source, values: namesOf(debug.shown) });
+    }
     const failures: TestFailure[] = [];
     const expected = this.outcome ?? 'completed';
     if (outcome.outcome !== expected) {
@@ -144,7 +183,7 @@ export class Expect {
       failures.push(...(await this.thatFailures(outcome, config)));
     }
     for (const check of this.checks) {
-      failures.push(...(await check.failures(outcome, config)));
+      failures.push(...(await check.failures(outcome, config, debug)));
     }
     return failures;
   }

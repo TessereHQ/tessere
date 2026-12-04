@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, ProgressOptions, WorkflowRequest } from '@tessere/core';
+import type { ExpressionContext, IResolver, ProgressOptions, SourceLocation, WorkflowRequest } from '@tessere/core';
 
 /** What a call may take besides the id of the workflow or agent it calls. */
 export type WorkflowCallOptions = {
@@ -9,6 +9,8 @@ export type WorkflowCallOptions = {
    * Undefined for a call that does not stream.
    */
   stream?: ProgressOptions | undefined;
+  /** Where the call is written, `$source`, at which its debug point is (DBG-011). Undefined for one written in code. */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -22,6 +24,7 @@ export class WorkflowCall {
 
   private readonly params: IResolver | undefined;
   private readonly stream: ProgressOptions | undefined;
+  private readonly source: SourceLocation | undefined;
 
   /** @param workflowId The id of the workflow it calls, from `Workflow(@id)`. */
   constructor(
@@ -30,6 +33,12 @@ export class WorkflowCall {
   ) {
     this.params = options.params;
     this.stream = options.stream;
+    this.source = options.source;
+  }
+
+  /** Where the call is written. Undefined for one written in code. */
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   getWorkflowId(): string {

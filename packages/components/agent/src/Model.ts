@@ -94,6 +94,12 @@ export type ModelReply = {
  */
 export interface IModel {
   getId(): string;
+  /**
+   * Its type as scripts write it, such as `AnthropicModel` (CORE-001), which
+   * names the debug frame of a prompt step's calls of it, as
+   * `AnthropicModel(claude)`. Undefined for `Model`.
+   */
+  getType?(): string;
   /** @throws AgentError with the code `MODEL_CALL_FAILED` if the provider cannot be reached, or rejects the call. */
   generate(request: ModelRequest): Promise<ModelReply>;
 }

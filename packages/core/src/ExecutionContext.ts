@@ -27,7 +27,16 @@ export class ScopeKey<T> {
   // Only tells keys for different types apart, at compile time.
   declare private readonly valueType: T;
 
-  constructor(readonly name: string) {}
+  /**
+   * @param carried Whether its value also reaches the executions that the
+   *   code it applies to starts, as the debug session's current frame does,
+   *   so that what a test's call runs is shown in the test's frame. A new
+   *   execution starts without the values of every other key (EXC-003).
+   */
+  constructor(
+    readonly name: string,
+    readonly carried = false,
+  ) {}
 }
 
 /**
