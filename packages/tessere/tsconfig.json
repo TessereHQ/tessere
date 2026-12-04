@@ -19,6 +19,9 @@
       "path": "../components/connector-filesystem"
     },
     {
+      "path": "../components/connector-graphql"
+    },
+    {
       "path": "../components/connector-grpc"
     },
     {
@@ -62,6 +65,9 @@
     },
     {
       "path": "../components/listener-filesystem"
+    },
+    {
+      "path": "../components/listener-graphql"
     },
     {
       "path": "../components/listener-grpc"

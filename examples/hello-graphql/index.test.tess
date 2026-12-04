@@ -1,0 +1,330 @@
+// The tests of index.tess: tessere test --path examples/hello-graphql runs
+// them. They need no network. The HTTP API's connector is replaced by a
+// mock, whose calls say what each step must send, and what the catalogue
+// answers: a step whose request no call matches fails, and so does its
+// test. The listener is sent requests as a client would send them, without
+// listening.
+TestSuite
+  description = "The shop's catalogue over GraphQL, and the HTTP API that asks it"
+
+  Mocks
+    Connector(@catalog-client)
+      // A request is an example: an object checks only the keys it gives.
+      Call(tea)
+        request
+          query = @product
+          variables
+            sku = "tea"
+        response
+          data
+            product
+              sku = "tea"
+              name = "Earl Grey, 100 g"
+              price = 6.5
+              inStock = 40
+
+      Call(quote)
+        request
+          query = @quote
+        response
+          data
+            quote
+              total = 13
+              currency = "EUR"
+
+  Test(a-product-is-shown)
+    description = "The API asks the catalogue for the product, and gives its price in euros"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/tea"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          sku = "tea"
+          name = "Earl Grey, 100 g"
+          price = 6.5
+          inStock = 40
+
+  Test(an-order-is-priced)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "tea"
+              quantity = 2
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          total = 13
+          currency = "EUR"
+
+  // The catalogue answers a product the shop doesn't sell with null: the
+  // test's own call gives it as its response, and is tried before the
+  // suite's.
+  Test(a-product-the-shop-does-not-sell-is-not-found)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            query = @product
+            variables
+              sku = "kettle"
+          response
+            data
+              product = null
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/kettle"
+
+    Expect
+      reply
+        statusCode = 404
+        body
+          code = "NOT_FOUND"
+          message = "Product with SKU kettle not found"
+
+  // NOT_SOLD is the catalogue's answer, an error, which the step stores,
+  // with the response's status, for the workflow to decide on.
+  Test(an-order-of-what-the-shop-does-not-sell-is-refused)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            query = @quote
+          response
+            status = 294
+            errors
+              - message = "The shop sells no kettle"
+                extensions
+                  code = "NOT_SOLD"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "kettle"
+              quantity = 1
+
+    Expect
+      reply
+        statusCode = 422
+        body
+          code = "NOT_SOLD"
+          message = "The shop sells no kettle"
+
+  Test(an-order-without-lines-is-refused)
+    description = "The validator refuses it, so the catalogue isn't asked"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines = []
+
+    Expect
+      reply
+        statusCode = 400
+        body
+          code = "INVALID_ORDER"
+
+  // An error the API doesn't expect fails its workflow, and the request is
+  // answered 500.
+  Test(an-error-of-the-catalogue-fails-the-request)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            query = @product
+          response
+            status = 294
+            data
+              product = null
+            errors
+              - message = "Internal error"
+                path = ["product"]
+                extensions
+                  code = "INTERNAL_SERVER_ERROR"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/tea"
+
+    Expect
+      reply
+        statusCode = 500
+
+  // The listener is sent one request, with its query, its variables and its
+  // headers: the resolvers of the fields it reads run, and the reply is the
+  // response a client would get, its status, its data and its errors.
+  Test(the-catalogue-gives-a-product)
+    description = "The resolvers of Product's price and inStock run for the product that Query.product gave"
+
+    Listener(@catalog)
+      event
+        query = "query Product($sku: ID!) { product(sku: $sku) { name price inStock } }"
+        variables
+          sku = "tea"
+
+    Expect
+      reply
+        status = 200
+        data
+          product
+            name = "Earl Grey, 100 g"
+            price = 6.5
+            inStock = 40
+
+  Test(the-catalogue-sells-no-kettle)
+    Listener(@catalog)
+      event
+        query = "query Product($sku: ID!) { product(sku: $sku) { name inStock } }"
+        variables
+          sku = "kettle"
+
+    Expect
+      reply
+        status = 200
+        data
+          product = null
+
+  Test(the-catalogue-quotes-an-order)
+    Listener(@catalog)
+      event
+        query = "query Quote($lines: [LineInput!]!) { quote(lines: $lines) { total currency } }"
+        variables
+          lines
+            - sku = "tea"
+              quantity = 2
+            - sku = "pot"
+              quantity = 1
+
+    Expect
+      reply
+        status = 200
+        data
+          quote
+            total = 37
+            currency = "EUR"
+
+  // quote can't be null, so its error makes the response's data null, as
+  // GraphQL says, and the response has the status 294.
+  Test(the-catalogue-refuses-what-it-does-not-sell)
+    Listener(@catalog)
+      event
+        query = "query Quote($lines: [LineInput!]!) { quote(lines: $lines) { total } }"
+        variables
+          lines
+            - sku = "tea"
+              quantity = 1
+            - sku = "kettle"
+              quantity = 1
+
+    Expect
+      reply
+        status = 294
+        data = null
+        errors
+          - message = "The shop sells no kettle"
+            path = ["quote"]
+            extensions
+              code = "NOT_SOLD"
+
+  Test(the-catalogue-refuses-an-order-without-lines)
+    description = "The resolver's handler answers with an error, and the workflow doesn't run"
+
+    Listener(@catalog)
+      event
+        query = "query Quote($lines: [LineInput!]!) { quote(lines: $lines) { total } }"
+        variables
+          lines = []
+
+    Expect
+      reply
+        status = 294
+        data = null
+        errors
+          - message = "An order has lines, each with a quantity of at least 1"
+            extensions
+              code = "BAD_USER_INPUT"
+
+  // A test reads no environment, so the key is API_KEY's default, dev-key.
+  Test(the-catalogue-reserves-stock)
+    description = "The mutation's value is its workflow's result"
+
+    Listener(@catalog)
+      event
+        query = "mutation Reserve($sku: ID!, $quantity: Int!) { reserve(sku: $sku, quantity: $quantity) { sku quantity remaining } }"
+        variables
+          sku = "pot"
+          quantity = 2
+        headers
+          x-api-key = "dev-key"
+
+    Expect
+      reply
+        status = 200
+        data
+          reserve
+            sku = "pot"
+            quantity = 2
+            remaining = 1
+
+  Test(the-catalogue-reserves-no-more-than-it-has)
+    Listener(@catalog)
+      event
+        query = "mutation { reserve(sku: \"pot\", quantity: 5) { remaining } }"
+        headers
+          x-api-key = "dev-key"
+
+    Expect
+      reply
+        status = 294
+        data = null
+        errors
+          - message = "Only 3 of pot in stock"
+            path = ["reserve"]
+            extensions
+              code = "OUT_OF_STOCK"
+
+  Test(the-catalogue-refuses-a-mutation-without-the-key)
+    description = "The listener's api-key handler answers, and the workflow doesn't run"
+
+    Listener(@catalog)
+      event
+        query = "mutation { reserve(sku: \"pot\", quantity: 1) { remaining } }"
+
+    Expect
+      reply
+        status = 294
+        data = null
+        errors
+          - message = "A mutation needs the shop's API key, in the x-api-key header"
+            extensions
+              code = "UNAUTHENTICATED"
+
+  // A document that doesn't match the schema is answered 422, before any
+  // resolver runs, without data.
+  Test(the-catalogue-refuses-a-field-it-does-not-have)
+    Listener(@catalog)
+      event
+        query = "{ product(sku: \"tea\") { colour } }"
+
+    Expect
+      reply
+        status = 422
+        errors
+          - message = "Cannot query field \"colour\" on type \"Product\"."

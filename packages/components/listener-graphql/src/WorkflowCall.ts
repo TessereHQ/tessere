@@ -1,0 +1,41 @@
+import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/core';
+
+/**
+ * The call of a workflow by a resolver or a handler, with the parameters to
+ * pass it (LSN-008): the script type `GraphqlListener/Workflow`, written
+ * `Workflow(@my-workflow)`, with its `params` below it. It is not the
+ * workflow itself.
+ */
+export class WorkflowCall {
+  /** What the call starts, which also names the value its result is kept as. */
+  readonly kind: 'workflow' | 'agent' = 'workflow';
+
+  /**
+   * @param workflowId The id of the workflow it calls, from `Workflow(@id)`.
+   * @param params Produces the parameters from the execution's values:
+   *   `config`, `request`, `session`, and the field's `args`, `parent` and `vars`. Undefined for none.
+   */
+  constructor(
+    private readonly workflowId: string,
+    private readonly params: IResolver | undefined,
+  ) {}
+
+  getWorkflowId(): string {
+    return this.workflowId;
+  }
+
+  /** @param context The execution's values. */
+  async getParams(context: ExpressionContext): Promise<WorkflowRequest | undefined> {
+    return this.params === undefined ? undefined : ((await this.params.resolve(context)) as WorkflowRequest);
+  }
+}
+
+/**
+ * The call of an agent by a resolver or a handler: the script type
+ * `GraphqlListener/Agent`, written `Agent(@my-agent)`, with its `params`
+ * below it. The listener starts it as it does a workflow, and keeps its
+ * result as `agent`.
+ */
+export class AgentCall extends WorkflowCall {
+  override readonly kind = 'agent';
+}

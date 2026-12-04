@@ -562,6 +562,34 @@ describe('HttpConnector', () => {
       expect(mockFetch).toHaveBeenCalledTimes(1);
     });
 
+    it('should retry a call that a connector built on it says is safe to repeat, whatever its method', async () => {
+      const { connector } = createConnector({ retryCount: 2 });
+      mockFetch
+        .mockRejectedValueOnce(new Error('Network Error'))
+        .mockResolvedValueOnce(
+          createMockResponse({ headers: { 'content-type': 'application/json' }, body: { data: {} } }),
+        );
+
+      const response = await connector.do(
+        { method: HttpConnectorMethod.POST, path: '/graphql', body: { query: '{ a }' } },
+        { idempotent: true },
+      );
+
+      expect(response.data).toEqual({ data: {} });
+      expect(mockFetch).toHaveBeenCalledTimes(2);
+    });
+
+    it('should not retry a call that a connector built on it says is not safe to repeat, whatever its method', async () => {
+      const { connector } = createConnector({ retryCount: 2 });
+      mockFetch.mockRejectedValue(new Error('Network Error'));
+
+      await expect(
+        connector.do({ method: HttpConnectorMethod.PUT, path: '/item' }, { idempotent: false }),
+      ).rejects.toThrow(HttpConnectorRequestError);
+
+      expect(mockFetch).toHaveBeenCalledTimes(1);
+    });
+
     it('should wait retryDelay milliseconds between retries', async () => {
       jest.useFakeTimers();
 

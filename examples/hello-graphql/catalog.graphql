@@ -1,0 +1,52 @@
+# The shop's catalogue, which the GraphqlListener of index.tess serves, and
+# against which its GraphqlConnector checks its queries when the service
+# starts.
+
+"The shop's catalogue."
+type Query {
+  "A product the shop sells, by its SKU, or null for one it doesn't sell."
+  product(sku: ID!): Product
+
+  "What an order costs."
+  quote(lines: [LineInput!]!): Quote!
+}
+
+"What changes the catalogue. Each mutation needs the shop's API key, in the x-api-key header."
+type Mutation {
+  "Sets aside some of a product's stock for an order."
+  reserve(sku: ID!, quantity: Int!): Reservation!
+}
+
+"A product the shop sells."
+type Product {
+  sku: ID!
+  name: String!
+
+  "Its price, in euros."
+  price: Float!
+
+  "How many are in stock."
+  inStock: Int!
+}
+
+"A line of an order: a product, and how many of it."
+input LineInput {
+  sku: ID!
+  quantity: Int!
+}
+
+"What an order costs."
+type Quote {
+  "In euros."
+  total: Float!
+  currency: String!
+}
+
+"Stock set aside for an order."
+type Reservation {
+  sku: ID!
+  quantity: Int!
+
+  "How many are left in stock."
+  remaining: Int!
+}

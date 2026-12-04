@@ -1,0 +1,1278 @@
+import { createServer } from 'node:http';
+import type { IncomingMessage, Server, ServerResponse } from 'node:http';
+import type { AddressInfo, Socket } from 'node:net';
+import type {
+  Config,
+  Execution,
+  IEventEmitter,
+  IHistogram,
+  IInjectable,
+  IListener,
+  ILogger,
+  IResolver,
+  ISpan,
+  ITelemetry,
+  ListenerContext,
+  WorkflowRequest,
+  WorkflowResult,
+} from '@tessere/core';
+import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import type {
+  DocumentNode,
+  ExecutionResult,
+  GraphQLFormattedError,
+  GraphQLObjectType,
+  GraphQLResolveInfo,
+  GraphQLSchema,
+  ResponseMediaType,
+  ValueProblem,
+} from '@tessere/graphql';
+import {
+  CLIENT_ACCEPT,
+  GraphQLError,
+  checkOutput,
+  checkVariables,
+  chooseMediaType,
+  execute,
+  findField,
+  findObjectType,
+  formatPath,
+  isJsonRequest,
+  loadSchema,
+  operationTypeOf,
+  parseDocument,
+  readRequestParams,
+  responsePathAsArray,
+  responseStatus,
+  selectOperation,
+  validateDocument,
+} from '@tessere/graphql';
+import type { GraphqlErrorForm, GraphqlFieldAnswer } from './GraphqlErrorForm';
+import { BUILT_IN_ERRORS } from './GraphqlErrorForm';
+import type { GraphqlHandler } from './GraphqlHandler';
+import type { GraphqlResolver } from './GraphqlResolver';
+import type { GraphqlType } from './GraphqlType';
+import { GRAPHIQL_HEADERS, acceptsHtml, graphiqlPage } from './Graphiql';
+import type { WorkflowCall } from './WorkflowCall';
+
+/** A `GraphqlListener`'s `Config`. */
+export type GraphqlListenerConfig = Config & {
+  /** The port to listen on; 0 for one the system chooses. */
+  port: number;
+  /** The address to listen on: `0.0.0.0` if not given. */
+  host?: string;
+  /** The path it serves GraphQL on: `/graphql` if not given. */
+  path?: string;
+  /** The schema's text, in SDL, one or a list, as `%file(...)%` reads them. */
+  schema: string | readonly string[];
+  /** Milliseconds the requests in progress get to finish when it stops: 10000 if not given. */
+  drainTimeout?: number;
+  /** The largest body it reads, in bytes: 1 MiB if not given. */
+  maxBodySize?: number;
+  /** How deep a document may nest fields: 10 if not given. */
+  maxDepth?: number;
+  /** Whether it answers introspection: false if not given, unless graphiql is on. */
+  introspection?: boolean;
+  /** Whether it serves GraphiQL to a browser that opens its path: false if not given. */
+  graphiql?: boolean;
+};
+
+/** What a `GraphqlListener` may be made without. */
+export type GraphqlListenerOptions = {
+  readonly description?: string | undefined;
+  /** The session mapping (EXC-004), from `request`. Undefined for none. */
+  readonly session?: IResolver | undefined;
+  /** A server span for each request, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
+  readonly telemetry?: ITelemetry | undefined;
+};
+
+/** The events a GraphQL listener emits. */
+export type GraphqlListenerEvent =
+  | 'session.unmapped'
+  | 'request.received'
+  | 'request.completed'
+  | 'request.unmatched'
+  | 'request.rejected'
+  | 'request.failed'
+  | 'request.cancelled'
+  | 'field.failed'
+  | 'field.unimplemented'
+  | 'graphiql.served';
+
+/** What `inject` gives: the answer the request got. */
+export type GraphqlReply = {
+  /** The HTTP status, such as 200, 294 or 422. */
+  readonly status: number;
+  /** The response's data, for a request whose operation ran. */
+  readonly data?: unknown;
+  /** The response's errors, if it has any. */
+  readonly errors?: readonly GraphQLFormattedError[];
+};
+
+type Headers = Readonly<Record<string, string | readonly string[] | undefined>>;
+
+// A request, as the listener reads it, from a socket or from a test.
+type Incoming = {
+  readonly method: string;
+  readonly path: string;
+  readonly headers: Headers;
+  // The body, or undefined for one larger than maxBodySize.
+  readonly body: () => Promise<Buffer | undefined>;
+  // Aborted when the client goes away.
+  readonly signal: AbortSignal;
+  // In milliseconds since the epoch.
+  readonly arrivedAt: number;
+  readonly port: number | undefined;
+};
+
+type Answer = {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string>>;
+  // JSON, or the text of GraphiQL's page.
+  readonly body: Readonly<Record<string, unknown>> | string;
+};
+
+type Outcome = {
+  readonly event: 'request.completed' | 'request.unmatched' | 'request.rejected' | 'request.failed' | 'graphiql.served';
+  // Its data, but for its duration.
+  readonly data: Readonly<Record<string, unknown>>;
+  readonly answer: Answer;
+};
+
+// What the fields of a request share: its execution, its operation, once it
+// is known, and how many of its fields failed.
+type RequestState = {
+  readonly context: ListenerContext;
+  readonly execution: Execution;
+  readonly request: Readonly<Record<string, unknown>>;
+  readonly signal: AbortSignal;
+  operation: { readonly operation?: string; readonly operationName?: string };
+  failures: number;
+};
+
+// The values of one field, which the fields resolved beside it never see:
+// its arguments, the object it is a field of, what its handlers keep, and
+// what its resolver calls.
+type FieldValues = {
+  readonly args: Readonly<Record<string, unknown>>;
+  readonly parent: unknown;
+  vars: Readonly<Record<string, unknown>>;
+  workflow: unknown;
+  agent: unknown;
+};
+
+/**
+ * The error a field is answered with: one of the script's, or one the
+ * listener gives itself. The response shows it as it is; any other error a
+ * field ends with is shown as `Internal error`.
+ */
+class FieldAnswer extends Error {
+  constructor(
+    message: string,
+    readonly extensions: Readonly<Record<string, unknown>>,
+  ) {
+    super(message);
+  }
+}
+
+const TYPE = 'GraphqlListener';
+const DEFAULT_HOST = '0.0.0.0';
+const DEFAULT_PATH = '/graphql';
+const DEFAULT_DRAIN_TIMEOUT = 10_000;
+const DEFAULT_MAX_BODY_SIZE = 1_048_576;
+const DEFAULT_MAX_DEPTH = 10;
+const JSON_TYPE = 'application/json; charset=utf-8';
+const INTERNAL = BUILT_IN_ERRORS.internal ?? { message: 'Internal error', code: 'INTERNAL_SERVER_ERROR' };
+// A field's name, which a resolver's id gives.
+const NAME = /^[_A-Za-z][_0-9A-Za-z]*$/;
+
+// An error's message, also of one from another realm, such as Node.js's own.
+function messageOf(error: unknown): string {
+  if (typeof error === 'object' && error !== null && typeof (error as { message?: unknown }).message === 'string') {
+    return (error as { message: string }).message;
+  }
+  return String(error);
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+// Milliseconds since `start`, in milliseconds since the epoch, to a tenth.
+function since(start: number): number {
+  return Math.round((Date.now() - start) * 10) / 10;
+}
+
+// The first value of a header.
+function headerOf(headers: Headers, name: string): string | undefined {
+  const value = headers[name];
+  return typeof value === 'string' ? value : value?.[0];
+}
+
+// The path of a request's target, without its query string.
+function pathOf(target: string | undefined): string {
+  const raw = target ?? '/';
+  const end = raw.search(/[?#]/);
+  return end === -1 ? raw : raw.slice(0, end);
+}
+
+// A request's body, or undefined for one larger than `limit` bytes, which
+// isn't read further.
+function readBody(request: IncomingMessage, limit: number): Promise<Buffer | undefined> {
+  const declared = Number(request.headers['content-length']);
+  if (Number.isFinite(declared) && declared > limit) {
+    return Promise.resolve(undefined);
+  }
+  return new Promise((resolve, reject) => {
+    const chunks: Buffer[] = [];
+    let size = 0;
+    const onData = (chunk: Buffer): void => {
+      size += chunk.length;
+      if (size > limit) {
+        request.off('data', onData);
+        request.pause();
+        resolve(undefined);
+        return;
+      }
+      chunks.push(chunk);
+    };
+    request.on('data', onData);
+    request.once('end', () => {
+      resolve(Buffer.concat(chunks));
+    });
+    request.once('error', reject);
+    // Once the body has ended, this changes nothing.
+    request.once('close', () => {
+      reject(new Error('The client went away'));
+    });
+  });
+}
+
+// An answer of HTTP, written as GraphQL's errors, so that a client reads it
+// as it reads the others.
+function httpError(status: number, message: string, headers: Readonly<Record<string, string>> = {}): Answer {
+  return { status, headers: { 'content-type': JSON_TYPE, ...headers }, body: { errors: [{ message }] } };
+}
+
+// An error of HTTP, before the request's document is read.
+function rejected(
+  status: number,
+  reason: string,
+  message: string,
+  headers?: Readonly<Record<string, string>>,
+): Outcome {
+  return {
+    event: 'request.rejected',
+    data: { reason, problems: [message], status },
+    answer: httpError(status, message, headers),
+  };
+}
+
+// An error of the request, as GraphQL's errors, without data.
+function refused(
+  status: number,
+  reason: string,
+  mediaType: ResponseMediaType,
+  errors: readonly GraphQLError[],
+  operation: RequestState['operation'] = {},
+): Outcome {
+  return {
+    event: 'request.rejected',
+    data: { reason, problems: errors.map((error) => error.message), ...operation, status },
+    answer: {
+      status,
+      headers: { 'content-type': `${mediaType}; charset=utf-8` },
+      body: { errors: errors.map((error) => error.toJSON()) },
+    },
+  };
+}
+
+// A problem of a field's value, where it is in the response.
+function describe(path: readonly (string | number)[], problem: ValueProblem): string {
+  return `${formatPath([...path, ...problem.path])}: ${problem.message}`;
+}
+
+// The object type of a value of an interface or a union, which its
+// __typename names, as checkOutput checked where the value was given.
+function typeOf(value: unknown): string | undefined {
+  return isRecord(value) && typeof value.__typename === 'string' ? value.__typename : undefined;
+}
+
+/**
+ * Serves a GraphQL schema over HTTP, and resolves its fields with workflows
+ * and agents: the script type `GraphqlListener`. Its resolvers are attached
+ * to the schema's fields by type, as a GraphQL server's are: its queries to
+ * the query type's, its mutations to the mutation type's, and its types'
+ * fields to those of other object types. Each request is handled in an
+ * execution of its own (LSN-007), with `request` as its value: it is read
+ * and checked as GraphQL over HTTP says, then its operation is run by
+ * graphql-js, which asks for each field the request reads. A field with a
+ * resolver runs its handlers, then its call, its errors and its value; any
+ * other field reads the property of its name of the object it is a field
+ * of. With `graphiql`, a browser that opens its path gets GraphiQL.
+ */
+export class GraphqlListener implements IListener, IInjectable {
+  private readonly what: string;
+  private readonly schema: GraphQLSchema;
+  private readonly path: string;
+  private readonly maxBodySize: number;
+  private readonly maxDepth: number;
+  private readonly introspection: boolean;
+  private readonly graphiql: string | undefined;
+  private readonly telemetry: ITelemetry;
+  private readonly durations: IHistogram;
+  private queries: readonly GraphqlResolver[] = [];
+  private mutations: readonly GraphqlResolver[] = [];
+  private types: readonly GraphqlType[] = [];
+  // The resolver of each field it resolves, by the field's coordinate.
+  private byField = new Map<string, GraphqlResolver>();
+  // The errors that replace those the listener gives itself, by id.
+  private overrides = new Map<string, GraphqlErrorForm>();
+  private server: Server | undefined;
+  private port: number | undefined;
+  private stopping = false;
+  private readonly sockets = new Set<Socket>();
+
+  /**
+   * @param logger The system log, for starting and stopping, and faults the script did not cause.
+   * @throws Error if a setting is missing or holds what it can't; GraphqlError
+   *   `GRAPHQL_INVALID_SCHEMA` if the schema can't be read.
+   */
+  constructor(
+    private readonly id: string,
+    private readonly config: GraphqlListenerConfig,
+    private readonly logger: ILogger,
+    private readonly events: IEventEmitter<GraphqlListenerEvent>,
+    private readonly options: GraphqlListenerOptions = {},
+  ) {
+    this.what = `GraphqlListener '${id}'`;
+    if (!Number.isInteger(config.port) || config.port < 0 || config.port > 65535) {
+      throw new Error(`${this.what}: port must be a whole number from 1 to 65535, or 0 for any free port`);
+    }
+    for (const [name, value, least] of [
+      ['drainTimeout', config.drainTimeout, 0],
+      ['maxBodySize', config.maxBodySize, 1],
+      ['maxDepth', config.maxDepth, 1],
+    ] as const) {
+      if (value !== undefined && (!Number.isInteger(value) || value < least)) {
+        throw new Error(`${this.what}: ${name} must be a whole number, ${String(least)} or more`);
+      }
+    }
+    if (config.path !== undefined && (typeof config.path !== 'string' || !/^\/[^?#\s]*$/.test(config.path))) {
+      throw new Error(`${this.what}: path must be a path, such as /graphql`);
+    }
+    for (const [name, value] of [
+      ['introspection', config.introspection],
+      ['graphiql', config.graphiql],
+    ] as const) {
+      if (value !== undefined && typeof value !== 'boolean') {
+        throw new Error(`${this.what}: ${name} must be true or false`);
+      }
+    }
+    if (config.graphiql === true && config.introspection === false) {
+      throw new Error(
+        `${this.what}: GraphiQL reads the schema by introspection, so introspection can't be false while graphiql is true`,
+      );
+    }
+    this.schema = loadSchema(config.schema, this.what);
+    this.path = config.path ?? DEFAULT_PATH;
+    this.maxBodySize = config.maxBodySize ?? DEFAULT_MAX_BODY_SIZE;
+    this.maxDepth = config.maxDepth ?? DEFAULT_MAX_DEPTH;
+    // GraphiQL needs introspection, which it turns on.
+    this.introspection = config.introspection ?? config.graphiql ?? false;
+    this.graphiql = config.graphiql === true ? graphiqlPage(id) : undefined;
+    this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.durations = this.telemetry.histogram('http.server.request.duration', {
+      description: 'Duration of HTTP server requests',
+      duration: true,
+    });
+  }
+
+  getId(): string {
+    return this.id;
+  }
+
+  getDescription(): string | undefined {
+    return this.options.description;
+  }
+
+  getType(): string {
+    return TYPE;
+  }
+
+  getConfig(): GraphqlListenerConfig {
+    return this.config;
+  }
+
+  getQueries(): readonly GraphqlResolver[] {
+    return this.queries;
+  }
+
+  getMutations(): readonly GraphqlResolver[] {
+    return this.mutations;
+  }
+
+  getResolvers(): readonly GraphqlType[] {
+    return this.types;
+  }
+
+  /** The port it listens on, once it is started: the one the system chose, for port 0. */
+  getPort(): number | undefined {
+    return this.port;
+  }
+
+  /**
+   * Sets the listener's errors. One whose id names an error the listener
+   * gives a field itself, one of `BUILT_IN_ERRORS`, replaces it; resolvers
+   * and handlers reuse the others, where the script writes `Error(@id)`,
+   * which the runtime gives them as the same error. The listener's handlers
+   * are not set: resolvers refer to them in the same way.
+   *
+   * @throws Error for an error without an id, or two with the same id.
+   */
+  setErrors(errors: readonly GraphqlErrorForm[] | undefined): void {
+    const overrides = new Map<string, GraphqlErrorForm>();
+    const ids = new Set<string>();
+    for (const form of errors ?? []) {
+      const id = form.getId();
+      if (id === undefined) {
+        throw new Error(
+          `${this.what}: an error of the listener needs an id, which names the error it replaces, or by which resolvers and handlers reuse it`,
+        );
+      }
+      if (ids.has(id)) {
+        throw new Error(`${this.what} has two errors with the id '${id}'`);
+      }
+      ids.add(id);
+      if (Object.hasOwn(BUILT_IN_ERRORS, id)) {
+        overrides.set(id, form);
+      }
+    }
+    this.overrides = overrides;
+  }
+
+  /**
+   * Sets the resolvers of fields of the query type, each named by its field
+   * (LSN-003).
+   *
+   * @throws Error if the query type has no field that one names, or two
+   *   resolve the same field.
+   */
+  setQueries(resolvers: readonly GraphqlResolver[] | undefined): void {
+    const given = resolvers ?? [];
+    this.checkFields(this.schema.getQueryType(), given, `${this.what}, Query`);
+    this.queries = [...given];
+    this.index();
+  }
+
+  /**
+   * Sets the resolvers of fields of the mutation type, each named by its
+   * field (LSN-003).
+   *
+   * @throws Error if the schema has no mutation type, or it has no field
+   *   that one names, or two resolve the same field.
+   */
+  setMutations(resolvers: readonly GraphqlResolver[] | undefined): void {
+    const given = resolvers ?? [];
+    const type = this.schema.getMutationType();
+    if (given.length > 0 && (type === null || type === undefined)) {
+      throw new Error(`${this.what}: the schema has no mutation type, so it has no mutations to resolve`);
+    }
+    this.checkFields(type, given, `${this.what}, Mutation`);
+    this.mutations = [...given];
+    this.index();
+  }
+
+  /**
+   * Sets the resolvers of the fields of the schema's other object types, by
+   * type (LSN-003).
+   *
+   * @throws Error if a type isn't an object type of the schema, or is its
+   *   query, mutation or subscription type; if two name the same type; or if
+   *   a type has no field that one of its resolvers names, or two resolve
+   *   the same field.
+   */
+  setResolvers(types: readonly GraphqlType[] | undefined): void {
+    const names = new Set<string>();
+    for (const type of types ?? []) {
+      const name = type.getId();
+      const what = `${this.what}, Type(${name})`;
+      if (names.has(name)) {
+        throw new Error(`${this.what} has two Type(${name}): one holds the resolvers of all of the type's fields`);
+      }
+      names.add(name);
+      const found = findObjectType(this.schema, name);
+      if (typeof found === 'string') {
+        throw new Error(`${what}: ${found}`);
+      }
+      const root = this.rootOf(found);
+      if (root !== undefined) {
+        throw new Error(`${what}: ${root}`);
+      }
+      this.checkFields(found, type.getFields(), `${what}, Field`);
+    }
+    this.types = [...(types ?? [])];
+    this.index();
+  }
+
+  // What is wrong with a type of the operations' own, as the end of a
+  // sentence, or undefined for another.
+  private rootOf(type: GraphQLObjectType): string | undefined {
+    if (type === this.schema.getQueryType()) {
+      return `${type.name} is the query type, whose fields Queries resolve`;
+    }
+    if (type === this.schema.getMutationType()) {
+      return `${type.name} is the mutation type, whose fields Mutations resolve`;
+    }
+    if (type === this.schema.getSubscriptionType()) {
+      return `${type.name} is the subscription type, which the listener can't serve yet`;
+    }
+    return undefined;
+  }
+
+  // Checks that a type has each field its resolvers name, and that no two
+  // resolve the same one.
+  private checkFields(
+    type: GraphQLObjectType | null | undefined,
+    resolvers: readonly GraphqlResolver[],
+    what: string,
+  ): void {
+    const ids = new Set<string>();
+    for (const resolver of resolvers) {
+      const id = resolver.getId();
+      const where = `${what}(${id})`;
+      if (!NAME.test(id)) {
+        throw new Error(
+          `${where}: a resolver's id is the name of its field, as the schema writes it, of letters, digits and _, such as inStock`,
+        );
+      }
+      const found =
+        type === null || type === undefined ? 'there is no such type' : findField(this.schema, `${type.name}.${id}`);
+      if (typeof found === 'string') {
+        throw new Error(`${where}: ${found}`);
+      }
+      if (ids.has(id)) {
+        throw new Error(`${where}: ${found.type.name}.${id} has two resolvers`);
+      }
+      ids.add(id);
+    }
+  }
+
+  // The resolver of each field, by its coordinate.
+  private index(): void {
+    const byField = new Map<string, GraphqlResolver>();
+    const add = (typeName: string | undefined, resolvers: readonly GraphqlResolver[]): void => {
+      for (const resolver of resolvers) {
+        byField.set(`${typeName ?? ''}.${resolver.getId()}`, resolver);
+      }
+    };
+    add(this.schema.getQueryType()?.name, this.queries);
+    add(this.schema.getMutationType()?.name, this.mutations);
+    for (const type of this.types) {
+      add(type.getId(), type.getFields());
+    }
+    this.byField = byField;
+  }
+
+  /**
+   * Listens, and resolves once it accepts requests (LSN-001). It warns of
+   * each field of the query and mutation types without a resolver.
+   *
+   * @throws Error if it is already started, or can't listen, naming the address.
+   */
+  async start(context: ListenerContext): Promise<void> {
+    if (this.server !== undefined) {
+      throw new Error(`${this.what} is already started`);
+    }
+    const host = this.config.host ?? DEFAULT_HOST;
+    const server = createServer((request, response) => {
+      this.serveHttp(context, request, response).catch((error: unknown) => {
+        this.failedUnexpectedly({ method: request.method, path: pathOf(request.url) }, error);
+        if (!response.headersSent) {
+          response.writeHead(500, { 'content-type': JSON_TYPE });
+        }
+        response.end(JSON.stringify({ errors: [{ message: INTERNAL.message }] }));
+      });
+    });
+    server.on('connection', (socket: Socket) => {
+      this.sockets.add(socket);
+      socket.on('close', () => this.sockets.delete(socket));
+    });
+    await new Promise<void>((resolve, reject) => {
+      server.once('error', (error) => {
+        reject(new Error(`${this.what} can't listen on ${host}:${String(this.config.port)}: ${messageOf(error)}`));
+      });
+      server.listen(this.config.port, host, () => {
+        resolve();
+      });
+    });
+    this.server = server;
+    this.stopping = false;
+    this.port = (server.address() as AddressInfo).port;
+    for (const field of this.unimplemented()) {
+      this.events.emit('field.unimplemented', { field });
+    }
+    this.logger.info('The GraphQL listener started', { listener: this.id, host, port: this.port, path: this.path });
+  }
+
+  /**
+   * Takes no more requests, and lets those in progress finish, for up to
+   * the drain timeout (LSN-002), after which it closes their connections.
+   */
+  async stop(): Promise<void> {
+    const server = this.server;
+    if (server === undefined) {
+      return;
+    }
+    this.server = undefined;
+    this.port = undefined;
+    // The requests in progress are answered with Connection: close, so that
+    // their connections end with them.
+    this.stopping = true;
+    const closed = new Promise<void>((resolve) => {
+      server.close(() => {
+        resolve();
+      });
+    });
+    const drainTimeout = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
+    let timer: NodeJS.Timeout | undefined;
+    const drained = await Promise.race([
+      closed.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, drainTimeout);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!drained) {
+      this.logger.warn('Requests still in progress were cut off after the drain timeout', {
+        listener: this.id,
+        drainTimeout,
+        connections: this.sockets.size,
+      });
+      for (const socket of this.sockets) {
+        socket.destroy();
+      }
+      await closed;
+    }
+    this.logger.info('The GraphQL listener stopped', { listener: this.id });
+  }
+
+  /**
+   * Handles one request without listening (`IInjectable`), such as one a
+   * test describes, as one it receives: a `POST` of JSON to its path, which
+   * goes through the same checks and resolvers.
+   *
+   * @param event The request: its `query`, the document, `operationName`,
+   *   `variables`, and `headers`, which may give another `Accept` than a
+   *   client's, `application/graphql-response+json, application/json;q=0.9`.
+   * @throws Error if the event isn't an object with a query, or its headers
+   *   aren't an object of texts.
+   */
+  async inject(context: ListenerContext, event: unknown): Promise<GraphqlReply> {
+    if (!isRecord(event) || typeof event.query !== 'string') {
+      throw new Error(`${this.what} takes a request with its query, such as { query: "{ order(id: 1) { status } }" }`);
+    }
+    const { query, operationName, variables, headers = {} } = event;
+    if (!isRecord(headers) || Object.values(headers).some((value) => typeof value !== 'string')) {
+      throw new Error(`${this.what}: the request's headers must be an object of texts, by name`);
+    }
+    const bytes = Buffer.from(
+      JSON.stringify({
+        query,
+        ...(operationName === undefined ? {} : { operationName }),
+        ...(variables === undefined ? {} : { variables }),
+      }),
+      'utf8',
+    );
+    const given = Object.fromEntries(Object.entries(headers).map(([name, value]) => [name.toLowerCase(), value]));
+    const answer = await this.handle(context, {
+      method: 'POST',
+      path: this.path,
+      headers: { accept: CLIENT_ACCEPT, 'content-type': 'application/json', ...given },
+      body: () => Promise.resolve(bytes.length > this.maxBodySize ? undefined : bytes),
+      signal: new AbortController().signal,
+      arrivedAt: Date.now(),
+      port: undefined,
+    });
+    return { status: answer.status, ...(typeof answer.body === 'string' ? {} : answer.body) };
+  }
+
+  // The fields of the query and mutation types without a resolver.
+  private unimplemented(): string[] {
+    const types = [this.schema.getQueryType(), this.schema.getMutationType()];
+    return types.flatMap((type) =>
+      type === null || type === undefined
+        ? []
+        : Object.keys(type.getFields())
+            .map((name) => `${type.name}.${name}`)
+            .filter((field) => !this.byField.has(field)),
+    );
+  }
+
+  // Answers a request of the server, unless its client goes away first.
+  private async serveHttp(context: ListenerContext, request: IncomingMessage, response: ServerResponse): Promise<void> {
+    const arrivedAt = Date.now();
+    const controller = new AbortController();
+    response.on('close', () => {
+      if (!response.writableFinished) {
+        controller.abort();
+      }
+    });
+    const answer = await this.handle(context, {
+      method: request.method ?? 'GET',
+      path: pathOf(request.url),
+      headers: request.headers,
+      body: () => readBody(request, this.maxBodySize),
+      signal: controller.signal,
+      arrivedAt,
+      port: request.socket.localPort,
+    });
+    if (controller.signal.aborted) {
+      return;
+    }
+    const text = typeof answer.body === 'string' ? answer.body : JSON.stringify(answer.body);
+    response.writeHead(answer.status, {
+      ...answer.headers,
+      'content-length': String(Buffer.byteLength(text)),
+      ...(this.stopping ? { connection: 'close' } : {}),
+    });
+    response.end(text);
+  }
+
+  // Handles one request in an execution of its own (LSN-007), with
+  // `request` as its value, and the session the runtime gives from the
+  // session mapping (EXC-004). The request has a server span (OBS-003),
+  // from when it arrived until it is answered, which continues the trace
+  // its client sent, if any, and is named for its operation, once it is
+  // known.
+  private handle(context: ListenerContext, incoming: Incoming): Promise<Answer> {
+    const { method, path, headers, signal, arrivedAt } = incoming;
+    const served = path === this.path;
+    const request = { method, path, headers };
+    return context.execute({ values: { request }, session: this.options.session }, (execution) => {
+      // While telemetry is off, nothing is built for it (OBS-006).
+      const on = this.telemetry.enabled;
+      const span = on
+        ? this.telemetry.startSpan(served ? `${method} ${this.path}` : method, {
+            kind: 'server',
+            parent: this.telemetry.extract(headers),
+            startTime: arrivedAt,
+            attributes: {
+              'http.request.method': method,
+              'http.route': served ? this.path : undefined,
+              'url.path': path,
+              'url.scheme': 'http',
+              'server.port': incoming.port,
+              'tessere.session.id': execution.session.id,
+            },
+          })
+        : NOOP_SPAN;
+      return span.run(async () => {
+        try {
+          if (execution.sessionError !== undefined) {
+            this.events.emit('session.unmapped', { error: execution.sessionError });
+          }
+          const state: RequestState = { context, execution, request, signal, operation: {}, failures: 0 };
+          let outcome: Outcome;
+          try {
+            outcome = served
+              ? await this.serve(state, incoming, span)
+              : {
+                  event: 'request.unmatched',
+                  data: { method, path, status: 404 },
+                  answer: httpError(404, 'Not found'),
+                };
+          } catch (error) {
+            if (!signal.aborted) {
+              this.failedUnexpectedly({ method, path, ...state.operation }, error);
+            }
+            outcome = {
+              event: 'request.failed',
+              data: { ...state.operation, status: 500 },
+              answer: httpError(500, INTERNAL.message),
+            };
+          }
+          if (on) {
+            this.answered(span, outcome, state, method, served, arrivedAt);
+          }
+          if (signal.aborted) {
+            // The client went away: nothing is sent.
+            this.events.emit('request.cancelled', { ...state.operation, duration: since(arrivedAt) });
+          } else {
+            this.events.emit(outcome.event, { ...outcome.data, duration: since(arrivedAt) });
+          }
+          return outcome.answer;
+        } finally {
+          span.end();
+        }
+      });
+    });
+  }
+
+  // How a request to the listener's path ends: read and checked as GraphQL
+  // over HTTP says, then its operation run. With GraphiQL, a browser that
+  // opens the path gets its page.
+  private async serve(state: RequestState, incoming: Incoming, span: ISpan): Promise<Outcome> {
+    if (incoming.method === 'GET' && this.graphiql !== undefined && acceptsHtml(headerOf(incoming.headers, 'accept'))) {
+      return {
+        event: 'graphiql.served',
+        data: { status: 200 },
+        answer: { status: 200, headers: GRAPHIQL_HEADERS, body: this.graphiql },
+      };
+    }
+    if (incoming.method !== 'POST') {
+      return rejected(405, 'method', 'Only POST is served', {
+        allow: this.graphiql === undefined ? 'POST' : 'GET, POST',
+      });
+    }
+    const mediaType = chooseMediaType(headerOf(incoming.headers, 'accept'));
+    if (mediaType === undefined) {
+      return rejected(406, 'accept', 'Accept must take application/graphql-response+json or application/json');
+    }
+    if (!isJsonRequest(headerOf(incoming.headers, 'content-type'))) {
+      return rejected(415, 'media-type', 'The body must be application/json');
+    }
+    const bytes = await incoming.body();
+    if (bytes === undefined) {
+      return rejected(413, 'size', 'The body is too large', { connection: 'close' });
+    }
+    let body: unknown;
+    try {
+      body = JSON.parse(bytes.toString('utf8'));
+    } catch {
+      return rejected(400, 'body', 'The body must be JSON');
+    }
+    const params = readRequestParams(body);
+    if ('problems' in params) {
+      return refused(
+        422,
+        'parameters',
+        mediaType,
+        params.problems.map((problem) => new GraphQLError(problem)),
+      );
+    }
+    let document: DocumentNode;
+    try {
+      document = parseDocument(params.query);
+    } catch (error) {
+      if (error instanceof GraphQLError) {
+        return refused(400, 'syntax', mediaType, [error]);
+      }
+      throw error;
+    }
+    const invalid = validateDocument(this.schema, document, {
+      introspection: this.introspection,
+      maxDepth: this.maxDepth,
+    });
+    if (invalid.length > 0) {
+      return refused(422, 'validation', mediaType, invalid);
+    }
+    const operation = selectOperation(document, params.operationName);
+    if (operation instanceof GraphQLError) {
+      return refused(422, 'operation', mediaType, [operation]);
+    }
+    const type = operationTypeOf(operation);
+    const name = operation.name?.value;
+    state.operation = { operation: type, ...(name === undefined ? {} : { operationName: name }) };
+    // The resolvers read the operation, and the span is named for it.
+    state.execution.set('request', { ...state.request, operation: type, operationName: name });
+    span.setName(name === undefined ? type : `${type} ${name}`);
+    span.setAttributes({ 'graphql.operation.type': type, 'graphql.operation.name': name });
+    this.events.emit('request.received', state.operation);
+    if (type === 'subscription') {
+      return refused(
+        422,
+        'operation',
+        mediaType,
+        [new GraphQLError('Subscriptions are not served', { nodes: operation })],
+        state.operation,
+      );
+    }
+    const variables = checkVariables(this.schema, operation, params.variables, { hideNames: !this.introspection });
+    if (variables.length > 0) {
+      return refused(422, 'variables', mediaType, variables, state.operation);
+    }
+    let result: ExecutionResult;
+    try {
+      result = await execute({
+        schema: this.schema,
+        document,
+        operationName: params.operationName,
+        variableValues: params.variables ?? {},
+        contextValue: state,
+        fieldResolver: this.resolveField,
+        typeResolver: typeOf,
+        hideSuggestions: !this.introspection,
+        abortSignal: state.signal,
+      });
+    } catch (error) {
+      if (state.signal.aborted) {
+        // The client went away: the request ends cancelled, and nothing is sent.
+        return { event: 'request.failed', data: state.operation, answer: httpError(500, INTERNAL.message) };
+      }
+      throw error;
+    }
+    if (result.data === undefined) {
+      // An error of the request that graphql-js found, which the checks
+      // above didn't: its messages can show a variable's value, which the
+      // event doesn't.
+      return {
+        event: 'request.rejected',
+        data: { reason: 'variables', problems: ["A variable doesn't fit its type"], ...state.operation, status: 422 },
+        answer: {
+          status: 422,
+          headers: { 'content-type': `${mediaType}; charset=utf-8` },
+          body: { errors: (result.errors ?? []).map((error) => error.toJSON()) },
+        },
+      };
+    }
+    const errors = (result.errors ?? []).map((error) => this.shown(error, state));
+    const status = responseStatus(errors.length, mediaType);
+    return {
+      event: 'request.completed',
+      data: { ...state.operation, status, errors: errors.length },
+      answer: {
+        status,
+        headers: { 'content-type': `${mediaType}; charset=utf-8` },
+        body: errors.length > 0 ? { errors, data: result.data } : { data: result.data },
+      },
+    };
+  }
+
+  // An error of a field, as the response shows it: one of the script's, or
+  // one the listener gives itself, as it is, and any other, graphql-js's
+  // own, such as for null in a field that can't be null, which the checks
+  // of each value should have found, as `Internal error`.
+  private shown(error: GraphQLError, state: RequestState): GraphQLFormattedError {
+    if (error.cause instanceof FieldAnswer) {
+      return error.toJSON();
+    }
+    const path = formatPath(error.path ?? []);
+    state.failures += 1;
+    this.failedUnexpectedly({ ...state.operation, path }, error);
+    this.events.emit('field.failed', { path, reason: 'internal' });
+    const { locations, path: at } = error.toJSON();
+    return {
+      message: INTERNAL.message,
+      ...(locations === undefined ? {} : { locations }),
+      ...(at === undefined ? {} : { path: at }),
+      extensions: { code: INTERNAL.code },
+    };
+  }
+
+  // What graphql-js calls for each field of each value the request reads. A
+  // field with a resolver runs it; a field of the query or the mutation
+  // type without one is not implemented; any other reads the property of
+  // its name of the object it is a field of, as GraphQL's default resolver
+  // does, which is checked against the field's type.
+  private readonly resolveField = (
+    source: unknown,
+    args: Readonly<Record<string, unknown>>,
+    state: RequestState,
+    info: GraphQLResolveInfo,
+  ): unknown => {
+    const field = `${info.parentType.name}.${info.fieldName}`;
+    const resolver = this.byField.get(field);
+    const root = info.path.prev === undefined;
+    const values: FieldValues = { args, parent: root ? null : source, vars: {}, workflow: undefined, agent: undefined };
+    if (resolver !== undefined) {
+      return this.resolve(resolver, state, values, info, field);
+    }
+    const path = (): string => formatPath(responsePathAsArray(info.path));
+    if (root) {
+      return this.notImplemented(state, values, { field, path: path() });
+    }
+    const value = isRecord(source) && Object.hasOwn(source, info.fieldName) ? source[info.fieldName] : undefined;
+    const problems = checkOutput(this.schema, value, info.returnType);
+    if (problems.length === 0) {
+      return value;
+    }
+    const at = responsePathAsArray(info.path);
+    return this.fail(state, values, {
+      field,
+      path: path(),
+      reason: 'data',
+      problems: problems.map((problem) => describe(at, problem)),
+    }).then((answer) => {
+      throw answer;
+    });
+  };
+
+  // Resolves one field with its resolver: its handlers, in order, any of
+  // which can answer with an error; then its call, whose result is kept as
+  // `workflow` or `agent`; then its errors, the first of which whose
+  // condition holds answers; and else its value, or its call's result,
+  // checked against the field's type.
+  private async resolve(
+    resolver: GraphqlResolver,
+    state: RequestState,
+    values: FieldValues,
+    info: GraphQLResolveInfo,
+    field: string,
+  ): Promise<unknown> {
+    const ids = { field, path: formatPath(responsePathAsArray(info.path)) };
+    try {
+      for (const handler of resolver.getHandlers()) {
+        await this.runHandler(handler, state, values, ids);
+      }
+      const call = resolver.getCall();
+      const called = call === undefined ? ids : { ...ids, [call.kind]: call.getWorkflowId() };
+      let result: unknown;
+      if (call !== undefined) {
+        result = await this.run(call, state, values, called);
+        values[call.kind] = result;
+      }
+      await this.tryErrors(resolver.getErrors(), state, values, called);
+      let value: unknown;
+      try {
+        value = await resolver.getValue(this.scope(state, values), result);
+      } catch (error) {
+        throw await this.fail(state, values, { ...called, reason: 'value', error: messageOf(error) });
+      }
+      const problems = checkOutput(this.schema, value, info.returnType);
+      if (problems.length > 0) {
+        const at = responsePathAsArray(info.path);
+        throw await this.fail(state, values, {
+          ...called,
+          reason: 'data',
+          problems: problems.map((problem) => describe(at, problem)),
+        });
+      }
+      return value;
+    } catch (error) {
+      if (error instanceof FieldAnswer) {
+        throw error;
+      }
+      // A fault the script did not cause: the operator needs the error
+      // itself (LOG-021).
+      this.failedUnexpectedly({ ...state.operation, ...ids }, error);
+      throw await this.fail(state, values, { ...ids, reason: 'internal' });
+    }
+  }
+
+  // Runs one handler, before its resolver's call: its call, if it has one,
+  // whose result only its store and its errors read; its store, whose
+  // values are added to the field's `vars`; and its errors, the first of
+  // which whose condition holds answers the field. A store that fails fails
+  // the field, without trying the errors, which only ever see what
+  // succeeded. A handler that doesn't answer lets the next one run.
+  private async runHandler(
+    handler: GraphqlHandler,
+    state: RequestState,
+    values: FieldValues,
+    fields: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    const call = handler.getCall();
+    const handlerId = handler.getId();
+    const ids = {
+      ...fields,
+      ...(handlerId === undefined ? {} : { handler: handlerId }),
+      ...(call === undefined ? {} : { [call.kind]: call.getWorkflowId() }),
+    };
+    // Its call's result is its own: what comes after it reads what it keeps.
+    const own: FieldValues = { ...values, workflow: undefined, agent: undefined };
+    if (call !== undefined) {
+      own[call.kind] = await this.run(call, state, own, ids);
+    }
+    let stored: Readonly<Record<string, unknown>> | undefined;
+    try {
+      stored = await handler.getStore(this.scope(state, own));
+    } catch (error) {
+      throw await this.fail(state, own, { ...ids, reason: 'store', error: messageOf(error) });
+    }
+    if (stored !== undefined) {
+      // A value that is undefined is left out; null is kept.
+      const given = Object.entries(stored).filter(([, value]) => value !== undefined);
+      values.vars = { ...values.vars, ...Object.fromEntries(given) };
+      own.vars = values.vars;
+    }
+    await this.tryErrors(handler.getErrors(), state, own, ids);
+  }
+
+  // Runs the call of a resolver or a handler, with the parameters it maps
+  // from the field's values, and gives its result.
+  private async run(
+    call: WorkflowCall,
+    state: RequestState,
+    values: FieldValues,
+    ids: Readonly<Record<string, unknown>>,
+  ): Promise<WorkflowResult> {
+    let params: WorkflowRequest | undefined;
+    try {
+      params = await call.getParams(this.scope(state, values));
+    } catch (error) {
+      throw await this.fail(state, values, { ...ids, reason: 'mapping', error: messageOf(error) });
+    }
+    // A client that went away starts no more runs: nothing will be sent.
+    if (state.signal.aborted) {
+      throw new FieldAnswer(INTERNAL.message, { code: INTERNAL.code });
+    }
+    try {
+      return await state.context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
+    } catch (error) {
+      // Parameters that the workflow or agent rejects are a mistake in the
+      // script, not in the request (LSN-009); it reports nothing, since it
+      // hasn't started, so the field's failure says what is wrong.
+      if (error instanceof WorkflowParamsError) {
+        throw await this.fail(state, values, { ...ids, reason: 'parameters', problems: error.problems });
+      }
+      // The workflow or agent reports its own failure, with the error (WF-041).
+      throw await this.fail(state, values, { ...ids, reason: call.kind });
+    }
+  }
+
+  // Tries errors in order: the first whose condition holds answers the
+  // field with it. One whose expressions fail fails the field.
+  private async tryErrors(
+    errors: readonly GraphqlErrorForm[],
+    state: RequestState,
+    values: FieldValues,
+    ids: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    for (const form of errors) {
+      const errorId = form.getId();
+      let answer: GraphqlFieldAnswer | undefined;
+      try {
+        const scope = this.scope(state, values);
+        if (await form.matches(scope)) {
+          answer = await form.answer(scope);
+        }
+      } catch (error) {
+        throw await this.fail(state, values, {
+          ...ids,
+          ...(errorId === undefined ? {} : { errorId }),
+          reason: 'error',
+          error: messageOf(error),
+        });
+      }
+      if (answer !== undefined) {
+        throw new FieldAnswer(answer.message, answer.extensions);
+      }
+    }
+  }
+
+  // The values a field's expressions read: the execution's, and the field's
+  // own.
+  private scope(state: RequestState, values: FieldValues): Readonly<Record<string, unknown>> {
+    return {
+      ...state.execution.values(),
+      args: values.args,
+      parent: values.parent,
+      vars: values.vars,
+      workflow: values.workflow,
+      agent: values.agent,
+    };
+  }
+
+  // A field that failed: it is answered with the error the listener gives
+  // itself, `Internal error`, or the error of the script's that replaces
+  // it, and field.failed says why.
+  private async fail(
+    state: RequestState,
+    values: FieldValues,
+    data: Readonly<Record<string, unknown>>,
+  ): Promise<FieldAnswer> {
+    state.failures += 1;
+    const { answer, data: reported } = await this.builtIn('internal', state, values, data);
+    this.events.emit('field.failed', reported);
+    return answer;
+  }
+
+  // A field of the query or the mutation type without a resolver. Only an
+  // error of the script's that replaces its error, and fails, makes it a
+  // failure.
+  private async notImplemented(
+    state: RequestState,
+    values: FieldValues,
+    data: Readonly<Record<string, unknown>>,
+  ): Promise<never> {
+    const { answer, data: reported, failed } = await this.builtIn('not-implemented', state, values, data);
+    if (failed) {
+      state.failures += 1;
+      this.events.emit('field.failed', reported);
+    }
+    throw answer;
+  }
+
+  // An error the listener gives a field itself: the error of the
+  // listener's that replaces it, if there is one and its condition holds,
+  // else its own (RSP-002). A replacement that fails is the script's error:
+  // the field gets the plain `Internal error`.
+  private async builtIn(
+    id: 'internal' | 'not-implemented',
+    state: RequestState,
+    values: FieldValues,
+    data: Readonly<Record<string, unknown>>,
+  ): Promise<{ answer: FieldAnswer; data: Readonly<Record<string, unknown>>; failed: boolean }> {
+    const plain = BUILT_IN_ERRORS[id] ?? INTERNAL;
+    const own = { answer: new FieldAnswer(plain.message, { code: plain.code }), data, failed: false };
+    const override = this.overrides.get(id);
+    if (override === undefined) {
+      return own;
+    }
+    try {
+      const scope = this.scope(state, values);
+      if (!(await override.matches(scope))) {
+        return own;
+      }
+      const answer = await override.answer(scope, plain);
+      return {
+        answer: new FieldAnswer(answer.message, answer.extensions),
+        data: { ...data, errorId: id },
+        failed: false,
+      };
+    } catch (error) {
+      return {
+        answer: new FieldAnswer(INTERNAL.message, { code: INTERNAL.code }),
+        data: { ...data, errorId: id, reason: 'error', error: messageOf(error) },
+        failed: true,
+      };
+    }
+  }
+
+  // What a request's span and the duration of requests say once it is
+  // answered: its status, failing the span for a 5xx, as HTTP's conventions
+  // say, and for a field that failed.
+  private answered(
+    span: ISpan,
+    outcome: Outcome,
+    state: RequestState,
+    method: string,
+    served: boolean,
+    arrivedAt: number,
+  ): void {
+    const { status } = outcome.answer;
+    let errorType: string | undefined;
+    if (status >= 500) {
+      errorType = String(status);
+    } else if (state.failures > 0) {
+      errorType = INTERNAL.code;
+    }
+    span.setAttributes({ 'http.response.status_code': status });
+    if (errorType !== undefined) {
+      span.fail(errorType);
+    }
+    this.durations.record(since(arrivedAt), {
+      'http.request.method': method,
+      'http.route': served ? this.path : undefined,
+      'http.response.status_code': status,
+      'url.scheme': 'http',
+      'graphql.operation.type': state.operation.operation,
+      'error.type': errorType,
+      'tessere.component.id': this.id,
+    });
+  }
+
+  // A request failed for a reason the script did not cause: the operator
+  // needs the error itself (LOG-021).
+  private failedUnexpectedly(fields: Readonly<Record<string, unknown>>, error: unknown): void {
+    this.logger.error('A GraphQL request failed unexpectedly', {
+      listener: this.id,
+      ...fields,
+      error: messageOf(error),
+      ...(error instanceof Error && error.stack !== undefined ? { stack: error.stack } : {}),
+    });
+  }
+}

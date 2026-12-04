@@ -1,56 +1,578 @@
 # Manifest of @tessere/listener-graphql: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/graphql.md, a draft; SPEC.md says what is
+# implemented.
+$defs:
+  # What resolves one field: a Query, a Mutation or a Field.
+  resolver:
+    type: object
+    properties:
+      description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+      Handlers:
+        type: array
+        minItems: 1
+        description: >-
+          The handlers that run before the resolver's call, in order, such as a check of a request's token: each is
+          written here, or is one of the listener's, as `Handler(@check-token)`. One that answers with an error
+          answers the field, and nothing after it runs.
+        items: { x-tessere: { component: { type: Handler } } }
+      Workflow:
+        description: >-
+          The workflow that resolves the field, whose result is kept as `workflow`, and is the field's value unless
+          `value` gives another. A resolver calls a workflow or an agent, or nothing.
+        x-tessere: { component: { type: Workflow } }
+      Agent:
+        description: >-
+          The agent that resolves the field, whose result is kept as `agent`, and is the field's value unless `value`
+          gives another. A resolver calls a workflow or an agent, or nothing.
+        x-tessere: { component: { type: Agent } }
+      # The result of the call they read has the shape of the Result of what
+      # it calls (DSL-094). The first whose condition holds answers, so one
+      # after an error without a condition never does (DSL-127).
+      Errors:
+        type: array
+        minItems: 1
+        description: >-
+          The errors the field can be answered with after the call, tried in order: the first whose `condition` holds
+          answers, so one without a condition goes last. Each is written here, or is one of the listener's, as
+          `Error(@my-error)`.
+        items: { x-tessere: { component: { type: Error } } }
+        x-tessere:
+          firstMatch: { attribute: condition }
+          schemas:
+            workflow: { child: Workflow, of: Result }
+            agent: { child: Agent, of: Result }
+      # Each run-time value reaches the resolver as one compiled expression
+      # for the whole value, including any data around the expressions.
+      value:
+        description: >-
+          The field's value, such as `{{ workflow.order }}`, or an object of its fields below it, for each value of the
+          field a request reads. It must fit the field's type: a value of the wrong kind, such as a text for an `Int`,
+          or null for a field that can't be null, fails the field. Without it, the result of the call. A resolver that
+          calls nothing needs one, or an error without a condition.
+        x-tessere:
+          expression: runtime
+          schemas:
+            workflow: { child: Workflow, of: Result }
+            agent: { child: Agent, of: Result }
+    additionalProperties: false
+    x-tessere: { atMostOne: [Workflow, Agent] }
+
 types:
   GraphqlListener:
     kind: listener
     export: GraphqlListener
-    description: Serves a GraphQL schema and resolves its fields with workflows.
+    description: >-
+      Serves a GraphQL schema over HTTP, and resolves its fields with workflows and agents: its queries, its mutations,
+      and the fields of its other types.
     id: required
+    # It runs in every worker of a service that runs on several: each
+    # connection reaches one of them, and nothing is kept between requests.
+    workers: all
     schema:
       type: object
       properties:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # The session mapping (EXC-004).
+        Session:
+          type: object
+          description: >-
+            Values of your own for the session each request is handled in, such as
+            `requestId = {{ request.headers["x-request-id"] }}`. Every record of the request holds them in its
+            `session`, beside the `id`, which can't be one of them; one that is undefined is left out. They read the
+            request as it came in, before anything else runs.
+          x-tessere: { expression: runtime, scope: [request] }
         Config:
           type: object
-          description: The port and path it serves GraphQL on, and the schema it serves.
+          description: >-
+            The listener's settings: where it listens, the schema it serves, and its limits. Each can come from the
+            project's config, as `port = {{ Number(config.graphql.port) }}`.
           properties:
-            port: { type: integer, minimum: 1, maximum: 65535, description: 'The port to listen on.' }
-            path: { type: string, default: /graphql, description: 'The path GraphQL requests are sent to.' }
-            schema: { type: string, description: Path to the GraphQL schema (SDL) file. }
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: The port to listen on.
+              x-tessere: { expression: instantiation }
+            host:
+              type: string
+              default: '0.0.0.0'
+              description: The address to listen on, such as `127.0.0.1` to take requests only from this machine.
+              x-tessere: { expression: instantiation }
+            path:
+              type: string
+              pattern: '^/[^?#\s]*$'
+              default: /graphql
+              description: The path it serves GraphQL on. A request to another path is answered 404.
+              x-tessere: { expression: instantiation }
+            # Never an expression, so that it is the same on every start.
+            schema:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The schema it serves, in GraphQL's schema language, read with `%file("schema.graphql")%`, or a list of
+                them, for a schema in several files, read as one.
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: >-
+                Milliseconds the requests in progress get to finish when the service stops, after which their
+                connections are closed.
+              x-tessere: { expression: instantiation }
+            maxBodySize:
+              type: integer
+              minimum: 1
+              default: 1048576
+              description: The largest body it reads, in bytes. A larger one is answered 413.
+              x-tessere: { expression: instantiation }
+            maxDepth:
+              type: integer
+              minimum: 1
+              default: 10
+              description: >-
+                How deep a request may nest fields, `order { customer { name } }` being three deep, counting through
+                fragments. A deeper one is answered 422.
+              x-tessere: { expression: instantiation }
+            # No default here: one would reach the listener as if the
+            # script gave it, and graphiql turns introspection on.
+            introspection:
+              type: boolean
+              description: >-
+                Whether it answers introspection, `__schema` and `__type`, with which tools such as code generators read
+                the schema, and suggests names in its errors. It shows the whole schema to whoever can reach the port.
+                Off, unless `graphiql` is on, which needs it.
+              x-tessere: { expression: instantiation }
+            graphiql:
+              type: boolean
+              description: >-
+                Whether it serves GraphiQL, an editor for GraphQL in the browser, to a browser that opens its path, as
+                `http://localhost:4000/graphql`: to read the schema, and to try queries and mutations. It turns
+                introspection on, which shows the schema to whoever can reach the port, so it is for development, as
+                `graphiql = {{ config.env === "dev" }}`. Off if not given. The page loads GraphiQL from esm.sh, which
+                the browser must reach.
+              x-tessere: { expression: instantiation }
           required: [port, schema]
           additionalProperties: false
-        Routes:
+        # Resolvers refer to them, as an HttpListener's routes do to its own.
+        Handlers:
+          type: array
+          description: >-
+            Reusable handlers for the listener, such as one that checks a request's token, which run only where a
+            resolver refers to one, as `Handler(@my-handler)`, before its call.
+          items: { x-tessere: { component: { type: Handler }, id: required } }
+          x-tessere: { scope: [request, session, args, parent, workflow, agent, vars] }
+        # The ids that replace the listener's own errors are BUILT_IN_ERRORS's.
+        Errors:
+          type: array
+          description: >-
+            Errors that replace those the listener gives a field itself, or that resolvers and handlers reuse. One
+            whose id is `internal` or `not-implemented` replaces that error, with its message and code unless it gives
+            its own; a resolver or a handler reuses any other as `Error(@my-error)`.
+          items: { x-tessere: { component: { type: Error }, id: required } }
+          x-tessere: { scope: [request, session, args, parent, workflow, agent, vars] }
+        # A resolver per field (LSN-003), by its type, as GraphQL's servers
+        # attach them.
+        Queries:
           type: array
           minItems: 1
-          items: { x-tessere: { component: { type: Route } } }
-          description: The fields of the schema it resolves, and how it resolves each.
-      required: [Config, Routes]
+          description: >-
+            The fields of the schema's query type that the listener resolves, a `Query` each, named by its field, as
+            `Query(order)`. A field of the query type without one is answered with the error `Not implemented`.
+          items: { x-tessere: { component: { type: Query } } }
+          x-tessere: { scope: [request, session, args, parent, workflow, agent, vars] }
+        Mutations:
+          type: array
+          minItems: 1
+          description: >-
+            The fields of the schema's mutation type that the listener resolves, a `Mutation` each, named by its field,
+            as `Mutation(placeOrder)`. A field of the mutation type without one is answered with the error `Not
+            implemented`.
+          items: { x-tessere: { component: { type: Mutation } } }
+          x-tessere: { scope: [request, session, args, parent, workflow, agent, vars] }
+        Resolvers:
+          type: array
+          minItems: 1
+          description: >-
+            The fields of the schema's other object types that the listener resolves: a `Type` for each type, named
+            by it, as `Type(Order)`, with a `Field` for each of its fields, as `Field(customer)`. A field without one
+            takes the property of its name of the object it is a field of.
+          items: { x-tessere: { component: { type: Type } } }
+          x-tessere: { scope: [request, session, args, parent, workflow, agent, vars] }
+      required: [Config, Queries]
       additionalProperties: false
+    # Each request that reaches the listener ends in exactly one of
+    # request.completed, request.unmatched, request.rejected, request.failed
+    # and request.cancelled, each with its duration. None holds a variable, an
+    # argument, a header or a field's value, which are the request's data, and
+    # none of their fields is public: no client follows a run.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a request
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the runtime sets. The request is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            error: { type: string }
+      request.received:
+        level: debug
+        message: The request was received
+        description: The request's operation is known, before its fields are resolved.
+        data:
+          type: object
+          properties:
+            operation: { enum: [query, mutation, subscription] }
+            operationName: { type: string, description: "The operation's name, if it has one" }
+      request.completed:
+        level: info
+        message: The request was answered
+        description: >-
+          The request was answered with its operation's response, 200, or 294 for one with errors with
+          `application/graphql-response+json`: the errors of fields that failed, which field.failed reports, and those
+          the script's errors answered with.
+        data:
+          type: object
+          properties:
+            operation: { enum: [query, mutation] }
+            operationName: { type: string }
+            status: { type: integer }
+            errors: { type: integer, description: 'How many errors the response has' }
+            duration: { type: number, description: Milliseconds }
+      request.unmatched:
+        level: info
+        message: The request was not to the listener's path
+        description: The request was to another path than the listener's, and was answered 404.
+        data:
+          type: object
+          properties:
+            method: { type: string }
+            path: { type: string, description: 'The path, without its query string' }
+            status: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.rejected:
+        level: info
+        message: The request was rejected
+        description: >-
+          The request can't be answered with its operation's response, and nothing ran: a method other than POST
+          (method, 405); an Accept that takes neither of GraphQL's media types (accept, 406); a body that isn't
+          application/json (media-type, 415), is too large (size, 413), or isn't JSON (body, 400); a body that isn't a
+          GraphQL request (parameters, 422); a document that can't be parsed (syntax, 400), or that doesn't pass
+          validation, or is too deep (validation, 422); an operation that can't be told, or is a subscription
+          (operation, 422); or variables that don't fit their types (variables, 422).
+        data:
+          type: object
+          properties:
+            reason:
+              enum: [method, accept, media-type, size, body, parameters, syntax, validation, operation, variables]
+            problems:
+              type: array
+              items: { type: string }
+              description: >-
+                The errors' messages, as the client gets them. Those of a document name its fields and types, and can
+                quote a literal it holds; a variable's value is never in them.
+            operation: { enum: [query, mutation, subscription], description: 'The operation, once it is known' }
+            operationName: { type: string }
+            status: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.failed:
+        level: error
+        message: The request failed
+        description: The request was answered 500, for a fault the script did not cause, whose error is in the system log.
+        data:
+          type: object
+          properties:
+            operation: { enum: [query, mutation] }
+            operationName: { type: string }
+            status: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      request.cancelled:
+        level: info
+        message: The client went away
+        description: >-
+          The client went away before the request was answered. The runs it started went on to their ends, no field
+          started a run after it, and nothing was sent.
+        data:
+          type: object
+          properties:
+            operation: { enum: [query, mutation] }
+            operationName: { type: string }
+            duration: { type: number, description: Milliseconds }
+      field.failed:
+        level: error
+        message: A field failed
+        description: >-
+          A field is null, with the error `Internal error`, or the error that replaces it: the parameters of a call
+          could not be mapped (mapping), or its workflow or agent rejected them (parameters), which are mistakes in the
+          script; a workflow or agent failed; a handler's store failed; an error's condition, message or extensions
+          failed (error); a resolver's value failed (value), or doesn't fit the field's type (data); or something
+          failed unexpectedly (internal), whose error is in the system log. The workflow or agent reports its own
+          failure, in workflow.failed or agent.failed.
+        data:
+          type: object
+          properties:
+            field: { type: string, description: "The field's coordinate, such as Order.customer" }
+            path: { type: string, description: 'Where it is in the response, such as orders[2].customer' }
+            handler: { type: string, description: 'The handler that was running, if it has an id' }
+            workflow: { type: string, description: 'What the handler or the resolver called' }
+            agent: { type: string, description: 'What the handler or the resolver called' }
+            errorId: { type: string, description: 'The id of the error whose expressions failed' }
+            reason: { enum: [mapping, parameters, workflow, agent, store, error, value, data, internal] }
+            error: { type: string }
+            problems:
+              type: array
+              items: { type: [string, object] }
+              description: >-
+                For parameters, what the workflow or agent found wrong with them (WF-002, WF-045); for data, where in
+                the value, and what it should be.
+      field.unimplemented:
+        level: warn
+        message: A field has no resolver
+        description: >-
+          When the listener starts, for each field of the query or the mutation type without a resolver, which is
+          answered with the error `Not implemented`.
+        data:
+          type: object
+          properties:
+            field: { type: string }
+      graphiql.served:
+        level: debug
+        message: GraphiQL was served
+        description: A browser opened the listener's path, and got GraphiQL's page, with graphiql on.
+        data:
+          type: object
+          properties:
+            status: { type: integer }
+            duration: { type: number, description: Milliseconds }
+    # What a test sends the listener, which handles it as a request it
+    # receives, a POST of JSON to its path, without listening (IInjectable),
+    # and the answer it gives.
+    inject:
+      event:
+        type: object
+        properties:
+          # The document.
+          query: { type: string }
+          operationName: { type: string }
+          variables: { type: object }
+          # Headers by name, such as authorization. Accept is
+          # application/graphql-response+json, application/json;q=0.9 unless
+          # they give another.
+          headers: { type: object, additionalProperties: { type: string } }
+        required: [query]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          # The HTTP status, such as 200, 294 or 422.
+          status: { type: integer }
+          # The response's data, for a request whose operation ran.
+          data: {}
+          # The response's errors, if it has any.
+          errors: { type: array }
+        additionalProperties: false
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry }]
       calls:
-        - method: setRoutes
-          args: [Routes]
+        - method: setErrors
+          args: [Errors]
+        - method: setQueries
+          args: [Queries]
+        - method: setMutations
+          args: [Mutations]
+        - method: setResolvers
+          args: [Resolvers]
     types:
-      # Inside a GraphqlListener, "Route" means this type.
-      Route:
+      # Inside a GraphqlListener, "Query" means the resolver of a field of
+      # the query type. Each resolver is a route of the listener (LSN-003).
+      Query:
         kind: route
-        export: GraphqlRoute
-        description: Resolves one field of the schema's `Query`, `Mutation` or `Subscription` type with a handler.
+        export: GraphqlResolver
+        description: >-
+          Resolves a field of the schema's query type, named by its id, as `Query(order)`: the handlers it refers to
+          run first, then its call, its errors, and its value, which is the result of its call without one.
+        id: required
+        schema: { $ref: '#/$defs/resolver' }
+        construct:
+          args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+
+      Mutation:
+        kind: route
+        export: GraphqlResolver
+        description: >-
+          Resolves a field of the schema's mutation type, named by its id, as `Mutation(placeOrder)`: the handlers it
+          refers to run first, then its call, its errors, and its value, which is the result of its call without one.
+        id: required
+        schema: { $ref: '#/$defs/resolver' }
+        construct:
+          args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+
+      # The routes of one object type's fields.
+      Type:
+        kind: route
+        export: GraphqlType
+        description: >-
+          The resolvers of the fields of one object type of the schema, named by its id, as `Type(Order)`: a `Field`
+          for each field it resolves, written directly in it.
         id: required
         schema:
           type: object
           properties:
-            operation:
-              enum: [query, mutation, subscription]
-              description: Whether the field is one of the schema's `Query`, `Mutation` or `Subscription` type.
-            field: { type: string, description: 'The name of the field it resolves.' }
-            Handler:
-              description: The handler that resolves the field, with `args` and `context` in scope.
-              x-tessere: { component: { kind: handler }, scope: [args, context] }
-            data:
-              description: The value the field resolves to. Without it, the workflow's result.
-              x-tessere: { expression: runtime, scope: [args, context, result] }
-          required: [operation, field, Handler]
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            Fields:
+              type: array
+              minItems: 1
+              description: The resolvers of the type's fields, written directly in it, as `Field(customer)`.
+              items: { x-tessere: { component: { type: Field } } }
+              x-tessere: { inline: true }
+          required: [Fields]
           additionalProperties: false
         construct:
-          args: [$id, operation, field, Handler, data]
+          args: [$id, Fields, { description }]
+        types:
+          Field:
+            kind: route
+            export: GraphqlResolver
+            description: >-
+              Resolves a field of its type, named by its id, as `Field(customer)`: the handlers it refers to run first,
+              then its call, its errors, and its value, which is the result of its call without one.
+            id: required
+            schema: { $ref: '#/$defs/resolver' }
+            construct:
+              args: [$id, { description, handlers: Handlers, workflow: Workflow, agent: Agent, errors: Errors, value }]
+
+      # Inside a GraphqlListener, "Handler" means this type. It runs before a
+      # resolver's call, and answers only with an error: the field's value is
+      # the resolver's. It has no validators: the schema checks every
+      # argument.
+      Handler:
+        kind: handler
+        export: GraphqlHandler
+        description: >-
+          A step that runs before a resolver's call, such as a check of a request's token: it calls a workflow or an
+          agent, or nothing, keeps values in `vars` with its `store`, and answers the field with the first of its
+          errors whose `condition` holds. When none does, the next handler runs, then the resolver's call.
+        id: optional
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            Workflow:
+              description: >-
+                The workflow the handler calls, such as one that checks a token, whose result is kept as `workflow`
+                for its store and its errors. A handler calls a workflow or an agent, not both.
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              description: >-
+                The agent the handler calls, whose result is kept as `agent` for its store and its errors. A handler
+                calls a workflow or an agent, not both.
+              x-tessere: { component: { type: Agent } }
+            store:
+              type: object
+              description: >-
+                Values to keep in `vars`, such as `token = {{ request.headers.authorization }}`, for its errors, the
+                handlers after it, and the resolver. They are the field's own. One that is undefined is left out.
+              x-tessere:
+                expression: runtime
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+            Errors:
+              type: array
+              minItems: 1
+              description: >-
+                The errors the handler can answer the field with, tried in order: the first whose `condition` holds
+                answers, so one without a condition goes last. Each is written here, or is one of the listener's, as
+                `Error(@my-error)`. When none answers, the next handler runs.
+              items: { x-tessere: { component: { type: Error } } }
+              x-tessere:
+                firstMatch: { attribute: condition }
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+          additionalProperties: false
+          x-tessere: { atMostOne: [Workflow, Agent] }
+        construct:
+          args: [{ id: $id, description, workflow: Workflow, agent: Agent, store, errors: Errors }]
+
+      # Inside a GraphqlListener, "Error" means this type: one of GraphQL's
+      # errors, which answers a field.
+      Error:
+        kind: responder
+        export: GraphqlErrorForm
+        description: An error a field is answered with, null, when its `condition` holds.
+        id: optional
+        schema:
+          type: object
+          properties:
+            condition:
+              description: >-
+                When the error answers, such as `{{ !workflow.authorized }}`. Without it, it always does.
+              x-tessere: { expression: runtime }
+            message:
+              type: string
+              description: >-
+                The error's message, such as "Not allowed": the field is null, and the response's `errors` holds the
+                error, with the field's path. Only the listener's errors that replace its own may leave it out.
+              x-tessere: { expression: runtime }
+            code:
+              type: string
+              minLength: 1
+              description: "The error's code, in its `extensions`, such as `FORBIDDEN`, for clients to tell errors apart."
+            extensions:
+              type: object
+              description: >-
+                More of the error's `extensions`, such as `retryable = true` below it. `code` takes the place of a code
+                of its own.
+              x-tessere: { expression: runtime }
+          additionalProperties: false
+        construct:
+          args: [{ id: $id, condition, message, code, extensions }]
+
+      # Inside a GraphqlListener, "Workflow" means the call of a workflow, by
+      # a resolver or a handler, whose result is kept as workflow.
+      Workflow:
+        kind: call
+        export: WorkflowCall
+        description: The call of a workflow, with the parameters to pass it. It is not the workflow itself.
+        id: { reference: workflow }
+        schema:
+          type: object
+          properties:
+            params:
+              description: >-
+                The parameters to pass the workflow, from the field's `args` and `parent`, `request`, `session`,
+                `config` and what the handlers before it kept in `vars`, such as `orderId = {{ args.id }}` below it.
+                Their names are checked against the workflow's `Params` when the script is validated. A call whose
+                parameters can't be mapped, or aren't valid, fails the field.
+              x-tessere:
+                expression: runtime
+                keysOf: { reference: $id, schema: Params }
+          additionalProperties: false
+        construct:
+          args: [$id, params]
+      # And "Agent" the call of an agent, whose result is kept as agent.
+      Agent:
+        kind: call
+        export: AgentCall
+        description: The call of an agent, with the parameters to pass it. It is not the agent itself.
+        id: { reference: agent }
+        schema:
+          type: object
+          properties:
+            params:
+              description: >-
+                The parameters to pass the agent, from the field's `args` and `parent`, `request`, `session`, `config`
+                and what the handlers before it kept in `vars`, such as `question = {{ args.question }}` below it.
+                Their names are checked against the agent's `Params` when the script is validated. A call whose
+                parameters can't be mapped, or aren't valid, fails the field.
+              x-tessere:
+                expression: runtime
+                keysOf: { reference: $id, schema: Params }
+          additionalProperties: false
+        construct:
+          args: [$id, params]
