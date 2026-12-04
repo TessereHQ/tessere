@@ -1,9 +1,15 @@
 # Manifest of @tessere/connector-graphql: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/graphql.md, a draft; SPEC.md says what is
+# implemented. The connector calls through an HTTP connector, whose settings
+# and events it copies here, since a manifest can't refer to another's types
+# (CORE-029, CORE-031): src/Manifest.test.ts compares them with the HTTP
+# connector's manifest.
 types:
   GraphqlConnector:
     kind: connector
     export: GraphqlConnector
-    description: Calls GraphQL APIs.
+    description: Sends queries and mutations to a GraphQL API.
     id: required
     schema:
       type: object
@@ -11,25 +17,197 @@ types:
         description: { type: string, description: 'A note on what it is for, for those who read the script.' }
         Config:
           type: object
-          description: The connector's settings.
+          description: >-
+            The connector's settings: the API it calls, its schema, the headers it sends, and its timeout and retries.
+            Each can come from the project's config, as `endpoint = {{ config.catalog.url }}`.
           properties:
             endpoint:
               type: string
               format: uri
-              description: The URL of the GraphQL API it calls.
+              description: The URL of the API, such as `https://api.example.com/graphql`.
+              x-tessere: { expression: instantiation }
+            # Never an expression, so that it is the same on every start.
+            schema:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The API's schema, in GraphQL's schema language, read with `%file("catalog.graphql")%`, or a list of
+                them, for a schema in several files. The connector's queries are checked against it when the service
+                starts, and a step's own document, and its variables, before they are sent. Without it, they are sent
+                unchecked.
+            timeout:
+              type: integer
+              minimum: 1
+              default: 30000
+              description: Milliseconds a call may take before it fails.
               x-tessere: { expression: instantiation }
             headers:
               type: object
-              description: Header names and values to send with each request, such as `Authorization`.
+              description: Header names and values sent with every call, such as `Authorization`.
               additionalProperties: { type: string, x-tessere: { expression: instantiation } }
-            timeout:
-              { type: integer, minimum: 1, default: 30000, description: 'Timeout per operation, in milliseconds.' }
+            retryCount:
+              type: integer
+              minimum: 0
+              default: 0
+              description: >-
+                How many times a query that fails, such as one that times out or can't connect, is tried again. A
+                mutation is never tried again, since it may have run before its call failed. A response, whatever it
+                holds, never makes a call fail.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              default: 0
+              description: Milliseconds to wait before each retry, such as 500.
+              x-tessere: { expression: instantiation }
           required: [endpoint]
           additionalProperties: false
+        Queries:
+          type: array
+          minItems: 1
+          description: >-
+            The documents that steps send by their ids, as `query = @product` in a step's `options`, which are checked
+            when the service starts.
+          items: { x-tessere: { component: { type: Query } } }
       required: [Config]
       additionalProperties: false
-    # What a ConnectorStep gives the connector, in its options (CONN-008):
-    # nothing yet, until the connector is designed.
-    request: { type: object, additionalProperties: false }
+    # What a ConnectorStep gives the connector, in its options (CONN-008): one
+    # of its queries, or a document of the step's own, with the values of its
+    # variables. A document is never an expression, so data can't change what
+    # a call asks for; only the values of variables and headers are.
+    request:
+      type: object
+      properties:
+        query:
+          description: One of the connector's queries.
+          x-tessere: { reference: query, within: connector }
+        document:
+          type: string
+          minLength: 1
+          description: A document of the step's own, a query or a mutation, when it isn't one of the connector's queries.
+        operationName:
+          type: string
+          minLength: 1
+          description: The operation to send, for a document of several.
+        variables:
+          type: object
+          description: The values of the operation's variables, by name, such as `sku = {{ params.sku }}` below it.
+          x-tessere: { expression: runtime }
+        headers:
+          type: object
+          description: Header names and values for this call, which replace the connector's of the same name.
+          x-tessere: { expression: runtime }
+      additionalProperties: false
+      x-tessere: { exactlyOne: [query, document] }
+    # What the connector gives a ConnectorStep, which it stores: the response,
+    # whatever it holds (CONN-009). What a test's mock of it must give too.
+    response:
+      type: object
+      properties:
+        status: { type: integer, default: 200, description: 'The HTTP status, such as 200, 294 or 422.' }
+        headers:
+          type: object
+          description: Header names, in lower case, and values; set-cookie and headers that repeat as lists.
+          additionalProperties: { type: [string, array] }
+          default: {}
+        data:
+          description: The response's data, as the operation selects it. null when it has none.
+          default: null
+        errors:
+          type: array
+          description: >-
+            The response's errors, each with its message, and the path, locations and extensions the API gives it,
+            such as a code. Empty when it has none.
+          default: []
+        extensions:
+          type: object
+          description: The response's extensions. Empty when it has none.
+          default: {}
+      additionalProperties: false
+    # The HTTP connector's events, for each call it sends, which name the
+    # call's query and operation, and the connector's own, for a request it
+    # doesn't send. The url is without its query string, which can hold
+    # secrets. None holds a variable, a header or a value of the response.
+    events:
+      call.completed:
+        level: debug
+        message: The call was answered
+        data:
+          type: object
+          properties:
+            query: { type: string, description: "The connector's query the step sent, if it sent one" }
+            operation: { enum: [query, mutation] }
+            operationName: { type: string, description: "The operation's name, if it has one" }
+            method: { type: string }
+            url: { type: string }
+            statusCode: { type: integer }
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: The call failed and is tried again
+        data:
+          type: object
+          properties:
+            query: { type: string }
+            operation: { enum: [query] }
+            operationName: { type: string }
+            method: { type: string }
+            url: { type: string }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: The call failed
+        description: A call failed for good, or timed out.
+        data:
+          type: object
+          properties:
+            query: { type: string }
+            operation: { enum: [query, mutation] }
+            operationName: { type: string }
+            method: { type: string }
+            url: { type: string }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+      call.rejected:
+        level: warn
+        message: The request can't be sent
+        description: >-
+          The request isn't one the connector can send, such as a document that can't be parsed, or whose operation
+          it doesn't name, or, with a schema, a document or variables that don't match it, and wasn't sent.
+        data:
+          type: object
+          properties:
+            query: { type: string }
+            operationName: { type: string }
+            problems:
+              type: array
+              items: { type: string }
+              description: What is wrong, each naming where, which never shows a variable's value.
     construct:
-      args: [$id, description, Config, '@Logger']
+      args: [$id, Config, $events, { description, queries: Queries, telemetry: $telemetry }]
+    types:
+      # Inside a GraphqlConnector, "Query" means this type.
+      Query:
+        kind: query
+        export: GraphqlQuery
+        description: A GraphQL document, a query or a mutation, that steps send by its id.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            # Never an expression.
+            document:
+              type: string
+              minLength: 1
+              description: >-
+                The document: a query or a mutation, with its variables, such as `query Product($sku: String!) {
+                product(sku: $sku) { name } }`. It can be a file of the project, read as
+                `%file("graphql/product.graphql")%`.
+          required: [document]
+          additionalProperties: false
+        construct:
+          args: [$id, document, { description }]

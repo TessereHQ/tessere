@@ -1,0 +1,508 @@
+/*
+The smallest service with GraphQL: a GraphqlListener that serves the shop's
+catalogue, as catalog.graphql declares it, and an HTTP API whose requests
+ask the catalogue through a GraphqlConnector. The service calls itself, so
+that it needs nothing else to run: in a real system, the connector would
+call another service.
+
+  GET  /products/{sku}  asks for the product, with how many are in stock,
+                        and answers with it
+  POST /quotes          asks what an order costs, and answers with its
+                        total
+
+Run the service:
+  tessere run --script examples/hello-graphql/index.tess
+
+Add --watch after run to restart it each time you save a file it reads.
+
+And try it, or use the REST Client script in this directory:
+  curl localhost:8080/products/tea
+  curl -X POST localhost:8080/quotes -H 'content-type: application/json' -d '{"lines": [{"sku": "tea", "quantity": 2}, {"sku": "pot", "quantity": 1}]}'
+
+A product the shop doesn't sell, as in curl localhost:8080/products/kettle,
+is answered 404: the catalogue answers with a product of null. An order of
+something the shop doesn't sell is answered 422: the catalogue answers with
+an error, whose code is NOT_SOLD, which the step that asked stores, as it
+does any response, so that the workflow decides what it means.
+
+The catalogue answers GraphQL at localhost:4000/graphql. Open it in a
+browser for GraphiQL, in which to read the schema, and to try queries and
+mutations, such as
+  { product(sku: "tea") { name price inStock } }
+
+or send it a POST of JSON with the query, as any GraphQL client does:
+  curl localhost:4000/graphql -H 'content-type: application/json' -d '{"query": "{ product(sku: \"tea\") { name price inStock } }"}'
+
+Its mutation, reserve, needs the shop's API key, dev-key unless API_KEY
+gives another, in the x-api-key header, which GraphiQL sends from its
+Headers tab, as {"x-api-key": "dev-key"}:
+  mutation { reserve(sku: "pot", quantity: 2) { remaining } }
+
+GraphiQL is for development: it turns introspection on, which shows the
+schema to whoever can reach the port, and with which tools such as Postman
+read it too. Run the service with GRAPHIQL=false, as in production, to
+turn both off.
+
+The terminal shows what happens to each request: the listener's records,
+such as "The request was answered", with its status, and, with
+APP_LOG_LEVEL=debug, the connector's records of each call it makes.
+*/
+Project
+  title = "Hello, GraphQL"
+
+  Config
+    port = %env(PORT, "8080")%
+    graphql_port = %env(GRAPHQL_PORT, "4000")%
+    // Where the catalogue is: by default, this service's own listener.
+    catalog_url = %env(CATALOG_URL, "http://localhost:4000/graphql")%
+    // Whether the catalogue serves GraphiQL: "false" in production.
+    graphiql = %env(GRAPHIQL, "true")%
+    // The key the catalogue's mutations need. In a real system, it would
+    // come from a secret, without a default.
+    api_key = %env(API_KEY, "dev-key")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // What the shop sells, by SKU, with prices in cents.
+    products
+      tea
+        name = "Earl Grey, 100 g"
+        priceCents = 650
+      pot
+        name = "Teapot"
+        priceCents = 2400
+      mug
+        name = "Mug"
+        priceCents = 900
+
+    // How many of each are in stock. In a real system, a warehouse would
+    // know.
+    stock
+      tea = 40
+      pot = 3
+      mug = 0
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listeners, the workflows and the connector do. None of their records
+  // holds a query's variables, a header or a field's value.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Serves catalog.graphql. Each request is handled in an execution of its
+  // own, with its method, path and headers as request. A resolver resolves
+  // one field of the schema, which names it: Queries hold those of the
+  // query type's fields, Mutations those of the mutation type's, and
+  // Resolvers, by type, those of the other types' fields, such as
+  // Product's price. A resolver runs for each value of its field that a
+  // request reads: its handlers, then its workflow, then its errors, the
+  // first of which whose condition holds answers the field, and else its
+  // value, which, without one, is its workflow's result. It reads the
+  // field's arguments as args, and the object it is a field of as parent.
+  // A field of Query or Mutation without a resolver is answered with the
+  // error "Not implemented"; any other field takes the property of its name
+  // of its object, as a product's name does.
+  GraphqlListener(catalog)
+    description = "The shop's catalogue"
+
+    Config
+      port = {{ Number(config.graphql_port) }}
+      schema = %file("catalog.graphql")%
+      // A browser that opens localhost:4000/graphql gets GraphiQL, which
+      // reads the schema by introspection, so it turns introspection on.
+      graphiql = {{ config.graphiql === "true" }}
+
+    // The id the HTTP API gives each of its requests, in its x-request-id
+    // header, so that the app log's records of the request hold it. A
+    // request without one, such as GraphiQL's, has none.
+    Session
+      requestId = {{ request.headers["x-request-id"] }}
+
+    // A handler of the listener runs only where a resolver refers to it, as
+    // Handler(@api-key), before its workflow, so that every resolver that
+    // needs the key checks it the same way. This one calls nothing: it
+    // answers a request without the shop's key with an error, and no
+    // workflow runs; with the key, the resolver goes on.
+    Handlers
+      Handler(api-key)
+        Errors
+          Error(unauthenticated)
+            condition = {{ request.headers["x-api-key"] !== config.api_key }}
+            message = "A mutation needs the shop's API key, in the x-api-key header"
+            code = "UNAUTHENTICATED"
+
+    Queries
+      Query(product)
+        Workflow(@find-product)
+          params
+            sku = {{ args.sku }}
+
+        // The field's value, which must fit its type. A Product can be
+        // null, which says that the shop sells none of that SKU.
+        value = {{ workflow.product }}
+
+      Query(quote)
+        // An order without lines, or with a line of no quantity, is the
+        // client's mistake: this handler, written in the resolver, answers
+        // it with an error, and the workflow doesn't run.
+        Handlers
+          Handler
+            Errors
+              Error(no-lines)
+                condition = {{ args.lines.length === 0 || args.lines.some((line) => line.quantity < 1) }}
+                message = "An order has lines, each with a quantity of at least 1"
+                code = "BAD_USER_INPUT"
+
+        Workflow(@quote)
+          params
+            lines = {{ args.lines }}
+
+        // An error answers the field, which is null: the response's errors
+        // hold its message, and its code, which clients tell apart.
+        Errors
+          Error(not-sold)
+            condition = {{ workflow.unknown.length > 0 }}
+            message = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+            code = "NOT_SOLD"
+
+        value
+          total = {{ workflow.totalCents / 100 }}
+          currency = "EUR"
+
+    Mutations
+      // Its value is its workflow's result, the reservation: it has no
+      // value of its own.
+      Mutation(reserve)
+        Handlers
+          Handler(@api-key)
+          Handler
+            Errors
+              Error(no-quantity)
+                condition = {{ args.quantity < 1 }}
+                message = "A reservation is of at least 1"
+                code = "BAD_USER_INPUT"
+
+        Workflow(@reserve-stock)
+          params
+            sku = {{ args.sku }}
+            quantity = {{ args.quantity }}
+
+        Errors
+          Error(out-of-stock)
+            condition = {{ !workflow.reserved }}
+            message = {{ `Only ${workflow.remaining} of ${args.sku} in stock` }}
+            code = "OUT_OF_STOCK"
+
+    // The fields of Product that aren't properties of the product the
+    // resolver of Query.product gives. Each runs only for a request that
+    // reads it, once for each product it reads, which it reads as parent.
+    Resolvers
+      Type(Product)
+        // Worked out from the product's priceCents, without a workflow.
+        Field(price)
+          value = {{ parent.priceCents / 100 }}
+
+        Field(inStock)
+          Workflow(@stock-level)
+            params
+              sku = {{ parent.sku }}
+
+          value = {{ workflow.quantity }}
+
+  // Asks the catalogue. Its queries are checked against the catalogue's
+  // schema when the service starts, so that a field the catalogue doesn't
+  // have stops it there, rather than failing a request later. A step names
+  // a query, and gives its variables, in its options. It stores the
+  // catalogue's response, whatever it holds: its status, its data, null
+  // when it has none, its errors, [] when it has none, its extensions and
+  // its headers. Only a call that gets no response fails the step, such as
+  // one to a catalogue that can't be reached, with GRAPHQL_CALL_FAILED.
+  GraphqlConnector(catalog-client)
+    description = "The shop's catalogue, as the HTTP API asks it"
+
+    Config
+      endpoint = {{ config.catalog_url }}
+      schema = %file("catalog.graphql")%
+      timeout = 5000
+
+    Queries
+      Query(product)
+        description = "A product, by its SKU, with how many are in stock"
+        document = "query Product($sku: ID!) { product(sku: $sku) { sku name price inStock } }"
+
+      Query(quote)
+        description = "What an order costs"
+        document = "query Quote($lines: [LineInput!]!) { quote(lines: $lines) { total currency } }"
+
+  HttpListener(api)
+    Config
+      port = {{ Number(config.port) }}
+
+    Routes
+      Route(product)
+        method = "GET"
+        path = "/products/{sku}"
+
+        Handlers
+          Handler
+            Workflow(@show-product)
+              params
+                sku = {{ request.params.sku }}
+                requestId = {{ session.id }}
+
+            Responders
+              Responder(not-found)
+                condition = {{ !workflow.isFound }}
+                statusCode = 404
+                body
+                  code = "NOT_FOUND"
+                  message = {{ `Product with SKU ${workflow.sku} not found` }}
+
+              Responder(ok)
+                statusCode = 200
+                body = {{ workflow }}
+
+      Route(quote)
+        method = "POST"
+        path = "/quotes"
+
+        Handlers
+          Handler
+            // The order a client may post. One without lines, or with a
+            // line without a quantity, is the client's mistake, answered
+            // with 400, and the catalogue isn't asked.
+            Validators
+              Validator(order)
+                Body
+                  lines:
+                    minItems = 1
+                    - sku: string
+                      quantity: integer
+                        minimum = 1
+
+                Responder
+                  body
+                    code = "INVALID_ORDER"
+                    message = "An order has lines, each with a sku and a quantity of at least 1"
+                    errors = {{ errors }}
+
+            Workflow(@price-order)
+              params
+                lines = {{ request.body?.lines }}
+                requestId = {{ session.id }}
+
+            Responders
+              Responder(not-sold)
+                condition = {{ !workflow.isQuoted }}
+                statusCode = 422
+                body
+                  code = "NOT_SOLD"
+                  message = {{ workflow.message }}
+
+              Responder(ok)
+                statusCode = 200
+                body
+                  total = {{ workflow.total }}
+                  currency = {{ workflow.currency }}
+
+  // What the listener runs for Query.product. A workflow knows nothing of
+  // GraphQL, so an HTTP route could run it just as well. The product holds
+  // its price in cents, from which the resolver of Product.price works out
+  // the price in euros.
+  Workflow(find-product)
+    description = "A product the shop sells, by its SKU, or null"
+
+    Params
+      sku: string
+
+    Result
+      product:
+        nullable = true
+        sku: string
+        name: string
+        priceCents: integer
+
+    Steps
+      DataStep(found)
+        resolver = {{
+          const sold = Object.keys(config.products).includes(params.sku)
+          return { product: sold ? { sku: params.sku, ...config.products[params.sku] } : null }
+        }}
+
+  // What the listener runs for Product.inStock.
+  Workflow(stock-level)
+    description = "How many of a product are in stock"
+
+    Params
+      sku: string
+
+    Result
+      quantity: integer
+
+    Steps
+      DataStep(counted)
+        resolver = {{ ({ quantity: config.stock[params.sku] ?? 0 }) }}
+
+  // What the listener runs for Mutation.reserve. In a real system, a
+  // warehouse would keep the reservation: this one works out only what
+  // would be left, and keeps nothing.
+  Workflow(reserve-stock)
+    description = "Sets aside some of a product's stock, when there is enough"
+
+    Params
+      sku: string
+      quantity: integer
+        minimum = 1
+
+    Result
+      reserved: boolean
+      sku: string
+      quantity: integer
+      remaining: integer
+
+    Steps
+      DataStep(reserved)
+        resolver = {{
+          const available = config.stock[params.sku] ?? 0
+          const reserved = params.quantity <= available
+          return {
+            reserved,
+            sku: params.sku,
+            quantity: params.quantity,
+            remaining: reserved ? available - params.quantity : available
+          }
+        }}
+
+  // What the listener runs for Query.quote.
+  Workflow(quote)
+    description = "What an order costs, and the products of it the shop doesn't sell"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      totalCents: integer
+      unknown: [string]
+
+    Steps
+      DataStep(quoted)
+        resolver = {{
+          const skus = Object.keys(config.products)
+          return {
+            totalCents: params.lines
+              .filter((line) => skus.includes(line.sku))
+              .reduce((total, line) => total + config.products[line.sku].priceCents * line.quantity, 0),
+            unknown: params.lines.filter((line) => !skus.includes(line.sku)).map((line) => line.sku)
+          }
+        }}
+
+  // What GET /products/{sku} runs: it asks the catalogue for the product.
+  Workflow(show-product)
+    description = "Shows a product, as the catalogue gives it"
+
+    Params
+      sku: string
+        minLength = 1
+      requestId: string
+
+    Result
+      isFound: boolean
+      sku: string
+      name?: string
+      price?: number
+        description = "Euros"
+      inStock?: integer
+
+      // The catalogue answers a product the shop doesn't sell with null.
+      resolver = {{
+        const product = state.product.data.product
+        if (product === null) {
+          return { isFound: false, sku: params.sku }
+        }
+        return {
+          isFound: true,
+          sku: product.sku,
+          name: product.name,
+          price: product.price,
+          inStock: product.inStock
+        }
+      }}
+
+    Steps
+      // The request's session id goes with the call, as its x-request-id
+      // header, so that the catalogue's session holds it too, and the app
+      // log's records of both requests hold the same id.
+      ConnectorStep(product)
+        connector = @catalog-client
+        options
+          query = @product
+          variables
+            sku = {{ params.sku }}
+          headers
+            x-request-id = {{ params.requestId }}
+
+      // The catalogue answers this query with errors only when something
+      // went wrong, such as a workflow of its own that failed, which fails
+      // this workflow too, as an internal error.
+      AssertStep(answered)
+        condition = {{ state.product.errors.length === 0 }}
+        message = "The catalogue must answer without errors"
+        data
+          status = {{ state.product.status }}
+          codes = {{ state.product.errors.map((error) => error.extensions?.code) }}
+
+  // What POST /quotes runs: it asks the catalogue what an order costs. The
+  // catalogue answers an order of something the shop doesn't sell with the
+  // error NOT_SOLD, which the step stores, as any response: the result says
+  // so, with the catalogue's message.
+  Workflow(price-order)
+    description = "What an order costs, as the catalogue quotes it"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+      requestId: string
+
+    Result
+      isQuoted: boolean
+      total?: number
+      currency?: string
+      message?: string
+        description = "Why the catalogue didn't quote the order"
+
+      resolver = {{
+        const [error] = state.quote.errors
+        if (error !== undefined) {
+          return { isQuoted: false, message: error.message }
+        }
+        return { isQuoted: true, total: state.quote.data.quote.total, currency: state.quote.data.quote.currency }
+      }}
+
+    Steps
+      ConnectorStep(quote)
+        connector = @catalog-client
+        options
+          query = @quote
+          variables
+            lines = {{ params.lines }}
+          headers
+            x-request-id = {{ params.requestId }}
+
+      // Any error but NOT_SOLD is a mistake, which fails the workflow as an
+      // internal error.
+      AssertStep(answered)
+        condition = {{ state.quote.errors.every((error) => error.extensions?.code === "NOT_SOLD") }}
+        message = "The catalogue must answer with a quote, or the error NOT_SOLD"
+        data
+          status = {{ state.quote.status }}
+          codes = {{ state.quote.errors.map((error) => error.extensions?.code) }}

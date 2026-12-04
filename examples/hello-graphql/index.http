@@ -1,0 +1,49 @@
+### A product, which the API asks the catalogue for over GraphQL
+GET http://localhost:8080/products/tea
+
+### A product the shop doesn't sell: the catalogue answers with null, and the API 404
+GET http://localhost:8080/products/kettle
+
+### What an order costs
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "tea", "quantity": 2 }, { "sku": "pot", "quantity": 1 }] }
+
+### An order of something the shop doesn't sell: the catalogue answers with the error NOT_SOLD, which the step stores, and the API 422
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "kettle", "quantity": 1 }] }
+
+### An order without lines: 400, and the catalogue isn't asked
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [] }
+
+### The catalogue itself, as a GraphQL client asks it. Open http://localhost:4000/graphql in a browser for GraphiQL
+POST http://localhost:4000/graphql
+content-type: application/json
+
+{ "query": "query Product($sku: ID!) { product(sku: $sku) { name price inStock } }", "variables": { "sku": "tea" } }
+
+### A mutation, with the shop's API key
+POST http://localhost:4000/graphql
+content-type: application/json
+x-api-key: dev-key
+
+{ "query": "mutation Reserve($sku: ID!, $quantity: Int!) { reserve(sku: $sku, quantity: $quantity) { quantity remaining } }", "variables": { "sku": "pot", "quantity": 2 } }
+
+### More than is in stock: the error OUT_OF_STOCK
+POST http://localhost:4000/graphql
+content-type: application/json
+x-api-key: dev-key
+
+{ "query": "mutation { reserve(sku: \"pot\", quantity: 5) { remaining } }" }
+
+### Without the key: the error UNAUTHENTICATED, and the workflow doesn't run
+POST http://localhost:4000/graphql
+content-type: application/json
+
+{ "query": "mutation { reserve(sku: \"pot\", quantity: 1) { remaining } }" }

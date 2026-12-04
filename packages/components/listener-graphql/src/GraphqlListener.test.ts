@@ -1,0 +1,1706 @@
+import { createServer } from 'node:http';
+import type { AddressInfo } from 'node:net';
+import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import type {
+  ExecutionStarter,
+  ExecutionValues,
+  IEventEmitter,
+  ILogger,
+  IResolver,
+  ListenerContext,
+  WorkflowRequest,
+  WorkflowResolver,
+} from '@tessere/core';
+import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { GraphqlError } from '@tessere/graphql';
+import { acceptsHtml, graphiqlPage } from './Graphiql';
+import type { GraphqlErrorFormOptions } from './GraphqlErrorForm';
+import { GraphqlErrorForm } from './GraphqlErrorForm';
+import type { GraphqlHandlerOptions } from './GraphqlHandler';
+import { GraphqlHandler } from './GraphqlHandler';
+import type { GraphqlListenerConfig, GraphqlReply } from './GraphqlListener';
+import { GraphqlListener } from './GraphqlListener';
+import type { GraphqlResolverOptions } from './GraphqlResolver';
+import { GraphqlResolver } from './GraphqlResolver';
+import { GraphqlType } from './GraphqlType';
+import { AgentCall, WorkflowCall } from './WorkflowCall';
+
+// The listener serves on a free port, and the tests call it with fetch, as
+// a client does (NFR-017), or give it requests with inject. The runtime is a
+// stand-in, which starts executions as it does.
+
+const SCHEMA = `
+  type Query {
+    order(id: ID!): Order
+    orders(first: Int = 10): [Order!]!
+    search(text: String!): [SearchResult!]!
+    node(id: ID!): Node
+    health: String
+  }
+  type Mutation {
+    placeOrder(input: PlaceOrderInput!): PlacedOrder!
+    cancelOrder(id: ID!): Boolean
+  }
+  type Subscription {
+    orderPlaced: Order!
+  }
+  interface Node {
+    id: ID!
+  }
+  type Order implements Node {
+    id: ID!
+    status: OrderStatus!
+    total: Float!
+    customer: Customer
+    tags: [String!]
+  }
+  type Customer implements Node {
+    id: ID!
+    name: String!
+  }
+  union SearchResult = Order | Customer
+  enum OrderStatus {
+    PLACED
+    SHIPPED
+  }
+  input PlaceOrderInput {
+    items: [OrderItem!]!
+  }
+  input OrderItem {
+    sku: String!
+    quantity: Int!
+  }
+  type PlacedOrder {
+    orderId: ID!
+    status: OrderStatus!
+  }
+`;
+
+const ORDER = { id: 'o-17', status: 'PLACED', total: 12.5, customerId: 'c-1' };
+const ORDER_QUERY = 'query Order($id: ID!) { order(id: $id) { id status customer { name } } }';
+const CLIENT_ACCEPT = 'application/graphql-response+json, application/json;q=0.9';
+
+type Emitted = { name: string; data: Record<string, unknown> };
+
+class Events implements IEventEmitter {
+  readonly emitted: Emitted[] = [];
+
+  emit(name: string, data?: unknown): void {
+    this.emitted.push({ name, data: data as Record<string, unknown> });
+  }
+
+  names(): string[] {
+    return this.emitted.map(({ name }) => name);
+  }
+
+  data(name: string): Record<string, unknown>[] {
+    return this.emitted.filter((event) => event.name === name).map(({ data }) => data);
+  }
+}
+
+type Run = { values: Record<string, unknown> };
+
+// Executions as the runtime starts them: with the request's values, and the
+// session the mapping gives. With `brokenStore`, an execution can't keep a
+// value: a fault the script did not cause.
+function contextOf(resolve: WorkflowResolver, brokenStore = false): ListenerContext & { runs: Run[] } {
+  const runs: Run[] = [];
+  const execute: ExecutionStarter = async (input, fn) => {
+    const id = `s${String(runs.length + 1)}`;
+    const base: ExecutionValues = { config: { region: 'eu' }, ...input.values, session: { id } };
+    let session: Record<string, unknown> = { id };
+    let sessionError: string | undefined;
+    try {
+      session = { id, ...((await input.session?.resolve(base)) as object | undefined) };
+    } catch (error) {
+      sessionError = (error as Error).message;
+    }
+    const run: Run = { values: { ...base, session, workflow: undefined, agent: undefined, vars: {} } };
+    runs.push(run);
+    return fn({
+      session: { id },
+      ...(sessionError === undefined ? {} : { sessionError }),
+      values: () => ({ ...run.values }),
+      set: (name, value) => {
+        if (brokenStore) {
+          throw new Error('The store is gone');
+        }
+        run.values[name] = value;
+      },
+    });
+  };
+  return { config: { region: 'eu' }, execute, workflowResolver: resolve, runs };
+}
+
+function resolverOf(answer: (id: string, params: WorkflowRequest) => Promise<unknown>) {
+  const calls: [string, WorkflowRequest][] = [];
+  const resolve: WorkflowResolver = (id, params) => {
+    calls.push([id, params]);
+    return answer(id, params);
+  };
+  return { calls, resolve };
+}
+
+// Answers get-order with ORDER, get-customer with Ada, and place-order with
+// an order id.
+function shop() {
+  return resolverOf((id, params) => {
+    if (id === 'get-order') {
+      return Promise.resolve({ order: (params as { orderId?: string }).orderId === 'o-17' ? ORDER : null });
+    }
+    if (id === 'get-customer') {
+      return Promise.resolve({ customer: { id: 'c-1', name: 'Ada' } });
+    }
+    return Promise.resolve({ orderId: 'o-18' });
+  });
+}
+
+// A run-time expression, as the script's compiled ones are.
+const expr = (fn: (values: Record<string, unknown>) => unknown): IResolver => ({
+  resolve: (context) => Promise.resolve().then(() => fn(context)),
+});
+const failing = (message: string): IResolver => ({ resolve: () => Promise.reject(new Error(message)) });
+
+type Values = Record<string, Record<string, unknown> | undefined>;
+
+// A resolver whose value an expression of the field's values gives.
+const valued = (id: string, fn: (values: Values) => unknown): GraphqlResolver =>
+  new GraphqlResolver(id, { value: expr((values) => fn(values as Values)) });
+
+// Query.order: get-order's order, or the error NOT_FOUND.
+const orderQuery = (): GraphqlResolver =>
+  new GraphqlResolver('order', {
+    workflow: new WorkflowCall(
+      'get-order',
+      expr((values) => ({ orderId: (values as Values).args?.id })),
+    ),
+    errors: [
+      new GraphqlErrorForm({
+        id: 'missing',
+        condition: expr((values) => (values as Values).workflow?.order === null),
+        message: expr((values) => `No order ${String((values as Values).args?.id)}`),
+        code: 'NOT_FOUND',
+      }),
+    ],
+    value: expr((values) => (values as Values).workflow?.order),
+  });
+
+// Order.customer: get-customer's customer, for the order's customerId.
+const customerField = (): GraphqlResolver =>
+  new GraphqlResolver('customer', {
+    workflow: new WorkflowCall(
+      'get-customer',
+      expr((values) => ({ customerId: (values as Values).parent?.customerId })),
+    ),
+    value: expr((values) => (values as Values).workflow?.customer),
+  });
+
+const placeMutation = (): GraphqlResolver =>
+  new GraphqlResolver('placeOrder', {
+    workflow: new WorkflowCall(
+      'place-order',
+      expr((values) => ({ items: ((values as Values).args?.input as Record<string, unknown> | undefined)?.items })),
+    ),
+    value: expr((values) => ({ orderId: (values as Values).workflow?.orderId, status: 'PLACED' })),
+  });
+
+// What a listener is given: its queries, mutations, types and errors, and its session mapping.
+type Given = {
+  queries?: GraphqlResolver[];
+  mutations?: GraphqlResolver[];
+  types?: GraphqlType[];
+  errors?: GraphqlErrorForm[];
+  session?: IResolver;
+};
+
+const resolvers = (): Given => ({
+  queries: [orderQuery()],
+  mutations: [placeMutation()],
+  types: [new GraphqlType('Order', [customerField()])],
+});
+
+let events: Events;
+let records: [string, string, Record<string, unknown> | undefined][];
+let telemetry: RecordingTelemetry;
+let started: GraphqlListener[];
+
+function logger(): ILogger {
+  const log = (level: string) => (message: string, event?: unknown) => {
+    records.push([level, message, event as Record<string, unknown> | undefined]);
+  };
+  return {
+    trace: log('trace'),
+    debug: log('debug'),
+    info: log('info'),
+    warn: log('warn'),
+    error: log('error'),
+    fatal: log('fatal'),
+  };
+}
+
+beforeEach(() => {
+  events = new Events();
+  records = [];
+  telemetry = new RecordingTelemetry();
+  started = [];
+});
+
+afterEach(async () => {
+  for (const listener of started) {
+    await listener.stop();
+  }
+});
+
+function listenerOf(config: Partial<GraphqlListenerConfig> = {}, given: Given = resolvers()): GraphqlListener {
+  const listener = new GraphqlListener(
+    'api',
+    { port: 0, host: '127.0.0.1', schema: SCHEMA, ...config },
+    logger(),
+    events,
+    { description: 'The orders API', session: given.session, telemetry: telemetry.handle('GraphqlListener', 'api') },
+  );
+  listener.setErrors(given.errors);
+  listener.setQueries(given.queries);
+  listener.setMutations(given.mutations);
+  listener.setResolvers(given.types);
+  return listener;
+}
+
+async function startedOf(listener: GraphqlListener, context: ListenerContext): Promise<string> {
+  await listener.start(context);
+  started.push(listener);
+  return `http://127.0.0.1:${String(listener.getPort())}`;
+}
+
+function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
+  return fetch(`${url}/graphql`, {
+    method: 'POST',
+    headers: { 'content-type': 'application/json', accept: CLIENT_ACCEPT, ...headers },
+    body: typeof body === 'string' ? body : JSON.stringify(body),
+  });
+}
+
+function thrown(make: () => unknown): Error {
+  try {
+    make();
+  } catch (error) {
+    return error as Error;
+  }
+  throw new Error('It did not throw');
+}
+
+describe('GraphqlListener', () => {
+  describe('constructor', () => {
+    it('says what it is', () => {
+      const listener = listenerOf();
+
+      expect(listener.getId()).toBe('api');
+      expect(listener.getType()).toBe('GraphqlListener');
+      expect(listener.getDescription()).toBe('The orders API');
+      expect(listener.getConfig()).toEqual({ port: 0, host: '127.0.0.1', schema: SCHEMA });
+      expect(listener.getQueries().map((query) => query.getId())).toEqual(['order']);
+      expect(listener.getMutations().map((mutation) => mutation.getId())).toEqual(['placeOrder']);
+      expect(listener.getResolvers().map((type) => type.getId())).toEqual(['Order']);
+      expect(listener.getPort()).toBeUndefined();
+    });
+
+    it.each<[Partial<GraphqlListenerConfig>, string]>([
+      [{ port: 70000 }, 'port must be a whole number from 1 to 65535, or 0 for any free port'],
+      [{ port: 1.5 }, 'port must be a whole number from 1 to 65535, or 0 for any free port'],
+      [{ drainTimeout: -1 }, 'drainTimeout must be a whole number, 0 or more'],
+      [{ maxBodySize: 0 }, 'maxBodySize must be a whole number, 1 or more'],
+      [{ maxDepth: 2.5 }, 'maxDepth must be a whole number, 1 or more'],
+      [{ path: 'graphql' }, 'path must be a path, such as /graphql'],
+      [{ introspection: 'yes' as unknown as boolean }, 'introspection must be true or false'],
+      [{ graphiql: 1 as unknown as boolean }, 'graphiql must be true or false'],
+      [
+        { graphiql: true, introspection: false },
+        "GraphiQL reads the schema by introspection, so introspection can't be false while graphiql is true",
+      ],
+    ])('refuses %j', (config, message) => {
+      expect(() => listenerOf(config)).toThrow(`GraphqlListener 'api': ${message}`);
+    });
+
+    it("refuses a schema it can't read", () => {
+      const error = thrown(() => listenerOf({ schema: 'type Query { order: Ordr }' }));
+
+      expect(error).toBeInstanceOf(GraphqlError);
+      expect(error).toMatchObject({ code: 'GRAPHQL_INVALID_SCHEMA' });
+      expect(error.message).toContain("GraphqlListener 'api' can't read its schema: line 1: Unknown type \"Ordr\"");
+    });
+  });
+
+  describe('resolvers', () => {
+    const typeOf = (name: string, ...fields: string[]): GraphqlType =>
+      new GraphqlType(
+        name,
+        (fields.length === 0 ? ['id'] : fields).map((field) => valued(field, () => null)),
+      );
+
+    it.each<[string, Given, string]>([
+      [
+        'a query of a field the query type lacks',
+        { queries: [valued('orderz', () => null)] },
+        "GraphqlListener 'api', Query(orderz): Query has no field orderz. Its fields: order, orders, search, node, health",
+      ],
+      [
+        "an id that isn't a field's name",
+        { queries: [valued('in-stock', () => null)] },
+        "GraphqlListener 'api', Query(in-stock): a resolver's id is the name of its field, as the schema writes it, of letters, digits and _, such as inStock",
+      ],
+      [
+        'a mutation of a field the mutation type lacks',
+        { mutations: [valued('cancel', () => null)] },
+        "GraphqlListener 'api', Mutation(cancel): Mutation has no field cancel. Its fields: placeOrder, cancelOrder",
+      ],
+      [
+        'a type the schema lacks',
+        { types: [typeOf('Ordr')] },
+        "GraphqlListener 'api', Type(Ordr): the schema has no type Ordr",
+      ],
+      [
+        'an interface',
+        { types: [typeOf('Node')] },
+        "GraphqlListener 'api', Type(Node): Node is an interface, whose fields are resolved on the object types that implement it: Order, Customer",
+      ],
+      [
+        'a union',
+        { types: [typeOf('SearchResult')] },
+        "GraphqlListener 'api', Type(SearchResult): SearchResult is a union, which has no fields of its own: its object types' are resolved, Order, Customer",
+      ],
+      [
+        'an enum',
+        { types: [typeOf('OrderStatus')] },
+        "GraphqlListener 'api', Type(OrderStatus): OrderStatus isn't an object type, whose fields are resolved",
+      ],
+      [
+        'the query type',
+        { types: [typeOf('Query', 'health')] },
+        "GraphqlListener 'api', Type(Query): Query is the query type, whose fields Queries resolve",
+      ],
+      [
+        'the mutation type',
+        { types: [typeOf('Mutation', 'cancelOrder')] },
+        "GraphqlListener 'api', Type(Mutation): Mutation is the mutation type, whose fields Mutations resolve",
+      ],
+      [
+        'the subscription type',
+        { types: [typeOf('Subscription', 'orderPlaced')] },
+        "GraphqlListener 'api', Type(Subscription): Subscription is the subscription type, which the listener can't serve yet",
+      ],
+      [
+        'a field of a type that lacks it',
+        { types: [typeOf('Order', 'colour')] },
+        "GraphqlListener 'api', Type(Order), Field(colour): Order has no field colour. Its fields: id, status, total, customer, tags",
+      ],
+      [
+        'two resolvers of one field',
+        { queries: [orderQuery(), orderQuery()] },
+        "GraphqlListener 'api', Query(order): Query.order has two resolvers",
+      ],
+      [
+        'two of a type',
+        { types: [typeOf('Order', 'id'), typeOf('Order', 'status')] },
+        "GraphqlListener 'api' has two Type(Order): one holds the resolvers of all of the type's fields",
+      ],
+      [
+        "two resolvers of a type's field",
+        { types: [typeOf('Order', 'customer', 'customer')] },
+        "GraphqlListener 'api', Type(Order), Field(customer): Order.customer has two resolvers",
+      ],
+    ])('refuses %s', (_name, given, message) => {
+      expect(() => listenerOf({}, given)).toThrow(message);
+    });
+
+    it('refuses mutations for a schema without a mutation type', () => {
+      const schema = 'type Query { a: Int }';
+
+      expect(() => listenerOf({ schema }, { mutations: [valued('a', () => 1)] })).toThrow(
+        "GraphqlListener 'api': the schema has no mutation type, so it has no mutations to resolve",
+      );
+      expect(listenerOf({ schema }, { queries: [valued('a', () => 1)] }).getMutations()).toEqual([]);
+    });
+
+    it('refuses a resolver that calls two things, or that calls nothing and has no value', () => {
+      expect(
+        () =>
+          new GraphqlResolver('order', {
+            workflow: new WorkflowCall('a', undefined),
+            agent: new AgentCall('b', undefined),
+          }),
+      ).toThrow("The resolver 'order' calls a workflow and an agent: a resolver calls at most one");
+      const needs =
+        "The resolver 'total' calls nothing, so it needs a value, such as value = {{ parent.totalCents / 100 }}, or an error without a condition";
+      expect(() => new GraphqlResolver('total')).toThrow(needs);
+      expect(
+        () =>
+          new GraphqlResolver('total', {
+            errors: [new GraphqlErrorForm({ condition: expr(() => true), message: expr(() => 'x') })],
+          }),
+      ).toThrow(needs);
+      const stub = new GraphqlResolver('total', {
+        description: 'Not there yet',
+        errors: [new GraphqlErrorForm({ message: expr(() => 'Not yet') })],
+      });
+      expect(stub.getDescription()).toBe('Not there yet');
+      expect(stub.getCall()).toBeUndefined();
+    });
+
+    it('refuses a type without fields', () => {
+      expect(() => new GraphqlType('Order', [])).toThrow(
+        "The type 'Order' resolves no fields: it holds a Field for each field it resolves",
+      );
+      expect(new GraphqlType('Order', [customerField()], { description: 'Orders' }).getDescription()).toBe('Orders');
+    });
+
+    it.each<[GraphqlHandlerOptions, string]>([
+      [
+        { id: 'h', workflow: new WorkflowCall('a', undefined), agent: new AgentCall('b', undefined) },
+        "The handler 'h' calls a workflow and an agent: a handler calls at most one",
+      ],
+      [
+        { errors: [] },
+        'A handler does nothing: a handler calls a workflow or an agent, keeps values with its store, or answers with an error',
+      ],
+    ])('refuses a handler of %j', (options, message) => {
+      expect(() => new GraphqlHandler(options)).toThrow(message);
+    });
+
+    it('says what a handler is', () => {
+      const handler = new GraphqlHandler({ id: 'check', description: 'Checks a token', store: expr(() => ({})) });
+
+      expect([handler.getId(), handler.getDescription(), handler.getCall(), handler.getErrors()]).toEqual([
+        'check',
+        'Checks a token',
+        undefined,
+        [],
+      ]);
+    });
+
+    it.each<[GraphqlErrorFormOptions, string]>([
+      [{ id: 'e', code: '', message: expr(() => 'x') }, "The error 'e': code must be a text, such as FORBIDDEN"],
+      [
+        { id: 'e', code: 'FORBIDDEN' },
+        "The error 'e' has no message: only the errors that replace the listener's own, internal and not-implemented, may leave it out",
+      ],
+      [
+        {},
+        "An error has no message: only the errors that replace the listener's own, internal and not-implemented, may leave it out",
+      ],
+    ])('refuses an error of %j', (options, message) => {
+      expect(() => new GraphqlErrorForm(options)).toThrow(message);
+    });
+
+    it("takes a code without a message for an error that replaces the listener's own", () => {
+      expect(new GraphqlErrorForm({ id: 'internal', code: 'OOPS' }).getId()).toBe('internal');
+    });
+
+    it('refuses errors of the listener without an id, or with one id', () => {
+      expect(() =>
+        listenerOf({}, { ...resolvers(), errors: [new GraphqlErrorForm({ message: expr(() => 'x') })] }),
+      ).toThrow("GraphqlListener 'api': an error of the listener needs an id");
+      expect(() =>
+        listenerOf(
+          {},
+          {
+            ...resolvers(),
+            errors: [new GraphqlErrorForm({ id: 'internal' }), new GraphqlErrorForm({ id: 'internal' })],
+          },
+        ),
+      ).toThrow("GraphqlListener 'api' has two errors with the id 'internal'");
+    });
+  });
+
+  describe('serving', () => {
+    it('answers a query, running the resolver of each field it reads, with its own values', async () => {
+      const { calls, resolve } = shop();
+      const url = await startedOf(listenerOf(), contextOf(resolve));
+
+      const response = await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } });
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('application/graphql-response+json; charset=utf-8');
+      expect(await response.json()).toEqual({
+        data: { order: { id: 'o-17', status: 'PLACED', customer: { name: 'Ada' } } },
+      });
+      expect(calls).toEqual([
+        ['get-order', { orderId: 'o-17' }],
+        ['get-customer', { customerId: 'c-1' }],
+      ]);
+      expect(events.emitted).toEqual([
+        { name: 'field.unimplemented', data: { field: 'Query.orders' } },
+        { name: 'field.unimplemented', data: { field: 'Query.search' } },
+        { name: 'field.unimplemented', data: { field: 'Query.node' } },
+        { name: 'field.unimplemented', data: { field: 'Query.health' } },
+        { name: 'field.unimplemented', data: { field: 'Mutation.cancelOrder' } },
+        { name: 'request.received', data: { operation: 'query', operationName: 'Order' } },
+        {
+          name: 'request.completed',
+          data: {
+            operation: 'query',
+            operationName: 'Order',
+            status: 200,
+            errors: 0,
+            duration: expect.any(Number),
+          },
+        },
+      ]);
+      expect(records.map(([level, message]) => [level, message])).toEqual([['info', 'The GraphQL listener started']]);
+    });
+
+    it("doesn't run a resolver of a field the request doesn't read", async () => {
+      const { calls, resolve } = shop();
+
+      const reply = await listenerOf().inject(contextOf(resolve), { query: '{ order(id: "o-17") { total } }' });
+
+      expect(reply).toEqual({ status: 200, data: { order: { total: 12.5 } } });
+      expect(calls.map(([id]) => id)).toEqual(['get-order']);
+    });
+
+    it("runs a mutation with its input object, and gives resolvers the request's operation", async () => {
+      const { calls, resolve } = shop();
+      const seen: unknown[] = [];
+      const place = new GraphqlResolver('placeOrder', {
+        workflow: new WorkflowCall(
+          'place-order',
+          expr((values) => ({ items: ((values as Values).args?.input as Record<string, unknown>).items })),
+        ),
+        value: expr((given) => {
+          const values = given as Values;
+          seen.push(values.request?.operation, values.request?.operationName, values.parent, values.vars);
+          return { orderId: values.workflow?.orderId, status: 'PLACED' };
+        }),
+      });
+
+      const reply = await listenerOf({}, { queries: [orderQuery()], mutations: [place] }).inject(contextOf(resolve), {
+        query: 'mutation Place($input: PlaceOrderInput!) { placeOrder(input: $input) { orderId status } }',
+        variables: { input: { items: [{ sku: 'tea', quantity: 2 }] } },
+      });
+
+      expect(reply).toEqual({ status: 200, data: { placeOrder: { orderId: 'o-18', status: 'PLACED' } } });
+      expect(calls).toEqual([['place-order', { items: [{ sku: 'tea', quantity: 2 }] }]]);
+      expect(seen).toEqual(['mutation', 'Place', null, {}]);
+    });
+
+    it('gives the result of the call as the value of a resolver without one', async () => {
+      const { calls, resolve } = resolverOf((id) =>
+        Promise.resolve(id === 'get-order' ? { order: ORDER } : { id: 'c-1', name: 'Ada' }),
+      );
+      const customer = new GraphqlResolver('customer', {
+        workflow: new WorkflowCall(
+          'get-customer',
+          expr((values) => ({ customerId: (values as Values).parent?.customerId })),
+        ),
+      });
+      const listener = listenerOf({}, { queries: [orderQuery()], types: [new GraphqlType('Order', [customer])] });
+
+      const reply = await listener.inject(contextOf(resolve), { query: ORDER_QUERY, variables: { id: 'o-17' } });
+
+      expect(reply).toEqual({
+        status: 200,
+        data: { order: { id: 'o-17', status: 'PLACED', customer: { name: 'Ada' } } },
+      });
+      expect(calls).toEqual([
+        ['get-order', { orderId: 'o-17' }],
+        ['get-customer', { customerId: 'c-1' }],
+      ]);
+    });
+
+    it('resolves a field without a call, from its value alone', async () => {
+      const { calls, resolve } = shop();
+      const total = valued('total', (values) => Number(values.parent?.total) * 2);
+      const listener = listenerOf({}, { queries: [orderQuery()], types: [new GraphqlType('Order', [total])] });
+
+      const reply = await listener.inject(contextOf(resolve), { query: '{ order(id: "o-17") { total } }' });
+
+      expect(reply).toEqual({ status: 200, data: { order: { total: 25 } } });
+      expect(calls.map(([id]) => id)).toEqual(['get-order']);
+    });
+
+    it("answers with an error of the resolver's: the field is null, and the error has its path and code", async () => {
+      const { resolve } = shop();
+      const url = await startedOf(listenerOf(), contextOf(resolve));
+
+      const response = await post(url, { query: ORDER_QUERY, variables: { id: 'o-99' } });
+
+      expect(response.status).toBe(294);
+      expect(await response.json()).toEqual({
+        errors: [
+          {
+            message: 'No order o-99',
+            locations: [{ line: 1, column: 25 }],
+            path: ['order'],
+            extensions: { code: 'NOT_FOUND' },
+          },
+        ],
+        data: { order: null },
+      });
+      expect(events.data('request.completed')).toEqual([
+        expect.objectContaining({ status: 294, errors: 1 }) as unknown,
+      ]);
+      expect(events.names()).not.toContain('field.failed');
+    });
+
+    it('answers a response with errors 200 with application/json, for the clients that predate the draft', async () => {
+      const { resolve } = shop();
+      const url = await startedOf(listenerOf(), contextOf(resolve));
+
+      const response = await post(
+        url,
+        { query: ORDER_QUERY, variables: { id: 'o-99' } },
+        { accept: 'application/json' },
+      );
+
+      expect(response.status).toBe(200);
+      expect(response.headers.get('content-type')).toBe('application/json; charset=utf-8');
+      expect(((await response.json()) as GraphqlReply).errors).toHaveLength(1);
+    });
+
+    it('gives an error its extensions, which its code takes the place of', async () => {
+      const order = new GraphqlResolver('order', {
+        errors: [
+          new GraphqlErrorForm({
+            message: expr(() => 'Slow down'),
+            code: 'RATE_LIMITED',
+            extensions: expr(() => ({ retryAfter: 30, code: 'IGNORED' })),
+          }),
+        ],
+      });
+
+      const reply = await listenerOf({}, { queries: [order] }).inject(contextOf(shop().resolve), {
+        query: '{ order(id: 1) { id } }',
+      });
+
+      expect(reply.errors).toEqual([
+        {
+          message: 'Slow down',
+          locations: [{ line: 1, column: 3 }],
+          path: ['order'],
+          extensions: { retryAfter: 30, code: 'RATE_LIMITED' },
+        },
+      ]);
+    });
+
+    it("reads a field without a resolver from its object's property, and lists, and abstract types by __typename", async () => {
+      const orders = valued('orders', (values) => [
+        { ...ORDER, tags: ['gift'], first: values.args?.first },
+        { id: 'o-18', status: 'SHIPPED', total: 3 },
+      ]);
+      const search = valued('search', () => [
+        { __typename: 'Order', ...ORDER },
+        { __typename: 'Customer', id: 'c-1', name: 'Ada' },
+      ]);
+      const node = valued('node', () => ({ __typename: 'Customer', id: 'c-2', name: 'Bo' }));
+
+      const reply = await listenerOf({}, { queries: [orders, search, node] }).inject(contextOf(shop().resolve), {
+        query: `{
+          orders { id status tags }
+          search(text: "a") { __typename ... on Order { total } ... on Customer { name } }
+          node(id: "c-2") { id ... on Customer { name } }
+        }`,
+      });
+
+      expect(reply).toEqual({
+        status: 200,
+        data: {
+          orders: [
+            { id: 'o-17', status: 'PLACED', tags: ['gift'] },
+            { id: 'o-18', status: 'SHIPPED', tags: null },
+          ],
+          search: [
+            { __typename: 'Order', total: 12.5 },
+            { __typename: 'Customer', name: 'Ada' },
+          ],
+          node: { id: 'c-2', name: 'Bo' },
+        },
+      });
+    });
+
+    it('gives a resolver the arguments with their defaults, and a root field a null parent', async () => {
+      const seen: unknown[] = [];
+      const orders = valued('orders', (values) => {
+        seen.push(values.args, values.parent);
+        return [];
+      });
+
+      await listenerOf({}, { queries: [orders] }).inject(contextOf(shop().resolve), { query: '{ orders { id } }' });
+
+      expect(seen).toEqual([{ first: 10 }, null]);
+    });
+
+    it('answers a field of the query or mutation type without a resolver with "Not implemented"', async () => {
+      const reply = await listenerOf().inject(contextOf(shop().resolve), { query: '{ health }' });
+
+      expect(reply).toEqual({
+        status: 294,
+        errors: [
+          {
+            message: 'Not implemented',
+            locations: [{ line: 1, column: 3 }],
+            path: ['health'],
+            extensions: { code: 'NOT_IMPLEMENTED' },
+          },
+        ],
+        data: { health: null },
+      });
+      expect(events.names()).not.toContain('field.failed');
+    });
+
+    it("maps the session from the request's headers, and warns when the mapping fails", async () => {
+      const context = contextOf(shop().resolve);
+      const session = expr((values) => ({
+        requestId: ((values as Values).request?.headers as Record<string, string>)['x-request-id'],
+      }));
+
+      await listenerOf({}, { ...resolvers(), session }).inject(context, {
+        query: '{ order(id: "o-17") { id } }',
+        headers: { 'X-Request-Id': 'r-1' },
+      });
+      await listenerOf({}, { ...resolvers(), session: failing('No header') }).inject(context, {
+        query: '{ order(id: "o-17") { id } }',
+      });
+
+      expect(context.runs[0]?.values.session).toEqual({ id: 's1', requestId: 'r-1' });
+      expect(events.data('session.unmapped')).toEqual([{ error: 'No header' }]);
+    });
+
+    it("runs a listener's handler where resolvers refer to it, before their calls, with each field's own vars", async () => {
+      const { calls, resolve } = shop();
+      const checkToken = new GraphqlHandler({
+        id: 'check-token',
+        store: expr((values) => ({
+          token: ((values as Values).request?.headers as Record<string, string | undefined>).authorization,
+          unused: undefined,
+        })),
+        errors: [
+          new GraphqlErrorForm({
+            id: 'unauthenticated',
+            condition: expr((values) => (values as Values).vars?.token === undefined),
+            message: expr(() => 'A token is required'),
+            code: 'UNAUTHENTICATED',
+          }),
+        ],
+      });
+      const seen: unknown[] = [];
+      const guarded = (id: string, value: unknown): GraphqlResolver =>
+        new GraphqlResolver(id, {
+          handlers: [checkToken],
+          workflow: new WorkflowCall(
+            'get-order',
+            expr((values) => ({ orderId: 'o-17', token: (values as Values).vars?.token })),
+          ),
+          value: expr((values) => {
+            seen.push((values as Values).vars);
+            return value;
+          }),
+        });
+      const listener = listenerOf({}, { queries: [guarded('order', ORDER), guarded('orders', [])] });
+      const query = '{ order(id: "o-17") { id } orders { id } }';
+
+      const without = await listener.inject(contextOf(resolve), { query });
+      const withToken = await listener.inject(contextOf(resolve), { query, headers: { authorization: 't' } });
+
+      expect(without.errors?.map((error) => [error.path, error.extensions?.code])).toEqual([
+        [['order'], 'UNAUTHENTICATED'],
+        [['orders'], 'UNAUTHENTICATED'],
+      ]);
+      expect(without.data).toBeNull();
+      expect(withToken).toEqual({ status: 200, data: { order: { id: 'o-17' }, orders: [] } });
+      expect(seen).toEqual([{ token: 't' }, { token: 't' }]);
+      expect(calls).toEqual([
+        ['get-order', { orderId: 'o-17', token: 't' }],
+        ['get-order', { orderId: 'o-17', token: 't' }],
+      ]);
+    });
+
+    it("runs handlers in order, until one answers, each reading only its own call's result", async () => {
+      const { calls, resolve } = resolverOf((id, params) =>
+        Promise.resolve(id === 'check' ? { allowed: (params as { who?: string }).who === 'ada' } : { order: ORDER }),
+      );
+      const seen: unknown[] = [];
+      const check = new GraphqlHandler({
+        workflow: new WorkflowCall(
+          'check',
+          expr((values) => ({ who: ((values as Values).request?.headers as Record<string, string>)['x-user'] })),
+        ),
+        store: expr((values) => ({ allowed: (values as Values).workflow?.allowed })),
+        errors: [
+          new GraphqlErrorForm({
+            condition: expr((values) => (values as Values).workflow?.allowed === false),
+            message: expr(() => 'Not allowed'),
+            code: 'FORBIDDEN',
+          }),
+        ],
+      });
+      const never = new GraphqlHandler({
+        errors: [new GraphqlErrorForm({ condition: expr(() => false), message: expr(() => 'Never') })],
+      });
+      const order = new GraphqlResolver('order', {
+        handlers: [check, never],
+        workflow: new WorkflowCall(
+          'get-order',
+          expr(() => ({ orderId: 'o-17' })),
+        ),
+        value: expr((given) => {
+          const values = given as Values;
+          seen.push(values.vars, Object.keys(values.workflow ?? {}));
+          return values.workflow?.order;
+        }),
+      });
+      const listener = listenerOf({}, { queries: [order] });
+      const query = '{ order(id: "o-17") { id } }';
+
+      const allowed = await listener.inject(contextOf(resolve), { query, headers: { 'x-user': 'ada' } });
+      const refused = await listener.inject(contextOf(resolve), { query, headers: { 'x-user': 'bo' } });
+
+      expect(allowed).toEqual({ status: 200, data: { order: { id: 'o-17' } } });
+      expect(refused.errors?.map(({ message, extensions }) => [message, extensions])).toEqual([
+        ['Not allowed', { code: 'FORBIDDEN' }],
+      ]);
+      expect(seen).toEqual([{ allowed: true }, ['order']]);
+      expect(calls.map(([id]) => id)).toEqual(['check', 'get-order', 'check']);
+    });
+
+    it('calls an agent, whose result its value reads as agent', async () => {
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ answer: 'Tea' }));
+      const health = new GraphqlResolver('health', {
+        agent: new AgentCall(
+          'helper',
+          expr(() => ({ question: 'What?' })),
+        ),
+        value: expr((values) => (values as Values).agent?.answer),
+      });
+
+      const reply = await listenerOf({}, { queries: [health] }).inject(contextOf(resolve), { query: '{ health }' });
+
+      expect(reply).toEqual({ status: 200, data: { health: 'Tea' } });
+      expect(calls).toEqual([['helper', { question: 'What?' }]]);
+    });
+  });
+
+  describe('a field that fails', () => {
+    const failsWith = async (
+      order: GraphqlResolver,
+      resolve: WorkflowResolver = shop().resolve,
+      query = '{ order(id: "o-17") { id } }',
+    ): Promise<GraphqlReply> =>
+      listenerOf({}, { queries: [order], types: [new GraphqlType('Order', [customerField()])] }).inject(
+        contextOf(resolve),
+        { query },
+      );
+
+    const internal = (path: (string | number)[], column = 3) => ({
+      message: 'Internal error',
+      locations: [{ line: 1, column }],
+      path,
+      extensions: { code: 'INTERNAL_SERVER_ERROR' },
+    });
+
+    const withValue = (options: GraphqlResolverOptions): GraphqlResolver =>
+      new GraphqlResolver('order', { value: expr(() => ORDER), ...options });
+
+    it("is null, with the error 'Internal error', and field.failed says why: a workflow that failed", async () => {
+      const failingRun = resolverOf(() => Promise.reject(new Error('The database is down')));
+      const reply = await failsWith(orderQuery(), failingRun.resolve);
+
+      expect(reply).toEqual({ status: 294, errors: [internal(['order'])], data: { order: null } });
+      expect(events.data('field.failed')).toEqual([
+        { field: 'Query.order', path: 'order', workflow: 'get-order', reason: 'workflow' },
+      ]);
+      expect(JSON.stringify(reply)).not.toContain('database');
+    });
+
+    it('parameters the workflow rejects', async () => {
+      const rejecting = resolverOf(() =>
+        Promise.reject(new WorkflowParamsError('get-order', [{ path: 'orderId', message: 'must be a text' }])),
+      );
+
+      await failsWith(orderQuery(), rejecting.resolve);
+
+      expect(events.data('field.failed')).toEqual([
+        expect.objectContaining({
+          reason: 'parameters',
+          problems: [{ path: 'orderId', message: 'must be a text' }],
+        }) as unknown,
+      ]);
+    });
+
+    it.each<[string, () => GraphqlResolver, Record<string, unknown>]>([
+      [
+        "parameters that can't be mapped",
+        () => withValue({ workflow: new WorkflowCall('get-order', failing('args.nope is undefined')) }),
+        { reason: 'mapping', workflow: 'get-order', error: 'args.nope is undefined' },
+      ],
+      [
+        "a handler's parameters that can't be mapped",
+        () =>
+          withValue({
+            handlers: [new GraphqlHandler({ id: 'h', workflow: new WorkflowCall('check', failing('No token')) })],
+          }),
+        { handler: 'h', workflow: 'check', reason: 'mapping', error: 'No token' },
+      ],
+      [
+        'a store that fails',
+        () => withValue({ handlers: [new GraphqlHandler({ id: 'h', store: failing('No vars') })] }),
+        { handler: 'h', reason: 'store', error: 'No vars' },
+      ],
+      [
+        "a store that doesn't give an object",
+        () => withValue({ handlers: [new GraphqlHandler({ store: expr(() => 7) })] }),
+        { reason: 'store', error: 'The store of a handler must give an object' },
+      ],
+      [
+        'a value that fails',
+        () => new GraphqlResolver('order', { value: failing('No order') }),
+        { reason: 'value', error: 'No order' },
+      ],
+      [
+        'an error whose condition fails',
+        () =>
+          withValue({
+            errors: [new GraphqlErrorForm({ id: 'e', condition: failing('No condition'), message: expr(() => 'x') })],
+          }),
+        { errorId: 'e', reason: 'error', error: 'No condition' },
+      ],
+      [
+        'a message that is no text',
+        () => withValue({ errors: [new GraphqlErrorForm({ message: expr(() => 7) })] }),
+        { reason: 'error', error: 'The message of an error must be a text' },
+      ],
+      [
+        'extensions that are no object',
+        () =>
+          withValue({
+            errors: [new GraphqlErrorForm({ id: 'e', message: expr(() => 'x'), extensions: expr(() => 'x') })],
+          }),
+        { errorId: 'e', reason: 'error', error: "The extensions of the error 'e' must be an object" },
+      ],
+      [
+        "a value that doesn't fit the field's type",
+        () => valued('order', () => 'o-17'),
+        { reason: 'data', problems: ['order: must be an object, of the type Order'] },
+      ],
+    ])('%s', async (_name, order, said) => {
+      const reply = await failsWith(order());
+
+      expect(reply).toEqual({ status: 294, errors: [internal(['order'])], data: { order: null } });
+      expect(events.data('field.failed')).toEqual([{ field: 'Query.order', path: 'order', ...said }]);
+    });
+
+    it("a property that doesn't fit its field's type, naming where, and null that makes its parent null", async () => {
+      const orders = valued('orders', () => [
+        { ...ORDER, total: '12.5', tags: ['a', 7] },
+        { ...ORDER, id: 'o-18', status: null },
+      ]);
+
+      const reply = await listenerOf({}, { queries: [orders] }).inject(contextOf(shop().resolve), {
+        query: '{ orders { id total tags status } }',
+      });
+
+      expect(reply.data).toBeNull();
+      expect(events.data('field.failed')).toEqual([
+        {
+          field: 'Order.total',
+          path: 'orders[0].total',
+          reason: 'data',
+          problems: ['orders[0].total: must be a Float'],
+        },
+        {
+          field: 'Order.tags',
+          path: 'orders[0].tags',
+          reason: 'data',
+          problems: ['orders[0].tags[1]: must be a String'],
+        },
+        {
+          field: 'Order.status',
+          path: 'orders[1].status',
+          reason: 'data',
+          problems: ["orders[1].status: can't be null"],
+        },
+      ]);
+    });
+
+    it('a value of an interface or a union without __typename', async () => {
+      const search = valued('search', () => [ORDER]);
+
+      await listenerOf({}, { queries: [search] }).inject(contextOf(shop().resolve), {
+        query: '{ search(text: "a") { __typename } }',
+      });
+
+      expect(events.data('field.failed')).toEqual([
+        {
+          field: 'Query.search',
+          path: 'search',
+          reason: 'data',
+          problems: ["search[0]: must name its type with __typename, one of SearchResult's: Order, Customer"],
+        },
+      ]);
+    });
+
+    it('something that fails unexpectedly, whose error goes to the system log', async () => {
+      class BrokenResolver extends GraphqlResolver {
+        override getHandlers(): never {
+          throw new Error('The handlers are gone');
+        }
+      }
+
+      const reply = await failsWith(new BrokenResolver('order', { value: expr(() => null) }));
+
+      expect(reply.errors).toEqual([internal(['order'])]);
+      expect(events.data('field.failed')).toEqual([{ field: 'Query.order', path: 'order', reason: 'internal' }]);
+      expect(records).toEqual([
+        [
+          'error',
+          'A GraphQL request failed unexpectedly',
+          expect.objectContaining({
+            listener: 'api',
+            field: 'Query.order',
+            error: 'The handlers are gone',
+          }) as unknown,
+        ],
+      ]);
+    });
+
+    it('a field of a list, each value of which fails on its own', async () => {
+      const failingCustomer = resolverOf((id) =>
+        id === 'get-customer' ? Promise.reject(new Error('No')) : Promise.resolve({}),
+      );
+      const orders = valued('orders', () => [ORDER, { ...ORDER, id: 'o-18' }]);
+
+      const reply = await listenerOf(
+        {},
+        { queries: [orders], types: [new GraphqlType('Order', [customerField()])] },
+      ).inject(contextOf(failingCustomer.resolve), { query: '{ orders { id customer { name } } }' });
+
+      expect(reply.data).toEqual({
+        orders: [
+          { id: 'o-17', customer: null },
+          { id: 'o-18', customer: null },
+        ],
+      });
+      expect(events.data('field.failed').map(({ path }) => path)).toEqual(['orders[0].customer', 'orders[1].customer']);
+    });
+  });
+
+  describe("the listener's errors", () => {
+    it('replace the errors it gives itself, with their messages and codes unless they give their own', async () => {
+      const errors = [
+        new GraphqlErrorForm({ id: 'internal', message: expr(() => 'Something broke'), code: 'BROKEN' }),
+        new GraphqlErrorForm({ id: 'not-implemented', extensions: expr(() => ({ docs: 'https://example.com' })) }),
+      ];
+      const broken = new GraphqlResolver('order', { value: failing('x') });
+
+      const reply = await listenerOf({}, { queries: [broken], errors }).inject(contextOf(shop().resolve), {
+        query: '{ order(id: 1) { id } health }',
+      });
+
+      // In the order the fields ended, which graphql-js gives.
+      expect(reply.errors?.map(({ message, extensions }) => [message, extensions])).toEqual([
+        ['Not implemented', { docs: 'https://example.com', code: 'NOT_IMPLEMENTED' }],
+        ['Something broke', { code: 'BROKEN' }],
+      ]);
+      expect(events.data('field.failed')).toEqual([
+        { field: 'Query.order', path: 'order', reason: 'value', error: 'x', errorId: 'internal' },
+      ]);
+    });
+
+    it("leave the listener's own error when their condition doesn't hold", async () => {
+      const errors = [new GraphqlErrorForm({ id: 'not-implemented', condition: expr(() => false), code: 'X' })];
+
+      const reply = await listenerOf({}, { ...resolvers(), errors }).inject(contextOf(shop().resolve), {
+        query: '{ health }',
+      });
+
+      expect(reply.errors?.[0]?.extensions).toEqual({ code: 'NOT_IMPLEMENTED' });
+    });
+
+    it("fail the field with the plain 'Internal error' when they fail", async () => {
+      const errors = [new GraphqlErrorForm({ id: 'not-implemented', message: failing('No message') })];
+
+      const reply = await listenerOf({}, { ...resolvers(), errors }).inject(contextOf(shop().resolve), {
+        query: '{ health }',
+      });
+
+      expect(reply.errors?.map(({ message, extensions }) => [message, extensions])).toEqual([
+        ['Internal error', { code: 'INTERNAL_SERVER_ERROR' }],
+      ]);
+      expect(events.data('field.failed')).toEqual([
+        { field: 'Query.health', path: 'health', reason: 'error', errorId: 'not-implemented', error: 'No message' },
+      ]);
+    });
+
+    it('answer for the resolvers and handlers that reuse them', async () => {
+      const forbidden = new GraphqlErrorForm({
+        id: 'forbidden',
+        message: expr(() => 'Not allowed'),
+        code: 'FORBIDDEN',
+      });
+      const order = new GraphqlResolver('order', { value: expr(() => ORDER), errors: [forbidden] });
+      const health = new GraphqlResolver('health', {
+        handlers: [new GraphqlHandler({ errors: [forbidden] })],
+        value: expr(() => 'ok'),
+      });
+
+      const reply = await listenerOf({}, { queries: [order, health], errors: [forbidden] }).inject(
+        contextOf(shop().resolve),
+        { query: '{ order(id: 1) { id } health }' },
+      );
+
+      expect(reply.errors?.map(({ path, extensions }) => [path, extensions])).toEqual([
+        [['order'], { code: 'FORBIDDEN' }],
+        [['health'], { code: 'FORBIDDEN' }],
+      ]);
+    });
+
+    it("give an error of a resolver's own with the id internal the listener's message, without one of its own", async () => {
+      const order = new GraphqlResolver('order', { errors: [new GraphqlErrorForm({ id: 'internal' })] });
+
+      const reply = await listenerOf({}, { queries: [order] }).inject(contextOf(shop().resolve), {
+        query: '{ order(id: 1) { id } }',
+      });
+
+      expect(reply.errors?.map(({ message, extensions }) => [message, extensions])).toEqual([
+        ['Internal error', { code: 'INTERNAL_SERVER_ERROR' }],
+      ]);
+    });
+  });
+
+  describe('GraphiQL', () => {
+    const BROWSER = 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8';
+
+    it("serves GraphiQL's page to a browser that opens its path, with graphiql on", async () => {
+      const url = await startedOf(listenerOf({ graphiql: true }), contextOf(shop().resolve));
+
+      const response = await fetch(`${url}/graphql`, { headers: { accept: BROWSER } });
+      const page = await response.text();
+
+      expect(response.status).toBe(200);
+      expect(Object.fromEntries(response.headers)).toMatchObject({
+        'content-type': 'text/html; charset=utf-8',
+        'cache-control': 'no-store',
+        'content-security-policy': "frame-ancestors 'none'",
+        'x-content-type-options': 'nosniff',
+      });
+      expect(page).toContain('<title>GraphiQL: api</title>');
+      expect(page).toContain('"graphiql": "https://esm.sh/graphiql@6.0.1?standalone');
+      expect(page).toContain(
+        '"https://esm.sh/graphql@17.1.0": "sha384-hdUYl3n29QjYvHsW+Ytx5SmSpSVSoLFp2IN/zVmKJCSWHtHWJuoxez3Az1mFbBTC"',
+      );
+      expect(page).toContain('createTransport({ url: location.origin + location.pathname })');
+      expect(events.emitted.slice(-1)).toEqual([
+        { name: 'graphiql.served', data: { status: 200, duration: expect.any(Number) } },
+      ]);
+      expect(telemetry.spans.map(({ name, attributes }) => [name, attributes['http.response.status_code']])).toEqual([
+        ['GET /graphql', 200],
+      ]);
+    });
+
+    it("turns introspection on, which it needs, and answers GraphQL's requests as before", async () => {
+      const reply = await listenerOf({ graphiql: true }).inject(contextOf(shop().resolve), {
+        query: '{ __schema { queryType { name } } order(id: "o-17") { id } }',
+      });
+
+      expect(reply).toEqual({
+        status: 200,
+        data: { __schema: { queryType: { name: 'Query' } }, order: { id: 'o-17' } },
+      });
+    });
+
+    it("answers 405 to a GET that doesn't take HTML, and serves no page with graphiql off", async () => {
+      const on = await startedOf(listenerOf({ graphiql: true }), contextOf(shop().resolve));
+      const off = await startedOf(listenerOf(), contextOf(shop().resolve));
+
+      const json = await fetch(`${on}/graphql`, { headers: { accept: 'application/json' } });
+      const none = await fetch(`${off}/graphql`, { headers: { accept: BROWSER } });
+
+      expect([json.status, json.headers.get('allow')]).toEqual([405, 'GET, POST']);
+      expect([none.status, none.headers.get('allow')]).toEqual([405, 'POST']);
+      expect(events.names()).not.toContain('graphiql.served');
+    });
+
+    it.each<[string | undefined, boolean]>([
+      [BROWSER, true],
+      ['TEXT/HTML; q=0.5', true],
+      ['application/json, text/html', true],
+      ['text/html;q=0', false],
+      ['text/plain, */*', false],
+      [undefined, false],
+    ])('takes %j as asking for HTML: %j', (accept, html) => {
+      expect(acceptsHtml(accept)).toBe(html);
+    });
+
+    it('escapes the title of its page', () => {
+      expect(graphiqlPage('<a & "b">')).toContain('<title>GraphiQL: &#60;a &#38; &#34;b&#34;&#62;</title>');
+    });
+  });
+
+  describe('a request it rejects', () => {
+    const rejectedWith = async (
+      body: unknown,
+      headers: Record<string, string> = {},
+      config: Partial<GraphqlListenerConfig> = {},
+    ): Promise<{ status: number; body: unknown; type: string | null; allow: string | null }> => {
+      const url = await startedOf(listenerOf(config), contextOf(shop().resolve));
+      const response = await post(url, body, headers);
+      return {
+        status: response.status,
+        body: await response.json(),
+        type: response.headers.get('content-type'),
+        allow: response.headers.get('allow'),
+      };
+    };
+
+    it('of another path, 404', async () => {
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+
+      const response = await fetch(`${url}/other?token=x`);
+
+      expect(response.status).toBe(404);
+      expect(await response.json()).toEqual({ errors: [{ message: 'Not found' }] });
+      expect(events.data('request.unmatched')).toEqual([
+        { method: 'GET', path: '/other', status: 404, duration: expect.any(Number) },
+      ]);
+    });
+
+    it('of another method, 405, with Allow', async () => {
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+
+      const response = await fetch(`${url}/graphql?query=%7Bhealth%7D`);
+
+      expect(response.status).toBe(405);
+      expect(response.headers.get('allow')).toBe('POST');
+      expect(await response.json()).toEqual({ errors: [{ message: 'Only POST is served' }] });
+      expect(events.data('request.rejected')).toEqual([
+        { reason: 'method', problems: ['Only POST is served'], status: 405, duration: expect.any(Number) },
+      ]);
+    });
+
+    it.each<[string, unknown, Record<string, string>, Partial<GraphqlListenerConfig>, number, string, unknown]>([
+      [
+        'whose Accept takes neither media type, 406',
+        { query: '{ health }' },
+        { accept: 'text/html' },
+        {},
+        406,
+        'accept',
+        { errors: [{ message: 'Accept must take application/graphql-response+json or application/json' }] },
+      ],
+      [
+        "whose body isn't JSON's media type, 415",
+        '{ health }',
+        { 'content-type': 'application/graphql' },
+        {},
+        415,
+        'media-type',
+        { errors: [{ message: 'The body must be application/json' }] },
+      ],
+      [
+        'whose body is too large, 413',
+        { query: `{ health ${' '.repeat(100)} }` },
+        {},
+        { maxBodySize: 64 },
+        413,
+        'size',
+        { errors: [{ message: 'The body is too large' }] },
+      ],
+      [
+        "whose body isn't JSON, 400",
+        '{"query": ',
+        {},
+        {},
+        400,
+        'body',
+        { errors: [{ message: 'The body must be JSON' }] },
+      ],
+    ])('%s', async (_name, body, headers, config, status, reason, answer) => {
+      const got = await rejectedWith(body, headers, config);
+
+      expect(got).toEqual({ status, body: answer, type: 'application/json; charset=utf-8', allow: null });
+      expect(events.data('request.rejected')).toEqual([expect.objectContaining({ reason, status }) as unknown]);
+    });
+
+    it('whose body is too large, though it says nothing of its length', async () => {
+      const url = await startedOf(listenerOf({ maxBodySize: 64 }), contextOf(shop().resolve));
+      const chunks = new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode(`{"query": "{ health ${' '.repeat(100)} }"}`));
+          controller.close();
+        },
+      });
+
+      const response = await fetch(`${url}/graphql`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: chunks,
+        duplex: 'half',
+      });
+
+      expect(response.status).toBe(413);
+    });
+
+    it.each<[string, unknown, Partial<GraphqlListenerConfig>, number, string, string[]]>([
+      [
+        "that isn't a GraphQL request, 422",
+        { query: 7, variables: [] },
+        {},
+        422,
+        'parameters',
+        ['query must be a text, the GraphQL document', 'variables must be an object, or null'],
+      ],
+      [
+        "whose document can't be parsed, 400",
+        { query: '{ order(' },
+        {},
+        400,
+        'syntax',
+        ['Syntax Error: Expected Name, found <EOF>.'],
+      ],
+      [
+        "whose document doesn't pass validation, 422, without suggesting names",
+        { query: '{ order(id: 1) { id colour } }' },
+        {},
+        422,
+        'validation',
+        ['Cannot query field "colour" on type "Order".'],
+      ],
+      [
+        'that asks for introspection, while it is off',
+        { query: '{ __schema { types { name } } }' },
+        {},
+        422,
+        'validation',
+        [
+          'GraphQL introspection has been disabled, but the requested query contained the field "__schema".',
+          'GraphQL introspection has been disabled, but the requested query contained the field "types".',
+        ],
+      ],
+      [
+        'whose fields nest too deep',
+        { query: 'query Deep { orders { customer { name } } }' },
+        { maxDepth: 2 },
+        422,
+        'validation',
+        ['The operation "Deep" nests fields 3 deep: fields may nest only 2 deep.'],
+      ],
+      [
+        "whose operation can't be told",
+        { query: '{ health }', operationName: 'Nope' },
+        {},
+        422,
+        'operation',
+        ['Unknown operation named "Nope".'],
+      ],
+    ])('%s', async (_name, body, config, status, reason, problems) => {
+      const got = await rejectedWith(body, {}, config);
+
+      expect(got.status).toBe(status);
+      expect(got.type).toBe('application/graphql-response+json; charset=utf-8');
+      expect((got.body as GraphqlReply).errors?.map(({ message }) => message)).toEqual(problems);
+      expect(got.body).not.toHaveProperty('data');
+      expect(events.data('request.rejected')).toEqual([{ reason, problems, status, duration: expect.any(Number) }]);
+    });
+
+    it('that asks for a subscription, 422, once its operation is known', async () => {
+      const reply = await listenerOf().inject(contextOf(shop().resolve), {
+        query: 'subscription Placed { orderPlaced { id } }',
+      });
+
+      expect(reply).toEqual({
+        status: 422,
+        errors: [{ message: 'Subscriptions are not served', locations: [{ line: 1, column: 1 }] }],
+      });
+      expect(events.emitted).toEqual([
+        { name: 'request.received', data: { operation: 'subscription', operationName: 'Placed' } },
+        {
+          name: 'request.rejected',
+          data: {
+            reason: 'operation',
+            problems: ['Subscriptions are not served'],
+            operation: 'subscription',
+            operationName: 'Placed',
+            status: 422,
+            duration: expect.any(Number),
+          },
+        },
+      ]);
+    });
+
+    it("whose variables don't fit their types, naming where, never the value, nor an enum's values", async () => {
+      const reply = await listenerOf().inject(contextOf(shop().resolve), {
+        query: 'mutation Place($input: PlaceOrderInput!) { placeOrder(input: $input) { orderId } }',
+        variables: { input: { items: [{ sku: 'tea', quantity: 'two-thousand' }, { sku: 7 }] } },
+      });
+
+      expect(reply.status).toBe(422);
+      expect(reply.errors?.map(({ message }) => message)).toEqual([
+        'Variable "$input" at "items[0].quantity": must be an Int',
+        'Variable "$input" at "items[1].sku": must be a String',
+        'Variable "$input" at "items[1].quantity": is required',
+      ]);
+      expect(JSON.stringify(reply)).not.toContain('two-thousand');
+      expect(events.data('request.rejected')).toEqual([
+        expect.objectContaining({ reason: 'variables', operation: 'mutation', operationName: 'Place' }) as unknown,
+      ]);
+    });
+
+    it('answers introspection when it is on', async () => {
+      const reply = await listenerOf({ introspection: true }).inject(contextOf(shop().resolve), {
+        query: '{ __schema { queryType { name } } }',
+      });
+
+      expect(reply).toEqual({ status: 200, data: { __schema: { queryType: { name: 'Query' } } } });
+    });
+
+    it('suggests names when introspection is on', async () => {
+      const reply = await listenerOf({ introspection: true }).inject(contextOf(shop().resolve), {
+        query: '{ order(id: 1) { stats } }',
+      });
+
+      expect(reply.errors?.[0]?.message).toBe(
+        'Cannot query field "stats" on type "Order". Did you mean "status" or "tags"?',
+      );
+    });
+  });
+
+  describe('a fault the script did not cause', () => {
+    it('answers 500, and goes to the system log', async () => {
+      const context = contextOf(shop().resolve, true);
+
+      const reply = await listenerOf().inject(context, { query: 'query Order { order(id: 1) { id } }' });
+
+      expect(reply).toEqual({ status: 500, errors: [{ message: 'Internal error' }] });
+      expect(events.data('request.failed')).toEqual([
+        { operation: 'query', operationName: 'Order', status: 500, duration: expect.any(Number) },
+      ]);
+      expect(records).toEqual([
+        [
+          'error',
+          'A GraphQL request failed unexpectedly',
+          expect.objectContaining({ listener: 'api', method: 'POST', error: 'The store is gone' }) as unknown,
+        ],
+      ]);
+    });
+  });
+
+  describe('inject', () => {
+    it('refuses an event without a query, or with headers that are no texts', async () => {
+      const listener = listenerOf();
+      const context = contextOf(shop().resolve);
+
+      await expect(listener.inject(context, { document: '{ health }' })).rejects.toThrow(
+        "GraphqlListener 'api' takes a request with its query",
+      );
+      await expect(listener.inject(context, { query: '{ health }', headers: { a: 1 } })).rejects.toThrow(
+        "GraphqlListener 'api': the request's headers must be an object of texts, by name",
+      );
+    });
+
+    it('takes another Accept, and a body too large for maxBodySize', async () => {
+      const context = contextOf(shop().resolve);
+
+      const json = await listenerOf().inject(context, { query: '{ health }', headers: { Accept: 'application/json' } });
+      const large = await listenerOf({ maxBodySize: 10 }).inject(context, { query: '{ health }' });
+
+      expect(json.status).toBe(200);
+      expect(large).toEqual({ status: 413, errors: [{ message: 'The body is too large' }] });
+    });
+  });
+
+  describe('starting and stopping', () => {
+    it('refuses to start twice, or where it can’t listen', async () => {
+      const listener = listenerOf();
+      const url = await startedOf(listener, contextOf(shop().resolve));
+      const port = Number(new URL(url).port);
+
+      await expect(listener.start(contextOf(shop().resolve))).rejects.toThrow(
+        "GraphqlListener 'api' is already started",
+      );
+      await expect(listenerOf({ port }).start(contextOf(shop().resolve))).rejects.toThrow(
+        `GraphqlListener 'api' can't listen on 127.0.0.1:${String(port)}`,
+      );
+    });
+
+    it('stops, letting the requests in progress finish (LSN-002)', async () => {
+      let release: () => void = () => undefined;
+      const slow = resolverOf(
+        () =>
+          new Promise((resolve) => {
+            release = () => {
+              resolve({ order: ORDER });
+            };
+          }),
+      );
+      const listener = listenerOf();
+      const url = await startedOf(listener, contextOf(slow.resolve));
+      const response = post(url, { query: '{ order(id: "o-17") { id } }' });
+      while (slow.calls.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      const stopped = listener.stop();
+      release();
+      await stopped;
+
+      expect(await (await response).json()).toEqual({ data: { order: { id: 'o-17' } } });
+      expect(records.map(([, message]) => message)).toEqual([
+        'The GraphQL listener started',
+        'The GraphQL listener stopped',
+      ]);
+      expect(listener.getPort()).toBeUndefined();
+      await listener.stop();
+    });
+
+    it('cuts off the requests still in progress after the drain timeout, with a warning', async () => {
+      const hanging = resolverOf(() => new Promise(() => undefined));
+      const listener = listenerOf({ drainTimeout: 20 });
+      const url = await startedOf(listener, contextOf(hanging.resolve));
+      const response = post(url, { query: '{ order(id: "o-17") { id } }' });
+      while (hanging.calls.length === 0) {
+        await new Promise((resolve) => setTimeout(resolve, 5));
+      }
+
+      await listener.stop();
+
+      await expect(response).rejects.toThrow();
+      expect(records.map(([level, message]) => [level, message])).toContainEqual([
+        'warn',
+        'Requests still in progress were cut off after the drain timeout',
+      ]);
+    });
+
+    it('ends a request whose client went away as cancelled, and starts no more runs for it', async () => {
+      let release: () => void = () => undefined;
+      const { calls, resolve } = resolverOf((id) =>
+        id === 'get-order'
+          ? new Promise((done) => {
+              release = () => {
+                done({ order: ORDER });
+              };
+            })
+          : Promise.resolve({ customer: { id: 'c-1', name: 'Ada' } }),
+      );
+      const url = await startedOf(listenerOf(), contextOf(resolve));
+      const controller = new AbortController();
+      const response = fetch(`${url}/graphql`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ query: ORDER_QUERY, variables: { id: 'o-17' } }),
+        signal: controller.signal,
+      });
+      while (calls.length === 0) {
+        await new Promise((done) => setTimeout(done, 5));
+      }
+
+      controller.abort();
+      await expect(response).rejects.toThrow();
+      // The server sees the connection close.
+      await new Promise((done) => setTimeout(done, 20));
+      release();
+      while (!events.names().includes('request.cancelled')) {
+        await new Promise((done) => setTimeout(done, 5));
+      }
+
+      expect(calls.map(([id]) => id)).toEqual(['get-order']);
+      expect(events.data('request.cancelled')).toEqual([
+        { operation: 'query', operationName: 'Order', duration: expect.any(Number) },
+      ]);
+      expect(events.names()).not.toContain('request.completed');
+    });
+
+    it('serves after a stop, when started again', async () => {
+      const listener = listenerOf();
+      await startedOf(listener, contextOf(shop().resolve));
+      await listener.stop();
+
+      const url = await startedOf(listener, contextOf(shop().resolve));
+
+      expect((await post(url, { query: '{ order(id: "o-17") { id } }' })).status).toBe(200);
+    });
+  });
+
+  describe('telemetry (OBS-003, OBS-004)', () => {
+    it("records a server span named for the request's operation, continuing its client's trace", async () => {
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+      const traceparent = '00-0af7651916cd43dd8448eb211c80319c-b7ad6b7169203331-01';
+
+      await post(url, { query: ORDER_QUERY, variables: { id: 'o-17' } }, { traceparent });
+
+      expect(telemetry.spans).toEqual([
+        expect.objectContaining({
+          name: 'query Order',
+          kind: 'server',
+          traceId: '0af7651916cd43dd8448eb211c80319c',
+          parentSpanId: 'b7ad6b7169203331',
+          attributes: expect.objectContaining({
+            'tessere.component.type': 'GraphqlListener',
+            'tessere.component.id': 'api',
+            'http.request.method': 'POST',
+            'http.route': '/graphql',
+            'url.path': '/graphql',
+            'graphql.operation.type': 'query',
+            'graphql.operation.name': 'Order',
+            'http.response.status_code': 200,
+            'tessere.session.id': 's1',
+          }) as unknown,
+          failure: undefined,
+        }),
+      ]);
+      expect(telemetry.measurements).toEqual([
+        expect.objectContaining({
+          instrument: 'http.server.request.duration',
+          attributes: expect.objectContaining({
+            'http.request.method': 'POST',
+            'http.route': '/graphql',
+            'http.response.status_code': 200,
+            'graphql.operation.type': 'query',
+          }) as unknown,
+        }),
+      ]);
+    });
+
+    it('names a span by its method alone for another path, and by its operation type for one without a name', async () => {
+      const url = await startedOf(listenerOf(), contextOf(shop().resolve));
+
+      await fetch(`${url}/other`);
+      await post(url, { query: '{ health }' });
+      await post(url, { query: '{' });
+
+      expect(telemetry.spans.map(({ name }) => name)).toEqual(['GET', 'query', 'POST /graphql']);
+    });
+
+    it('fails the span of a request with a field that failed, and of a 500', async () => {
+      const broken = new GraphqlResolver('order', { value: failing('x') });
+
+      await listenerOf({}, { queries: [broken] }).inject(contextOf(shop().resolve), {
+        query: '{ order(id: 1) { id } }',
+      });
+      await listenerOf().inject(contextOf(shop().resolve, true), { query: '{ order(id: 1) { id } }' });
+
+      expect(telemetry.spans.map(({ failure }) => failure?.type)).toEqual(['INTERNAL_SERVER_ERROR', '500']);
+    });
+
+    it('records nothing when telemetry is off (OBS-006)', async () => {
+      telemetry = new RecordingTelemetry(false);
+
+      await listenerOf().inject(contextOf(shop().resolve), { query: '{ health }' });
+
+      expect(telemetry.spans).toEqual([]);
+      expect(telemetry.measurements).toEqual([]);
+    });
+  });
+});
+
+describe('GraphqlListener, beside a port in use by another server', () => {
+  it('names the address it could not listen on', async () => {
+    const other = createServer();
+    await new Promise<void>((resolve) => other.listen(0, '127.0.0.1', resolve));
+    const { port } = other.address() as AddressInfo;
+    try {
+      await expect(listenerOf({ port }).start(contextOf(shop().resolve))).rejects.toThrow(
+        `GraphqlListener 'api' can't listen on 127.0.0.1:${String(port)}: listen EADDRINUSE: address already in use`,
+      );
+    } finally {
+      await new Promise((resolve) => other.close(resolve));
+    }
+  });
+});

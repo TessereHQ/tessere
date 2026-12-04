@@ -1,21 +1,55 @@
 # @tessere/connector-graphql specification
 
-This document specifies the GraphQL connector in detail. It is part of the Tessere specification: read [section 3.3 of the top-level SPEC.md](../../../SPEC.md#33-connectors) first, which holds the requirements every connector must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
+This document specifies the GraphQL connector. It is part of the Tessere specification: read [section 3.3 of the top-level SPEC.md](../../../SPEC.md#33-connectors) first, which holds the requirements every connector must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../../SPEC.md#about-this-document).
 
-> This document is a skeleton. The GraphQL connector will be specified here as it is designed.
+The design is in [the GraphQL proposal](../../../docs/proposals/graphql.md), a draft, sections 10 to 12. Its requirements get ids, under the prefix `GQL-`, when it is accepted; until then, this document describes what is implemented. What it shares with the GraphQL listener, such as how schemas, documents and values are checked, is in [@tessere/graphql's SPEC](../graphql/SPEC.md).
 
-## 1. Manifest
+## 1. Operations
 
-The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016). The manifest is a first draft and will be refined with the component's design.
+The type `GraphqlConnector` is declared in [manifest.yaml](manifest.yaml) (CORE-016), constructed as `(id, Config, $events, { description, queries: Queries, telemetry: $telemetry })`, and its type `Query`, inside it, as `(id, document, { description })`. It calls through an `HttpConnector` of `@tessere/connector-http`, whose settings and events its manifest copies; [src/Manifest.test.ts](src/Manifest.test.ts) compares them.
 
-## 2. Behavior
+- **Settings** (`Config`). `endpoint`, the API's URL, `http` or `https`, which every call is sent to, with its query string; `schema`, the API's, the text of its SDL or a list of texts, as `%file(...)%` reads them, never an expression; and the HTTP connector's `headers`, `timeout`, `retryCount` and `retryDelay`.
+- **Queries** (`Queries`, of `Query(id)`): documents, each a query or a mutation, or several, that steps send by their ids, as `query = @product`. Two with one id are refused.
+- **Request** (CONN-008). Exactly one of `query`, one of the connector's queries, and `document`, a document of the step's own, which is never an expression; `operationName`, the operation to send, for a document of several; and `variables` and `headers`, whose values are evaluated for each call. Other keys are refused.
+- **The call.** One `POST` to the endpoint, with the body `{ query, operationName, variables }`, leaving out what the request doesn't give, the headers `Content-Type: application/json` and `Accept: application/graphql-response+json, application/json;q=0.9`, as [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/) says, and the connector's headers, which the request's replace, by name, in any case, except those two.
+- **Response** (CONN-009). The step gets the response, whatever its status and whatever it holds: `status`; `headers`, by lower-case name; and its `data`, `null` when it has none, `errors`, empty when it has none, and `extensions`, empty when it has none. A response is GraphQL's when its media type is `application/graphql-response+json` or `application/json`, and it is an object with `data`, an object or `null`, or `errors`, a list, or both, as `readResponse` reads it.
+- **Retries** (CONN-002, CONN-003). Each attempt has `timeout` milliseconds. A query whose attempt fails, such as one that times out, or can't connect, is tried again up to `retryCount` times, `retryDelay` milliseconds apart: it reads, so it is safe to repeat, though it is sent with `POST`, which the HTTP connector takes from the connector. A mutation never is, since it may have run before its attempt failed. A response, whatever its status, never makes a call fail.
+- **Health** (CONN-006). It has no health of its own: an API is called for each step, and it holds no connection that the HTTP connector doesn't.
 
-To be specified: the operations the connector performs, its request and response types (CORE-007), timeouts and retries (CONN-002, CONN-003), and health reporting (CONN-006).
+## 2. Checks
 
-## 3. Debugging
+What a call sends is checked before it is sent, so that a mistake in a document fails the step that has it, with what is wrong, rather than the API's errors.
 
-To be specified: how the component implements the debug points of the Core interfaces it implements (CORE-011, DBG-011).
+- **When the service starts**, each query is parsed, and validated against the schema, if the connector has one: one that can't be parsed, or doesn't match it, stops the start, with the code `GRAPHQL_INVALID_QUERY`, and every problem, with its line. A schema that can't be read stops it too, with `GRAPHQL_INVALID_SCHEMA`.
+- **Each call**: the request's keys and their types; its document, a step's own when it is first sent, checked as a query is, once for each text; the operation it runs, which `operationName` names, or the document's only one; that it isn't a subscription, which the connector can't send; and, with a schema, the variables against the operation's, as `checkVariables` checks them, unconverted, so that a variable that is missing, `null` for a type that can't be, or of the wrong kind, is found with where it is, never its value.
+- **Without a schema**, a document is only parsed, and its variables aren't checked: the API checks them.
+
+## 3. Errors
+
+A step fails with a `GraphqlError`, whose code is one of:
+
+| Code                       | When                                                                                                                                                                                                                                                            |
+| -------------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GRAPHQL_INVALID_REQUEST`  | The request can't be sent, and nothing was: a key it doesn't take, both or neither of `query` and `document`, a document that can't be parsed or doesn't match the schema, variables that don't fit, a subscription, or variables that can't be written as JSON |
+| `GRAPHQL_CALL_FAILED`      | The call got no response, after its attempts                                                                                                                                                                                                                    |
+| `GRAPHQL_INVALID_RESPONSE` | The response isn't GraphQL's, such as a proxy's page, an empty body, or JSON that can't be parsed                                                                                                                                                               |
+
+Their messages, and their `problems`, name the connector, the query or the operation, and what is wrong, never a variable's value or a header's.
+
+## 4. Events
+
+The HTTP connector's events, `call.completed`, `call.retried` and `call.failed`, for each call it sends, with the call's `query`, when it sent one of the connector's, its `operation`, `query` or `mutation`, and its `operationName`, if it has one, before the HTTP connector's data. Their `url` is the endpoint without its query string, which can hold secrets. And its own, `call.rejected`, a warning, for a request it didn't send, with its `query` and `operationName`, if it gave them, and its `problems`. None holds a variable, a header or a value of the response.
+
+## 5. Debugging
+
+To be specified: how the component implements the debug points of the connector interface (CORE-011, DBG-011), as the [proposal's open questions](../../../docs/proposals/graphql.md#21-open-questions) say.
+
+## Telemetry
+
+The type takes its telemetry handle as `$telemetry` (FW-016), which records nothing in a distribution without a telemetry provider, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Every span carries `tessere.component.type` and `tessere.component.id`. Durations are given in milliseconds, which the engine exports in seconds (NFR-014).
+
+Its calls are made by the HTTP connector it calls through, which it gives its own handle ([connector-http SPEC](../connector-http/SPEC.md#telemetry)). Each attempt's span is the HTTP connector's, of kind `client`, named `POST` and the endpoint's path, such as `POST /graphql`, whose trace goes on to the API in the call's headers, with `graphql.operation.type` and `graphql.operation.name`, as OpenTelemetry's conventions for GraphQL name them. The document isn't recorded, nor are variables.
 
 ## Status
 
-`src/` contains placeholder classes for the types in the manifest: `GraphqlConnector`.
+Implemented, and tested against a server of the tests' own: settings, queries and their checks at the start, documents of steps' own, operations, variables against the schema, the headers a call sends, responses with and without errors, of either media type, responses that aren't GraphQL's, calls that get no response, retries of queries and not of mutations, events and spans. The Standard Distribution includes it, `packages/qa` runs it end to end, against the GraphQL listener, and [examples/hello-graphql](../../../examples/hello-graphql/index.tess) runs on it, with its tests mocking it. Not yet done: what the [proposal's open questions](../../../docs/proposals/graphql.md#21-open-questions) leave open, such as subscriptions, uploads, and checking documents with `tessere validate`.

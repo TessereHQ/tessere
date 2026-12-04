@@ -32,6 +32,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Working with Kafka](#working-with-kafka)
 - [Working with AMQP brokers](#working-with-amqp-brokers)
 - [Working with gRPC](#working-with-grpc)
+- [Working with GraphQL](#working-with-graphql)
 - [Agents](#agents)
 - [Testing scripts](#testing-scripts)
 
@@ -872,9 +873,10 @@ A **listener** receives requests from outside and starts workflows. This section
 | `KafkaListener`      | A message arrives on a Kafka topic                               | [Working with Kafka](#working-with-kafka)                                         |
 | `AmqpListener`       | A message arrives on a queue of an AMQP broker, such as RabbitMQ | [Working with AMQP brokers](#working-with-amqp-brokers)                           |
 | `GrpcListener`       | A call of a method of a gRPC service arrives                     | [Working with gRPC](#working-with-grpc)                                           |
+| `GraphqlListener`    | A GraphQL request arrives, for each field a resolver resolves    | [Working with GraphQL](#working-with-graphql)                                     |
 | `McpListener`        | An agent elsewhere calls a tool                                  | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
-> **Not available yet.** Listeners for other protocols, such as GraphQL, are planned. Their packages exist, but don't work yet.
+> **Not available yet.** Listeners for other systems, such as PostgreSQL and MongoDB, are planned. Their packages exist, but don't work yet.
 
 An `HttpListener` has routes, which match requests, handlers, which call workflows, and responders, which turn results into responses:
 
@@ -1286,7 +1288,7 @@ The [Reference](reference.md#openapilistener) says which parts of a document the
 
 ## Calling other systems
 
-A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has eleven:
+A **connector** calls another system on a workflow's behalf. You declare a connector once, in `Project`, and any number of `ConnectorStep`s use it. Tessere has thirteen:
 
 - `HttpConnector` calls HTTP APIs, and is the subject of this section.
 - `OpenApiConnector` calls an HTTP API by its OpenAPI document, and checks each request against it ([Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)).
@@ -1295,14 +1297,14 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `PostgresConnector` reads and writes a PostgreSQL database ([Working with a database](#working-with-a-database)).
 - `MysqlConnector` reads and writes a MySQL database ([MySQL](#mysql)).
 - `MongodbConnector` reads and writes a MongoDB database ([MongoDB](#mongodb)).
+- `Neo4jConnector` runs Cypher against a Neo4j graph ([Working with a graph](#working-with-a-graph)).
 - `RedisConnector` runs Redis commands, on keys, counters, hashes, lists, sets, sorted sets, channels and streams ([Working with Redis](#working-with-redis)).
 - `KafkaConnector` sends messages to Kafka topics ([Working with Kafka](#working-with-kafka)).
 - `AmqpConnector` sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ ([Working with AMQP brokers](#working-with-amqp-brokers)).
 - `GrpcConnector` calls the methods of gRPC services ([Working with gRPC](#working-with-grpc)).
+- `GraphqlConnector` sends queries and mutations to GraphQL APIs ([Working with GraphQL](#working-with-graphql)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
-
-> **Not available yet.** Connectors for other systems, such as GraphQL APIs, are planned.
 
 ### Calling an HTTP API
 
@@ -2642,6 +2644,236 @@ To test a workflow that calls a service, mock its connector: a mock's `Call` giv
 ### Serving gRPC on several instances
 
 Every instance of a service runs its `GrpcListener`, and so does every one of its [workers](#running-on-several-workers), each connection reaching one of them, as for HTTP. A gRPC client keeps its connection open, and sends all its calls on it, so they all reach the worker and the instance that its connection reached. A load balancer that shares out connections, rather than calls, leaves a busy client on one instance: use one that knows HTTP/2, and shares out calls, or have the clients balance their calls, as gRPC's clients can.
+
+## Working with GraphQL
+
+[GraphQL](https://graphql.org) lets a client ask an API for the data it needs, and only that, in one request. The API declares what it has in a **schema**, in GraphQL's schema language: types with fields, and the fields of `Query`, where reading starts, and of `Mutation`, which make changes. A client sends a **document**, a query or a mutation, that names the fields it wants, with their arguments, and gets back `data` of the same shape, with `errors` for the fields that failed, each with the `path` of its field.
+
+```graphql
+type Query {
+  product(sku: ID!): Product
+}
+
+type Mutation {
+  reserve(sku: ID!, quantity: Int!): Reservation!
+}
+
+type Product {
+  sku: ID!
+  name: String!
+  price: Float!
+  inStock: Int!
+}
+
+type Reservation {
+  sku: ID!
+  quantity: Int!
+  remaining: Int!
+}
+```
+
+Two blocks speak GraphQL: a `GraphqlListener` serves a schema, and resolves its fields with workflows, and a `GraphqlConnector` sends queries and mutations to a GraphQL API for workflows. Both read the schema when the script is read, with `%file(...)%`:
+
+```text
+GraphqlListener(catalog)
+  Config
+    port = {{ Number(config.graphql_port) }}
+    schema = %file("catalog.graphql")%
+
+  Queries
+    Query(product)
+      Workflow(@find-product)
+        params
+          sku = {{ args.sku }}
+
+      value = {{ workflow.product }}
+
+GraphqlConnector(catalog-client)
+  Config
+    endpoint = {{ config.catalog_url }}
+    schema = %file("catalog.graphql")%
+
+  Queries
+    Query(product)
+      document = "query Product($sku: ID!) { product(sku: $sku) { name price } }"
+```
+
+To try them, run [examples/hello-graphql](../examples/hello-graphql/index.tess), and open `http://localhost:4000/graphql` in a browser, for GraphiQL. Its listener serves the catalogue, and its HTTP routes ask it through its connector, so that the service calls itself and needs nothing else. A resolver of a field of its own gives how many of a product are in stock, only to a request that asks, and a handler of the listener's own checks the API key that its mutation needs.
+
+> The GraphQL listener and connector are drafts, described in [the proposal](proposals/graphql.md). They serve and send queries and mutations, each a `POST` of JSON. Subscriptions are not available yet: a listener answers one with `422`, and a connector's step that sends one fails. Nor are `@defer` and `@stream`, uploads of files, and batches of requests.
+
+### Serving a schema
+
+A `GraphqlListener` listens on its `port`, and serves the schema of its `Config.schema` at its `path`, `/graphql` by default, as [GraphQL over HTTP](https://graphql.github.io/graphql-over-http/draft/) says: each request is a `POST` of JSON, `{ "query", "operationName", "variables" }`, as GraphQL's clients send it. The listener checks the request's document against the schema, and its variables against their types, before anything runs, and then runs its operation, resolving each field the request reads, as GraphQL says.
+
+A **resolver** resolves one field, which its id names, and is written where GraphQL's servers attach theirs, by type: a `Query`, in `Queries`, resolves a field of `Query`, as `Query(product)`; a `Mutation`, in `Mutations`, one of `Mutation`, as `Mutation(reserve)`; and a `Field` of a `Type`, in `Resolvers`, one of another type, as `Field(inStock)` of `Type(Product)`. A resolver runs only for a request that reads its field, and once for each of the field's values that the request reads, such as once for each product of a list. It calls a workflow or an agent, or nothing, with `params` from the field, and its `value` is the field's value, which, without one, is the result of its call. Each run is the field's own, with these in scope:
+
+- `args`: the field's arguments, such as `args.sku`, with the defaults the schema gives them.
+- `parent`: the object the field is a field of, as its parent field gave it, such as `parent.sku` for `Product.inStock`; `null` for a field of `Query` or `Mutation`.
+- `request`: the request's `method`, `path` and `headers`, by lower-case name, and its `operation`, `query` or `mutation`, and `operationName`.
+- `session`, `workflow`, `agent` and `vars`, as for an HTTP request. `workflow`, `agent` and `vars` are the field's own: the fields resolved beside it never see them.
+
+```text
+GraphqlListener(catalog)
+  …
+  Resolvers
+    Type(Product)
+      // Worked out from the product's priceCents, without a workflow.
+      Field(price)
+        value = {{ parent.priceCents / 100 }}
+
+      Field(inStock)
+        Workflow(@stock-level)
+          params
+            sku = {{ parent.sku }}
+
+        value = {{ workflow.quantity }}
+```
+
+A field without a resolver reads the property of its name of the object its parent field gave: here, `Product.name` is the `name` of the product that `Query(product)` gave, which needn't hold `price` or `inStock`, since resolvers of their own give them. A field of `Query` or `Mutation` without a resolver is answered with the error `Not implemented`, and the listener warns of each when it starts.
+
+A value must fit the field's type, and is never converted: a text for an `Int`, or `null` for a field that can't be `null`, fails the field. A field of an interface or a union takes an object that names its type, with `__typename`. A value can be an object, with an expression for each of its fields:
+
+```text
+Query(quote)
+  Workflow(@quote)
+    params
+      lines = {{ args.lines }}
+
+  Errors
+    Error(not-sold)
+      condition = {{ workflow.unknown.length > 0 }}
+      message = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+      code = "NOT_SOLD"
+
+  value
+    total = {{ workflow.totalCents / 100 }}
+    currency = "EUR"
+```
+
+A resolver's `Errors` are tried after its call, in order: the first whose `condition` holds, or that has none, answers the field with an error, with its `message`, and its `code`, in its `extensions`, which clients tell apart, as they tell HTTP's statuses apart; the `value` isn't read. A field with an error is `null`, and the response's `errors` hold the error, with the field's `path`, so that a client knows which of the fields it read failed, and still gets the others. `null` in a field that can't be `null`, such as `quote: Quote!`, makes its parent `null` in its place, up to the nearest field that can be, as GraphQL says. GraphQL has no codes of its own: those of [Apollo Server](https://www.apollographql.com/docs/apollo-server/data/errors#built-in-error-codes), such as `BAD_USER_INPUT`, `UNAUTHENTICATED` and `FORBIDDEN`, are those many clients know.
+
+The listener gives some errors itself:
+
+- **`Internal error`**, whose code is `INTERNAL_SERVER_ERROR`, for a field whose workflow, `store`, error or value failed, or whose value doesn't fit; and for one whose parameters can't be mapped, or don't fit the workflow's `Params`, which are mistakes in the script.
+- **`Not implemented`**, whose code is `NOT_IMPLEMENTED`, for a field of `Query` or `Mutation` without a resolver.
+
+What went wrong is in the app log, in the event `field.failed`, never in the response. An error of the listener, in its own `Errors`, replaces one of these, named by its id, `internal` or `not-implemented`, with a message or a code of its own:
+
+```text
+GraphqlListener(catalog)
+  …
+  Errors
+    Error(internal)
+      message = "Something went wrong. Try again later"
+```
+
+A request the listener can't run is refused before anything runs, with an HTTP status, and GraphQL's errors, which say what is wrong: `400` for a document that can't be parsed, and `422` for one that doesn't match the schema, such as one that asks for a field the schema doesn't have, and for variables that don't fit their types. A request that isn't GraphQL's gets the status HTTP has for it, such as `405` for one that isn't a `POST` ([GraphqlListener](reference.md#graphqllistener) has them all). A response with `errors` has the status `294` for a client that takes `application/graphql-response+json`, as GraphQL's newer clients do, and `200` for one that takes only `application/json`.
+
+- **GraphiQL.** With `graphiql = true`, a browser that opens the listener's path, such as `http://localhost:4000/graphql`, gets [GraphiQL](https://github.com/graphql/graphiql), an editor for GraphQL, in which to read the schema, with its descriptions, and to write queries and mutations, which it completes as you type, and send them, with headers of your own, such as a token. It reads the schema by introspection, which it turns on, so it is for development: take it from the project's config, as `graphiql = {{ config.graphiql === "true" }}`, with `graphiql = %env(GRAPHIQL, "false")%`. Its page loads GraphiQL from esm.sh, which the browser must reach.
+- **Introspection.** With `introspection = true`, or `graphiql`, the listener answers introspection, with which tools such as GraphiQL, Postman and Insomnia read its schema, and complete a query as you type it, and its errors suggest the names you might have meant. It shows the whole schema to whoever can reach the port, so it is off by default: turn it on where the port isn't public, or the schema is.
+- **Limits.** `maxDepth`, 10 by default, limits how deep a request nests its fields, and `maxBodySize`, 1 MiB by default, how large its body is, so that one request can't ask for more than the service can give.
+
+A `Session` adds attributes to the session of each request, from `request`, as an HTTP listener's does: `requestId = {{ request.headers["x-request-id"] }}` puts the client's id of the request in every record of it. Each request ends with an event in the app log, `request.completed`, with its status and how many errors its response has, `request.unmatched`, `request.rejected`, `request.failed` or `request.cancelled`, or, for GraphiQL's page, `graphiql.served`, and each field that failed has its `field.failed` ([GraphqlListener events](reference.md#graphqllistener-events)).
+
+When the service stops, the listener takes no more requests, and lets those in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, after which it closes their connections. A request whose client goes away gets no answer, and ends as `request.cancelled`; the workflows it started still run to their ends, but no field starts one after it.
+
+### Checking requests with handlers
+
+A check that a resolver needs before its call, such as one of a client's token, is a handler, in its `Handlers`. Handlers run in order, before the resolver's call: each calls a workflow or an agent, or nothing, keeps what the handlers after it and the resolver need in `vars`, with its `store`, and tries its `Errors`, the first of which whose `condition` holds answers the field, so that nothing after it runs. A handler answers only with an error: the field's value is the resolver's. A check that several resolvers need is a handler of the listener, in its own `Handlers`, with an id, which runs only where a resolver refers to it, as `Handler(@check-token)`. An error of the listener with an id of your own, such as `unauthenticated`, is one that resolvers and handlers reuse, as `Error(@unauthenticated)`:
+
+```text
+GraphqlListener(api)
+  …
+  Handlers
+    Handler(check-token)
+      // What the handlers after this one, and the resolver, need, kept in vars.
+      store
+        token = {{ request.headers.authorization?.match(/^Bearer (\S+)$/i)?.[1] }}
+
+      Errors
+        Error(@unauthenticated)
+
+  Errors
+    Error(unauthenticated)
+      condition = {{ !vars.token }}
+      message = "A bearer token is required"
+      code = "UNAUTHENTICATED"
+
+  Queries
+    Query(order)
+      Handlers
+        Handler(@check-token)
+
+      // get-order checks the token, too.
+      Workflow(@get-order)
+        params
+          orderId = {{ args.id }}
+          token = {{ vars.token }}
+
+      Errors
+        Error
+          condition = {{ !workflow.authorized }}
+          message = "A valid bearer token is required"
+          code = "UNAUTHENTICATED"
+
+      value = {{ workflow.order }}
+```
+
+The check runs for each field whose resolver refers to it, so refer to it from the resolvers of the fields where reading starts, those of `Query` and `Mutation`: a field below them is read only once its parent was. The schema already checks every request's arguments, so a GraphQL handler has no validators; a handler without a call checks what the schema can't, such as an order without lines, with `condition = {{ args.lines.length === 0 }}` and `code = "BAD_USER_INPUT"`.
+
+### Calling a GraphQL API
+
+A `GraphqlConnector` sends queries and mutations to the API at its `endpoint`. Its `Queries` hold the documents its steps send, by id, and with the API's `schema`, it checks each of them when the service starts, so that a field the API doesn't have stops the service there, rather than failing a request later. A `ConnectorStep` names a query, and gives its variables:
+
+```text
+ConnectorStep(product)
+  connector = @catalog-client
+  options
+    query = @product
+    variables
+      sku = {{ params.sku }}
+    headers
+      x-request-id = {{ params.requestId }}
+```
+
+A step may give a `document` of its own instead of a `query`, which is checked the first time it is sent, and an `operationName`, for a document of several operations. With a `schema`, each call's variables are checked before it is sent: one that is missing, `null` where it can't be, or of the wrong kind fails the step with `GRAPHQL_INVALID_REQUEST`, and nothing is sent.
+
+The step stores the API's response, whatever it holds: `status`, the HTTP status; `headers`; `data`, as the operation selects it, `null` when it has none; `errors`, `[]` when it has none; and `extensions`. So a later step reads `state.product.data.product.name`. Errors don't fail the step, any more than an HTTP response with status 404 does: a field that failed is `null`, and its error says why, often with a code in `extensions.code`, so the workflow decides what it means. Here, a product the catalogue doesn't have gives the result `{ product: null }`, and any error is an internal error:
+
+```text
+Workflow(show-product)
+  …
+  Result
+    product:
+      nullable = true
+      name: string
+      price: number
+    resolver = {{ ({ product: state.product.data.product }) }}
+
+  Steps
+    ConnectorStep(product)
+      …
+
+    // The catalogue answers with errors only when something went wrong.
+    AssertStep(answered)
+      condition = {{ state.product.errors.length === 0 }}
+      message = "The catalogue must answer without errors"
+      data
+        codes = {{ state.product.errors.map((error) => error.extensions?.code) }}
+```
+
+Only a call that gets no response fails the step, with `GRAPHQL_CALL_FAILED`, when the API can't be reached or doesn't answer in time, and so does one whose response isn't GraphQL's, such as a proxy's error page, with `GRAPHQL_INVALID_RESPONSE`.
+
+- **Headers.** `Config.headers` are sent with every call, such as a token: `authorization = {{ "Bearer " + config.catalog_token }}`. A step's `headers` add to them, and replace the connector's of the same names.
+- **Timeouts.** Each attempt may take `Config.timeout` milliseconds, 30000 by default.
+- **Retries.** An attempt that fails, because it timed out or couldn't connect, is tried again, up to `Config.retryCount` times, 0 by default, `retryDelay` milliseconds apart, but only of a query, which only reads. A mutation is never tried again, since it may have run before its attempt failed.
+
+To test a workflow that calls an API, mock its connector: a mock's `Call` names the `query`, as a step does, `query = @product`, and gives the `response` the step stores, its `data`, and its `errors` and `status`, such as `294`, for a response with errors; or an `error` with a code, such as `GRAPHQL_CALL_FAILED`, for a call that gets no response. To test a resolver, send its listener a request, with its `query`, `variables` and `headers`, and check the response, its `status`, `data` and `errors`, without a port ([Testing a listener](testing.md#testing-a-listener)).
+
+### Serving GraphQL on several instances
+
+Every instance of a service runs its `GraphqlListener`, and so does every one of its [workers](#running-on-several-workers), each connection reaching one of them, as for HTTP. Nothing is kept between requests, so any instance answers any request.
 
 ## Agents
 

@@ -1,7 +1,7 @@
 {
   "name": "@tessere/listener-graphql",
   "version": "0.1.0",
-  "description": "GraphQL listener component for Tessere.",
+  "description": "GraphQL listener component for Tessere: serves a GraphQL schema over HTTP, and resolves its fields with workflows and agents.",
   "keywords": [
     "tessere",
     "microservices",
@@ -43,5 +43,9 @@
   ],
   "publishConfig": {
     "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/graphql": "^0"
   }
 }

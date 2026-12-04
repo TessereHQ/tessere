@@ -86,6 +86,12 @@ export type HttpCallOptions = {
   readonly eventFields?: Readonly<Record<string, unknown>> | undefined;
   /** More attributes for the span of each attempt, such as the operation it is of. */
   readonly spanAttributes?: TelemetryAttributes | undefined;
+  /**
+   * Whether the call is safe to repeat, in place of what its method says,
+   * such as a GraphQL query, which is sent with POST, or a GraphQL mutation,
+   * which is never safe to repeat. Undefined to go by the method.
+   */
+  readonly idempotent?: boolean | undefined;
 };
 
 export type HttpConnectorResponse = {
@@ -243,7 +249,7 @@ export class HttpConnector implements IConnector<HttpConnectorRequest, HttpConne
     }
 
     const maxAttempts = this.retryCount + 1;
-    const canRetry = shouldRetry(request.method);
+    const canRetry = options.idempotent ?? shouldRetry(request.method);
     // A timeout of 0 would abort every request at once, so it means the
     // default.
     const timeout =

@@ -17,6 +17,9 @@
       "path": "packages/components/amqp"
     },
     {
+      "path": "packages/components/graphql"
+    },
+    {
       "path": "packages/components/grpc"
     },
     {
