@@ -185,7 +185,7 @@ As you type, it offers what may be written where you are: the entries a block do
 
 It runs that `tessere` once, as `tessere components --json`, and keeps what it prints. The status bar shows the distribution, and clicking it chooses another. In a workspace you haven't trusted, it runs nothing that the workspace provides.
 
-> **Not available yet.** Debugging in the editor is planned.
+It debugs scripts too: press F5 with a script open, and it runs the script with `tessere debug` and pauses it at your breakpoints ([Debugging](#debugging)).
 
 ## Running a service
 
@@ -3417,11 +3417,48 @@ What helps today:
 
 - **`tessere validate`** in CI catches mistakes before a service is deployed.
 - **`tessere test`** runs your tests, with mocks in place of the systems a script calls ([Testing Tessere scripts](testing.md)).
+- **`tessere debug`** pauses requests at breakpoints in VS Code, and shows what each definition sees ([Debugging](#debugging)).
 - **`logLevel = "debug"`** on a workflow or a step shows each step and what it produced ([More detail for one workflow or step](#more-detail-for-one-workflow-or-step)).
 - **A `LogStep`** records a value or an outcome at the point you choose ([Records of your own](#records-of-your-own)).
 - **The `pretty` format** of the `ConsoleSink` makes the app log easy to read in a terminal ([The Logger block](#the-logger-block)).
 
-> **Not available yet.** A VS Code extension that stops a workflow at a breakpoint and shows its state is planned.
+### Debugging
+
+`tessere debug` runs a service as `tessere run` does, but in debug mode: a debugger, such as VS Code with the Tessere extension, can pause each request at a breakpoint, step through what it runs, and show what each definition sees.
+
+```bash
+tessere debug --script index.tess
+# Waiting for a debugger on 127.0.0.1:4711
+```
+
+It waits for a debugger to set its breakpoints before it starts its listeners, so that no request goes past one; `--no-wait` starts them at once. It runs in one process, whatever `TESSERE_WORKERS` says, and stops on Ctrl+C or when the debugger stops it.
+
+**In VS Code**, open the script and press F5: the extension runs `tessere debug` in a terminal of its own, with the `tessere` that checks the script, and attaches to it. To give the launch its variables, or to attach to a service that runs elsewhere, add a configuration of type `tessere` to `launch.json`, as [the extension's README](../packages/vscode/README.md#debugging) shows. Any other editor whose debugger speaks the Debug Adapter Protocol can attach to the address too.
+
+**Breakpoints** go on routes, the `Workflow` or `Agent` a handler calls, responders, workflows and steps: click beside the line of the definition. One on any other line, such as an attribute's, stays hollow, and says where breakpoints go. A breakpoint on a route pauses when the route takes a request; on a responder, before the response it gives is sent; on a call or a workflow, before the workflow runs; and on a step, before the step runs. A breakpoint can have a condition, an expression as you would write it between `{{ }}`, such as `params.amount > 100`, which pauses only where it is true. Write `(mus){{ … }}` for another engine.
+
+**What a paused request shows.** Each request is a thread, named after it, such as `GET /orders/42`, and pauses by itself: the service goes on answering the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request` at a route; `params` and `state` at a step; a connector call's `request`, and its `response` after it; and **Config**, the project's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
+
+**Stepping.** Step Over goes to the next definition of the same workflow, or of the route once the workflow is done. Step Into goes into the workflow a handler calls, a sub-workflow, the steps of a bundle, or a step's connector call. Step Out goes back to what ran it. The steps of a concurrent bundle run at once, each on a thread of its own, which Step Into pauses too.
+
+**Failures.** Tick **Failures** in the Breakpoints view to pause where a failure is first reported, such as the step whose expression failed, with its error, before the request fails. It pauses there once: not again where the failure is passed on.
+
+**What goes on while a request is paused.** Other requests, and the other steps of a concurrent bundle, go on. So do the clocks of other systems: a client waiting for the reply may give up, and its connection then closes, as it would after a slow workflow.
+
+**Secrets.** The values of the script's secrets, `%secret(NAME)%`, show as `‹secret›` wherever they appear, and values a schema marks `sensitive` as `‹sensitive›`. A value made from a secret, such as a part of it, isn't caught, so take care with what you evaluate.
+
+**Keep it to development.** Whoever can connect to the session can evaluate expressions in the service. So it listens on `127.0.0.1` unless `--debug-host` says otherwise, and takes one debugger at a time. Set `TESSERE_DEBUG_TOKEN` to make a debugger give a token first, as the `token` of its attach configuration; a launch from VS Code gives the session a token of its own. `tessere run`, and a distribution's image by default, never debug.
+
+**In a container**, run the image with `debug` in place of `run`, listening on the container's addresses, with the port published to the host's loopback only:
+
+```bash
+docker run --rm -p 127.0.0.1:4711:4711 -e TESSERE_DEBUG_TOKEN ghcr.io/acme/orders:1.4 \
+  debug --script /app/script/index.tess --debug-host 0.0.0.0
+```
+
+Then attach, with `pathMappings` from your folder to `/app/script`, so that your breakpoints are found in the container's files.
+
+> **Not available yet.** Debugging tests (`tessere test --debug`), and the points of agents and of the listeners other than HTTP, are planned. Until then, a breakpoint on an agent, or on a route of another listener, is set but doesn't pause.
 
 ## Troubleshooting
 

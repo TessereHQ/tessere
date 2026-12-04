@@ -517,7 +517,7 @@ describe('the connector', () => {
   it('describes itself', () => {
     const { connector } = connectorOf();
     expect([connector.getType(), connector.getId(), connector.getDescription(), connector.getConfig()]).toEqual([
-      'Postgres',
+      'PostgresConnector',
       'shop',
       'The shop',
       expect.objectContaining(where),

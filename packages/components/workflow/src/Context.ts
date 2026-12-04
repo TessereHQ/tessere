@@ -1,6 +1,7 @@
 import type {
   Config,
   ExpressionContext,
+  IDebugger,
   IResolver,
   LogLevel,
   Schema,
@@ -51,7 +52,17 @@ export type StepResultSpec = { schema: Schema };
  */
 export interface IStepRunner {
   /**
+   * The workflow's debugger handle, `$debug`, through which a step that opens
+   * a frame reports it and its points, as a bundle does for its steps and a
+   * `ConnectorStep` for its connector's call (DBG-011). No step type takes
+   * `$debug` itself.
+   */
+  readonly debug: IDebugger;
+  /**
    * Runs one step with the context it is given.
+   *
+   * In debug mode it reports the step's point, once its condition is known,
+   * and, for the innermost step that fails, its failure (DBG-011).
    *
    * @throws The step's error, wrapped so that the workflow can report which
    *   step failed: the innermost one, for a step inside another.

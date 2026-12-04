@@ -84,6 +84,13 @@ services:
     class: '@tessere/telemetry-otel#OpenTelemetry'
     args: ['%env(TESSERE_TELEMETRY)%']
 
+  # The debug session, while a test runs a service in debug mode (DBG-008),
+  # as the Standard Distribution does: a debugger of the test's own attaches
+  # to it over the Debug Adapter Protocol (DBG-012).
+  Debugger:
+    class: '@tessere/debugger-dap#DebugAdapter'
+    args: [$context]
+
 # The indicator that selects each engine, as in (mus){{ ... }}, and the engine
 # used by an expression that names none.
 expressions:
@@ -107,3 +114,7 @@ process: '@Process'
 # The shared service the components record their telemetry through
 # (CORE-047).
 telemetry: '@Telemetry'
+
+# The shared service that debugs the scripts of a service in debug mode
+# (CORE-050).
+debugger: '@Debugger'

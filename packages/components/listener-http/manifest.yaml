@@ -256,7 +256,15 @@ types:
           body: {}
         additionalProperties: false
     construct:
-      args: [$id, Config, '@Logger', $events, $context, { description, session: Session, telemetry: $telemetry }]
+      args:
+        [
+          $id,
+          Config,
+          '@Logger',
+          $events,
+          $context,
+          { description, session: Session, telemetry: $telemetry, debug: $debug },
+        ]
       # Collections can be injected after construction with method calls. The
       # listener-level handlers are not: routes refer to them.
       calls:
@@ -298,7 +306,7 @@ types:
           required: [method, path, Handlers]
           additionalProperties: false
         construct:
-          args: [$id, method, path, Handlers]
+          args: [$id, method, path, Handlers, { source: $source }]
 
       # How a handler runs is LHTTP-012's.
       Handler:
@@ -358,7 +366,18 @@ types:
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
-          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders, validators: Validators }]
+          args:
+            [
+              {
+                id: $id,
+                workflow: Workflow,
+                agent: Agent,
+                store,
+                responders: Responders,
+                validators: Validators,
+                source: $source,
+              },
+            ]
         types:
           Workflow:
             kind: call
@@ -383,7 +402,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream }]
+              args: [$id, { params, stream: Stream, source: $source }]
           Agent:
             kind: call
             export: AgentCall
@@ -407,7 +426,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream }]
+              args: [$id, { params, stream: Stream, source: $source }]
 
       Validator:
         kind: validator
@@ -459,7 +478,16 @@ types:
           args:
             [
               Responder,
-              { id: $id, body: Body, query: Query, headers: Headers, path: Path, condition, formats: $formats },
+              {
+                id: $id,
+                body: Body,
+                query: Query,
+                headers: Headers,
+                path: Path,
+                condition,
+                formats: $formats,
+                source: $source,
+              },
             ]
         types:
           # Inside a Validator, "Responder" means this type.
@@ -490,7 +518,7 @@ types:
                   x-tessere: { expression: runtime }
               additionalProperties: false
             construct:
-              args: [{ id: $id, statusCode, headers, body }]
+              args: [{ id: $id, statusCode, headers, body, source: $source }]
 
       Stream:
         kind: stream
@@ -595,7 +623,7 @@ types:
               x-tessere: { expression: runtime }
           additionalProperties: false
         construct:
-          args: [{ id: $id, condition, statusCode, headers, body }]
+          args: [{ id: $id, condition, statusCode, headers, body, source: $source }]
 
   # A top-level type, so other HTTP-based listeners can use it too.
   HttpResponder:
@@ -629,4 +657,4 @@ types:
           x-tessere: { expression: runtime }
       additionalProperties: false
     construct:
-      args: [{ id: $id, condition, statusCode, headers, body }]
+      args: [{ id: $id, condition, statusCode, headers, body, source: $source }]

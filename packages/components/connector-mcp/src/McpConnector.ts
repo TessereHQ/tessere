@@ -12,7 +12,7 @@ import { DomainError, errorType, NOOP_TELEMETRY } from '@tessere/core';
 import { Client, ProtocolError, SdkHttpError, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import type { CallToolResult, ContentBlock, Tool } from '@modelcontextprotocol/client';
 
-export const TYPE = 'MCP';
+export const TYPE = 'McpConnector';
 
 // Milliseconds a call may take, and a tool listing is kept, when the config
 // gives none, as the manifest's defaults.

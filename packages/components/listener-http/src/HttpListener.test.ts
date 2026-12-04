@@ -6,6 +6,7 @@ import type {
   ExecutionStarter,
   ExecutionValues,
   ExpressionContext,
+  IDebugger,
   IEventEmitter,
   ILogger,
   IResolver,
@@ -16,7 +17,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { Handler } from './Handler';
 import type { CheckError, HttpRequest, IRouteCheck } from './Http';
 import { HttpListener } from './HttpListener';
@@ -131,7 +132,13 @@ function listenerOf(
   id: string,
   description: string | undefined,
   config: HttpListenerConfig,
-  options: { logs?: Logs; session?: IResolver; listener?: HttpListenerExtension; telemetry?: ITelemetry } = {},
+  options: {
+    logs?: Logs;
+    session?: IResolver;
+    listener?: HttpListenerExtension;
+    telemetry?: ITelemetry;
+    debug?: IDebugger;
+  } = {},
 ) {
   const sessions = new Sessions();
   const events = new Events(sessions);
@@ -141,7 +148,7 @@ function listenerOf(
     options.logs ?? new Logs(),
     events,
     undefined,
-    { description, session: options.session, telemetry: options.telemetry },
+    { description, session: options.session, telemetry: options.telemetry, debug: options.debug },
     options.listener,
   );
   return { listener, events, sessions };
@@ -286,6 +293,7 @@ async function serve(
     responders?: HttpResponder[];
     listener?: HttpListenerExtension;
     telemetry?: ITelemetry;
+    debug?: IDebugger;
   } = {},
 ): Promise<{
   url: string;
@@ -311,6 +319,7 @@ async function serve(
       ...(options.session === undefined ? {} : { session: options.session }),
       ...(options.listener === undefined ? {} : { listener: options.listener }),
       ...(options.telemetry === undefined ? {} : { telemetry: options.telemetry }),
+      ...(options.debug === undefined ? {} : { debug: options.debug }),
     },
   );
   listener.setRoutes(routes);
@@ -1912,5 +1921,193 @@ describe('telemetry (OBS-003, OBS-004)', () => {
   it('records nothing without telemetry', async () => {
     const { url } = await serve([route()]);
     expect((await fetch(`${url}/things`, { method: 'POST' })).status).toBe(200);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: '/app/index.tess', importChain: [], line, column: 6 });
+
+  // The route of a script, each of its definitions where the script writes it:
+  // the route at line 4, its handler at 6, the call at 8 and the responder at 12.
+  function greeting(options: { params?: Read; store?: Read; body?: Read; validators?: Validator[] } = {}): Route {
+    const optional = (read: Read | undefined) => (read === undefined ? undefined : resolver(read));
+    return new Route(
+      'greet',
+      'POST',
+      '/greet',
+      [
+        new Handler({
+          workflow: new WorkflowCall('greet', {
+            params: resolver(
+              options.params ??
+                (({ request }) => ({ name: ((request as HttpRequest).body as { name?: string }).name })),
+            ),
+            source: at(8),
+          }),
+          store: optional(options.store),
+          responders: [
+            new HttpResponder({
+              id: 'greeting',
+              body: resolver(options.body ?? (({ workflow }) => workflow)),
+              source: at(12),
+            }),
+          ],
+          validators: options.validators,
+          source: at(6),
+        }),
+      ],
+      { source: at(4) },
+    );
+  }
+  const hello = (params: WorkflowRequest) => ({ message: `Hello, ${(params as { name: string }).name}!` });
+
+  it('runs each request a route takes in a frame of its own, with points at its event, its call and its reply', async () => {
+    const recording = new RecordingDebugger();
+    const { url } = await serve([greeting()], hello, { debug: recording.handle('HttpListener') });
+    const response = await post(`${url}/greet`, { name: 'Ada' });
+    expect(await response.json()).toEqual({ message: 'Hello, Ada!' });
+
+    expect(recording.frames.map(({ name, threadName, source }) => ({ name, threadName, source }))).toEqual([
+      { name: 'Route(greet)', threadName: 'POST /greet', source: at(4) },
+    ]);
+    expect(recording.trace()).toEqual(['event Route(greet)', 'call Route(greet)', 'reply Route(greet)']);
+    const [event, call, reply] = recording.points;
+    expect(event?.source).toEqual(at(4));
+    expect(Object.keys(event?.values ?? {})).toEqual(['request']);
+    expect(event?.values.request).toMatchObject({ method: 'POST', path: '/greet', body: { name: 'Ada' } });
+    // The execution's values, without the config, which the debugger shows beside them.
+    expect(call?.source).toEqual(at(8));
+    expect(call?.values).toMatchObject({
+      params: { name: 'Ada' },
+      session: { id: 's1' },
+      vars: {},
+      workflow: undefined,
+    });
+    expect(call?.values).not.toHaveProperty('config');
+    expect(reply?.source).toEqual(at(12));
+    expect(reply?.values).toMatchObject({
+      workflow: { message: 'Hello, Ada!' },
+      response: { statusCode: 200, body: { message: 'Hello, Ada!' } },
+    });
+  });
+
+  it("puts the reply at the route for a response of the listener's own, and at the responder that replaces it", async () => {
+    const recording = new RecordingDebugger();
+    const refusing = () => {
+      throw new WorkflowParamsError('greet', [{ path: 'name', message: 'name is required' }]);
+    };
+    const { url } = await serve([greeting()], refusing, { debug: recording.handle('HttpListener') });
+    expect((await post(`${url}/greet`, {})).status).toBe(500);
+    expect(recording.named('reply')[0]).toMatchObject({ source: at(4), values: { response: { statusCode: 500 } } });
+
+    const replacing = new RecordingDebugger();
+    const replacement = new HttpResponder({ id: 'internal-server-error', statusCode: 503, source: at(20) });
+    const served = await serve([greeting()], refusing, {
+      debug: replacing.handle('HttpListener'),
+      responders: [replacement],
+    });
+    expect((await post(`${served.url}/greet`, {})).status).toBe(503);
+    expect(replacing.named('reply')[0]).toMatchObject({ source: at(20), values: { response: { statusCode: 503 } } });
+  });
+
+  it("reports a failure of the script's expressions where it is written, before the listener answers", async () => {
+    const failing = (message: string) => () => {
+      throw new Error(message);
+    };
+    const cases: [string, Route, number][] = [
+      ['mapping', greeting({ params: failing('mapping') }), 8],
+      ['store', greeting({ store: failing('store') }), 6],
+      ['body', greeting({ body: failing('body') }), 12],
+    ];
+    for (const [message, failingRoute, line] of cases) {
+      const recording = new RecordingDebugger();
+      const { url } = await serve([failingRoute], hello, { debug: recording.handle('HttpListener') });
+      expect((await post(`${url}/greet`, { name: 'Ada' })).status).toBe(500);
+      const [failure] = recording.named('failure');
+      expect([message, failure?.source]).toEqual([message, at(line)]);
+      expect((failure?.error as Error).message).toBe(message);
+      expect(failure?.values).toHaveProperty('request');
+      // The reply after it is the listener's own 500, at the route.
+      expect(recording.trace().at(-1)).toBe('reply Route(greet)');
+      expect(recording.named('reply')[0]?.source).toEqual(at(4));
+    }
+  });
+
+  it("reports a failure of a validator's condition at the validator, and of its responder at the responder", async () => {
+    const throwing = () => {
+      throw new Error('no');
+    };
+    const condition = new Validator(new ValidatorResponder({ source: at(18) }), {
+      condition: resolver(throwing),
+      source: at(16),
+    });
+    const recording = new RecordingDebugger();
+    const first = await serve([greeting({ validators: [condition] })], hello, {
+      debug: recording.handle('HttpListener'),
+    });
+    expect((await post(`${first.url}/greet`, { name: 'Ada' })).status).toBe(500);
+    expect(recording.named('failure')[0]?.source).toEqual(at(16));
+
+    const refusing = new Validator(new ValidatorResponder({ body: resolver(throwing), source: at(18) }), {
+      condition: resolver(() => false),
+      source: at(16),
+    });
+    const second = new RecordingDebugger();
+    const served = await serve([greeting({ validators: [refusing] })], hello, { debug: second.handle('HttpListener') });
+    expect((await post(`${served.url}/greet`, { name: 'Ada' })).status).toBe(500);
+    expect(second.named('failure')[0]).toMatchObject({ source: at(18), values: { errors: undefined } });
+
+    // A responder that refuses the request is the reply.
+    const answering = new Validator(new ValidatorResponder({ statusCode: 422, source: at(18) }), {
+      condition: resolver(() => false),
+      source: at(16),
+    });
+    const third = new RecordingDebugger();
+    const answered = await serve([greeting({ validators: [answering] })], hello, {
+      debug: third.handle('HttpListener'),
+    });
+    expect((await post(`${answered.url}/greet`, { name: 'Ada' })).status).toBe(422);
+    expect(third.named('reply')[0]?.source).toEqual(at(18));
+  });
+
+  it('opens no frame for a request that matches no route', async () => {
+    const recording = new RecordingDebugger();
+    const { url } = await serve([greeting()], hello, { debug: recording.handle('HttpListener') });
+    expect((await post(`${url}/nowhere`, {})).status).toBe(404);
+    expect(recording.frames).toEqual([]);
+    expect(recording.points).toEqual([]);
+  });
+
+  it('pauses a request at a point, while the listener answers others', async () => {
+    const recording = new RecordingDebugger();
+    const { url } = await serve([greeting()], hello, { debug: recording.handle('HttpListener') });
+    recording.pauseAt(
+      (point) =>
+        point.name === 'event' && ((point.values.request as HttpRequest).body as { name?: string }).name === 'Ada',
+    );
+    const ada = post(`${url}/greet`, { name: 'Ada' });
+    const paused = await recording.nextPause();
+    const bob = await post(`${url}/greet`, { name: 'Bob' });
+    expect(await bob.json()).toEqual({ message: 'Hello, Bob!' });
+    expect(recording.named('reply')).toHaveLength(1);
+    recording.resume(paused);
+    expect(await (await ada).json()).toEqual({ message: 'Hello, Ada!' });
+  });
+
+  it('builds nothing for its points while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    const { url } = await serve(
+      [
+        greeting({
+          body: () => {
+            throw new Error('body');
+          },
+        }),
+      ],
+      hello,
+      { debug: recording.handle('HttpListener') },
+    );
+    expect((await post(`${url}/greet`, { name: 'Ada' })).status).toBe(500);
+    expect(recording.points).toEqual([]);
   });
 });

@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from '@jest/globals';
+import { DebugAdapter } from '@tessere/debugger-dap';
 import { Runtime, ServiceLocator } from '@tessere/runtime';
 import { distribution } from './index';
 
@@ -38,6 +39,12 @@ describe('the Standard Distribution', () => {
     };
     expect(await logsOf({})).toBe('dropped');
     expect(await logsOf({ TESSERE_TELEMETRY: 'true' })).toBe('waiting');
+  });
+
+  it('debugs scripts with the debug session of @tessere/debugger-dap, once asked to (DBG-008, DBG-012)', async () => {
+    const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal' });
+    expect(locator.debugger).toBeInstanceOf(DebugAdapter);
+    expect(locator.debugMode).toBe(false);
   });
 
   it("gives a script's Config pid, arch, platform, cpus, memory, hostname, worker and workers as process (RT-018)", async () => {

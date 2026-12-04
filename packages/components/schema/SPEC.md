@@ -49,4 +49,4 @@ A schema describes the shape of a value: a workflow's or an agent's parameters (
 
 ## Status
 
-`src/` holds the engine, `checkValue` (SCH-030 to SCH-032); the built-in formats and `formatOf`, which makes a format of the distribution from its declaration (SCH-020, SCH-021); `toJsonSchema` (SCH-040); `validateSchema`, which says what is wrong with a schema written in code; `withoutProperties`, for the parameters a tool binds (AGT-011); and `redact` (SCH-009). The types are in `@tessere/core`. Every requirement is implemented.
+`src/` holds the engine, `checkValue` (SCH-030 to SCH-032); the built-in formats and `formatOf`, which makes a format of the distribution from its declaration (SCH-020, SCH-021); `toJsonSchema` (SCH-040); `validateSchema`, which says what is wrong with a schema written in code; `withoutProperties`, for the parameters a tool binds (AGT-011); and `redact` (SCH-009), which leaves out what a schema marks `sensitive`, or, given a mask, shows each such value as the mask, as the debug points of components do with Core's `SENSITIVE_MASK` (WF-024). The types are in `@tessere/core`. Every requirement is implemented.

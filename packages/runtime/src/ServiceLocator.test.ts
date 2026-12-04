@@ -2,8 +2,15 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it, jest } from '@jest/globals';
-import type { ComponentEvent, ExpressionEngines, IEventEmitter, IExpressionEngine, ITelemetry } from '@tessere/core';
-import { LogLevel, NOOP_TELEMETRY, RecordingTelemetry } from '@tessere/core';
+import type {
+  ComponentEvent,
+  ExpressionEngines,
+  IDebugger,
+  IEventEmitter,
+  IExpressionEngine,
+  ITelemetry,
+} from '@tessere/core';
+import { LogLevel, NOOP_DEBUGGER, NOOP_TELEMETRY, RecordingDebugger, RecordingTelemetry } from '@tessere/core';
 import type { ManifestType } from '@tessere/manifest';
 import type { ComponentPackage } from './ServiceLocator';
 import { ServiceLocator } from './ServiceLocator';
@@ -349,6 +356,62 @@ describe('ServiceLocator.close', () => {
     } finally {
       errors.mockRestore();
     }
+  });
+});
+
+describe('ServiceLocator.instantiate gives $debug a handle in debug mode (FW-019)', () => {
+  // A type that reports its debug points, named in its constructor and in a method.
+  const debugged: ManifestType = {
+    kind: 'step',
+    export: 'Thing',
+    id: 'optional',
+    schema: { type: 'object' },
+    construct: { args: ['$debug'], calls: [{ method: 'setItems', args: [{ debug: '$debug' }] }] },
+  };
+  const component: ComponentPackage = {
+    name: '@acme/steps',
+    version: '1.2.3',
+    manifest: { types: { Debugged: debugged } },
+    module: { Thing },
+  };
+
+  it('gives each instance a handle of its own in debug mode, which names its type, id and package', async () => {
+    const recording = new RecordingDebugger();
+    const located = new ServiceLocator({ root: 'Debugged', components: [component], engines, debugger: recording });
+    expect(located.debugMode).toBe(false);
+    expect(located.debug()).toBe(recording);
+    expect(located.debugMode).toBe(true);
+    const thing = (await located.instantiate('Debugged', { id: 'check', properties: {} })) as Thing;
+    const handle = thing.args[0] as IDebugger;
+    // One handle, wherever the type names it.
+    expect(thing.calls).toEqual([[{ debug: handle }]]);
+    expect(handle.enabled).toBe(true);
+
+    await handle.point({ name: 'step', values: {} });
+    expect(recording.points[0]?.component).toEqual({
+      type: 'Debugged',
+      id: 'check',
+      package: { name: '@acme/steps', version: '1.2.3' },
+    });
+    expect(located.debugger).toBe(recording);
+  });
+
+  it('gives the no-op outside debug mode, though the distribution has a debugger', async () => {
+    const recording = new RecordingDebugger();
+    const located = new ServiceLocator({ root: 'Debugged', components: [component], engines, debugger: recording });
+    const thing = (await located.instantiate('Debugged', { properties: {} })) as Thing;
+    expect(thing.args[0]).toBe(NOOP_DEBUGGER);
+  });
+
+  it("gives the no-op in a distribution without a debugger, and can't debug", async () => {
+    const located = new ServiceLocator({ root: 'Debugged', components: [component], engines });
+    const thing = (await located.instantiate('Debugged', { properties: {} })) as Thing;
+    expect(thing.args[0]).toBe(NOOP_DEBUGGER);
+    expect(located.debugger).toBeUndefined();
+    expect(() => located.debug()).toThrow(
+      "The distribution can't debug scripts: its service definition names no debugger",
+    );
+    expect(located.debugMode).toBe(false);
   });
 });
 
@@ -734,6 +797,8 @@ describe('ServiceLocator.create', () => {
         '  Root:\n    kind: root\n    export: Root\n    id: none\n    schema: { type: object }',
         '  Traced:\n    kind: step\n    export: Traced\n    id: required\n    schema: { type: object }',
         '    construct: { args: [$telemetry] }',
+        '  Debugged:\n    kind: step\n    export: Traced\n    id: required\n    schema: { type: object }',
+        '    construct: { args: [$debug] }',
         '',
       ].join('\n'),
     );
@@ -772,6 +837,19 @@ describe('ServiceLocator.create', () => {
           '  async flush() {}',
           '}',
         ].join('\n'),
+        // A debug session (CORE-050), which keeps the components it was
+        // asked for.
+        [
+          'export class Debugger {',
+          '  components = [];',
+          '  forComponent(component) {',
+          '    this.components.push(component);',
+          "    return { name: 'debug handle' };",
+          '  }',
+          '  async start() {}',
+          '  async stop() {}',
+          '}',
+        ].join('\n'),
         // What a script's Config reads as process (CORE-045).
         [
           'export class Process {',
@@ -795,6 +873,7 @@ describe('ServiceLocator.create', () => {
         "  Holder: { class: 'test-component#Holder', args: [$context] }",
         "  Process: { class: 'test-component#Process' }",
         "  Telemetry: { class: 'test-component#Telemetry' }",
+        "  Debugger: { class: 'test-component#Debugger' }",
         ...extra,
         'expressions:',
         '  default: js',
@@ -931,6 +1010,46 @@ describe('ServiceLocator.create', () => {
     ],
   ])('rejects the telemetry %s', async (named, message) => {
     const folder = await distribution("['@Subscriber']", [], [`telemetry: ${named}`]);
+    try {
+      await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives each component a handle from the debugger it names, with its package, in debug mode (CORE-050)', async () => {
+    const folder = await distribution("['@Subscriber']", [], ["debugger: '@Debugger'"]);
+    try {
+      const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+      const provider = locator.getService('Debugger') as { components: unknown[] };
+      expect(locator.debugger).toBe(provider);
+      const before = (await locator.instantiate('Debugged', { id: 'a', properties: {} })) as { telemetry: unknown };
+      expect(before.telemetry).toBe(NOOP_DEBUGGER);
+      locator.debug();
+      const after = (await locator.instantiate('Debugged', { id: 'b', properties: {} })) as { telemetry: unknown };
+      expect(after.telemetry).toEqual({ name: 'debug handle' });
+      expect(provider.components).toEqual([
+        { type: 'Debugged', id: 'b', package: { name: 'test-component', version: '1.0.0' } },
+      ]);
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it('gives no debugger to a distribution that names none', async () => {
+    const folder = await distribution();
+    try {
+      expect((await ServiceLocator.create(join(folder, 'services.yaml'), {})).debugger).toBeUndefined();
+    } finally {
+      await rm(folder, { recursive: true, force: true });
+    }
+  });
+
+  it.each([
+    ["'@Nope'", "The debugger '@Nope' is not a shared service of the distribution"],
+    ["'@Holder'", "The debugger '@Holder' does not implement IDebuggerProvider: forComponent(), start() and stop()"],
+  ])('rejects the debugger %s', async (named, message) => {
+    const folder = await distribution("['@Subscriber']", [], [`debugger: ${named}`]);
     try {
       await expect(ServiceLocator.create(join(folder, 'services.yaml'), {})).rejects.toThrow(message);
     } finally {

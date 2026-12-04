@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { HttpResponse, IHttpResponder } from './Http';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -34,6 +34,11 @@ export type HttpResponderOptions = {
   headers?: IResolver | undefined;
   /** Produces the body: an object or list is sent as JSON, a string as text. */
   body?: IResolver | undefined;
+  /**
+   * Where the responder is written, `$source`, at which the reply it gives is
+   * a debug point (DBG-011). Undefined for one written in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -47,6 +52,7 @@ export class HttpResponder implements IHttpResponder {
   private readonly statusCode: number | undefined;
   private readonly headers: IResolver | undefined;
   private readonly body: IResolver | undefined;
+  private readonly source: SourceLocation | undefined;
 
   constructor(options: HttpResponderOptions = {}) {
     this.id = options.id;
@@ -54,10 +60,15 @@ export class HttpResponder implements IHttpResponder {
     this.statusCode = options.statusCode;
     this.headers = options.headers;
     this.body = options.body;
+    this.source = options.source;
   }
 
   getId(): string | undefined {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   getStatusCode(): number | undefined {

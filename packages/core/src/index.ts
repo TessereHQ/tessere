@@ -16,3 +16,5 @@ export * from './ProcessValues';
 export * from './ServiceModel';
 export * from './Telemetry';
 export * from './RecordingTelemetry';
+export * from './Debugger';
+export * from './RecordingDebugger';

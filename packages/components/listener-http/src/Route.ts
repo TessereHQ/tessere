@@ -1,3 +1,4 @@
+import type { SourceLocation } from '@tessere/core';
 import type { Handler } from './Handler';
 import type { IRouteCheck } from './Http';
 import { toRoutePattern } from './Path';
@@ -5,8 +6,13 @@ import { toRoutePattern } from './Path';
 /** The HTTP methods a route can match (LSN-005). */
 export type HttpMethod = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
 
-/** What a listener built on the HTTP listener adds to a route. */
+/** What a listener built on the HTTP listener adds to a route, and where a script writes one. */
 export type RouteExtension = {
+  /**
+   * Where the route is written, `$source`, at which its debug points are
+   * (DBG-011). Undefined for one written in code.
+   */
+  source?: SourceLocation | undefined;
   /** Checks the route's requests, and its responses, around its handlers. */
   check?: IRouteCheck | undefined;
   /**
@@ -27,7 +33,7 @@ export class Route {
    * @param path The path, with parameters written as `{name}` (LHTTP-002).
    * @param handlers Run in order until one answers (LHTTP-012).
    * @param extension What a listener built on the HTTP listener adds. Scripts
-   *   give none.
+   *   give only where the route is written.
    * @throws Error if the path is not valid.
    */
   constructor(
@@ -64,6 +70,11 @@ export class Route {
   /** Undefined for a route without a check, as every route of a script is. */
   getCheck(): IRouteCheck | undefined {
     return this.extension.check;
+  }
+
+  /** Where the route is written. Undefined for one written in code. */
+  getSource(): SourceLocation | undefined {
+    return this.extension.source;
   }
 
   /** What every event that names the route says of it: its id, as `route`, unless its extension says otherwise. */

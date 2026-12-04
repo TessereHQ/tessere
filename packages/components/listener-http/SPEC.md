@@ -127,7 +127,18 @@ A listener of another component can run an `HttpListener`, as the [OpenAPI liste
 
 ## 4. Debugging
 
-To be specified: how the component implements the debug points of the listener interface (CORE-011, DBG-011).
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each request a route takes runs in a frame of its own, `Route(id)`, at the route, the first of its execution, whose thread is named after the request, as `GET /greet/Ada`. A workflow or an agent that a handler calls runs in the same execution, so its frames are held by the route's. A request that matches no route has no frame.
+
+| Point     | At                                                                                                                                            | Exposes                                                                                               |
+| --------- | --------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------- |
+| `event`   | The route, once a route takes the request                                                                                                     | `request`                                                                                             |
+| `call`    | The handler's `Workflow` or `Agent`, once its parameters are mapped, before it is called                                                      | What the call's expressions read, as `request`, and its `params`                                      |
+| `reply`   | The responder that answers, or the route for a response of the listener's own, before it is sent                                              | What the responder's expressions read, such as `request`, `workflow` and `errors`, and the `response` |
+| `failure` | Where a failure of the script is first reported: a handler's `store`, a call's mapping or `override`, a validator's condition, or a responder | What the definition's expressions read, and the `error`                                               |
+
+- **Breakpoints** go on routes, the calls of handlers and responders (`BREAKPOINT_KINDS`), whose types take `$source`. A breakpoint on a route pauses at its event, and at the reply of a response of the listener's own; one on a responder, at the reply it gives.
+- **Listeners built on this one,** such as the OpenAPI listener, report the same points, at their own definitions, once they give it their handle.
+- **While a request is paused,** the listener goes on answering the others, and its client goes on waiting for the reply, with the timeouts of its own, which the debugger doesn't stop. A client that gives up sees its connection close, and the request goes on until it is answered, as it would after a slow workflow.
 
 ## Telemetry
 
@@ -144,7 +155,8 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 `HttpListener.inject` (LHTTP-020) builds the same Fastify server as `start`, without listening and without keeping it, and sends the request with Fastify's `inject`.
 
 - Conditions of reused responders at the place they are reused ([OQ-25](../../../SPEC.md#oq-25-conditions-of-reused-responders)).
-- Debug points (CORE-011).
 - Distinct responses for workflow outcomes ([OQ-12](../../../SPEC.md#oq-12-workflow-outcomes-and-errors)) and replying before a workflow finishes (RSP-003).
 
 The extensions for listeners built on this one, in [the section above](#listeners-built-on-the-http-listener), are implemented and tested, and the OpenAPI listener uses them.
+
+In debug mode, the listener reports the points of [section 4](#4-debugging), for Phase 1 of the debugging proposal, which `HttpListener.test.ts` checks with Core's `RecordingDebugger`: a request's frame, named after its route and on a thread named after the request, its event, call and reply, the reply at the route or at the responder that replaces the listener's own, failures at the definition where they are written, no frame for a request no route takes, a request paused while others are answered, and nothing built for points while the service isn't debugged. The OpenAPI listener gives its definitions their places, `$source`, but its handle, `$debug`, is still to come (Phase 2).

@@ -193,7 +193,8 @@ export type IdReferenceRule = { reference: string };
  * One argument of a constructor or a method (CORE-020): a property by name,
  * `$id`, `$target` (the instance a block written `Type(@id)` refers to),
  * `$source` (where the block is written), `$attributes`, `$events`,
- * `$telemetry` (the instance's telemetry handle, FW-016), `$context`,
+ * `$telemetry` (the instance's telemetry handle, FW-016), `$debug` (its
+ * debugger handle, FW-019), `$context`,
  * `$formats` (the formats of the distribution, SCH-021), or a shared service
  * as `@Name`. Or an object of such names by key, which the
  * class receives as one object of their values, without those that are
@@ -316,6 +317,8 @@ export type ManifestService = {
   process?: boolean;
   /** Whether it is the telemetry provider that components record their telemetry through (CORE-047). */
   telemetry?: boolean;
+  /** Whether it is the debug session that components report their debug points to (CORE-050). */
+  debugger?: boolean;
 };
 
 /** A component's `manifest.yaml`, as data (CORE-016). */

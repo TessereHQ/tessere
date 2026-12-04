@@ -68,7 +68,7 @@ npx tessere-distro update
 
 - **Components.** `components` lists every Tessere package among the dependencies whose manifest declares types. An entry that is there keeps its place and form, a new one is appended, and one whose package is no longer a dependency is removed.
 - **Root types.** `root` and `testRoot` follow the types the components provide: without `@tessere/test`, there is no `testRoot`, and no `tessere test`.
-- **Shared services that packages declare.** A package can declare shared services in its manifest (CORE-044), as the expression engines do: install `@tessere/expression-mustache`, and `update` adds its engine under the indicator `mus`; uninstall it, and `update` removes it again. Install `@tessere/telemetry-otel`, and `update` adds its engine, `Telemetry`, and names it under `telemetry`, as [below](#telemetry).
+- **Shared services that packages declare.** A package can declare shared services in its manifest (CORE-044), as the expression engines do: install `@tessere/expression-mustache`, and `update` adds its engine under the indicator `mus`; uninstall it, and `update` removes it again. Install `@tessere/telemetry-otel`, and `update` adds its engine, `Telemetry`, and names it under `telemetry`, as [below](#telemetry), and the same for `@tessere/debugger-dap` under `debugger`.
 
 Everything else in `services.yaml` is yours, such as where the system log goes, and `update` keeps it as you write it, comments included. A shared service that is there is never changed. Only `dependencies` count: a component that is a devDependency isn't wired, since the image installs no devDependencies, and `update` warns about it, as it does about `@tessere/distro` as a devDependency.
 
@@ -169,6 +169,7 @@ process: '@Process'
 | `events`      | `subscribers`: the shared services that receive every event, each an `IEventSubscriber` (CORE-041)                                                                                                                                                                                                                                                                                                           | Those packages declare |
 | `process`     | The shared service that gives what a script's `Config` reads as `process`, an `IProcessValues` (CORE-045). See [below](#process)                                                                                                                                                                                                                                                                             | Those packages declare |
 | `telemetry`   | The shared service the components record their spans and metrics through, an `ITelemetryProvider` (CORE-047). See [below](#telemetry)                                                                                                                                                                                                                                                                        | Those packages declare |
+| `debugger`    | The shared service that debugs scripts with `tessere debug`, an `IDebuggerProvider` (CORE-050). See [below](#debugger)                                                                                                                                                                                                                                                                                       | Those packages declare |
 
 When the definition is loaded, the service locator checks that each manifest's types are exported by their package, that every shared service a manifest names exists, and that each type's event declarations are valid. A mistake in the definition fails at load time, naming what is wrong, which is why `update` and `check` load it.
 
@@ -244,6 +245,25 @@ services:
 A platform that collects the service's stdout then gets each record twice: `OTEL_LOGS_EXPORTER=none` turns the sink off.
 
 A provider of your own, such as one for a vendor's agent, implements `ITelemetryProvider` from `@tessere/core`: `forComponent`, which gives each instance its handle, an `ITelemetry`; `current`, the trace and span of the code running now, which the logger writes into each record; `start` and `flush`. Its package's manifest declares it with `telemetry: true` among its `services`, so that `update` names it. A definition whose `telemetry` names a service that isn't one fails when it is loaded.
+
+### debugger
+
+A distribution debugs scripts through one shared service, its **debug session**, named under `debugger`, which `tessere debug` starts, and which pauses executions at a debugger's breakpoints. Each component instance reports its debug points through a handle of its own, which the runtime takes from the session in debug mode only; otherwise, and without a session, the handles do nothing. A distribution without one can't run `tessere debug`, which says so: a distribution meant only for production can leave it out.
+
+`@tessere/debugger-dap` provides one that speaks the Debug Adapter Protocol, for VS Code and other editors, which the Standard Distribution wires, and which `update` wires for you once the package is a dependency:
+
+```yaml
+services:
+  Debugger:
+    class: '@tessere/debugger-dap#DebugAdapter'
+    args: [$context]
+
+debugger: '@Debugger'
+```
+
+It takes the service's execution context, in which it keeps the frame each execution is at. `tessere debug` says where it listens, and the token it wants, from `TESSERE_DEBUG_TOKEN` ([Debugging](reference.md#debugging) in the reference).
+
+A session of your own implements `IDebuggerProvider` from `@tessere/core`: `forComponent`, which gives each instance its handle, an `IDebugger`; `start`, which the runtime calls in debug mode once the service is built, with the places where breakpoints go, its config and its secrets, and which resolves once the listeners may start; and `stop`. Its package's manifest declares it with `debugger: true` among its `services`, so that `update` names it. A definition whose `debugger` names a service that isn't one fails when it is loaded.
 
 ## The system log
 

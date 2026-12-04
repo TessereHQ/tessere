@@ -1,6 +1,6 @@
 # Tessere for VS Code
 
-Errors as you type, hover documentation, syntax highlighting and editing support for Tessere scripts, the `.tess` files that describe a Tessere service, checked against the distribution each project uses.
+Errors as you type, hover documentation, syntax highlighting, editing support and debugging for Tessere scripts, the `.tess` files that describe a Tessere service, checked against the distribution each project uses.
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. This is a VS Code extension, `tessere.tessere`, not an npm package.
 
@@ -94,6 +94,36 @@ It also sets up the editor for the way scripts are written:
 
 To see how a piece of a script is read, run **Developer: Inspect Editor Tokens and Scopes** from the Command Palette and click it.
 
+### Debugging
+
+Set breakpoints on a script's routes, the calls of its handlers, its responders, its workflows and its steps, and press F5 with the script open: the extension runs it with `tessere debug`, in a terminal of its own, and VS Code pauses each request at the breakpoints it reaches, while the service goes on answering the others. Step over, into a workflow, a sub-workflow or a step's connector call, and out of them; read what each definition sees, such as `request`, `params` and `state`, and the project's config; and evaluate expressions, written as between `{{ }}` in a script, in the Debug Console. Tick **Failures** in the Breakpoints view to pause where a failure is first reported. The values of the script's secrets show as `‹secret›`.
+
+It runs the `tessere` command that checks the script: the one `tessere.path` names, or the project's own, or the one on your `PATH`. To configure the launch, or to attach to a service that runs with `tessere debug` elsewhere, such as in a container, add a configuration of type `tessere` to `launch.json`:
+
+```json
+{
+  "configurations": [
+    {
+      "type": "tessere",
+      "request": "launch",
+      "name": "Debug the shop",
+      "script": "${workspaceFolder}/index.tess",
+      "envFile": "${workspaceFolder}/.env.debug"
+    },
+    {
+      "type": "tessere",
+      "request": "attach",
+      "name": "Attach to the shop",
+      "port": 4711,
+      "token": "${env:TESSERE_DEBUG_TOKEN}",
+      "pathMappings": [{ "localRoot": "${workspaceFolder}", "remoteRoot": "/app/script" }]
+    }
+  ]
+}
+```
+
+The [User Guide](../../docs/user-guide.md#debugging) has the details.
+
 ## Installing
 
 The extension isn't on the Marketplace yet. Build it from a checkout of the repository, and install the package:
@@ -118,7 +148,7 @@ The colours come from a TextMate grammar, which reads one line at a time without
 - **An upper-case name alone on its line** is coloured as a block, even inside an object value, where it is a key.
 - **A quoted string alone after `- `** is coloured as a string, even when the lines below make it the first key of an object, as in `- "$match"`.
 
-Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed, and each problem covers only the word where it starts. Expressions of an engine that the extension doesn't have, such as an organization's own, aren't checked in the editor; `tessere validate` checks them. Completion of block types, attributes and references, formatting, and debugging are planned. See [SPEC.md](SPEC.md) and [the proposal](../../docs/proposals/language-server.md).
+Until the DSL can read a script that is still being written, a syntax error, or an expression that doesn't parse, hides the script's other problems until it is fixed, and each problem covers only the word where it starts. Expressions of an engine that the extension doesn't have, such as an organization's own, aren't checked in the editor; `tessere validate` checks them. Formatting is planned. Debugging doesn't launch on a `tessere.image` yet, or debug tests, or show the app log in the Debug Console. See [SPEC.md](SPEC.md) and [the proposal](../../docs/proposals/language-server.md).
 
 ## License
 

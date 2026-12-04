@@ -1,5 +1,6 @@
 import type {
   ExecutionScope,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   ISpan,
@@ -11,9 +12,10 @@ import type {
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
+import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
 import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
+import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
 
 /** The events a workflow emits, for itself and for each of its steps (WF-041). */
@@ -157,6 +159,10 @@ export class StepRunner implements IStepRunner {
    *   the `step.completed` of a step that halts (WF-024). Undefined for none.
    * @param telemetry The workflow's `$telemetry`, in which each step that
    *   runs gets a span (OBS-003). Undefined for none.
+   * @param debug The workflow's `$debug`, through which each step reports
+   *   its point, and a failure (DBG-011). Undefined for none.
+   * @param values What the points expose, with what the workflow's schemas
+   *   mark sensitive masked (WF-024). Undefined to mask nothing.
    */
   constructor(
     private readonly context: IExecutionContext,
@@ -164,6 +170,8 @@ export class StepRunner implements IStepRunner {
     private readonly formats?: SchemaFormats,
     private readonly result?: Schema,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    readonly debug: IDebugger = NOOP_DEBUGGER,
+    private readonly values: DebugValues = new DebugValues(),
   ) {}
 
   runStep(step: IStep, context: StepContext): Promise<StepOutcome> {
@@ -175,9 +183,21 @@ export class StepRunner implements IStepRunner {
       let span: ISpan = NOOP_SPAN;
       let outcome: StepOutcome;
       try {
+        // The step's point comes once its condition is known: a step that
+        // is skipped has one too, so that stepping shows why it didn't run
+        // (DBG-011).
+        const runs = await holds(step, context);
+        if (this.debug.enabled) {
+          await this.debug.point({
+            name: 'step',
+            source: step.getSource?.(),
+            values: this.shown(context),
+            ...(runs ? {} : { note: 'skipped: its condition is false' }),
+          });
+        }
         // A skipped step did not start: it has only its step.skipped, and no
         // span.
-        if (!(await holds(step, context))) {
+        if (!runs) {
           this.events.emit('step.skipped', { type: step.getType() });
           return { kind: 'skipped' };
         }
@@ -192,8 +212,12 @@ export class StepRunner implements IStepRunner {
         outcome = this.checked(step, storable(await current.run(() => step.run(context, this))));
       } catch (thrown) {
         // A step inside this one failed: this one fails too, but the failure
-        // names the inner step, which is where the error is.
+        // names the inner step, which is where the error is, and only that
+        // one reports it to the debugger.
         const error = thrown instanceof StepFailure ? thrown.error : thrown;
+        if (!(thrown instanceof StepFailure) && this.debug.enabled) {
+          await this.debug.point({ name: 'failure', source: step.getSource?.(), values: this.shown(context), error });
+        }
         const duration = since(start);
         span.fail(error);
         span.run(() => {
@@ -224,6 +248,12 @@ export class StepRunner implements IStepRunner {
       span.end();
       return outcome;
     });
+  }
+
+  // What a step's points expose: the parameters, and the state as the step's
+  // expressions read it, masked where the schemas say (WF-024).
+  private shown(context: StepContext): Record<string, unknown> {
+    return { params: this.values.params(context.params), state: this.values.state(context.state) };
   }
 
   // What a step's span says about it: its id and type, the workflow it runs

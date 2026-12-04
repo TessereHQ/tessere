@@ -149,16 +149,16 @@ export function withoutProperties(schema: Schema, names: readonly string[]): Sch
 
 const LEFT_OUT = Symbol('left out');
 
-function redacted(schema: Schema, value: unknown): unknown {
+function redacted(schema: Schema, value: unknown, mask: string | undefined): unknown {
   if (schema.sensitive === true) {
-    return LEFT_OUT;
+    return mask === undefined || value === undefined ? LEFT_OUT : mask;
   }
   if (Array.isArray(value) && schema.items !== undefined) {
     const items = schema.items;
-    if (items.sensitive === true) {
+    if (items.sensitive === true && mask === undefined) {
       return LEFT_OUT;
     }
-    return value.map((item) => redacted(items, item));
+    return value.map((item) => redacted(items, item, mask));
   }
   if (!isObject(value)) {
     return value;
@@ -166,7 +166,7 @@ function redacted(schema: Schema, value: unknown): unknown {
   const entries: [string, unknown][] = [];
   for (const [key, entry] of Object.entries(value)) {
     const inner = schema.type === 'map' ? schema.values : schema.properties?.find(({ name }) => name === key)?.schema;
-    const shown = inner === undefined ? entry : redacted(inner, entry);
+    const shown = inner === undefined ? entry : redacted(inner, entry, mask);
     if (shown !== LEFT_OUT) {
       entries.push([key, shown]);
     }
@@ -174,18 +174,29 @@ function redacted(schema: Schema, value: unknown): unknown {
   return Object.fromEntries(entries);
 }
 
+/** How `redact` treats a value that is sensitive. */
+export type RedactOptions = {
+  /**
+   * What each value that is sensitive is replaced with, such as `‹sensitive›`
+   * in what a debugger shows (DBG-014), so that it shows that the value is
+   * there, but not what it is. Without it, the value is left out.
+   */
+  mask?: string | undefined;
+};
+
 /**
  * A value as logs and events may show it (WF-024): without the values its
  * schema marks `sensitive`, at any depth. A property, or a map's value, that
  * is sensitive is left out of its object, and a list whose items are
  * sensitive is left out as a whole. A value that is sensitive as a whole
- * gives undefined.
+ * gives undefined. With a `mask`, each sensitive value is replaced with it
+ * instead, a list's items each, and nothing is left out.
  */
-export function redact(schema: Schema | undefined, value: unknown): unknown {
+export function redact(schema: Schema | undefined, value: unknown, options: RedactOptions = {}): unknown {
   if (schema === undefined) {
     return value;
   }
-  const shown = redacted(schema, value);
+  const shown = redacted(schema, value, options.mask);
   return shown === LEFT_OUT ? undefined : shown;
 }
 

@@ -20,7 +20,7 @@ import type {
 import { Sandbox, SandboxError, shown } from './Sandbox';
 import type { Refusal } from './Sandbox';
 
-export const TYPE = 'Filesystem';
+export const TYPE = 'FilesystemConnector';
 
 // The manifest's defaults.
 const DEFAULT_MAX_READ_SIZE = 10 * 1024 * 1024;

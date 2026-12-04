@@ -12,7 +12,7 @@ import {
   withBodyContentType,
 } from './util';
 
-export const TYPE = 'HTTP';
+export const TYPE = 'HttpConnector';
 
 // Milliseconds a call may take when the config gives no timeout, as the
 // manifest's default.

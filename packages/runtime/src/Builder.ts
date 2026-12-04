@@ -156,6 +156,12 @@ export interface IBuildSession {
    * @throws BuildError naming the node that cannot be built.
    */
   instance(node: ServiceModelNode): Promise<unknown>;
+  /**
+   * The values that the `%secret(...)%` placeholders of what it built
+   * resolved to, each once, which a debug session never shows (NFR-002,
+   * DBG-014). The list grows as more is built.
+   */
+  readonly secrets: readonly string[];
   /** Closes the connectors it built (CONN-005). */
   close(): Promise<void>;
 }
@@ -175,6 +181,8 @@ class Build implements IBuildSession {
   config: Record<string, unknown> = {};
   // The values given by name, which expressions read besides `config`.
   private given: Record<string, unknown> = {};
+  // The values of the secrets read so far (NFR-002).
+  readonly secrets: string[] = [];
 
   constructor(
     private readonly locator: IServiceLocator,
@@ -581,6 +589,9 @@ class Build implements IBuildSession {
           ? `The environment variable '${name}'${read} is not set`
           : `The secret '${name}'${read} is not set. Secrets are read from environment variables for now`,
       );
+    }
+    if (source === 'secret' && value !== '' && !this.secrets.includes(value)) {
+      this.secrets.push(value);
     }
     return value;
   }

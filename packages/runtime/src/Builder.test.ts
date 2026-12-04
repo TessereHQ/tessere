@@ -751,6 +751,29 @@ describe('Builder substitutes and sessions', () => {
     expect(Pool.closed).toEqual(['first']);
   });
 
+  it('keeps the values of the secrets it reads, each once, as more is built (NFR-002)', async () => {
+    const secret = (name: string): ServiceModelValue => ({
+      $__value__: 'placeholder',
+      source: 'secret',
+      name,
+      secret: true,
+    });
+    const config = node('Config', {
+      attributes: { token: secret('TOKEN'), again: secret('TOKEN'), empty: secret('EMPTY'), plain: placeholder('X') },
+    });
+    // A run-time value is compiled, and its placeholders read, when its block is built.
+    const pool = node('Thing', { id: 'pool', attributes: { mapping: secret('PASSWORD') } });
+    const root = node('Root', { children: { Config: config, Items: [pool] } });
+    const session = await new Builder(locator, { TOKEN: 't0ken', EMPTY: '', X: 'x', PASSWORD: 'hunter2' }).session(
+      root,
+    );
+    const { secrets } = session;
+    expect(secrets).toEqual(['t0ken']);
+    await session.instance(pool);
+    expect(secrets).toEqual(['t0ken', 'hunter2']);
+    await session.close();
+  });
+
   it('refuses a session whose Config can not be evaluated', async () => {
     const config = node('Config', { attributes: { token: placeholder('NOT_SET') } });
     await expect(new Builder(locator, {}).session(node('Root', { children: { Config: config } }))).rejects.toThrow(

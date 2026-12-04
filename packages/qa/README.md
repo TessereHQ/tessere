@@ -14,6 +14,7 @@ That isn't a distribution's job either. A distribution's tests cover only what i
 - [Components.test.ts](src/Components.test.ts): an agent, an MCP server and client, the filesystem listener and connector, and the system log, run end to end.
 - [OpenApiListener.test.ts](src/OpenApiListener.test.ts): the OpenAPI listener, from a script and a document of its own.
 - [OpenApiConnector.test.ts](src/OpenApiConnector.test.ts): the OpenAPI connector, calling an OpenAPI listener of the same document over a real socket, from a script and documents of its own.
+- [Debugging.test.ts](src/Debugging.test.ts): a script debugged with `tessere debug`'s session, from a DAP client of the test's own: a breakpoint, the call stack, variables, evaluating and masked secrets; stepping through a route, a concurrent bundle's threads, a connector's call against a stand-in server and a sub-workflow; and pausing at a failure.
 - [Telemetry.test.ts](src/Telemetry.test.ts): one trace of a request, from an incoming `traceparent` down to the call its workflow makes, exported to an OTLP receiver of the test's own, with the log records of the request carrying its ids, on stdout and over OTLP.
 
 They follow the repository's rules for tests. Every script, document and data file a test uses is its own, written to a temporary directory, never one of the examples or the docs (NFR-018). Every external system, such as a model provider or a database, is a stand-in that runs in the test, so they run wherever `npm test` does (NFR-017).

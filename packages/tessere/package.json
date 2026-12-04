@@ -57,6 +57,7 @@
     "@tessere/connector-openapi": "^0",
     "@tessere/connector-postgres": "^0",
     "@tessere/connector-redis": "^0",
+    "@tessere/debugger-dap": "^0",
     "@tessere/distro": "^0",
     "@tessere/expression-coffeescript": "^0",
     "@tessere/expression-javascript": "^0",

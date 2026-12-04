@@ -1,4 +1,4 @@
-import type { ExpressionContext } from '@tessere/core';
+import type { ExpressionContext, SourceLocation } from '@tessere/core';
 
 /**
  * An incoming request, as expressions read it through `request` (LHTTP-004).
@@ -43,6 +43,11 @@ export interface IHttpResponder {
    *   Undefined for 200.
    */
   respond(context: ExpressionContext, statusCode?: number): Promise<HttpResponse>;
+  /**
+   * Where the responder is written, at which the reply it gives is a debug
+   * point (DBG-011). Undefined, or not implemented, for one written in code.
+   */
+  getSource?(): SourceLocation | undefined;
 }
 
 // A route's check is how a listener built on the HTTP listener, such as the

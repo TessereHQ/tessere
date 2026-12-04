@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { IHttpResponder } from './Http';
 import type { Validator } from './Validator';
 import type { WorkflowCall } from './WorkflowCall';
@@ -17,6 +17,11 @@ export type HandlerOptions = {
   responders: readonly IHttpResponder[];
   /** Checked in order before anything else. Undefined for none. */
   validators?: readonly Validator[] | undefined;
+  /**
+   * Where the handler is written, `$source`, at which a failure of its store
+   * is a debug point (DBG-011). Undefined for one written in code.
+   */
+  source?: SourceLocation | undefined;
 };
 
 /**
@@ -34,12 +39,14 @@ export class Handler {
   private readonly call: WorkflowCall | undefined;
   private readonly responders: readonly IHttpResponder[];
   private readonly validators: readonly Validator[];
+  private readonly source: SourceLocation | undefined;
 
   /** @throws Error if both `workflow` and `agent` are given, or no responder. */
   constructor(options: HandlerOptions) {
     const { workflow, agent, responders, validators } = options;
     this.id = options.id;
     this.store = options.store;
+    this.source = options.source;
     if (workflow !== undefined && agent !== undefined) {
       throw new Error('A handler calls at most one workflow or agent');
     }
@@ -53,6 +60,11 @@ export class Handler {
 
   getId(): string | undefined {
     return this.id;
+  }
+
+  /** Where the handler is written. Undefined for one written in code. */
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   /** The validators a request must pass before the handler does anything else, in order. */

@@ -2,7 +2,7 @@
 
 This document holds the rules that apply to every component. It is part of the Tessere specification: read [section 3 of the top-level SPEC.md](../../SPEC.md#3-components) first, which explains what a component is and holds the requirements every component must meet. Conventions for requirement IDs, keywords and status are in [About this document](../../SPEC.md#about-this-document).
 
-Each folder here is a separately published package named `@tessere/<folder>`. A component that provides types for the service wiring MUST publish a component manifest, `manifest.yaml` at the package root (CORE-016, see the [manifest SPEC](manifest/SPEC.md)). The DSL, CLI, console, manifest and expression engine components provide no types, so they have none. Each component MUST have its own `SPEC.md` (NFR-011) with its details, including how it implements the requirements of the Core interfaces such as debugging (DBG-011), and its status. See [workflow/SPEC.md](workflow/SPEC.md) for an example.
+Each folder here is a separately published package named `@tessere/<folder>`. A component that provides types for the service wiring MUST publish a component manifest, `manifest.yaml` at the package root (CORE-016, see the [manifest SPEC](manifest/SPEC.md)). The DSL, CLI, console, manifest and expression engine components provide no types, so they have none. Each component MUST have its own `SPEC.md` (NFR-011) with its details, including how it implements the requirements of the Core interfaces such as debugging (DBG-011, see [Debugging](#debugging)), and its status. See [workflow/SPEC.md](workflow/SPEC.md) for an example.
 
 ## Naming
 
@@ -16,6 +16,8 @@ Components that implement a kind of integration are named `<kind>-<type>`. The k
 | Model      | `model-<type>`      | `model-anthropic`, `model-bedrock`, `model-openai`                        |
 | Sink       | `sink-<type>`       | `sink-console`, `sink-otel`                                               |
 | Expression | `expression-<type>` | `expression-javascript`, `expression-mustache`, `expression-coffeescript` |
+| Telemetry  | `telemetry-<type>`  | `telemetry-otel`                                                          |
+| Debugger   | `debugger-<type>`   | `debugger-dap`                                                            |
 
 Other components use a single descriptive name. The standard workflow implementation is `workflow`, and agents, prompt steps and the model contract are `agent`; the DSL and the CLI are `dsl` and `cli`; the root of a script is provided by `project`, and its global configuration by `config`; the logger, which delivers log records to sinks, is `logger`; and the package that reads component manifests is `manifest`. The interfaces and types shared by components and the runtime live in [`@tessere/core`](../core), outside this folder.
 
@@ -42,6 +44,18 @@ const span = this.telemetry.enabled
 ```
 
 Attributes set on a span after it starts are built only when `span.isRecording()` is true, which is false while telemetry is off and while the trace isn't sampled. The component's tests check the rule with `new RecordingTelemetry(false)`, whose handles are off but still record what they are asked to: a component that follows it records nothing.
+
+## Debugging
+
+A component's debugging is specified with the rest of its design, never added afterwards (DBG-011), so that debugging covers the components added after the debugger was first built as it covers the first ones. Each component with a manifest has a section of its `SPEC.md` named Debugging, and a proposal for a component has one too. For each kind of its types (CORE-019), it says:
+
+- The debug points the component reports (CORE-011): when each is reached, at which definition of the script, and what it exposes there, by the names that definition's expressions read it as.
+- What it masks in what it exposes: the values of secrets (NFR-002), and those a schema marks `sensitive` (WF-024).
+- What keeps running while an execution is paused at one of its points, such as a broker's session timeout or a client waiting for a reply.
+
+A component that reports no points says why, such as a sink, which takes no part in an execution. Only the `SPEC.md` of a placeholder, whose component isn't built yet, may leave its debugging to be specified.
+
+The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified", unless the check lists the component among its exemptions: those whose debugging was still to be specified when the check was added, and placeholders. A component that is built is never added to them.
 
 ## Constructors
 

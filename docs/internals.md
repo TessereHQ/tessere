@@ -419,8 +419,9 @@ export class SmsConnector implements IConnector<SmsRequest, SmsResponse> {
     return this.description;
   }
 
+  // The type as scripts write it, which a debugger's call stack shows.
   getType(): string {
-    return 'SMS';
+    return 'SmsConnector';
   }
 
   getConfig(): Config {
@@ -618,6 +619,8 @@ Tests are Jest files next to the code, `src/**/*.test.ts`, run by `npm test`. ES
 | `IEventSubscriber`   | `receive(event)`                                                                                             | `Logger`, and any subscriber a distribution adds                 | The runtime                          |
 | `ITelemetry`         | `span`, `startSpan`, `extract`, `inject`, `histogram`, `counter`, `upDownCounter`, `observableUpDownCounter` | A telemetry provider, one per instance                           | Components that record telemetry     |
 | `ITelemetryProvider` | `forComponent(component)`, `current()`, `start(service, log)`, `flush()`                                     | `OpenTelemetry` in `@tessere/telemetry-otel`                     | The runtime, the logger              |
+| `IDebugger`          | `enabled`, `frame(frame, fn)`, `point(point)`, `timeout(ms)`                                                 | A debugger provider, one per instance, or `NOOP_DEBUGGER`        | Components that report debug points  |
+| `IDebuggerProvider`  | `forComponent(component)`, `start(service, log)`, `stop()`                                                   | `DebugAdapter` in `@tessere/debugger-dap`                        | The runtime, in debug mode           |
 | `DomainError`        | An `Error` subclass with a stable `code`                                                                     | Components' expected errors                                      | Workflows, listeners                 |
 
 Kinds whose shape depends on the component that holds them, `route`, `handler`, `call`, `validator` and `responder`, have no Core interface (CORE-019), and the runtime doesn't run them: the listener does. `@tessere/listener-http` has its own `Route`, `Handler`, `Validator` and `WorkflowCall` classes, and declares `IHttpResponder` in [Http.ts](../packages/components/listener-http/src/Http.ts), which `HttpResponder` implements. A `Validator` checks a request before a handler calls anything, with the engine of `@tessere/schema` for the shape of its parts, as [the draft proposal](proposals/http-validators.md) describes. `Handler` from `@tessere/project` is a simpler handler, one workflow per route, which the placeholders of other listeners still use. `@tessere/listener-openapi` doesn't have handlers of its own: an `OpenApiListener` builds an `HttpListener`, with a route for each operation of its document and a check of each, which the HTTP listener runs around the route's handlers, and its manifest copies the HTTP listener's nested types, whose classes it exports, since manifests can't refer to each other's ([the draft proposal](proposals/openapi-listener.md)). `@tessere/connector-openapi` is built the same way on a connector: an `OpenApiConnector` holds an `HttpConnector`, which it calls through, and its manifest copies the HTTP connector's settings, response and events ([its draft proposal](proposals/openapi-connector.md)). What the two read of an OpenAPI document is in `@tessere/openapi`, a package without types for scripts. In the same way, what the Kafka listener and connector share, the connection, Kafka's client, the formats of keys and values, and the errors, is in `@tessere/kafka` ([their draft proposal](proposals/kafka.md)). Steps are the workflow component's own: `IStep`, `StepContext` and `StepOutcome` are in [`@tessere/workflow`](../packages/components/workflow/src/Context.ts).

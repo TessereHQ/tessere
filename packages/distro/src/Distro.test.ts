@@ -406,6 +406,56 @@ describe('update and check', () => {
     expect((parse(await services(dir)) as Record<string, unknown>).telemetry).toBeUndefined();
   });
 
+  it('name the debugger a package declares, unless another is named, and remove it with its package', async () => {
+    const dir = await distribution();
+    const session = [
+      'export class DebugAdapter {',
+      '  forComponent() {}',
+      '  async start() {}',
+      '  async stop() {}',
+      '}',
+      '',
+    ];
+    await install(
+      dir,
+      '@acme/debugger',
+      'types: {}\nservices:\n  AcmeDebugger:\n    export: DebugAdapter\n    args: [$context]\n    debugger: true\n',
+      session.join('\n'),
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/debugger'] = '^1.0.0';
+    });
+    expect(await update(dir)).toEqual({
+      changes: ['+ service AcmeDebugger (@acme/debugger#DebugAdapter)', '+ debugger @AcmeDebugger'],
+      warnings: [],
+    });
+    expect(parse(await services(dir))).toMatchObject({
+      services: { AcmeDebugger: { class: '@acme/debugger#DebugAdapter', args: ['$context'] } },
+      debugger: '@AcmeDebugger',
+    });
+    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+
+    // A second session leaves the first one named.
+    await install(
+      dir,
+      '@acme/debugger-other',
+      'types: {}\nservices:\n  OtherDebugger:\n    export: DebugAdapter\n    debugger: true\n',
+      session.join('\n'),
+    );
+    await dependencies(dir, (all) => {
+      all['@acme/debugger-other'] = '^1.0.0';
+    });
+    expect((await update(dir)).warnings).toEqual([
+      "debugger is @AcmeDebugger already, so the shared service OtherDebugger isn't it: name one of them in debugger",
+    ]);
+
+    await dependencies(dir, (all) => {
+      delete all['@acme/debugger'];
+    });
+    expect((await update(dir)).changes).toEqual(['- service AcmeDebugger', '- debugger @AcmeDebugger']);
+    expect((parse(await services(dir)) as Record<string, unknown>).debugger).toBeUndefined();
+  });
+
   it('warn about an engine whose indicator is taken, and a component that is a devDependency', async () => {
     const dir = await distribution();
     await install(

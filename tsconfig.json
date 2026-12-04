@@ -65,6 +65,9 @@
       "path": "packages/components/console"
     },
     {
+      "path": "packages/components/debugger-dap"
+    },
+    {
       "path": "packages/components/dsl"
     },
     {

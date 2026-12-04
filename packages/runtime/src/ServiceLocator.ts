@@ -4,6 +4,8 @@ import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
   ExpressionEngines,
+  IDebugger,
+  IDebuggerProvider,
   IEventSubscriber,
   IExpressionEngine,
   IProcessValues,
@@ -11,7 +13,7 @@ import type {
   ITelemetryProvider,
   SchemaFormats,
 } from '@tessere/core';
-import { isTelemetryProvider, NOOP_TELEMETRY } from '@tessere/core';
+import { isDebuggerProvider, isTelemetryProvider, NOOP_DEBUGGER, NOOP_TELEMETRY } from '@tessere/core';
 import { argumentNames, linkManifest, readManifest, readPackage, selectorsOf, ValuesChecker } from '@tessere/manifest';
 import { BUILT_IN_FORMATS, formatOf } from '@tessere/schema';
 import type { Manifest, ManifestArgument, ManifestType } from '@tessere/manifest';
@@ -55,6 +57,12 @@ export type ServiceDefinition = {
    * through (CORE-047). Undefined for a distribution without telemetry.
    */
   telemetry?: string;
+  /**
+   * The shared service, as `@Name`, that is the debug session of a service
+   * run in debug mode (CORE-050). Undefined for a distribution that can't be
+   * debugged.
+   */
+  debugger?: string;
 };
 
 /** A component package: its manifest, and the module that implements it. */
@@ -91,6 +99,12 @@ export type ServiceLocatorOptions = {
    * each handle then records nothing.
    */
   telemetry?: ITelemetryProvider | undefined;
+  /**
+   * The debug session of a service run in debug mode, which gives each
+   * component its handle as `$debug` then (FW-019). Undefined for a
+   * distribution that can't be debugged.
+   */
+  debugger?: IDebuggerProvider | undefined;
   /**
    * The executions of the service (EXC-002), which components receive as
    * `$context`. Give the store the shared services were created with, if any
@@ -470,6 +484,12 @@ export class ServiceLocator implements IServiceLocator {
    * runtime starts when it starts a service (CORE-047). Undefined for none.
    */
   readonly telemetry: ITelemetryProvider | undefined;
+  /**
+   * The debug session of a service run in debug mode, which the runtime
+   * starts and stops (DBG-012, CORE-050). Undefined for none.
+   */
+  readonly debugger: IDebuggerProvider | undefined;
+  private debugging = false;
   private readonly services: Readonly<Record<string, unknown>>;
   private readonly subscribers: readonly IEventSubscriber[];
   private readonly checker = new ValuesChecker();
@@ -494,11 +514,13 @@ export class ServiceLocator implements IServiceLocator {
       subscribers = [],
       process: processValues,
       telemetry,
+      debugger: debugSession,
       context = new ExecutionContextStore(),
     } = options;
     this.services = services;
     this.subscribers = subscribers;
     this.telemetry = telemetry;
+    this.debugger = debugSession;
     this.context = context;
     context.useTelemetry(telemetry);
     this.wiring = {
@@ -644,6 +666,22 @@ export class ServiceLocator implements IServiceLocator {
       telemetry = provider;
     }
 
+    // And the debug session of a service run in debug mode (CORE-050).
+    let debugSession: IDebuggerProvider | undefined;
+    if (definition.debugger !== undefined) {
+      const name = definition.debugger.replace(/^@/, '');
+      if (!Object.hasOwn(services, name)) {
+        throw new Error(`The debugger '${definition.debugger}' is not a shared service of the distribution`);
+      }
+      const provider = services[name];
+      if (!isDebuggerProvider(provider)) {
+        throw new Error(
+          `The debugger '${definition.debugger}' does not implement IDebuggerProvider: forComponent(), start() and stop()`,
+        );
+      }
+      debugSession = provider;
+    }
+
     return new ServiceLocator({
       root: definition.root,
       testRoot: definition.testRoot,
@@ -653,8 +691,36 @@ export class ServiceLocator implements IServiceLocator {
       subscribers,
       process: processValues,
       telemetry,
+      debugger: debugSession,
       context,
     });
+  }
+
+  /**
+   * Whether the instances built from now on run in debug mode (DBG-008),
+   * each with its handle from the distribution's `debugger` as `$debug`
+   * (FW-019). Off until `debug` turns it on.
+   */
+  get debugMode(): boolean {
+    return this.debugging;
+  }
+
+  /**
+   * Builds the instances from now on in debug mode (DBG-008): each that
+   * names `$debug` gets its handle from the distribution's `debugger`, and
+   * not `NOOP_DEBUGGER` (FW-019). The runtime calls it for a service that
+   * `tessere debug` runs, before it builds the service.
+   *
+   * @throws Error if the distribution has no debugger.
+   */
+  debug(): IDebuggerProvider {
+    if (this.debugger === undefined) {
+      throw new Error(
+        "The distribution can't debug scripts: its service definition names no debugger, a shared service such as @tessere/debugger-dap's DebugAdapter (CORE-050)",
+      );
+    }
+    this.debugging = true;
+    return this.debugger;
   }
 
   getType(name: string): ManifestType {
@@ -691,12 +757,14 @@ export class ServiceLocator implements IServiceLocator {
     // the block's reference id refers to, `$source` where the block is
     // written, `$events` the instance's own
     // emitter (FW-012), created once, `$telemetry` its own telemetry handle
-    // (FW-016), created once, `$formats` the formats of the distribution
-    // (SCH-021), and `$context` the service's executions (EXC-002).
-    // An object of names gives an object of their values, without those that
-    // are undefined.
+    // (FW-016), created once, `$debug` its own debugger handle in debug mode,
+    // and the no-op otherwise (FW-019), `$formats` the formats of the
+    // distribution (SCH-021), and `$context` the service's executions
+    // (EXC-002). An object of names gives an object of their values, without
+    // those that are undefined.
     let emitter: EventEmitter | undefined;
     let telemetry: ITelemetry | undefined;
+    let debug: IDebugger | undefined;
     const argument = (arg: ManifestArgument): unknown => {
       if (typeof arg !== 'string') {
         const entries = Object.entries(arg).map(([key, name]) => [key, argument(name ?? key)] as const);
@@ -729,6 +797,18 @@ export class ServiceLocator implements IServiceLocator {
             package: { name: component.name, version: component.version },
           }) ?? NOOP_TELEMETRY;
         return telemetry;
+      }
+      if (arg === '$debug') {
+        const { package: component } = resolved;
+        debug ??=
+          this.debugging && this.debugger !== undefined
+            ? this.debugger.forComponent({
+                type: name,
+                id,
+                package: { name: component.name, version: component.version },
+              })
+            : NOOP_DEBUGGER;
+        return debug;
       }
       if (arg === '$context') {
         return this.context;

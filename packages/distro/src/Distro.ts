@@ -344,8 +344,8 @@ function updateRoots(document: Document, found: readonly TesserePackage[], chang
 
 // The shared services: those whose package is no longer a dependency go, with
 // their entries among the expression engines and the event subscribers, and
-// as what gives `process` or the telemetry, and those the packages declare
-// that aren't there yet come (CORE-044).
+// as what gives `process`, the telemetry or the debugger, and those the
+// packages declare that aren't there yet come (CORE-044).
 function updateServices(
   document: Document,
   found: readonly TesserePackage[],
@@ -399,7 +399,7 @@ function updateServices(
       return false;
     });
   }
-  for (const key of ['process', 'telemetry'] as const) {
+  for (const key of ['process', 'telemetry', 'debugger'] as const) {
     const named = document.get(key, true);
     if (named !== undefined && removedRef(named) !== undefined) {
       document.delete(key);
@@ -449,6 +449,9 @@ function updateServices(
       if (declared.telemetry === true) {
         addNamed(document, 'telemetry', name, changes, warnings);
       }
+      if (declared.debugger === true) {
+        addNamed(document, 'debugger', name, changes, warnings);
+      }
     }
   }
 
@@ -486,11 +489,11 @@ function addEngine(
 }
 
 // Names a new shared service as what gives the values a script's Config
-// reads as `process` (CORE-045), or as the telemetry provider (CORE-047),
-// unless another service is named there.
+// reads as `process` (CORE-045), as the telemetry provider (CORE-047), or as
+// the debug session (CORE-050), unless another service is named there.
 function addNamed(
   document: Document,
-  key: 'process' | 'telemetry',
+  key: 'process' | 'telemetry' | 'debugger',
   service: string,
   changes: string[],
   warnings: string[],

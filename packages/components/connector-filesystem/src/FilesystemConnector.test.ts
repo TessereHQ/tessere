@@ -93,7 +93,7 @@ describe('FilesystemConnector config', () => {
     expect([connector.getId(), connector.getDescription(), connector.getType()]).toEqual([
       'files',
       'Files',
-      'Filesystem',
+      'FilesystemConnector',
     ]);
     expect(connector.getConfig()).toEqual({ root });
   });

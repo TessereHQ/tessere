@@ -1072,7 +1072,7 @@ describe('MongodbConnector config', () => {
       bsonRegExp: true,
       ignoreUndefined: false,
     });
-    expect(connector.getType()).toBe('MongoDB');
+    expect(connector.getType()).toBe('MongodbConnector');
     expect(connector.getId()).toBe('shop');
     expect(connector.getDescription()).toBe('The shop');
     expect(connector.getConfig()).toMatchObject({ database: 'shop' });

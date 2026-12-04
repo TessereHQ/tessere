@@ -452,7 +452,7 @@ types:
           additionalProperties: false
           x-tessere: { atMostOne: [Workflow, Agent] }
         construct:
-          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders }]
+          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders, source: $source }]
         types:
           Workflow:
             kind: call
@@ -477,7 +477,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream }]
+              args: [$id, { params, stream: Stream, source: $source }]
           Agent:
             kind: call
             export: AgentCall
@@ -501,7 +501,7 @@ types:
                   x-tessere: { component: { type: Stream } }
               additionalProperties: false
             construct:
-              args: [$id, { params, stream: Stream }]
+              args: [$id, { params, stream: Stream, source: $source }]
 
       Stream:
         kind: stream
@@ -606,4 +606,4 @@ types:
               x-tessere: { expression: runtime }
           additionalProperties: false
         construct:
-          args: [{ id: $id, condition, statusCode, headers, body }]
+          args: [{ id: $id, condition, statusCode, headers, body, source: $source }]

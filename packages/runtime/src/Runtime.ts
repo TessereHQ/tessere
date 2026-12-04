@@ -1,7 +1,10 @@
+import { readFileSync } from 'node:fs';
 import { mkdir, readFile, stat, writeFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import type {
+  DebugOptions,
+  IDebuggerProvider,
   IListener,
   ILogger,
   ILogSink,
@@ -18,6 +21,7 @@ import { isMock, LogRecorder, planTests } from '@tessere/test';
 import type { FileResult, Plan, PlannedTest, Test, TestResult } from '@tessere/test';
 import { Builder } from './Builder';
 import type { IBuildSession } from './Builder';
+import { debugPlaces } from './DebugPlaces';
 import type { Distribution } from './Distribution';
 import type { Environment } from './IServiceLocator';
 import { listenerContext, Processor } from './Processor';
@@ -63,6 +67,24 @@ export type StartOptions = ScriptOptions & {
    * runtime's records name it. Worker 1 of 1 if not given.
    */
   worker?: Worker;
+  /**
+   * Runs the service in debug mode (DBG-008), as `tessere debug` does, with
+   * the distribution's `debugger`, in one process: each component gets its
+   * handle as `$debug` (FW-019), and the debug session starts once the
+   * service is built, before its listeners. Undefined to run it as `tessere
+   * run` does.
+   */
+  debug?: DebugStartOptions;
+};
+
+/** How a service runs in debug mode: where its debug session listens, and what ends the service. */
+export type DebugStartOptions = DebugOptions & {
+  /**
+   * Stops the service, for a debugger that ends it, as `terminate` does. The
+   * command that runs the service gives it, so that it ends as on a signal.
+   * Closes the runtime if not given.
+   */
+  stop?: () => Promise<void>;
 };
 
 /**
@@ -141,6 +163,18 @@ async function isDirectory(path: string): Promise<boolean> {
 
 function rootOf(script: string, { root }: ScriptOptions): string {
   return root ?? dirname(script);
+}
+
+// The version of this package, Tessere's runtime, which a debugger is told
+// (VER-007).
+const RUNTIME_VERSION = (
+  JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as { version: string }
+).version;
+
+// An attribute of the root block given as text, such as its `title`.
+function textOf(model: ServiceModelNode, name: string): string | undefined {
+  const value = model.attributes[name];
+  return typeof value === 'string' ? value : undefined;
 }
 
 // The listeners of a script: the blocks of kind listener in its root.
@@ -225,6 +259,8 @@ function isProject(value: unknown): value is IProject {
 export class Runtime {
   // Runs the service that started, until `close`.
   private processor: Processor | undefined;
+  // The debug session of a service that runs in debug mode, until `close`.
+  private debugSession: IDebuggerProvider | undefined;
 
   private constructor(
     /** The distribution the runtime runs scripts on. */
@@ -342,6 +378,11 @@ export class Runtime {
         `Worker ${String(number)} of ${String(count)} is not a worker: it is numbered from 1 to the count`,
       );
     }
+    if (options.debug !== undefined && count !== 1) {
+      throw new Error(`A service runs in debug mode in one process, not in ${String(count)} workers`);
+    }
+    // A distribution that can't debug refuses before anything starts.
+    const debugSession = options.debug === undefined ? undefined : this.serviceLocator.debug();
     const log = withWorker(this.log, worker);
 
     // Which distribution runs the service, and its version (DIST-004), first,
@@ -384,6 +425,39 @@ export class Runtime {
       throw new Error(`The root type '${this.serviceLocator.wiring.rootType}' does not implement IProject`);
     }
 
+    // In debug mode, the debug session starts before the listeners, and waits
+    // for a debugger to set its breakpoints if asked to, so that no event goes
+    // past one (DBG-012).
+    if (debugSession !== undefined && options.debug !== undefined) {
+      const { stop, ...debugOptions } = options.debug;
+      // Kept from now, so that closing the runtime while the session waits
+      // for a debugger stops it, which ends the wait.
+      this.debugSession = debugSession;
+      try {
+        await debugSession.start(
+          {
+            places: debugPlaces(model),
+            engines: this.serviceLocator.wiring.engines,
+            config: session.config,
+            secrets: session.secrets,
+            options: debugOptions,
+            versions: {
+              service: { name: textOf(model, 'title'), version: textOf(model, 'version') },
+              distribution: { name, version },
+              runtime: RUNTIME_VERSION,
+            },
+            stop: stop ?? (() => this.close()),
+          },
+          log,
+        );
+      } catch (error) {
+        this.debugSession = undefined;
+        await session.close();
+        await this.serviceLocator.close();
+        throw error;
+      }
+    }
+
     // The first worker starts every listener, and each other one only the
     // listeners that run in every worker, so that a listener that acts on
     // what every process sees, such as a timetable, acts once.
@@ -404,6 +478,7 @@ export class Runtime {
     try {
       await processor.start(starts);
     } catch (error) {
+      await this.stopDebugging();
       await this.serviceLocator.close();
       throw error;
     }
@@ -532,11 +607,21 @@ export class Runtime {
    * then flushes the shared services, such as the log.
    */
   async close(): Promise<void> {
+    // The debug session stops first, so that the executions paused in it go
+    // on, and the listeners can finish them.
+    await this.stopDebugging();
     if (this.processor !== undefined) {
       await this.processor.stop();
       this.processor = undefined;
     }
     await this.serviceLocator.close();
+  }
+
+  // Stops the debug session of a service in debug mode, once.
+  private async stopDebugging(): Promise<void> {
+    const session = this.debugSession;
+    this.debugSession = undefined;
+    await session?.stop();
   }
 
   // Builds what one test uses, with its mocks in place and its environment,
@@ -633,6 +718,15 @@ export class Runtime {
   }
 
   /**
+   * The shared service the distribution names under `debugger`, the debug
+   * session of a service run in debug mode (CORE-050). Undefined for a
+   * distribution that can't debug scripts.
+   */
+  get debugger(): IDebuggerProvider | undefined {
+    return this.serviceLocator.debugger;
+  }
+
+  /**
    * Starts the distribution's telemetry provider, if it has one, for the
    * service of a validated script (FW-017): with its name and version, from
    * the `title` and `version` of its root block if they are given as text,
@@ -647,12 +741,12 @@ export class Runtime {
     if (telemetry === undefined) {
       return;
     }
-    const text = (name: string): string | undefined => {
-      const value = model.attributes[name];
-      return typeof value === 'string' ? value : undefined;
-    };
     const { name, version } = this.distribution;
-    const service = { name: text('title'), version: text('version'), distribution: { name, version } };
+    const service = {
+      name: textOf(model, 'title'),
+      version: textOf(model, 'version'),
+      distribution: { name, version },
+    };
     if ('worker' in process) {
       await telemetry.start({ ...service, worker: process.worker }, withWorker(this.log, process.worker));
     } else {

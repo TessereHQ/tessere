@@ -94,6 +94,34 @@ const only: Option = {
   default: null,
 };
 
+const debugHost: Option = {
+  name: 'debugHost',
+  description:
+    'The address the debug session listens on. Defaults to 127.0.0.1: another lets whoever reaches it evaluate expressions in the service, so set TESSERE_DEBUG_TOKEN',
+  type: ParameterType.VALUE,
+  directives: ['--debug-host'],
+  example: '--debug-host 0.0.0.0',
+  default: null,
+};
+
+const debugPort: Option = {
+  name: 'debugPort',
+  description: 'The port the debug session listens on. Defaults to 4711',
+  type: ParameterType.VALUE,
+  directives: ['--debug-port'],
+  example: '--debug-port 4711',
+  default: null,
+};
+
+const noWait: Option = {
+  name: 'noWait',
+  description: 'Starts the listeners at once, without waiting for a debugger to set its breakpoints',
+  type: ParameterType.SWITCH,
+  directives: ['--no-wait'],
+  example: '--no-wait',
+  default: false,
+};
+
 const typeOption: Option = {
   name: 'type',
   description:
@@ -165,6 +193,13 @@ const programOf = ({ name, version }: Distribution): Program => ({
       description: 'Starts the service a script describes',
       arguments: [script],
       options: [root, workers, watch],
+    },
+    {
+      name: 'debug',
+      description:
+        'Starts the service a script describes in debug mode, in one process, and waits for a debugger, such as VS Code, to attach',
+      arguments: [script],
+      options: [root, debugHost, debugPort, noWait],
     },
     {
       name: 'bundle',
@@ -542,6 +577,103 @@ class RunCommand implements IRuntimeCommand {
   }
 }
 
+// Where a debug session listens unless the command says otherwise (DBG-008):
+// on the loopback interface, at the port of DAP's own examples.
+const DEBUG_HOST = '127.0.0.1';
+const DEBUG_PORT = 4711;
+
+// The variable that gives the token a debugger must give the session
+// (DBG-018). Unset or empty for none.
+const DEBUG_TOKEN_VARIABLE = 'TESSERE_DEBUG_TOKEN';
+
+// Whether an address is of the loopback interface, which only this machine
+// reaches.
+function isLoopback(host: string): boolean {
+  return host === 'localhost' || host === '::1' || /^127(?:\.\d{1,3}){3}$/.test(host);
+}
+
+// The port --debug-port gives.
+function debugPortOf(value: string): number {
+  const port = Number(value);
+  if (!/^\d+$/.test(value) || port > 65535) {
+    throw new Error(`--debug-port must be a port, a whole number from 0 to 65535, not '${value}'`);
+  }
+  return port;
+}
+
+// `tessere debug` (CLI-005): runs the service as `tessere run` does, but in
+// debug mode (DBG-008) and in one process, whatever TESSERE_WORKERS says
+// (DBG-015), with the distribution's debug session listening where
+// --debug-host and --debug-port say. Unless --no-wait, the listeners start
+// once a debugger has set its breakpoints, so that no event goes past one.
+// It runs until SIGINT or SIGTERM, or until the debugger stops the service.
+class DebugCommand implements IRuntimeCommand {
+  constructor(
+    private readonly output: Console,
+    private readonly distribution: Distribution,
+  ) {}
+
+  async run(parameters: Parameters): Promise<number> {
+    const host = typeof parameters.debugHost === 'string' ? parameters.debugHost : DEBUG_HOST;
+    const port = typeof parameters.debugPort === 'string' ? debugPortOf(parameters.debugPort) : DEBUG_PORT;
+    const token = process.env[DEBUG_TOKEN_VARIABLE] === '' ? undefined : process.env[DEBUG_TOKEN_VARIABLE];
+    const workers = process.env[WORKERS_VARIABLE];
+    if (workers !== undefined && workers !== '' && workers !== '1') {
+      this.output.writeLog(`tessere debug runs the service in one process, whatever ${WORKERS_VARIABLE} says`);
+    }
+    const runtime = await Runtime.create(this.distribution);
+    if (!isLoopback(host) && token === undefined) {
+      runtime.log.warn(
+        `The debug session listens on ${host}, which isn't a loopback address, without a token: whoever reaches its port can evaluate expressions in the service. Set ${DEBUG_TOKEN_VARIABLE} to require one`,
+        { host, port },
+      );
+    }
+    // What ends the service, a signal or the debugger, can come while the
+    // session still waits for a debugger, which can be a long while.
+    const signals = waitForSignal();
+    let endedByDebugger = (): void => undefined;
+    const ended = Promise.race([
+      signals.signal,
+      new Promise<'debugger'>((resolveEnd) => {
+        endedByDebugger = () => {
+          resolveEnd('debugger');
+        };
+      }),
+    ]);
+    try {
+      const starting = runtime.start(String(parameters.script), {
+        ...rootOption(parameters),
+        debug: {
+          host,
+          port,
+          wait: parameters.noWait !== true,
+          token,
+          stop: () => {
+            endedByDebugger();
+            return Promise.resolve();
+          },
+        },
+      });
+      // A service that ends while its session waits ends the start too, which
+      // then fails, as closing the runtime stops the session.
+      starting.catch(() => undefined);
+      const started = await Promise.race([starting, ended.then(() => undefined)]);
+      if (started !== undefined) {
+        report(this.output, started.diagnostics);
+        if (started.project === null) {
+          return 1;
+        }
+      }
+      const end = await ended;
+      this.output.writeLog(end === 'debugger' ? 'The debugger stopped the service' : `Received ${end}, stopping`);
+      return 0;
+    } finally {
+      signals.cancel();
+      await runtime.close();
+    }
+  }
+}
+
 // `tessere components` (CLI-003): the types a script can use in the
 // distribution, by kind, with their descriptions, or, with --type, the
 // documentation of one, as an editor's hover shows it: its description, what
@@ -723,6 +855,7 @@ export async function main(
   const commands: Record<string, IRuntimeCommand | undefined> = {
     validate: new ValidateCommand(output, distribution),
     run: new RunCommand(output, distribution, args, envFile),
+    debug: new DebugCommand(output, distribution),
     bundle: new BundleCommand(output, distribution),
     test: new TestCommand(output, distribution),
     components: new ComponentsCommand(output, distribution),

@@ -30,6 +30,10 @@ services:
   # it, of a service on several.
   Process:
     class: '@tessere/config#ProcessValues'
+  # The debug session of tessere debug (DBG-012).
+  Debugger:
+    class: '@tessere/debugger-dap#DebugAdapter'
+    args: [$context]
 
 expressions:
   default: js
@@ -40,3 +44,5 @@ events:
   subscribers: ['@Logger']
 
 process: '@Process'
+
+debugger: '@Debugger'
