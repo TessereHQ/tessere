@@ -75,7 +75,11 @@ export type ExporterOptions = {
   readonly changed?: () => void;
 };
 
-/** The options of `docker run` for an export: nothing mounted, no network, no capabilities and nothing written. */
+/**
+ * The options of `docker run` for an export: nothing mounted, no network, no capabilities and nothing written. Not
+ * `--security-opt no-new-privileges`, which Docker installed as a snap refuses, since AppArmor then won't let its
+ * confined daemon start the container's program; with no capabilities, a set-user-ID program gains none anyway.
+ */
 export const DOCKER_RUN_OPTIONS: readonly string[] = [
   '--rm',
   '--pull',
@@ -87,8 +91,6 @@ export const DOCKER_RUN_OPTIONS: readonly string[] = [
   '/tmp',
   '--cap-drop',
   'ALL',
-  '--security-opt',
-  'no-new-privileges',
 ];
 
 const EXPORT_ARGS = ['components', '--json'];

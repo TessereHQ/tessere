@@ -156,6 +156,23 @@ describe('the export of an image', () => {
     expect(calls.map(({ args }) => args[0])).toEqual(['image']);
   });
 
+  it('runs the image with no capabilities and nothing written, but not no-new-privileges, which a snap refuses', () => {
+    // Docker installed as a snap refuses no-new-privileges, since AppArmor then won't let its confined daemon start
+    // the container's program; with no capabilities, a set-user-ID program gains none anyway.
+    expect(DOCKER_RUN_OPTIONS).toEqual([
+      '--rm',
+      '--pull',
+      'never',
+      '--network',
+      'none',
+      '--read-only',
+      '--tmpfs',
+      '/tmp',
+      '--cap-drop',
+      'ALL',
+    ]);
+  });
+
   it('tells an image that is not on the machine from Docker that cannot be reached, and pulls one', async () => {
     results.push((_, args) =>
       args.includes('acme/missing') && args[0] === 'image'
