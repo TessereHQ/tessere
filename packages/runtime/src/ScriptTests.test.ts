@@ -4,6 +4,7 @@ import { tmpdir } from 'node:os';
 import { dirname, isAbsolute, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
+import { RecordingDebugger } from '@tessere/core';
 import { passed, reportLines } from '@tessere/test';
 import type { FileResult } from '@tessere/test';
 import type { Distribution } from './Distribution';
@@ -651,6 +652,96 @@ describe('Runtime.test', () => {
     });
     await expect(created.test(join(dir, 'index.test.tess'))).rejects.toThrow(
       'The runtime is already running a service',
+    );
+  });
+});
+
+describe('Runtime.test in debug mode (DBG-008, TEST-014)', () => {
+  // The distribution of these tests, with Core's recording debugger as its
+  // debug session.
+  const debuggable: Distribution = {
+    ...distribution,
+    services: fileURLToPath(new URL('../test/debugger.yaml', import.meta.url)),
+  };
+  const options = { host: '127.0.0.1', port: 0, wait: false };
+
+  async function debugging(): Promise<{ runtime: Runtime; recording: RecordingDebugger }> {
+    const created = await Runtime.create(debuggable, { env: { LOG_LEVEL: 'fatal' } });
+    runtimes.push(created);
+    const { debugger: recording } = created;
+    if (!(recording instanceof RecordingDebugger)) {
+      throw new Error('The distribution has no recording debugger');
+    }
+    return { runtime: created, recording };
+  }
+
+  it('starts the session once every test file is checked, and runs each test in a frame of its own', async () => {
+    const dir = await writeProject({ 'index.tess': SCRIPT, 'index.test.tess': TESTS });
+    const file = join(dir, 'index.test.tess');
+    const { runtime: debugged, recording } = await debugging();
+    // Paused at the start of the first test, the session reads its config.
+    recording.pauseAt(({ name, frame }) => name === 'test' && frame?.name === 'Test(two-kilos)');
+    const running = debugged.test(file, { debug: options });
+    await recording.nextPause();
+    const [service] = recording.services;
+    expect(service?.options).toEqual(options);
+    expect(service?.config).toEqual({ api_url: 'http://rates.test', vat: '0.21' });
+    expect(service?.secrets).toEqual([]);
+    expect(service?.versions.distribution).toEqual({ name: '@tessere/test-distribution', version: '0.0.0' });
+    // Breakpoints go on the definitions of the test file and of its script.
+    const kinds = (path: string) => [
+      ...new Set(service?.places.filter(({ source }) => source.file === path).map(({ kind }) => kind)),
+    ];
+    expect(kinds(file).sort()).toEqual(['call', 'mock', 'test']);
+    expect(kinds(join(dir, 'index.tess')).sort()).toEqual(['call', 'responder', 'route', 'step', 'workflow']);
+    recording.resume();
+    const result = await running;
+    expect(passed(result.files)).toBe(true);
+    // Once the tests have run, the session stops, and has no test's config.
+    expect(recording.stops).toBe(1);
+    expect(service?.config).toEqual({});
+
+    const tests = recording.frames.filter(({ parent }) => parent === undefined);
+    expect(tests.map(({ name, threadName }) => [name, threadName])).toEqual([
+      ['Test(two-kilos)', '4.5 and 1 a kilo'],
+      ['Test(too-heavy)', 'Test(too-heavy)'],
+      ['Test(doubled)', 'Test(doubled)'],
+      ['Test(quote)', 'Test(quote)'],
+      ['Test(nightly)', 'Test(nightly)'],
+    ]);
+    // What a test's call runs is in its frame, on its thread.
+    const [first] = tests;
+    const workflow = recording.frames.find(({ name, parent }) => name === 'Workflow(price)' && parent === first);
+    expect(workflow?.threadId).toBe(first?.threadId);
+    const ofFirst = recording.points.filter(({ threadId }) => threadId === first?.threadId).map(({ name }) => name);
+    expect(ofFirst.slice(0, 4)).toEqual(['test', 'call', 'start', 'step']);
+    expect(ofFirst).toEqual(expect.arrayContaining(['mock', 'answer', 'expect', 'check']));
+    expect(recording.named('call')[0]?.values).toEqual({ params: { weight: 2 } });
+  });
+
+  it('ends the run when the debugger ends it: the tests that had not run fail, saying so', async () => {
+    const dir = await writeProject({ 'index.tess': SCRIPT, 'index.test.tess': TESTS });
+    const { runtime: debugged, recording } = await debugging();
+    recording.pauseAt(({ name }) => name === 'test');
+    const running = debugged.test(join(dir, 'index.test.tess'), { debug: options });
+    await recording.nextPause();
+    // As the session does for a debugger that ends it.
+    await recording.services[0]?.stop();
+    const result = await running;
+    expect(failuresOf(result.files)).toEqual({
+      'two-kilos': [],
+      'too-heavy': ['Not run: the debugger ended the tests'],
+      doubled: ['Not run: the debugger ended the tests'],
+      quote: ['Not run: the debugger ended the tests'],
+      nightly: ['Not run: the debugger ended the tests'],
+    });
+    expect(recording.stops).toBe(1);
+  });
+
+  it("refuses in a distribution that can't debug, before anything runs", async () => {
+    const dir = await writeProject({ 'index.tess': SCRIPT, 'index.test.tess': TESTS });
+    await expect((await runtime()).test(join(dir, 'index.test.tess'), { debug: options })).rejects.toThrow(
+      "The distribution can't debug scripts",
     );
   });
 });

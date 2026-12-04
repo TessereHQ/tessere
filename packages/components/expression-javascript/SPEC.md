@@ -20,6 +20,12 @@ The engine scans `code` (DSL-090). A source that parses as one JavaScript expres
 - **EXJS-010** (MUST) `util` MUST offer `lodash`, `jsonpath`, `date`, `base64` and `uuid`, and the engine MUST offer copies of the standard helpers rather than the real objects.
 - **EXJS-011** (MUST) Helpers that differ between runs MUST NOT be offered (DUR-005), with one exception: `util.uuid`. The engine MUST report an expression that uses it, or that uses `util` in a way that could reach it, as not deterministic, so that the DSL component can refuse it where an expression runs more than once (DSL-102).
 
+## 3. Debugging
+
+The engine reports no debug points (DBG-011): it evaluates the expressions of the definitions that hold them, whose points are their components', and takes no part in an execution's flow, and an expression is no kind of definition, which a breakpoint could go on. In debug mode, the debug session evaluates with it what a debugger asks, in the debug console, in a watch, on hover, or in a breakpoint's condition or a logpoint's message, for an expression written as `(js){{ … }}` in the Standard Distribution, whose default engine this is, so that `{{ … }}` names it too, against the values that the frame's last point exposed and `config`, the names that the definition's own expressions read there (DBG-005). What it gives is masked as everything the session sends is: the values of the script's secrets show as `‹secret›` (NFR-002). Its checks are a guard rail there as in a script, not an isolation boundary (EXJS-003, OQ-2): whoever can evaluate expressions in a session can do what an expression can, with the service's access, which is why a session listens only where it is told to, and wants a token where it is reached from elsewhere (DBG-018).
+
+An expression evaluated while an execution is paused runs in the session, and doesn't let the execution go on.
+
 ## Status
 
 `src/` implements this document. As a guard rail rather than an isolation boundary ([OQ-2](../../../SPEC.md#oq-2-expression-language)), it does not stop library functions from reading blocked properties themselves, such as `util.lodash.get(config, "constructor")`.

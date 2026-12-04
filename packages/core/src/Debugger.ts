@@ -135,9 +135,16 @@ export type DebugService = {
   readonly places: readonly DebugPlace[];
   /** The engines that evaluate expressions, and the one used when none is named. */
   readonly engines: ExpressionEngines;
-  /** The project's config, which the debugger shows beside every point. */
+  /**
+   * The project's config, which the debugger shows beside every point. Read
+   * when the session needs it, since a run of tests has a config for each
+   * test.
+   */
   readonly config: Config;
-  /** The values of the script's secrets, which the session never shows (NFR-002, DBG-014). */
+  /**
+   * The values of the script's secrets, which the session never shows
+   * (NFR-002, DBG-014). Read when the session needs them, as `config` is.
+   */
   readonly secrets: readonly string[];
   /** Where to listen, whether to wait for a debugger, and the token one must give. */
   readonly options: DebugOptions;

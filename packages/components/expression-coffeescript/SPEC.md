@@ -13,6 +13,12 @@ The engine scans `text` (DSL-090): CoffeeScript seldom needs braces, while its c
 - **EXCS-003** (MUST) `while`, `until` and `loop` MUST be refused, as the JavaScript engine refuses loops other than over values (EXJS-001).
 - **EXCS-004** (MUST) Problems MUST be reported at their place in the CoffeeScript. The DSL trims an expression's source, so its first line has lost the indentation it had in the script: the lines after it MUST be read either beside it or as its block, the first when the first line stands on its own and does not end with `->`, `=>` or `try`, and the other when that does not compile.
 
+## 2. Debugging
+
+The engine reports no debug points (DBG-011): it evaluates the expressions of the definitions that hold them, whose points are their components', and takes no part in an execution's flow, and an expression is no kind of definition, which a breakpoint could go on. In debug mode, the debug session evaluates with it what a debugger asks, in the debug console, in a watch, on hover, or in a breakpoint's condition or a logpoint's message, for an expression written as `(pour){{ … }}` in the Standard Distribution, against the values that the frame's last point exposed and `config`, the names that the definition's own expressions read there (DBG-005). What it gives is masked as everything the session sends is: the values of the script's secrets show as `‹secret›` (NFR-002). Its checks are a guard rail there as in a script, not an isolation boundary (EXJS-003, OQ-2): whoever can evaluate expressions in a session can do what an expression can, with the service's access, which is why a session listens only where it is told to, and wants a token where it is reached from elsewhere (DBG-018).
+
+An expression evaluated while an execution is paused runs in the session, and doesn't let the execution go on.
+
 ## Status
 
 `src/` implements this document. A range or a `by` step can still make a loop run for a long time, such as `for i in [0..1e9]`, which the JavaScript engine's rules do not cover either.

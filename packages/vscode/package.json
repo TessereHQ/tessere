@@ -146,8 +146,50 @@
         "command": "tessere.showOutput",
         "title": "Show Output",
         "category": "Tessere"
+      },
+      {
+        "command": "tessere.debugScript",
+        "title": "Debug Script",
+        "category": "Tessere",
+        "icon": "$(debug-alt)"
+      },
+      {
+        "command": "tessere.debugTests",
+        "title": "Debug Tests",
+        "category": "Tessere",
+        "icon": "$(debug-alt)"
       }
     ],
+    "menus": {
+      "commandPalette": [
+        {
+          "command": "tessere.debugScript",
+          "when": "editorLangId == tessere && !(resourceFilename =~ /\\.test\\.tess$/)"
+        }
+      ],
+      "editor/title/run": [
+        {
+          "command": "tessere.debugScript",
+          "when": "resourceLangId == tessere && !(resourceFilename =~ /\\.test\\.tess$/)"
+        },
+        {
+          "command": "tessere.debugTests",
+          "when": "resourceFilename =~ /\\.test\\.tess$/"
+        }
+      ],
+      "explorer/context": [
+        {
+          "command": "tessere.debugScript",
+          "when": "resourceExtname == .tess && !(resourceFilename =~ /\\.test\\.tess$/)",
+          "group": "tessere"
+        },
+        {
+          "command": "tessere.debugTests",
+          "when": "explorerResourceIsFolder || resourceFilename =~ /\\.test\\.tess$/",
+          "group": "tessere"
+        }
+      ]
+    },
     "breakpoints": [
       {
         "language": "tessere"
@@ -162,14 +204,26 @@
         ],
         "configurationAttributes": {
           "launch": {
-            "required": [
-              "script"
-            ],
             "properties": {
               "script": {
                 "type": "string",
                 "default": "${file}",
-                "markdownDescription": "The script to debug, which `tessere debug --script` runs, such as `${workspaceFolder}/index.tess`."
+                "markdownDescription": "The script to debug, which `tessere debug --script` runs, such as `${workspaceFolder}/index.tess`. With `test`, the script to check the tests against, as `tessere test --script` takes it."
+              },
+              "test": {
+                "type": "string",
+                "default": "${workspaceFolder}",
+                "markdownDescription": "The tests to debug, with `tessere test --debug` in place of running `script`: a test file, such as `${workspaceFolder}/quote.test.tess`, or a folder, whose test files are found at any depth, such as `${workspaceFolder}`."
+              },
+              "only": {
+                "type": [
+                  "string",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                },
+                "markdownDescription": "The tests, or the suites of tests, to debug, by their ids, as `tessere test --only` takes them, such as `[\"quotes-a-parcel\"]`."
               },
               "root": {
                 "type": "string",
@@ -199,7 +253,20 @@
                 "items": {
                   "type": "string"
                 },
-                "markdownDescription": "More arguments for `tessere debug`, such as `[\"--no-wait\"]`, which starts the listeners without waiting for the breakpoints."
+                "markdownDescription": "More arguments for `tessere debug`, such as `[\"--no-wait\"]`, which starts the listeners without waiting for the breakpoints, or for `tessere test`."
+              },
+              "logLevel": {
+                "type": "string",
+                "enum": [
+                  "trace",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  "fatal"
+                ],
+                "default": "info",
+                "markdownDescription": "The level from which the debug console shows the service's app log, `info` by default."
               }
             }
           },
@@ -239,6 +306,19 @@
                     }
                   }
                 }
+              },
+              "logLevel": {
+                "type": "string",
+                "enum": [
+                  "trace",
+                  "debug",
+                  "info",
+                  "warn",
+                  "error",
+                  "fatal"
+                ],
+                "default": "info",
+                "markdownDescription": "The level from which the debug console shows the service's app log, `info` by default."
               }
             }
           }
@@ -260,6 +340,16 @@
               "request": "launch",
               "name": "Debug ${1:the script}",
               "script": "^\"\\${workspaceFolder}/${2:index.tess}\""
+            }
+          },
+          {
+            "label": "Tessere: Debug tests",
+            "description": "Runs tests with tessere test --debug, and debugs them.",
+            "body": {
+              "type": "tessere",
+              "request": "launch",
+              "name": "Debug ${1:the tests}",
+              "test": "^\"\\${workspaceFolder}${2}\""
             }
           },
           {

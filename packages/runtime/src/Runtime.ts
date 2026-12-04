@@ -4,6 +4,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve } from 'node:pat
 import { fileURLToPath } from 'node:url';
 import type {
   DebugOptions,
+  DebugService,
   IDebuggerProvider,
   IListener,
   ILogger,
@@ -130,6 +131,30 @@ export type TestOptions = ScriptOptions & {
    * ids, at any depth. Every test if not given.
    */
   only?: readonly string[];
+  /**
+   * Runs the tests in debug mode (DBG-008), as `tessere test --debug` does,
+   * with the distribution's `debugger`: one at a time, each in a frame of its
+   * own, once the debug session has started, and, with `wait`, once a
+   * debugger has set its breakpoints, which go on the definitions of the test
+   * files and of their scripts. A debugger that ends the session ends the
+   * run: the tests that hadn't run then fail, saying so. Undefined to run them
+   * as `tessere test` does.
+   */
+  debug?: DebugOptions;
+};
+
+// A test file checked against one of its scripts: its result before its
+// tests run, and, for one whose tests can run, what they run from.
+type CheckedFile = {
+  readonly result: FileResult;
+  readonly run?: {
+    readonly plan: Plan;
+    /** The tests that --only chose, or all of them. */
+    readonly tests: readonly PlannedTest[];
+    readonly root: string;
+    /** The script's model, with the test file attached, whose definitions breakpoints go on. */
+    readonly model: ServiceModelNode;
+  };
 };
 
 export type TestRunResult = {
@@ -148,6 +173,18 @@ export type StartResult = {
   /** The diagnostics from parsing and validating the script. */
   diagnostics: DslResult['diagnostics'];
 };
+
+// A test that a debugger kept from running, by ending the run.
+function notRun(test: PlannedTest): TestResult {
+  return {
+    id: test.id,
+    description: test.description,
+    source: test.source,
+    suites: test.suites,
+    failures: [{ message: 'Not run: the debugger ended the tests', source: test.source }],
+    log: [],
+  };
+}
 
 // True if a path ends with a separator, or names a directory that exists.
 async function isDirectory(path: string): Promise<boolean> {
@@ -259,8 +296,14 @@ function isProject(value: unknown): value is IProject {
 export class Runtime {
   // Runs the service that started, until `close`.
   private processor: Processor | undefined;
-  // The debug session of a service that runs in debug mode, until `close`.
+  // The debug session of a service, or of tests, that run in debug mode,
+  // until `close`, or until the tests end.
   private debugSession: IDebuggerProvider | undefined;
+  // The build of the test that runs, whose config and secrets a debug
+  // session of tests is given.
+  private testBuild: IBuildSession | undefined;
+  // Whether a debugger ended a run of tests, whose tests don't run from then.
+  private testsEnded = false;
 
   private constructor(
     /** The distribution the runtime runs scripts on. */
@@ -511,6 +554,8 @@ export class Runtime {
     if (testRootType === undefined) {
       throw new Error('The distribution has no tests: its service definition names no testRoot');
     }
+    // A distribution that can't debug refuses before anything runs.
+    const debugSession = options.debug === undefined ? undefined : this.serviceLocator.debug();
     const finder = new TestFileFinder(this.dsl(), {
       ...(options.root === undefined ? {} : { root: options.root }),
       ...(options.script === undefined ? {} : { script: options.script }),
@@ -533,44 +578,104 @@ export class Runtime {
       attachType: testRootType,
       ...(processValues === undefined ? {} : { process: processValues.schema }),
     });
-    const checked = new Map<string, DslResult>();
+    // Every test file is checked against its scripts before any test runs,
+    // so that a debug session knows every place a breakpoint can go.
+    const validated = new Map<string, DslResult>();
     const diagnostics: DslResult['diagnostics'] = [];
-    const files: FileResult[] = [];
+    const checked: CheckedFile[] = [];
     for (const { file, scripts, problem } of selected) {
       if (problem !== undefined) {
-        files.push({ file, problems: [problem], tests: [] });
+        checked.push({ result: { file, problems: [problem], tests: [] } });
         continue;
       }
       for (const script of scripts) {
         // Each script alone first, so that its problems are reported once,
         // and a script with errors runs no tests.
-        let base = checked.get(script);
+        let base = validated.get(script);
         if (base === undefined) {
           base = await this.validate(script, options);
-          checked.set(script, base);
+          validated.set(script, base);
           diagnostics.push(...base.diagnostics);
         }
-        const result = await this.testFile(dsl, file, script, base, testRootType, options);
-        if (result !== undefined) {
-          files.push(result);
+        const each = await this.checkFile(dsl, file, script, base, testRootType, options);
+        if (each !== undefined) {
+          checked.push(each);
         }
       }
+    }
+    if (debugSession !== undefined && options.debug !== undefined) {
+      await this.debugTests(debugSession, checked, options.debug);
+    }
+    const files: FileResult[] = [];
+    try {
+      for (const { result, run } of checked) {
+        if (run === undefined) {
+          files.push(result);
+          continue;
+        }
+        const tests: TestResult[] = [];
+        for (const test of run.tests) {
+          tests.push(this.testsEnded ? notRun(test) : await this.runTest(run.plan, test, run.root));
+        }
+        files.push({ ...result, tests });
+      }
+    } finally {
+      await this.stopDebugging();
     }
     return { diagnostics, files };
   }
 
+  // Starts the debug session of a run of tests (DBG-008), with the places of
+  // every test file and of its scripts, the config and the secrets of the
+  // test that runs, and a stop that ends the run, waiting for a debugger if
+  // asked to.
+  private async debugTests(
+    session: IDebuggerProvider,
+    checked: readonly CheckedFile[],
+    options: DebugOptions,
+  ): Promise<void> {
+    const build = () => this.testBuild;
+    const { name, version } = this.distribution;
+    const service: DebugService = {
+      places: checked.flatMap(({ run }) => (run === undefined ? [] : debugPlaces(run.model))),
+      engines: this.serviceLocator.wiring.engines,
+      get config() {
+        return build()?.config ?? {};
+      },
+      get secrets() {
+        return build()?.secrets ?? [];
+      },
+      options,
+      versions: { distribution: { name, version }, runtime: RUNTIME_VERSION },
+      stop: () => {
+        this.testsEnded = true;
+        return this.stopDebugging();
+      },
+    };
+    // Kept from now, so that closing the runtime while the session waits for
+    // a debugger stops it, which ends the wait.
+    this.debugSession = session;
+    this.testsEnded = false;
+    try {
+      await session.start(service, this.log);
+    } catch (error) {
+      this.debugSession = undefined;
+      throw error;
+    }
+  }
+
   // A test file, attached to a script, so that the problems that are new are
   // its own. Nothing if --only names none of its tests.
-  private async testFile(
+  private async checkFile(
     dsl: Dsl,
     file: string,
     script: string,
     base: DslResult,
     testRootType: string,
     options: TestOptions,
-  ): Promise<FileResult | undefined> {
+  ): Promise<CheckedFile | undefined> {
     if (base.model === null) {
-      return { file, script, problems: ['Not run: its script has errors'], tests: [] };
+      return { result: { file, script, problems: ['Not run: its script has errors'], tests: [] } };
     }
     const root = rootOf(script, options);
     const known = new Set(base.diagnostics.map(String));
@@ -579,11 +684,13 @@ export class Runtime {
     const warnings = own.filter(({ severity }) => severity !== 'error').map(String);
     if (model === null) {
       return {
-        file,
-        script,
-        problems: own.filter(({ severity }) => severity === 'error').map(String),
-        warnings,
-        tests: [],
+        result: {
+          file,
+          script,
+          problems: own.filter(({ severity }) => severity === 'error').map(String),
+          warnings,
+          tests: [],
+        },
       };
     }
     const plan = planTests(model, testRootType);
@@ -595,11 +702,10 @@ export class Runtime {
     if (chosen.length === 0 && only !== undefined) {
       return undefined;
     }
-    const tests: TestResult[] = [];
-    for (const test of chosen) {
-      tests.push(await this.runTest(plan, test, root));
-    }
-    return { file, script, description: plan.description, problems: [], warnings, tests };
+    return {
+      result: { file, script, description: plan.description, problems: [], warnings, tests: [] },
+      run: { plan, tests: chosen, root, model },
+    };
   }
 
   /**
@@ -647,6 +753,7 @@ export class Runtime {
           given: { fixtures: test.fixtures },
           process: test.process,
         });
+        this.testBuild = session;
         instance = await session.instance(test.node);
         for (const node of test.mocks) {
           mocks.push(await session.instance(node));
@@ -681,6 +788,7 @@ export class Runtime {
       const failures = await (instance as Test).run({
         listener: listenerContext(source, this.serviceLocator.context),
         mocks: mocks.filter(isMock),
+        fixtures: built.value('fixtures'),
       });
       await logger.flush();
       return { ...about, failures, log: recorder.getRecords() };
@@ -689,6 +797,7 @@ export class Runtime {
       // the distribution's again.
       await logger.flush();
       logger.configureAppLog({});
+      this.testBuild = undefined;
       await session?.close();
     }
   }

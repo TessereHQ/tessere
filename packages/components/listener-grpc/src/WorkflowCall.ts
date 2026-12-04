@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver, WorkflowRequest } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation, WorkflowRequest } from '@tessere/core';
 
 /**
  * A handler's call of a workflow, with the parameters to pass it (LSN-008):
@@ -15,14 +15,21 @@ export class WorkflowCall {
    * @param params Produces the parameters from the execution's values:
    *   `config`, `request`, `metadata`, `session`, `vars`, and the `workflow`
    *   and `agent` of the handlers before it. Undefined for none.
+   * @param source Where the call is written, which its debug point is at
+   *   (`$source`).
    */
   constructor(
     private readonly workflowId: string,
     private readonly params: IResolver | undefined,
+    private readonly source?: SourceLocation,
   ) {}
 
   getWorkflowId(): string {
     return this.workflowId;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
   }
 
   /** @param context The execution's values. */

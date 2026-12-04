@@ -10,7 +10,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type { ClientTlsSettings, MetadataEntries } from '@tessere/grpc';
 import { GrpcClient, GrpcServer, loadProtos } from '@tessere/grpc';
 import type { GrpcHandlerOptions } from './GrpcHandler';
@@ -298,14 +298,19 @@ afterEach(async () => {
 function listenerOf(
   config: Partial<GrpcListenerConfig> = {},
   routes: GrpcRoute[] = [placeRoute(), getRoute()],
-  options: { responders?: GrpcResponder[]; session?: IResolver } = {},
+  options: { responders?: GrpcResponder[]; session?: IResolver; debug?: RecordingDebugger } = {},
 ): GrpcListener {
   const listener = new GrpcListener(
     'orders',
     { port: 0, host: '127.0.0.1', proto: PROTO, drainTimeout: 1_000, ...config },
     logger(),
     events,
-    { description: 'The shop', session: options.session, telemetry: telemetry.handle('GrpcListener', 'orders') },
+    {
+      description: 'The shop',
+      session: options.session,
+      telemetry: telemetry.handle('GrpcListener', 'orders'),
+      debug: options.debug?.handle('GrpcListener', 'orders'),
+    },
   );
   listener.setResponders(options.responders);
   listener.setRoutes(routes);
@@ -1291,5 +1296,149 @@ describe('GrpcResponder', () => {
     await expect(new GrpcResponder({ message: expr(() => 42) }).respond({})).rejects.toThrow(
       'The message of a responder must be a text',
     );
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  const placing = { method: 'shop.v1.Orders/PlaceOrder', body: ORDER, metadata: { 'x-request-id': 'r-1' } };
+  const params = expr((values) => ({ customerId: (values as Values).request?.customerId }));
+
+  // The route `place`, at line 3, whose handler, at line 4, calls place-order,
+  // at line 5, and answers with `responders`, the first at line 7.
+  const place = (handler: Partial<GrpcHandlerOptions> = {}, responders = [placed({ source: at(7) })]): GrpcRoute =>
+    new GrpcRoute(
+      'place',
+      'shop.v1.Orders/PlaceOrder',
+      [
+        new GrpcHandler({
+          workflow: new WorkflowCall('place-order', params, at(5)),
+          responders,
+          source: at(4),
+          ...handler,
+        }),
+      ],
+      { source: at(3) },
+    );
+
+  const answering = (result: Promise<unknown>) => contextOf(resolverOf(() => result).resolve);
+
+  it('runs each call a route takes in a frame at the route, with points at its request, its call and its reply', async () => {
+    const recording = new RecordingDebugger();
+    await listenerOf({}, [place()], { debug: recording }).inject(
+      answering(Promise.resolve({ orderId: 'o-1' })),
+      placing,
+    );
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Route(place)', source: at(3), parent: undefined, threadName: 'shop.v1.Orders/PlaceOrder' },
+    ]);
+    expect(recording.trace()).toEqual(['event Route(place)', 'call Route(place)', 'reply Route(place)']);
+    const [event, called, reply] = recording.points;
+    expect(event).toMatchObject({ source: at(3), values: { request: ORDER, metadata: { 'x-request-id': 'r-1' } } });
+    expect(called).toMatchObject({ source: at(5), values: { params: { customerId: 'c-1' } } });
+    expect(called?.values).toHaveProperty('request');
+    expect(called?.values).not.toHaveProperty('config');
+    expect(reply).toMatchObject({
+      source: at(7),
+      values: {
+        workflow: { orderId: 'o-1' },
+        response: {
+          code: 'OK',
+          body: { orderId: 'o-1', status: 'ORDER_STATUS_PLACED' },
+          metadata: { 'x-served-by': 'orders-1' },
+        },
+      },
+    });
+    expect(reply?.note).toBeUndefined();
+  });
+
+  it('reports a failure of the script at the definition that holds it, before the listener answers', async () => {
+    const recording = new RecordingDebugger();
+    const ok = answering(Promise.resolve({ orderId: 'o-1' }));
+    const unmapped = new Error('No such name');
+    await listenerOf(
+      {},
+      [place({ workflow: new WorkflowCall('place-order', { resolve: () => Promise.reject(unmapped) }, at(5)) })],
+      { debug: recording },
+    ).inject(ok, placing);
+    const rejected = new WorkflowParamsError('place-order', []);
+    await listenerOf({}, [place()], { debug: recording }).inject(answering(Promise.reject(rejected)), placing);
+    await listenerOf({}, [place({ store: failing('No store') })], { debug: recording }).inject(ok, placing);
+    // A responder that fails, and one of the listener's that replaces INTERNAL and fails too.
+    await listenerOf(
+      {},
+      [place({}, [new GrpcResponder({ code: 'NOT_FOUND', message: failing('No message'), source: at(7) })])],
+      {
+        debug: recording,
+        responders: [new GrpcResponder({ id: 'internal', message: failing('Nor this'), source: at(9) })],
+      },
+    ).inject(ok, placing);
+
+    expect(recording.trace()).toEqual([
+      'event Route(place)',
+      'failure Route(place)',
+      'reply Route(place)',
+      'event Route(place)',
+      'call Route(place)',
+      'failure Route(place)',
+      'reply Route(place)',
+      'event Route(place)',
+      'call Route(place)',
+      'failure Route(place)',
+      'reply Route(place)',
+      'event Route(place)',
+      'call Route(place)',
+      'failure Route(place)',
+      'failure Route(place)',
+      'reply Route(place)',
+    ]);
+    const failures = recording.named('failure');
+    expect(failures.map(({ source }) => source?.line)).toEqual([5, 5, 4, 7, 9]);
+    expect(failures[0]?.error).toBe(unmapped);
+    expect(failures[1]).toMatchObject({ error: rejected, values: { params: { customerId: 'c-1' } } });
+    // The listener's own answer is at the route.
+    expect(recording.named('reply').map(({ source, values }) => [source, values.response])).toEqual(
+      Array.from({ length: 4 }, () => [at(3), { code: 'INTERNAL', message: 'Internal error' }]),
+    );
+  });
+
+  it("gives the reply at a responder that replaces the listener's own answer, and no frame to a call no route takes", async () => {
+    const recording = new RecordingDebugger();
+    const listener = listenerOf({}, [place({ store: failing('No store') })], {
+      debug: recording,
+      responders: [new GrpcResponder({ id: 'internal', message: expr(() => 'Try again later'), source: at(9) })],
+    });
+    await listener.inject(answering(Promise.resolve({})), placing);
+    await listener.inject(answering(Promise.resolve({})), { method: 'shop.v1.Orders/CancelOrder' });
+
+    expect(recording.frames).toHaveLength(1);
+    expect(recording.named('reply')).toMatchObject([
+      { source: at(9), values: { response: { code: 'INTERNAL', message: 'Try again later' } } },
+    ]);
+  });
+
+  it('notes a reply that is not sent, since its call was cancelled while it was paused', async () => {
+    const recording = new RecordingDebugger();
+    recording.pauseAt(({ name }) => name === 'event');
+    const listener = listenerOf({}, [place()], { debug: recording });
+    const client = await startOf(listener, answering(Promise.resolve({ orderId: 'o-1' })));
+    const calling = call(client, 'shop.v1.Orders/PlaceOrder', ORDER, [], 100);
+    await recording.nextPause();
+    await expect(calling).rejects.toMatchObject({ code: 'GRPC_DEADLINE_EXCEEDED' });
+    // The server sees the deadline pass a moment after the client does.
+    await new Promise((resolve_) => setTimeout(resolve_, 200));
+    recording.resume();
+    await listener.stop();
+
+    expect(recording.trace()).toEqual(['event Route(place)', 'call Route(place)', 'reply Route(place)']);
+    expect(recording.named('reply')[0]?.note).toBe('not sent: the call was cancelled');
+    expect(events.names()).toEqual(['request.received', 'request.cancelled']);
+  });
+
+  it('reports nothing while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    await listenerOf({}, [place()], { debug: recording }).inject(answering(Promise.resolve({})), placing);
+    expect(recording.points).toEqual([]);
   });
 });

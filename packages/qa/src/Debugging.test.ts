@@ -15,9 +15,12 @@ import { distribution } from './index';
 // lines, steps through a request from its route into its workflow, the
 // threads of a concurrent bundle, a connector's call and a sub-workflow,
 // reads the values there, evaluates expressions, and pauses at a failure
-// (DBG-011), while the script's secret stays masked (DBG-014). The bank the
-// workflow calls is a server of the test's own (NFR-017), and the script is
-// written to a directory of the test's own (NFR-018).
+// (DBG-011), while the script's secret stays masked (DBG-014); and it debugs
+// the tests of an agent as `tessere test --debug` runs them (TEST-014), from
+// a test into the agent, whose model is a mock, and the workflow of its tool,
+// with the app log in the debug console (DBG-017). The bank the workflow
+// calls is a server of the test's own (NFR-017), and the scripts are written
+// to a directory of the test's own (NFR-018).
 
 // A converter: a route whose workflow looks up two rates at once, from a
 // bank that wants a key, and rounds the amounts in a sub-workflow; another
@@ -129,14 +132,107 @@ const RATES = `Project
         resolver = {{ (1 / 3).toFixed(params.digits) }}
 `;
 
-// The line of the script, counted from 1 as a debugger counts it, that holds
-// a text, such as a definition's.
-function lineOf(text: string): number {
-  const index = RATES.split('\n').findIndex((line) => line.trimEnd().endsWith(text));
+// An assistant that prices parcels with a workflow as its tool, and a test of
+// it whose model is a mock, which asks for the tool and then answers: an
+// agent with a scripted model, debugged as `tessere test --debug` runs its
+// tests (TEST-014).
+const ASSISTANT = `Project
+  title = "Shipping"
+  version = "1.0.0"
+
+  HttpListener(api)
+    Config
+      port = 8080
+
+    Routes
+      Route(ask)
+        method = "POST"
+        path = "/ask"
+        Handlers
+          Handler
+            Agent(@assistant)
+              params
+                question = {{ request.body.question }}
+            Responders
+              Responder
+                body = {{ agent }}
+
+  OpenAIModel(model)
+    Config
+      apiKey = "unused"
+      model = "gpt-test"
+
+  Agent(assistant)
+    description = "Answers questions about shipping"
+    model = @model
+    instructions = "You price parcels with shipping-cost."
+    prompt = {{ params.question }}
+
+    Params
+      question: string
+
+    Result
+      answer: string
+
+    Tools
+      Workflow(@shipping-cost)
+
+  Workflow(shipping-cost)
+    description = "What shipping a parcel costs, in euros"
+
+    Params
+      weight: number
+      country: string
+
+    Result
+      cost: number
+      resolver = {{ ({ cost: state.cost }) }}
+
+    Steps
+      DataStep(cost)
+        resolver = {{ params.country == "NL" ? 4.5 + params.weight : 19.95 }}
+`;
+
+const ASSISTANT_TESTS = `TestSuite
+  description = "The shipping assistant"
+
+  Test(prices-a-parcel)
+    description = "Prices a parcel with its tool"
+
+    Mocks
+      Model(@model)
+        Reply
+          calls
+            - tool = "shipping-cost"
+              input
+                weight = 2
+                country = "NL"
+        Reply
+          answer
+            answer = "It costs €6.50."
+
+    Agent(@assistant)
+      params
+        question = "What does 2 kg to the Netherlands cost?"
+
+    Expect
+      result
+        answer = "It costs €6.50."
+`;
+
+// The line of a file, counted from 1 as a debugger counts it, that holds a
+// text, such as a definition's.
+function lineIn(source: string, text: string): number {
+  const index = source.split('\n').findIndex((line) => line.trimEnd().endsWith(text));
   if (index === -1) {
-    throw new Error(`The script has no line with ${text}`);
+    throw new Error(`The file has no line with ${text}`);
   }
   return index + 1;
+}
+
+// The line of the converter's script that holds a text.
+function lineOf(text: string): number {
+  return lineIn(RATES, text);
 }
 
 const API_KEY = 'k3y-0f-the-bank';
@@ -365,6 +461,57 @@ async function debugged(setup: Setup = {}) {
   };
 }
 
+// Runs the assistant's tests in debug mode, as `tessere test --debug` does,
+// waiting for a debugger, which then attaches, with the app log from `debug`
+// in its console, sets its breakpoints in the script and in the test file,
+// and is done, after which the tests run. Gives the debugger, the files'
+// paths and the run.
+async function debuggedTests(breakpoints: { inTests: boolean; line: number }[]) {
+  const dir = await mkdtemp(join(tmpdir(), 'tessere-debugging-tests-'));
+  closing.push(() => rm(dir, { recursive: true, force: true }));
+  const script = join(dir, 'index.tess');
+  const tests = join(dir, 'index.test.tess');
+  await writeFile(script, ASSISTANT);
+  await writeFile(tests, ASSISTANT_TESTS);
+  const runtime = await Runtime.create(distribution, { env: { LOG_LEVEL: 'fatal' } });
+  closing.push(() => runtime.close());
+  const session = runtime.debugger as { address?: { port: number } } | undefined;
+  const state = { ended: false };
+  const running = runtime.test(tests, { debug: { host: '127.0.0.1', port: 0, wait: true } });
+  void running.then(
+    () => {
+      state.ended = true;
+    },
+    () => {
+      state.ended = true;
+    },
+  );
+  await until(() => state.ended || session?.address !== undefined);
+  const address = session?.address;
+  if (address === undefined) {
+    throw new Error(`The debug session didn't start: ${String(await running.catch((error: unknown) => error))}`);
+  }
+  const client = await Debugger.connect(address.port);
+  closing.push(() => {
+    client.close();
+    return Promise.resolve();
+  });
+  await client.ok('initialize', { adapterID: 'tessere', linesStartAt1: true, columnsStartAt1: true });
+  await client.ok('attach', { logLevel: 'debug' });
+  await client.event('initialized');
+  for (const [path, inTests] of [
+    [script, false],
+    [tests, true],
+  ] as const) {
+    const lines = breakpoints.filter((each) => each.inTests === inTests).map(({ line }) => ({ line }));
+    const set = await client.ok('setBreakpoints', { source: { path }, breakpoints: lines });
+    expect(set.breakpoints).toMatchObject(lines.map(({ line }) => ({ verified: true, line })));
+  }
+  await client.ok('setExceptionBreakpoints', { filters: [] });
+  await client.ok('configurationDone');
+  return { client, script, tests, running };
+}
+
 // The frames of a paused thread, innermost first.
 async function stackOf(client: Debugger, threadId: number): Promise<StackFrame[]> {
   return (await client.ok('stackTrace', { threadId })).stackFrames as StackFrame[];
@@ -559,5 +706,95 @@ describe('debugging (DBG-008, DBG-011, DBG-012)', () => {
     // The points that pass the same failure on don't pause again.
     await client.ok('continue', { threadId: stop.threadId });
     expect(await answer).toBe(500);
+  });
+});
+
+describe('debugging tests (TEST-014, DBG-011, DBG-017)', () => {
+  it('steps from a test into its agent, whose model is a mock, and pauses in the workflow of its tool', async () => {
+    const { client, script, tests, running } = await debuggedTests([
+      { inTests: true, line: lineIn(ASSISTANT_TESTS, 'Test(prices-a-parcel)') },
+      { inTests: true, line: lineIn(ASSISTANT_TESTS, 'Model(@model)') },
+      { inTests: false, line: lineIn(ASSISTANT, 'DataStep(cost)') },
+    ]);
+    // Where a thread is paused: its top frame's name, line and file.
+    const where = async (threadId: number) => {
+      const [top] = await stackOf(client, threadId);
+      return [top?.name, top?.line, top?.source?.path];
+    };
+    const evaluate = async (threadId: number, expression: string) => {
+      const [top] = await stackOf(client, threadId);
+      return (await client.ok('evaluate', { expression, frameId: top?.id ?? 0, context: 'watch' })).result;
+    };
+
+    // The test pauses before its call, on a thread named after it.
+    const first = await client.stopped();
+    expect(first.reason).toBe('breakpoint');
+    const { threadId } = first;
+    const { threads } = (await client.ok('threads')) as { threads: { id: number; name: string }[] };
+    expect(threads).toContainEqual({ id: threadId, name: 'Prices a parcel with its tool' });
+    expect(await where(threadId)).toEqual([
+      'Test(prices-a-parcel)',
+      lineIn(ASSISTANT_TESTS, 'Test(prices-a-parcel)'),
+      tests,
+    ]);
+
+    // Over to its call, then into the run of the agent it calls, in the
+    // script, held by the test's frame.
+    await client.ok('next', { threadId });
+    await client.stopped(threadId);
+    expect(await where(threadId)).toEqual([
+      'Test(prices-a-parcel)',
+      lineIn(ASSISTANT_TESTS, 'Agent(@assistant)'),
+      tests,
+    ]);
+    await client.ok('stepIn', { threadId });
+    await client.stopped(threadId);
+    expect(await where(threadId)).toEqual(['Agent(assistant)', lineIn(ASSISTANT, '  Agent(assistant)'), script]);
+    expect((await stackOf(client, threadId)).map(({ name }) => name)).toEqual([
+      'Agent(assistant)',
+      'Test(prices-a-parcel)',
+    ]);
+    expect(await evaluate(threadId, '{{ params.question }}')).toBe('"What does 2 kg to the Netherlands cost?"');
+
+    // Its first turn, with what it sends the model.
+    await client.ok('next', { threadId });
+    await client.stopped(threadId);
+    expect(await evaluate(threadId, '{{ turn }}')).toBe('1');
+    expect(await evaluate(threadId, '{{ request.tools[0].name }}')).toBe('"shipping-cost"');
+
+    // The mock answers the model, asking for the tool, whose workflow runs.
+    await client.ok('continue', { threadId });
+    const asked = await client.stopped();
+    expect(asked.reason).toBe('breakpoint');
+    expect((await where(asked.threadId)).slice(1)).toEqual([lineIn(ASSISTANT_TESTS, 'Model(@model)'), tests]);
+    await client.ok('continue', { threadId: asked.threadId });
+    const step = await client.stopped();
+    expect(await where(step.threadId)).toEqual([
+      'Workflow(shipping-cost)',
+      lineIn(ASSISTANT, 'DataStep(cost)'),
+      script,
+    ]);
+    const stack = (await stackOf(client, step.threadId)).map(({ name }) => name);
+    expect(stack.slice(-2)).toEqual(['Agent(assistant)', 'Test(prices-a-parcel)']);
+    expect(await evaluate(step.threadId, '{{ params.weight * 10 }}')).toBe('20');
+
+    // The mock is asked again, with the tool's result, and answers.
+    await client.ok('continue', { threadId: step.threadId });
+    const again = await client.stopped();
+    expect((await where(again.threadId)).slice(1)).toEqual([lineIn(ASSISTANT_TESTS, 'Model(@model)'), tests]);
+    await client.ok('continue', { threadId: again.threadId });
+
+    // The test passes, and the debug console had the app log of its run.
+    const result = await running;
+    expect(result.diagnostics).toEqual([]);
+    expect(result.files.map(({ problems }) => problems)).toEqual([[]]);
+    expect(
+      result.files.flatMap(({ tests: ran }) =>
+        ran.map(({ id, failures }) => [id, failures.map(({ message }) => message)]),
+      ),
+    ).toEqual([['prices-a-parcel', []]]);
+    expect(
+      client.received.some((message) => message.includes('"event":"output"') && message.includes('The agent started')),
+    ).toBe(true);
   });
 });

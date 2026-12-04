@@ -4,6 +4,7 @@ import type { AddressInfo, Socket } from 'node:net';
 import type {
   Config,
   Execution,
+  IDebugger,
   IEventEmitter,
   IHistogram,
   IInjectable,
@@ -13,10 +14,11 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
   DocumentNode,
   ExecutionResult,
@@ -84,6 +86,13 @@ export type GraphqlListenerOptions = {
   readonly session?: IResolver | undefined;
   /** A server span for each request, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /**
+   * Its debugger handle, `$debug`: in debug mode, each field a resolver
+   * resolves is a frame, at the resolver, with a point at the field, at each
+   * call, at its value or the error that answers it, and at a failure of the
+   * script (DBG-011). Undefined to report nothing.
+   */
+  readonly debug?: IDebugger | undefined;
 };
 
 /** The events a GraphQL listener emits. */
@@ -159,6 +168,8 @@ type FieldValues = {
   vars: Readonly<Record<string, unknown>>;
   workflow: unknown;
   agent: unknown;
+  /** Whether the field runs in a debug frame of its own, as one that a resolver resolves does. */
+  readonly framed: boolean;
 };
 
 /**
@@ -167,9 +178,11 @@ type FieldValues = {
  * field ends with is shown as `Internal error`.
  */
 class FieldAnswer extends Error {
+  /** @param source The error of the script's that gives it, at which the reply's debug point is. Undefined for the listener's own. */
   constructor(
     message: string,
     readonly extensions: Readonly<Record<string, unknown>>,
+    readonly source?: SourceLocation,
   ) {
     super(message);
   }
@@ -320,6 +333,7 @@ export class GraphqlListener implements IListener, IInjectable {
   private readonly introspection: boolean;
   private readonly graphiql: string | undefined;
   private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
   private readonly durations: IHistogram;
   private queries: readonly GraphqlResolver[] = [];
   private mutations: readonly GraphqlResolver[] = [];
@@ -382,6 +396,7 @@ export class GraphqlListener implements IListener, IInjectable {
     this.introspection = config.introspection ?? config.graphiql ?? false;
     this.graphiql = config.graphiql === true ? graphiqlPage(id) : undefined;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
     this.durations = this.telemetry.histogram('http.server.request.duration', {
       description: 'Duration of HTTP server requests',
       duration: true,
@@ -976,7 +991,14 @@ export class GraphqlListener implements IListener, IInjectable {
     const field = `${info.parentType.name}.${info.fieldName}`;
     const resolver = this.byField.get(field);
     const root = info.path.prev === undefined;
-    const values: FieldValues = { args, parent: root ? null : source, vars: {}, workflow: undefined, agent: undefined };
+    const values: FieldValues = {
+      args,
+      parent: root ? null : source,
+      vars: {},
+      workflow: undefined,
+      agent: undefined,
+      framed: resolver !== undefined,
+    };
     if (resolver !== undefined) {
       return this.resolve(resolver, state, values, info, field);
     }
@@ -1005,14 +1027,111 @@ export class GraphqlListener implements IListener, IInjectable {
   // `workflow` or `agent`; then its errors, the first of which whose
   // condition holds answers; and else its value, or its call's result,
   // checked against the field's type.
-  private async resolve(
+  //
+  // Each field it resolves is a debug frame of its own, at the resolver,
+  // named after its type, `Query(orders)`, `Mutation(placeOrder)` or
+  // `Field(Order.customer)`, on a thread named after the operation and the
+  // field's path, from a point at the field to the reply with its value or
+  // the error that answers it (DBG-011).
+  private resolve(
     resolver: GraphqlResolver,
     state: RequestState,
     values: FieldValues,
     info: GraphQLResolveInfo,
     field: string,
   ): Promise<unknown> {
-    const ids = { field, path: formatPath(responsePathAsArray(info.path)) };
+    const path = formatPath(responsePathAsArray(info.path));
+    const { operation, operationName } = state.operation;
+    const named = operationName ?? operation;
+    const source = resolver.getSource();
+    const frame = {
+      name:
+        info.parentType === info.schema.getQueryType()
+          ? debugName('Query', resolver.getId())
+          : info.parentType === info.schema.getMutationType()
+            ? debugName('Mutation', resolver.getId())
+            : debugName('Field', field),
+      thread: named === undefined ? path : `${named} ${path}`,
+      source,
+    };
+    return this.debug.frame(frame, async () => {
+      if (this.debug.enabled) {
+        const { request } = state.execution.values();
+        await this.debug.point({
+          name: 'event',
+          source,
+          values: { request, args: values.args, parent: values.parent },
+        });
+      }
+      let value: unknown;
+      try {
+        value = await this.resolved(resolver, state, values, info, { field, path });
+      } catch (error) {
+        if (this.debug.enabled && error instanceof FieldAnswer) {
+          await this.reply(error.source ?? source, state, values, {
+            error: { message: error.message, extensions: error.extensions },
+          });
+        }
+        throw error;
+      }
+      if (this.debug.enabled) {
+        await this.reply(source, state, values, { value });
+      }
+      return value;
+    });
+  }
+
+  // The reply's point of a field, with its value or the error that answers
+  // it, before graphql-js puts it in the response. One whose request has
+  // been cancelled isn't sent.
+  private async reply(
+    source: SourceLocation | undefined,
+    state: RequestState,
+    values: FieldValues,
+    response: Readonly<Record<string, unknown>>,
+  ): Promise<void> {
+    await this.debug.point({
+      name: 'reply',
+      source,
+      values: { ...this.fieldValues(state, values), response },
+      ...(state.signal.aborted ? { note: 'not sent: the request was cancelled' } : {}),
+    });
+  }
+
+  // What a field's debug points expose: the values its expressions read,
+  // without the project's config, which the debugger shows beside them.
+  private fieldValues(state: RequestState, values: FieldValues): Record<string, unknown> {
+    return Object.fromEntries(Object.entries(this.scope(state, values)).filter(([name]) => name !== 'config'));
+  }
+
+  // Reports a failure of one of the script's expressions to the debugger, at
+  // the definition that holds it, before the field is answered because of it
+  // (DBG-011). A failure of the workflow or agent is its own to report.
+  private async failed(
+    source: SourceLocation | undefined,
+    state: RequestState,
+    values: FieldValues,
+    error: unknown,
+    more: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled && values.framed) {
+      await this.debug.point({
+        name: 'failure',
+        source,
+        values: { ...this.fieldValues(state, values), ...more },
+        error,
+      });
+    }
+  }
+
+  // A field's value, from its resolver: see `resolve`.
+  private async resolved(
+    resolver: GraphqlResolver,
+    state: RequestState,
+    values: FieldValues,
+    info: GraphQLResolveInfo,
+    ids: { readonly field: string; readonly path: string },
+  ): Promise<unknown> {
     try {
       for (const handler of resolver.getHandlers()) {
         await this.runHandler(handler, state, values, ids);
@@ -1029,16 +1148,15 @@ export class GraphqlListener implements IListener, IInjectable {
       try {
         value = await resolver.getValue(this.scope(state, values), result);
       } catch (error) {
+        await this.failed(resolver.getSource(), state, values, error);
         throw await this.fail(state, values, { ...called, reason: 'value', error: messageOf(error) });
       }
       const problems = checkOutput(this.schema, value, info.returnType);
       if (problems.length > 0) {
         const at = responsePathAsArray(info.path);
-        throw await this.fail(state, values, {
-          ...called,
-          reason: 'data',
-          problems: problems.map((problem) => describe(at, problem)),
-        });
+        const described = problems.map((problem) => describe(at, problem));
+        await this.failed(resolver.getSource(), state, values, new Error(described.join('; ')), { value });
+        throw await this.fail(state, values, { ...called, reason: 'data', problems: described });
       }
       return value;
     } catch (error) {
@@ -1080,6 +1198,7 @@ export class GraphqlListener implements IListener, IInjectable {
     try {
       stored = await handler.getStore(this.scope(state, own));
     } catch (error) {
+      await this.failed(handler.getSource(), state, own, error);
       throw await this.fail(state, own, { ...ids, reason: 'store', error: messageOf(error) });
     }
     if (stored !== undefined) {
@@ -1103,11 +1222,21 @@ export class GraphqlListener implements IListener, IInjectable {
     try {
       params = await call.getParams(this.scope(state, values));
     } catch (error) {
+      await this.failed(call.getSource(), state, values, error);
       throw await this.fail(state, values, { ...ids, reason: 'mapping', error: messageOf(error) });
     }
     // A client that went away starts no more runs: nothing will be sent.
     if (state.signal.aborted) {
       throw new FieldAnswer(INTERNAL.message, { code: INTERNAL.code });
+    }
+    // The call's point, once its parameters are mapped (DBG-011). The run of
+    // what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: call.getSource(),
+        values: { ...this.fieldValues(state, values), params },
+      });
     }
     try {
       return await state.context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
@@ -1116,6 +1245,7 @@ export class GraphqlListener implements IListener, IInjectable {
       // script, not in the request (LSN-009); it reports nothing, since it
       // hasn't started, so the field's failure says what is wrong.
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call.getSource(), state, values, error, { params });
         throw await this.fail(state, values, { ...ids, reason: 'parameters', problems: error.problems });
       }
       // The workflow or agent reports its own failure, with the error (WF-041).
@@ -1140,6 +1270,7 @@ export class GraphqlListener implements IListener, IInjectable {
           answer = await form.answer(scope);
         }
       } catch (error) {
+        await this.failed(form.getSource(), state, values, error);
         throw await this.fail(state, values, {
           ...ids,
           ...(errorId === undefined ? {} : { errorId }),
@@ -1148,7 +1279,7 @@ export class GraphqlListener implements IListener, IInjectable {
         });
       }
       if (answer !== undefined) {
-        throw new FieldAnswer(answer.message, answer.extensions);
+        throw new FieldAnswer(answer.message, answer.extensions, form.getSource());
       }
     }
   }
@@ -1175,7 +1306,10 @@ export class GraphqlListener implements IListener, IInjectable {
     data: Readonly<Record<string, unknown>>,
   ): Promise<FieldAnswer> {
     state.failures += 1;
-    const { answer, data: reported } = await this.builtIn('internal', state, values, data);
+    const { answer, data: reported, failure } = await this.builtIn('internal', state, values, data);
+    if (failure !== undefined) {
+      await this.failed(failure.source, state, values, failure.error);
+    }
     this.events.emit('field.failed', reported);
     return answer;
   }
@@ -1205,7 +1339,13 @@ export class GraphqlListener implements IListener, IInjectable {
     state: RequestState,
     values: FieldValues,
     data: Readonly<Record<string, unknown>>,
-  ): Promise<{ answer: FieldAnswer; data: Readonly<Record<string, unknown>>; failed: boolean }> {
+  ): Promise<{
+    answer: FieldAnswer;
+    data: Readonly<Record<string, unknown>>;
+    failed: boolean;
+    /** The error of the script's that replaces the listener's and failed, for the debugger. */
+    failure?: { readonly source: SourceLocation | undefined; readonly error: unknown };
+  }> {
     const plain = BUILT_IN_ERRORS[id] ?? INTERNAL;
     const own = { answer: new FieldAnswer(plain.message, { code: plain.code }), data, failed: false };
     const override = this.overrides.get(id);
@@ -1219,7 +1359,7 @@ export class GraphqlListener implements IListener, IInjectable {
       }
       const answer = await override.answer(scope, plain);
       return {
-        answer: new FieldAnswer(answer.message, answer.extensions),
+        answer: new FieldAnswer(answer.message, answer.extensions, override.getSource()),
         data: { ...data, errorId: id },
         failed: false,
       };
@@ -1228,6 +1368,7 @@ export class GraphqlListener implements IListener, IInjectable {
         answer: new FieldAnswer(INTERNAL.message, { code: INTERNAL.code }),
         data: { ...data, errorId: id, reason: 'error', error: messageOf(error) },
         failed: true,
+        failure: { source: override.getSource(), error },
       };
     }
   }

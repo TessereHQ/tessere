@@ -356,7 +356,7 @@ types:
           body: {}
         additionalProperties: false
     construct:
-      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry]
+      args: [$id, description, Config, Session, '@Logger', $events, $context, $telemetry, $debug]
       calls:
         - method: setResponders
           args: [Responders]
@@ -399,7 +399,7 @@ types:
           required: [Handlers]
           additionalProperties: false
         construct:
-          args: [$id, operation, Handlers]
+          args: [$id, operation, Handlers, $source]
 
       # How a handler runs is LHTTP-012's.
       Handler:

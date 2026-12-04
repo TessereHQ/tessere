@@ -162,6 +162,11 @@ export interface IBuildSession {
    * DBG-014). The list grows as more is built.
    */
   readonly secrets: readonly string[];
+  /**
+   * A value the build was given by name, as evaluated, such as a test's
+   * `fixtures` (`BuildOptions.given`). Undefined for one it wasn't given.
+   */
+  value(name: string): unknown;
   /** Closes the connectors it built (CONN-005). */
   close(): Promise<void>;
 }
@@ -220,6 +225,10 @@ class Build implements IBuildSession {
       }
     }
     this.given = { ...values, process: processValues };
+  }
+
+  value(name: string): unknown {
+    return this.given[name];
   }
 
   close(): Promise<void> {

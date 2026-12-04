@@ -94,6 +94,16 @@ const only: Option = {
   default: null,
 };
 
+const debugTests: Option = {
+  name: 'debug',
+  description:
+    'Runs the tests in debug mode, one at a time, once a debugger, such as VS Code, has attached and set its breakpoints',
+  type: ParameterType.SWITCH,
+  directives: ['--debug'],
+  example: '--debug',
+  default: false,
+};
+
 const debugHost: Option = {
   name: 'debugHost',
   description:
@@ -211,7 +221,7 @@ const programOf = ({ name, version }: Distribution): Program => ({
       name: 'test',
       description: `Runs tests: the ${TEST_FILES} files of a path, each with mocks in place of the systems its script calls`,
       arguments: [path],
-      options: [against, root, only],
+      options: [against, root, only, debugTests, debugHost, debugPort],
     },
     {
       name: 'components',
@@ -601,6 +611,27 @@ function debugPortOf(value: string): number {
   return port;
 }
 
+// Where the debug session of `tessere debug` or `tessere test --debug`
+// listens, by --debug-host and --debug-port, and the token a debugger must
+// give it, from TESSERE_DEBUG_TOKEN (DBG-018).
+function debugListening(parameters: Parameters): { host: string; port: number; token: string | undefined } {
+  const host = typeof parameters.debugHost === 'string' ? parameters.debugHost : DEBUG_HOST;
+  const port = typeof parameters.debugPort === 'string' ? debugPortOf(parameters.debugPort) : DEBUG_PORT;
+  const variable = process.env[DEBUG_TOKEN_VARIABLE];
+  return { host, port, token: variable === '' ? undefined : variable };
+}
+
+// Warns in the system log of a debug session that listens beyond this
+// machine without a token, which whoever reaches it can use.
+function warnIfOpen(runtime: Runtime, { host, port, token }: ReturnType<typeof debugListening>): void {
+  if (!isLoopback(host) && token === undefined) {
+    runtime.log.warn(
+      `The debug session listens on ${host}, which isn't a loopback address, without a token: whoever reaches its port can evaluate expressions in the service. Set ${DEBUG_TOKEN_VARIABLE} to require one`,
+      { host, port },
+    );
+  }
+}
+
 // `tessere debug` (CLI-005): runs the service as `tessere run` does, but in
 // debug mode (DBG-008) and in one process, whatever TESSERE_WORKERS says
 // (DBG-015), with the distribution's debug session listening where
@@ -614,20 +645,14 @@ class DebugCommand implements IRuntimeCommand {
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
-    const host = typeof parameters.debugHost === 'string' ? parameters.debugHost : DEBUG_HOST;
-    const port = typeof parameters.debugPort === 'string' ? debugPortOf(parameters.debugPort) : DEBUG_PORT;
-    const token = process.env[DEBUG_TOKEN_VARIABLE] === '' ? undefined : process.env[DEBUG_TOKEN_VARIABLE];
+    const listening = debugListening(parameters);
+    const { host, port, token } = listening;
     const workers = process.env[WORKERS_VARIABLE];
     if (workers !== undefined && workers !== '' && workers !== '1') {
       this.output.writeLog(`tessere debug runs the service in one process, whatever ${WORKERS_VARIABLE} says`);
     }
     const runtime = await Runtime.create(this.distribution);
-    if (!isLoopback(host) && token === undefined) {
-      runtime.log.warn(
-        `The debug session listens on ${host}, which isn't a loopback address, without a token: whoever reaches its port can evaluate expressions in the service. Set ${DEBUG_TOKEN_VARIABLE} to require one`,
-        { host, port },
-      );
-    }
+    warnIfOpen(runtime, listening);
     // What ends the service, a signal or the debugger, can come while the
     // session still waits for a debugger, which can be a long while.
     const signals = waitForSignal();
@@ -728,7 +753,11 @@ class ComponentsCommand implements IRuntimeCommand {
 // `tessere test` (CLI-004): runs the test files of --path, and exits non-zero
 // if a test fails, or the script or a test file has errors. The results go
 // to stdout, and the system log, from the level LOG_LEVEL gives, error if it
-// gives none, to its sinks.
+// gives none, to its sinks. With --debug, it runs the tests in debug mode
+// (TEST-014, DBG-008), one at a time, in one process, once a debugger has
+// set its breakpoints, with the session listening where --debug-host and
+// --debug-port say, as for `tessere debug`, and the system log from info, so
+// that it says where; a debugger that ends the session ends the run.
 class TestCommand implements IRuntimeCommand {
   constructor(
     private readonly output: Console,
@@ -736,8 +765,14 @@ class TestCommand implements IRuntimeCommand {
   ) {}
 
   async run(parameters: Parameters): Promise<number> {
-    const env = { ...process.env, LOG_LEVEL: process.env.LOG_LEVEL ?? 'error' };
+    // In debug mode, the system log says where the session waits for a
+    // debugger.
+    const listening = parameters.debug === true ? debugListening(parameters) : undefined;
+    const env = { ...process.env, LOG_LEVEL: process.env.LOG_LEVEL ?? (listening === undefined ? 'error' : 'info') };
     const runtime = await Runtime.create(this.distribution, { env });
+    if (listening !== undefined) {
+      warnIfOpen(runtime, listening);
+    }
     const ids =
       typeof parameters.only === 'string'
         ? parameters.only
@@ -753,6 +788,7 @@ class TestCommand implements IRuntimeCommand {
         ...rootOption(parameters),
         ...(script === undefined ? {} : { script }),
         ...(ids === undefined ? {} : { only: ids }),
+        ...(listening === undefined ? {} : { debug: { ...listening, wait: true } }),
       });
     } finally {
       await runtime.close();

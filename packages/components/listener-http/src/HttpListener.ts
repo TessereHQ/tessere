@@ -710,7 +710,7 @@ export class HttpListener implements IListener, IInjectable {
   // What a request's execution runs, in its span: the session's error, if
   // its session could not be mapped, and then `fn`. A request that a route
   // takes runs in a debug frame of its own, at the route, on a thread named
-  // after the request, from a point that exposes it (DBG-011).
+  // after the request (DBG-011).
   private async inSpan<T>(
     execution: Execution,
     request: HttpRequest,
@@ -733,12 +733,7 @@ export class HttpListener implements IListener, IInjectable {
     }
     const source = route.getSource();
     const frame = { name: debugName('Route', route.getId()), thread: `${request.method} ${request.path}`, source };
-    return this.debug.frame(frame, async () => {
-      if (this.debug.enabled) {
-        await this.debug.point({ name: 'event', source, values: { request: execution.values().request } });
-      }
-      return fn(execution, span);
-    });
+    return this.debug.frame(frame, () => fn(execution, span));
   }
 
   // Reports a failure of one of the script's expressions to the debugger, at
@@ -816,6 +811,16 @@ export class HttpListener implements IListener, IInjectable {
     const refused = await this.checkRequest(route, execution);
     if (refused !== undefined) {
       return refused;
+    }
+    // The route's point, which exposes the request as its handlers read it,
+    // after the check (DBG-011). A request the check refuses has none: its
+    // reply exposes it, as it came, with the check's errors.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'event',
+        source: route.getSource(),
+        values: { request: execution.values().request },
+      });
     }
     for (const handler of route.getHandlers()) {
       const outcome = await this.runHandler(route, handler, execution, workflowResolver, stream);
@@ -1064,7 +1069,8 @@ export class HttpListener implements IListener, IInjectable {
 
     // The workflow reports its own failure, with the error (WF-041). One that
     // rejects its parameters hasn't started, and reports nothing, so the
-    // request's outcome says what is wrong with them.
+    // request's outcome says what is wrong with them, and the call's failure
+    // point the parameters, a mistake in the script (LSN-009).
     let result: WorkflowResult;
     try {
       result = await (channel === undefined || context === undefined
@@ -1072,6 +1078,7 @@ export class HttpListener implements IListener, IInjectable {
         : context.withValue(PROGRESS, channel, run));
     } catch (error) {
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call.getSource(), execution, error, { params });
         return await this.builtIn(500, execution, 'request.failed', {
           ...idsOf(ids),
           reason: 'parameters',

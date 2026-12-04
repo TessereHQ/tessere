@@ -96,9 +96,11 @@ To see how a piece of a script is read, run **Developer: Inspect Editor Tokens a
 
 ### Debugging
 
-Set breakpoints on a script's routes, the calls of its handlers, its responders, its workflows and its steps, and press F5 with the script open: the extension runs it with `tessere debug`, in a terminal of its own, and VS Code pauses each request at the breakpoints it reaches, while the service goes on answering the others. Step over, into a workflow, a sub-workflow or a step's connector call, and out of them; read what each definition sees, such as `request`, `params` and `state`, and the project's config; and evaluate expressions, written as between `{{ }}` in a script, in the Debug Console. Tick **Failures** in the Breakpoints view to pause where a failure is first reported. The values of the script's secrets show as `‹secret›`.
+Set breakpoints on a script's routes, the calls of its handlers, its responders, its workflows, its agents and its steps, and press F5 with the script open: the extension runs it with `tessere debug`, in a terminal of its own, and VS Code pauses each request at the breakpoints it reaches, while the service goes on answering the others. Step over, into a workflow, a sub-workflow, an agent's tools or a step's connector call, and out of them; read what each definition sees, such as `request`, `params` and `state`, and the project's config; and evaluate expressions, written as between `{{ }}` in a script, in the Debug Console. Edit a breakpoint to give it a condition, a hit count, or a message to log in place of pausing, with expressions between `{ }`, such as `Order {params.id}`. Tick **Failures** in the Breakpoints view to pause where a failure is first reported. The Debug Console shows the service's app log too, from `info`, or from the configuration's `logLevel`. The values of the script's secrets show as `‹secret›`, and those that a schema marks `sensitive` as `‹sensitive›`.
 
-It runs the `tessere` command that checks the script: the one `tessere.path` names, or the project's own, or the one on your `PATH`. To configure the launch, or to attach to a service that runs with `tessere debug` elsewhere, such as in a container, add a configuration of type `tessere` to `launch.json`:
+To debug tests, press F5 with a test file open, or run **Tessere: Debug Tests**, from the Command Palette, the editor's Run menu, or the menu of a test file or a folder in the Explorer: the extension runs them with `tessere test --debug`, one at a time, and pauses at the breakpoints of the tests, their mocks and the script. **Tessere: Debug Script** debugs the script open in the same way.
+
+It runs the `tessere` command that checks the script: the one `tessere.path` names, or the project's own, or the one on your `PATH`, or the image `tessere.image` names, as [the Docker script](../tessere/docker/tessere) runs it, on Linux and macOS. To configure the launch, or to attach to a service that runs with `tessere debug` elsewhere, such as in a container, add a configuration of type `tessere` to `launch.json`:
 
 ```json
 {
@@ -109,6 +111,14 @@ It runs the `tessere` command that checks the script: the one `tessere.path` nam
       "name": "Debug the shop",
       "script": "${workspaceFolder}/index.tess",
       "envFile": "${workspaceFolder}/.env.debug"
+    },
+    {
+      "type": "tessere",
+      "request": "launch",
+      "name": "Debug the quotes' tests",
+      "test": "${workspaceFolder}/quote.test.tess",
+      "only": ["quotes-a-parcel"],
+      "logLevel": "debug"
     },
     {
       "type": "tessere",

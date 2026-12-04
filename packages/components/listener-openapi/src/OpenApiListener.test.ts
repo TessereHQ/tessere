@@ -4,6 +4,7 @@ import type {
   ExecutionStarter,
   ExecutionValues,
   ExpressionContext,
+  IDebugger,
   IEventEmitter,
   ILogger,
   IResolver,
@@ -13,7 +14,7 @@ import type {
   WorkflowRequest,
 } from '@tessere/core';
 import { Handler, HttpResponder, WorkflowCall } from '@tessere/listener-http';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import type { CheckError } from '@tessere/listener-http';
 import { OpenApiListener } from './OpenApiListener';
 import type { OpenApiListenerConfig } from './OpenApiListener';
@@ -280,7 +281,12 @@ type Served = {
 function listenerOf(
   spec: unknown,
   routes: OpenApiRoute[],
-  options: { config?: Partial<OpenApiListenerConfig>; responders?: HttpResponder[]; telemetry?: ITelemetry } = {},
+  options: {
+    config?: Partial<OpenApiListenerConfig>;
+    responders?: HttpResponder[];
+    telemetry?: ITelemetry;
+    debug?: IDebugger;
+  } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -293,6 +299,7 @@ function listenerOf(
     events,
     undefined,
     options.telemetry,
+    options.debug,
   );
   listener.setRoutes(routes);
   listener.setResponders(options.responders);
@@ -307,6 +314,7 @@ async function serve(
     responders?: HttpResponder[];
     workflow?: (id: string, params: WorkflowRequest) => unknown;
     telemetry?: ITelemetry;
+    debug?: IDebugger;
   } = {},
 ): Promise<Served> {
   const { listener, logs, events } = listenerOf(spec, routes, options);
@@ -949,5 +957,48 @@ describe('telemetry (OBS-003)', () => {
         }) as unknown,
       }),
     ]);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+
+  it("reports the HTTP listener's points of each request, at the routes of the script, once the document's check accepts it", async () => {
+    const recording = new RecordingDebugger();
+    const routes = [
+      new OpenApiRoute(
+        'get-order',
+        'orders.get',
+        [handler({ responders: [responder({ body: () => ({ id: 7, status: 'open' }) })] })],
+        at(3),
+      ),
+    ];
+    const { url } = await serve(ordersSpec(), routes, { debug: recording.handle('OpenApiListener', 'orders-api') });
+    expect((await fetch(`${url}/orders/7`)).status).toBe(200);
+    // A request the check refuses has a reply only, which exposes the check's errors.
+    expect((await fetch(`${url}/orders/0`)).status).toBe(400);
+    // An operation the script doesn't implement is answered by the listener, at no place.
+    expect((await postOrder(url, ORDER)).status).toBe(501);
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Route(get-order)', source: at(3), threadName: 'GET /orders/7' },
+      { name: 'Route(get-order)', source: at(3), threadName: 'GET /orders/0' },
+      { name: 'Route(createOrder)', source: undefined, threadName: 'POST /orders' },
+    ]);
+    expect(recording.trace()).toEqual([
+      'event Route(get-order)',
+      'reply Route(get-order)',
+      'reply Route(get-order)',
+      'reply Route(createOrder)',
+    ]);
+    // The request as the handlers read it: by the document's names, converted.
+    const [event] = recording.named('event');
+    expect(event?.source).toEqual(at(3));
+    expect(event?.values).toMatchObject({ request: { params: { 'order-id': 7 }, operation: 'orders.get' } });
+    const [found, refused, unimplemented] = recording.named('reply');
+    expect(found?.values).toMatchObject({ response: { statusCode: 200 } });
+    expect(refused).toMatchObject({ source: at(3), values: { response: { statusCode: 400 } } });
+    expect(refused?.values.errors).toMatchObject([{ in: 'path', name: 'order-id' }]);
+    expect(unimplemented).toMatchObject({ source: undefined, values: { response: { statusCode: 501 } } });
   });
 });

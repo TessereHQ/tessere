@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 
 /**
  * The ids by which an error of the listener replaces one it gives a field
@@ -26,6 +26,8 @@ export type GraphqlErrorFormOptions = {
   readonly code?: string | undefined;
   /** Produces more of the error's `extensions`, an object. */
   readonly extensions?: IResolver | undefined;
+  /** Where it is written, which the reply it gives is at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /** The error a field is answered with: its message, and its `extensions`. */
@@ -63,6 +65,10 @@ export class GraphqlErrorForm {
 
   getId(): string | undefined {
     return this.options.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   /** Whether it answers whatever the field's values: it has no condition. */

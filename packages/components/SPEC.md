@@ -55,7 +55,7 @@ A component's debugging is specified with the rest of its design, never added af
 
 A component that reports no points says why, such as a sink, which takes no part in an execution. Only the `SPEC.md` of a placeholder, whose component isn't built yet, may leave its debugging to be specified.
 
-The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified", unless the check lists the component among its exemptions: those whose debugging was still to be specified when the check was added, and placeholders. A component that is built is never added to them.
+The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified", unless the check lists the component among its exemptions, which hold only placeholders, whose components aren't built yet. A component that is built is never added to them.
 
 ## Constructors
 

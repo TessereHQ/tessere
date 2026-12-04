@@ -165,7 +165,10 @@ export class ExecutionContextStore implements IExecutionContext {
       holder.values = Object.freeze({ ...holder.values, [name]: value });
     };
 
-    return this.storage.run({ holder, scope: {}, keyed: new Map() }, async () => {
+    // Only the keys that are carried into the executions started inside
+    // keep their values, such as the debug session's current frame.
+    const carried = new Map([...this.frame().keyed].filter(([key]) => key.carried));
+    return this.storage.run({ holder, scope: {}, keyed: carried }, async () => {
       const { session, error } = await mapSession(id, input.session, holder.values);
       set('session', session);
       const execution: Execution = {

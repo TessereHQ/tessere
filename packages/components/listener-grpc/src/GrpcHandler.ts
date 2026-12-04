@@ -1,4 +1,4 @@
-import type { ExpressionContext, IResolver } from '@tessere/core';
+import type { ExpressionContext, IResolver, SourceLocation } from '@tessere/core';
 import type { GrpcResponder } from './GrpcResponder';
 import type { AgentCall, WorkflowCall } from './WorkflowCall';
 
@@ -13,6 +13,8 @@ export type GrpcHandlerOptions = {
   readonly store?: IResolver | undefined;
   /** At least one, tried in order: the first whose condition holds answers. */
   readonly responders: readonly GrpcResponder[];
+  /** Where it is written, at which a failure of its store is reported to the debugger (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -42,6 +44,10 @@ export class GrpcHandler {
 
   getId(): string | undefined {
     return this.options.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   /** The workflow or agent it runs. Undefined for a handler that only responds. */

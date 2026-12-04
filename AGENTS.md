@@ -41,7 +41,7 @@ Run from the repository root. Each of these acts on every package, or only on th
 - `npm run format`: format every file with Prettier. Run it after editing, before `npm run lint`.
 - `npm run image [<package>]`: pack a distribution, by default `@tessere/tessere`, with the workspace packages it depends on, and build its Docker image from its `Dockerfile`. Options for `docker build` go after `--`.
 - `npm run vsix`: build the VS Code extension's `.vsix` (`scripts/vscode.mjs`): it bundles the extension's client and its language server with esbuild into `packages/vscode/out/`, writes the Standard Distribution's export beside them, and packages them with `@vscode/vsce`. `-- --out <file>` names the `.vsix`.
-- `npm run test:image`: build the Standard Distribution's image and check it, and the `docker/tessere` script that runs it (RT-001 to RT-004, RT-013, RT-017). Needs a Docker daemon and network access, which sandboxes usually don't have.
+- `npm run test:image`: build the Standard Distribution's image and check it, and the `docker/tessere` script that runs it (RT-001 to RT-004, RT-013, RT-017), with a debug session through it (DBG-007). Needs a Docker daemon and network access, which sandboxes usually don't have.
 - `node --import tsx <file>`: run a TypeScript file directly. Prefer this to the `tsx` CLI, which opens an IPC socket that sandboxes may block.
 
 Run the relevant checks for code changes using the selected Node version. Keep generated files and dependencies out of version control.

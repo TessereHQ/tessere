@@ -42,7 +42,7 @@ The service logs to stdout: the system log, about the service itself, and the ap
 
 Set `TESSERE_TELEMETRY` to `true` to record traces and metrics with OpenTelemetry, and export them over OTLP to where `OTEL_EXPORTER_OTLP_ENDPOINT` says, `http://localhost:4318` by default. OpenTelemetry's other variables configure it too, such as `OTEL_SERVICE_NAME`; the [User Guide](../../docs/user-guide.md#traces-and-metrics) has the details. It is off by default.
 
-To debug a script, with breakpoints on its routes and steps, run it with `tessere debug`, and attach VS Code to it with the Tessere extension, which can also launch it for you. The [User Guide](../../docs/user-guide.md#debugging) has the details.
+To debug a script, with breakpoints on its routes, workflows, agents and steps, run it with `tessere debug`, and attach VS Code to it with the Tessere extension, which can also launch it for you. `tessere test --debug` debugs its tests in the same way. The [User Guide](../../docs/user-guide.md#debugging) has the details.
 
 ```bash
 tessere debug --script ./index.tess

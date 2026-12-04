@@ -1,8 +1,11 @@
+import type { SourceLocation } from '@tessere/core';
 import type { GrpcHandler } from './GrpcHandler';
 
 /** What a `GrpcRoute` may be made without. */
 export type GrpcRouteOptions = {
   readonly description?: string | undefined;
+  /** Where it is written, which the debug points of the calls it takes are at (`$source`). */
+  readonly source?: SourceLocation | undefined;
 };
 
 /**
@@ -36,6 +39,10 @@ export class GrpcRoute {
 
   getDescription(): string | undefined {
     return this.options.description;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.options.source;
   }
 
   getHandlers(): readonly GrpcHandler[] {

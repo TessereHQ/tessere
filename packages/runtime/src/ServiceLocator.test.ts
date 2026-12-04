@@ -403,6 +403,45 @@ describe('ServiceLocator.instantiate gives $debug a handle in debug mode (FW-019
     expect(thing.args[0]).toBe(NOOP_DEBUGGER);
   });
 
+  it("gives a debugger that receives events, as a subscriber does, the service's events in debug mode (DBG-017)", async () => {
+    // A debugger with a debug console, which writes the app log there.
+    class Consoled extends RecordingDebugger {
+      readonly received: ComponentEvent[] = [];
+      receive(event: ComponentEvent): void {
+        this.received.push(event);
+      }
+    }
+    const session = new Consoled();
+    const logged: ComponentEvent[] = [];
+    const options = {
+      root: 'Emitting',
+      components: [{ name: 'test', manifest: { types: { Emitting: emitting } }, module: { Thing } }],
+      engines,
+      subscribers: [{ receive: (event: ComponentEvent) => logged.push(event) }],
+      debugger: session,
+    };
+    const emit = async (located: ServiceLocator) => {
+      const thing = (await located.instantiate('Emitting', {
+        id: 'a',
+        properties: { level: 'info', message: 'Noted' },
+      })) as Thing;
+      (thing.args[1] as IEventEmitter).emit('thing.happened', { n: 1 });
+    };
+    const debugged = new ServiceLocator(options);
+    debugged.debug();
+    debugged.debug();
+    await emit(debugged);
+    expect(session.received.map(({ name, component }) => `${name} of ${component ?? ''}`)).toEqual([
+      'thing.happened of a',
+    ]);
+    // The sinks get it as before.
+    expect(logged).toHaveLength(1);
+    // Outside debug mode, the debugger gets none.
+    await emit(new ServiceLocator(options));
+    expect(session.received).toHaveLength(1);
+    expect(logged).toHaveLength(2);
+  });
+
   it("gives the no-op in a distribution without a debugger, and can't debug", async () => {
     const located = new ServiceLocator({ root: 'Debugged', components: [component], engines });
     const thing = (await located.instantiate('Debugged', { properties: {} })) as Thing;

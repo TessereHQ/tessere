@@ -1,6 +1,7 @@
 import type {
   Config,
   Execution,
+  IDebugger,
   IEventEmitter,
   IHistogram,
   IInjectable,
@@ -14,7 +15,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
   AmqpConnectionOptions,
   AmqpConnectionSettings,
@@ -28,6 +29,7 @@ import type { AmqpRoute, MessageAction } from './AmqpRoute';
 import { createConsumer } from './Client';
 import { injectedMessage, readMessage } from './Message';
 import { Work } from './Work';
+import type { WorkflowCall } from './WorkflowCall';
 
 /** An `AmqpListener`'s `Config`. */
 export type AmqpListenerConfig = Config &
@@ -49,6 +51,14 @@ export type AmqpListenerOptions = {
   readonly session?: IResolver | undefined;
   /** A consumer span for each message it handles, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /**
+   * Its debugger handle, `$debug`: in debug mode, each message a route takes
+   * is a frame, at the route, with a point at the message, at each attempt
+   * of its call, and at a failure of the script, or of the message, before
+   * the listener retries or rejects it because of it (DBG-011). Undefined to
+   * report nothing.
+   */
+  readonly debug?: IDebugger | undefined;
 };
 
 /** The events an AMQP listener emits. */
@@ -104,6 +114,16 @@ function messageOf(error: unknown): string {
 }
 
 // Milliseconds since `start`, to a tenth.
+// What the debug points of a message expose of its execution (EXC-002): its
+// values, without the project's config, which the debugger shows beside them.
+function executionValues(execution: Execution): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
+
+// Why a message is rejected: the reason and the problems its event gives, and
+// the error, which its debug point reports.
+type Rejection = { readonly reason: string; readonly problems: unknown[]; readonly error: unknown };
+
 function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
 }
@@ -143,6 +163,7 @@ export class AmqpListener implements IListener, IInjectable {
   private readonly connection: AmqpConnectionOptions;
   private readonly enabled: boolean;
   private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
   private readonly durations: IHistogram;
   private routes: AmqpRoute[] = [];
   // The routes of each address, in the order the script gives them.
@@ -183,6 +204,7 @@ export class AmqpListener implements IListener, IInjectable {
     }
     this.enabled = options.enabled ?? true;
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
     this.durations = this.telemetry.histogram('messaging.process.duration', {
       description: 'How long handling a message of an AMQP broker takes',
       duration: true,
@@ -396,8 +418,8 @@ export class AmqpListener implements IListener, IInjectable {
       // A message whose body can't be read is rejected by the first route of
       // its address: no condition can choose another for it.
       let route = first;
-      let rejection: { reason: string; problems: unknown[] } | undefined =
-        problem === undefined ? undefined : { reason: 'format', problems: [problem] };
+      let rejection: Rejection | undefined =
+        problem === undefined ? undefined : { reason: 'format', problems: [problem], error: new Error(problem) };
       if (rejection === undefined) {
         const taken = await this.match(routes, execution);
         if (taken === undefined) {
@@ -432,12 +454,34 @@ export class AmqpListener implements IListener, IInjectable {
           })
         : NOOP_SPAN;
       const start = performance.now();
+      // A message a route takes is a debug frame of its own, at the route,
+      // the first of its execution, on a thread named after the message,
+      // from a point that exposes it (DBG-011).
+      const source = route.getSource();
+      const frame = {
+        name: debugName('Route', route.getId()),
+        thread: message.messageId === null ? message.address : `${message.address} ${message.messageId}`,
+        source,
+      };
       let decision: Decision;
       try {
         decision = await span.run(() =>
-          rejection === undefined
-            ? this.run(context, execution, route, message, fields, mode, span)
-            : this.reject(route, fields, rejection.reason, rejection.problems, span),
+          this.debug.frame(frame, async () => {
+            if (this.debug.enabled) {
+              await this.debug.point({ name: 'event', source, values: { message: value } });
+              if (rejection !== undefined) {
+                await this.debug.point({
+                  name: 'failure',
+                  source,
+                  values: executionValues(execution),
+                  error: rejection.error,
+                });
+              }
+            }
+            return rejection === undefined
+              ? this.run(context, execution, route, message, fields, mode, span)
+              : this.reject(route, fields, rejection.reason, rejection.problems, span);
+          }),
         );
       } catch (error) {
         span.fail(error);
@@ -471,14 +515,14 @@ export class AmqpListener implements IListener, IInjectable {
   private async match(
     routes: readonly AmqpRoute[],
     execution: Execution,
-  ): Promise<{ route: AmqpRoute; rejection?: { reason: string; problems: unknown[] } } | undefined> {
+  ): Promise<{ route: AmqpRoute; rejection?: Rejection } | undefined> {
     for (const route of routes) {
       try {
         if (await route.takes(execution.values())) {
           return { route };
         }
       } catch (error) {
-        return { route, rejection: { reason: 'condition', problems: [messageOf(error)] } };
+        return { route, rejection: { reason: 'condition', problems: [messageOf(error)], error } };
       }
     }
     return undefined;
@@ -503,15 +547,27 @@ export class AmqpListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      await this.failed(call, execution, error);
       return this.reject(route, called, 'mapping', [messageOf(error)], span);
     }
     const start = performance.now();
     for (let attempt = mode.attempt; ; attempt += 1) {
+      // The call's point, once its parameters are mapped, at each attempt
+      // (DBG-011). The run of what it calls has a frame of its own.
+      if (this.debug.enabled) {
+        await this.debug.point({
+          name: 'call',
+          source: call.getSource(),
+          values: { ...executionValues(execution), params },
+          ...(attempt === 1 ? {} : { note: `attempt ${String(attempt)}` }),
+        });
+      }
       let result: WorkflowResult;
       try {
         result = await context.workflowResolver(call.getWorkflowId(), params as WorkflowRequest);
       } catch (error) {
         if (error instanceof WorkflowParamsError) {
+          await this.failed(call, execution, error, { params });
           return this.reject(route, called, 'parameters', [...error.problems], span);
         }
         const next = route.afterFailure(attempt);
@@ -560,6 +616,26 @@ export class AmqpListener implements IListener, IInjectable {
 
   // A message that can't be handled as it is, and would fail the same way
   // again: rejected, for the broker to dead-letter, or skipped.
+  // Reports a failure of the script's at a call, before the message is
+  // rejected because of it: its parameters can't be mapped, or what it calls
+  // rejects them (DBG-011). A failure of the workflow or agent is its own to
+  // report.
+  private async failed(
+    call: WorkflowCall,
+    execution: Execution,
+    error: unknown,
+    values: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'failure',
+        source: call.getSource(),
+        values: { ...executionValues(execution), ...values },
+        error,
+      });
+    }
+  }
+
   private reject(
     route: AmqpRoute,
     fields: Readonly<Record<string, unknown>>,

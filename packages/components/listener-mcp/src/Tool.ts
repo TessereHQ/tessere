@@ -1,5 +1,6 @@
-import type { ExpressionContext, IResolver, IWorkflow, ProgressOptions } from '@tessere/core';
-import { toJsonSchema, withoutProperties } from '@tessere/schema';
+import type { ExpressionContext, IResolver, IWorkflow, ProgressOptions, SourceLocation } from '@tessere/core';
+import { SENSITIVE_MASK } from '@tessere/core';
+import { redact, toJsonSchema, withoutProperties } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -30,6 +31,8 @@ export class McpTool {
    *   `request` and `session`. Undefined for none.
    * @param progress What a client that asks for progress is told of the
    *   run. Undefined for nothing.
+   * @param source Where the tool is written, which the debug points of its
+   *   calls are at (`$source`).
    */
   constructor(
     private readonly id: string,
@@ -37,10 +40,44 @@ export class McpTool {
     private readonly description: string | undefined,
     private readonly params: IResolver | undefined,
     private readonly progress?: ProgressOptions,
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  /**
+   * The name of its debug frames (DBG-011): its type as the script writes it,
+   * `Workflow` or `Agent`, as what it calls names itself, with its id.
+   */
+  getDebugType(): string {
+    const named = (this.target as Partial<{ getType(): string }>).getType;
+    return typeof named === 'function' ? named.call(this.target) : 'Workflow';
+  }
+
+  /**
+   * A client's arguments, and the parameters they give, as the tool's debug
+   * points show them: masked where the target's `Params` mark them
+   * `sensitive` (WF-024).
+   */
+  shownCall(args: Readonly<Record<string, unknown>>, params?: { readonly value: unknown }): Record<string, unknown> {
+    const schema = this.target.getSignature().params;
+    const shown = this.isWrapped()
+      ? { ...args, value: redact(schema, args.value, { mask: SENSITIVE_MASK }) }
+      : redact(schema, args, { mask: SENSITIVE_MASK });
+    return params === undefined
+      ? { arguments: shown }
+      : { arguments: shown, params: redact(schema, params.value, { mask: SENSITIVE_MASK }) };
+  }
+
+  /** The target's result, as the tool's debug point shows it: masked where its `Result` marks it `sensitive`. */
+  shownResult(result: unknown): unknown {
+    return redact(this.target.getSignature().result, result, { mask: SENSITIVE_MASK });
   }
 
   /** What a client that asks for progress is told. Undefined for nothing. */

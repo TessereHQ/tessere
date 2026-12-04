@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import type {
   ExecutionStarter,
   ExecutionValues,
+  IDebugger,
   IEventEmitter,
   ILogger,
   IResolver,
@@ -11,7 +12,7 @@ import type {
   WorkflowRequest,
   WorkflowResolver,
 } from '@tessere/core';
-import { RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
+import { RecordingDebugger, RecordingTelemetry, WorkflowParamsError } from '@tessere/core';
 import { Schedule } from './Schedule';
 import type { Overlap } from './Schedule';
 import { ScheduleListener } from './ScheduleListener';
@@ -137,7 +138,13 @@ const listeners: ScheduleListener[] = [];
 
 function listenerOf(
   schedules: Schedule[],
-  options: { enabled?: boolean; config?: ScheduleListenerConfig; session?: IResolver; telemetry?: ITelemetry } = {},
+  options: {
+    enabled?: boolean;
+    config?: ScheduleListenerConfig;
+    session?: IResolver;
+    telemetry?: ITelemetry;
+    debug?: IDebugger;
+  } = {},
 ) {
   const logs = new Logs();
   const events = new Events();
@@ -150,6 +157,7 @@ function listenerOf(
     logs,
     events,
     options.telemetry,
+    options.debug,
   );
   listener.setSchedules(schedules);
   listeners.push(listener);
@@ -759,5 +767,89 @@ describe('telemetry (OBS-003, OBS-004)', () => {
     jest.setSystemTime(new Date('2026-11-22T04:30:00.000Z'));
     await jest.advanceTimersByTimeAsync(30_000);
     expect(telemetry.measurements).toEqual([]);
+  });
+});
+
+describe('debug points (DBG-011)', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  const time = { schedule: 'daily', time: '2026-11-24T07:00:00Z' };
+
+  function debugged(recording: RecordingDebugger, params?: IResolver) {
+    const schedule = new Schedule(
+      'daily',
+      undefined,
+      '0 7 * * *',
+      undefined,
+      undefined,
+      undefined,
+      new WorkflowCall('send-report', params, at(4)),
+      undefined,
+      at(3),
+    );
+    return listenerOf([schedule], { debug: recording.handle('ScheduleListener', 'jobs') }).listener;
+  }
+
+  it('runs each time a schedule runs in a frame at the schedule, with a point at the time and at its call', async () => {
+    const recording = new RecordingDebugger();
+    const listener = debugged(recording, fromSchedule);
+    expect(await listener.inject(contextOf(resolverOf().resolve), time)).toEqual({
+      outcome: 'completed',
+      result: 'done',
+    });
+
+    expect(recording.frames).toMatchObject([
+      { name: 'Schedule(daily)', source: at(3), parent: undefined, threadName: 'daily 2026-11-24T07:00:00.000Z' },
+    ]);
+    const schedule = {
+      id: 'daily',
+      cron: '0 7 * * *',
+      timezone: 'UTC',
+      time: '2026-11-24T07:00:00.000Z',
+      date: '2026-11-24',
+    };
+    expect(recording.points.map(({ name, source, values }) => ({ name, source, values }))).toEqual([
+      { name: 'event', source: at(3), values: { schedule } },
+      {
+        name: 'call',
+        source: at(4),
+        values: { schedule, session: { id: 's1' }, params: { time: '2026-11-24T07:00:00.000Z', day: '2026-11-24' } },
+      },
+    ]);
+  });
+
+  it('reports a failure at the call whose parameters can not be mapped, or are rejected', async () => {
+    const recording = new RecordingDebugger();
+    const unmapped = new Error('No such name');
+    await debugged(recording, { resolve: () => Promise.reject(unmapped) }).inject(
+      contextOf(resolverOf().resolve),
+      time,
+    );
+    const rejected = new WorkflowParamsError('send-report', []);
+    await debugged(recording, fromSchedule).inject(contextOf(resolverOf(() => Promise.reject(rejected)).resolve), time);
+    // A workflow that fails reports its own failure.
+    await debugged(recording, fromSchedule).inject(
+      contextOf(resolverOf(() => Promise.reject(new Error('Down'))).resolve),
+      time,
+    );
+
+    expect(recording.trace()).toEqual([
+      'event Schedule(daily)',
+      'failure Schedule(daily)',
+      'event Schedule(daily)',
+      'call Schedule(daily)',
+      'failure Schedule(daily)',
+      'event Schedule(daily)',
+      'call Schedule(daily)',
+    ]);
+    const [mapping, rejection] = recording.named('failure');
+    expect(mapping).toMatchObject({ source: at(4), error: unmapped });
+    expect(rejection).toMatchObject({ source: at(4), error: rejected });
+    expect(rejection?.values).toMatchObject({ params: { day: '2026-11-24' } });
+  });
+
+  it('reports nothing while debugging is off', async () => {
+    const recording = new RecordingDebugger(false);
+    await debugged(recording, fromSchedule).inject(contextOf(resolverOf().resolve), time);
+    expect(recording.points).toEqual([]);
   });
 });

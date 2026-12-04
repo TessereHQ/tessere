@@ -8,12 +8,12 @@ The design is in [the proposal](../../../docs/proposals/filesystem.md), a draft.
 
 The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
 
-| Script type                           | Export               | Kind       | Constructed as                                                                                                         |
-| ------------------------------------- | -------------------- | ---------- | ---------------------------------------------------------------------------------------------------------------------- |
-| `FilesystemListener`                  | `FilesystemListener` | `listener` | `(id, description, enabled, Config, Session, @Logger, $events)`, then `setWatchers(Watchers)`                          |
-| `FilesystemListener/Watcher`          | `Watcher`            | `route`    | `(id, description, paths, ignore, on, existing, enabled, Workflow, Agent)`, with exactly one of `Workflow` and `Agent` |
-| `FilesystemListener/Watcher/Workflow` | `WorkflowCall`       | `call`     | `(id, params)`, with the id of the workflow it calls (DSL-107)                                                         |
-| `FilesystemListener/Watcher/Agent`    | `AgentCall`          | `call`     | `(id, params)`, with the id of the agent it calls (DSL-107)                                                            |
+| Script type                           | Export               | Kind       | Constructed as                                                                                                                  |
+| ------------------------------------- | -------------------- | ---------- | ------------------------------------------------------------------------------------------------------------------------------- |
+| `FilesystemListener`                  | `FilesystemListener` | `listener` | `(id, description, enabled, Config, Session, @Logger, $events, $telemetry, $debug)`, then `setWatchers(Watchers)`               |
+| `FilesystemListener/Watcher`          | `Watcher`            | `route`    | `(id, description, paths, ignore, on, existing, enabled, Workflow, Agent, $source)`, with exactly one of `Workflow` and `Agent` |
+| `FilesystemListener/Watcher/Workflow` | `WorkflowCall`       | `call`     | `(id, params, $source)`, with the id of the workflow it calls (DSL-107)                                                         |
+| `FilesystemListener/Watcher/Agent`    | `AgentCall`          | `call`     | `(id, params, $source)`, with the id of the agent it calls (DSL-107)                                                            |
 
 The listener's `enabled` and `Config` hold `root`, which is required, `createRoot` (false), `settle` (2000 milliseconds), `poll` (0), `concurrency` (4) and `drainTimeout` (10000 milliseconds). These, and a watcher's `enabled`, are expressions evaluated at instantiation. `Session` and `params` are run-time values, each one `IResolver` (CORE-037). `Session` has `file` in scope, and a watcher's call `file` and `session`, with `config` in both (DSL-092).
 
@@ -42,7 +42,17 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011): each change a watcher handles is the listener's debug point, before the workflow starts, exposing `file` and the mapped parameters.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each change a watcher handles is a frame of its own, `Watcher(id)`, at the watcher, the first of its execution, whose thread is named after the change, as `created inbox/order-7.json`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the watcher's.
+
+| Point     | At                                                                                                 | Exposes                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `event`   | The watcher that handles a change, before anything of the script runs for it                       | `file`                                                                             |
+| `call`    | The watcher's `Workflow` or `Agent`, once its parameters are mapped, before it starts              | What the call's expressions read, `file` and `session`, and its `params`           |
+| `failure` | The call, when its parameters can't be mapped, or what it calls rejects them, before the run fails | What the call's expressions read, the `params` that were rejected, and the `error` |
+
+- **Breakpoints** go on watchers and their calls (`BREAKPOINT_KINDS`), whose types take `$source`. A breakpoint on a watcher pauses at each change it handles.
+- **No reply.** Nothing waits for a run, so the listener has no reply point. A failure of the workflow or agent is its own to report.
+- **While a change is paused,** the listener goes on seeing changes and running them, up to its `concurrency`: a paused run holds one of its places, so as many paused runs as its `concurrency` hold the changes after them until one goes on. A file changed again while its run is paused is handled once that run ends, as at any time.
 
 ## Telemetry
 
@@ -53,6 +63,6 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 ## Status
 
-Implemented as above. The listener, `Watcher` and `Queue` are tested with a stand-in file watcher and stand-in executions. `FileWatcher` is tested with chokidar on real directories: files there when it starts, created, changed and deleted, renamed into place, written in parts, links to files and directories outside the root, a directory that appears later, one file, and polling; and with a stand-in for chokidar, which sends it the changes of a file seen again as it was, and of one deleted and created again, and none for the changes it finds when it looks once more, after starting and after a directory appears, or for a watched path that appeared, which it then watches afresh. The tests with chokidar don't look once more, so that they test the notifications. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Not yet done: coordination between the instances of a service, catching up on changes made while it was stopped, a root for each watcher, changes to directories, checking patterns when the script is validated, and debug points; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions).
+Implemented as above. The listener, `Watcher` and `Queue` are tested with a stand-in file watcher and stand-in executions. `FileWatcher` is tested with chokidar on real directories: files there when it starts, created, changed and deleted, renamed into place, written in parts, links to files and directories outside the root, a directory that appears later, one file, and polling; and with a stand-in for chokidar, which sends it the changes of a file seen again as it was, and of one deleted and created again, and none for the changes it finds when it looks once more, after starting and after a directory appears, or for a watched path that appeared, which it then watches afresh. The tests with chokidar don't look once more, so that they test the notifications. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Debugging works as section 3 describes, tested with Core's `RecordingDebugger`. Not yet done: coordination between the instances of a service, catching up on changes made while it was stopped, a root for each watcher, changes to directories, and checking patterns when the script is validated; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions).
 
 `FilesystemListener` implements `IInjectable`: `inject` handles one change, which the first watcher that handles it runs, without the queue, without being started and without looking at the files, and gives the watcher and the run's outcome, or nothing for a change no watcher handles. Its root is opened when it starts, rather than when it is built, so that building it touches nothing (CORE-048).

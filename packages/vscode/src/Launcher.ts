@@ -11,6 +11,14 @@ import type { Started } from './Process';
 /** How long the command may take to build the service and listen. */
 export const LISTEN_TIMEOUT = 120_000;
 
+/**
+ * How long a connection to a port that Docker publishes must stay open for
+ * the session to count as listening: Docker accepts a connection to it
+ * before the session in the container listens, and closes it once it finds
+ * nothing behind it.
+ */
+export const PUBLISHED_SETTLE = 500;
+
 // The most of what the command wrote that an error repeats.
 const KEPT = 4_000;
 
@@ -24,6 +32,14 @@ export type LaunchOptions = {
   readonly output: (text: string) => void;
   /** Milliseconds to wait for the session to listen. `LISTEN_TIMEOUT` if not given. */
   readonly timeout?: number;
+  /**
+   * Milliseconds that a connection must stay open for the session to count
+   * as listening, as for a port that Docker publishes (`PUBLISHED_SETTLE`).
+   * None if not given: the port accepting a connection is enough.
+   */
+  readonly settle?: number;
+  /** The command, as what the launch says names it: `tessere debug` if not given. */
+  readonly title?: string;
 };
 
 /** A command that a launch runs. */
@@ -36,18 +52,34 @@ export type Launched = {
   stop(): void;
 };
 
-// Whether a port accepts a connection, which is closed at once: a debug
-// session takes a connection as its debugger only once it asks something.
-function accepts(host: string, port: number): Promise<boolean> {
+// Whether a port accepts a connection, and keeps it open for `settle`
+// milliseconds, after which it is closed: a debug session takes a connection
+// as its debugger only once it asks something.
+function accepts(host: string, port: number, settle: number): Promise<boolean> {
   return new Promise((resolve) => {
     const socket = connect(port, host);
-    socket.once('connect', () => {
+    let timer: NodeJS.Timeout | undefined;
+    const done = (accepted: boolean): void => {
+      clearTimeout(timer);
       socket.destroy();
-      resolve(true);
+      resolve(accepted);
+    };
+    socket.once('connect', () => {
+      if (settle <= 0) {
+        done(true);
+        return;
+      }
+      // What comes is read and dropped, so that a close is seen.
+      socket.resume();
+      timer = setTimeout(() => {
+        done(true);
+      }, settle);
     });
     socket.once('error', () => {
-      socket.destroy();
-      resolve(false);
+      done(false);
+    });
+    socket.once('close', () => {
+      done(false);
     });
   });
 }
@@ -65,10 +97,12 @@ export class LaunchOutput {
   /**
    * @param show Shows text in the terminal, once it is open.
    * @param stop Stops the command.
+   * @param title The command, as the terminal names it when it ends.
    */
   constructor(
     private readonly show: (text: string) => void,
     private readonly stop: () => void,
+    private readonly title = 'tessere debug',
   ) {}
 
   /** Whether the command has ended. */
@@ -105,7 +139,7 @@ export class LaunchOutput {
   end(code: number | null): void {
     this.finished = true;
     this.write(
-      `\n${code === null ? 'tessere debug was stopped' : `tessere debug ended with exit code ${String(code)}`}\n`,
+      `\n${code === null ? `${this.title} was stopped` : `${this.title} ended with exit code ${String(code)}`}\n`,
     );
   }
 }
@@ -129,6 +163,7 @@ export async function stopAfter(launched: Launched, grace: number): Promise<void
 
 /** Runs `command` with `args`, and waits for the debug session it starts. */
 export function launch(command: string, args: readonly string[], options: LaunchOptions): Launched {
+  const title = options.title ?? 'tessere debug';
   let written = '';
   const write = (chunk: string): void => {
     written = (written + chunk).slice(-KEPT);
@@ -167,15 +202,15 @@ export function launch(command: string, args: readonly string[], options: Launch
         const code = await ended;
         const output = written.trim();
         throw new Error(
-          `tessere debug ended before its debug session listened${code === null ? '' : `, with exit code ${String(code)}`}${output === '' ? '' : `: ${output}`}`,
+          `${title} ended before its debug session listened${code === null ? '' : `, with exit code ${String(code)}`}${output === '' ? '' : `: ${output}`}`,
         );
       }
-      if (await accepts(options.host, options.port)) {
+      if (await accepts(options.host, options.port, options.settle ?? 0)) {
         return;
       }
       if (Date.now() > deadline) {
         throw new Error(
-          `tessere debug didn't listen on ${options.host}:${String(options.port)} within ${String(Math.round((options.timeout ?? LISTEN_TIMEOUT) / 1000))} seconds`,
+          `${title} didn't listen on ${options.host}:${String(options.port)} within ${String(Math.round((options.timeout ?? LISTEN_TIMEOUT) / 1000))} seconds`,
         );
       }
       await Promise.race([ended, new Promise((resolve) => setTimeout(resolve, 100))]);

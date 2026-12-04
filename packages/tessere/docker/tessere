@@ -27,7 +27,9 @@
 #                        host's databases on localhost. Where host networking
 #                        isn't available, as on Docker Desktop without it
 #                        turned on, set it to bridge, and publish the ports in
-#                        TESSERE_DOCKER_OPTS.
+#                        TESSERE_DOCKER_OPTS. The debug port of `debug` and
+#                        `test --debug` is published to the host's loopback
+#                        then, as below.
 #   TESSERE_DOCKER_OPTS  More options for docker run, separated by spaces,
 #                        such as "-v /srv/data:/srv/data -p 8080:8080".
 #
@@ -39,6 +41,16 @@
 # for the host's Node.js, the LD_* variables of its libraries, and the three
 # above, which are for this script. To pass one on all the same, such as
 # NODE_OPTIONS, add -e NAME to TESSERE_DOCKER_OPTS.
+#
+# `tessere debug` and `tessere test --debug` listen for a debugger on the
+# port --debug-port gives, 4711 by default. On the host's network, a
+# debugger on the host reaches it as it would an installed tessere's. On a
+# network of the container's own, the script publishes the port to the host's
+# loopback only, 127.0.0.1, and has the session listen on the container's
+# own addresses, --debug-host 0.0.0.0, unless the command gives a
+# --debug-host itself. tessere warns of that address, since anything on the
+# container's network can reach it: set TESSERE_DEBUG_TOKEN, which the
+# container gets with the rest of the environment, for a debugger to give.
 
 set -euo pipefail
 
@@ -116,6 +128,38 @@ if [ -n "${TESSERE_DOCKER_OPTS:-}" ]; then
   read -r -a extra <<<"$TESSERE_DOCKER_OPTS"
   if [ "${#extra[@]}" -gt 0 ]; then
     options+=("${extra[@]}")
+  fi
+fi
+
+# A debug session, on a network of the container's own: its port published to
+# the host's loopback, and the session listening on the container's addresses,
+# as the header says. The command is the first argument, and each option is
+# written apart from its value, as the tessere command reads them.
+if [ "$network" != host ] && [ "$#" -gt 0 ]; then
+  debugging=false
+  [ "$1" = debug ] && debugging=true
+  debug_port=4711
+  given_host=false
+  previous=""
+  for argument in "$@"; do
+    case "$previous" in
+      --debug-port) debug_port=$argument ;;
+    esac
+    case "$argument" in
+      --debug) [ "$1" = test ] && debugging=true ;;
+      --debug-host) given_host=true ;;
+    esac
+    previous=$argument
+  done
+  if [ "$debugging" = true ]; then
+    if ! [[ "$debug_port" =~ ^[0-9]+$ ]] || [ "$debug_port" -lt 1 ] || [ "$debug_port" -gt 65535 ]; then
+      echo "tessere: the debug port can't be published from the container: give --debug-port a port from 1 to 65535, or set TESSERE_NETWORK=host" >&2
+      exit 2
+    fi
+    options+=(--publish "127.0.0.1:$debug_port:$debug_port")
+    if [ "$given_host" = false ]; then
+      set -- "$@" --debug-host 0.0.0.0
+    fi
   fi
 fi
 

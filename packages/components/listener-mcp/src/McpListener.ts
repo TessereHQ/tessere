@@ -6,6 +6,7 @@ import type {
   Config,
   Execution,
   ExpressionContext,
+  IDebugger,
   IEventEmitter,
   IExecutionContext,
   IHistogram,
@@ -21,7 +22,16 @@ import type {
   TraceCarrier,
   WorkflowRequest,
 } from '@tessere/core';
-import { errorType, NOOP_SPAN, NOOP_TELEMETRY, PROGRESS, ProgressChannel, WorkflowParamsError } from '@tessere/core';
+import {
+  debugName,
+  errorType,
+  NOOP_DEBUGGER,
+  NOOP_SPAN,
+  NOOP_TELEMETRY,
+  PROGRESS,
+  ProgressChannel,
+  WorkflowParamsError,
+} from '@tessere/core';
 import { createMcpHandler, ProtocolError, ProtocolErrorCode, Server } from '@modelcontextprotocol/server';
 import type { CallToolResult, McpHttpHandler, Notification } from '@modelcontextprotocol/server';
 import { toNodeHandler } from '@modelcontextprotocol/node';
@@ -219,6 +229,10 @@ export class McpListener implements IListener, IInjectable {
    * @param telemetry The listener's `$telemetry`: a server span for each MCP
    *   request, which continues the trace its client sent, and the durations
    *   of requests (OBS-003, OBS-004). Undefined to record nothing.
+   * @param debug The listener's `$debug`: in debug mode, each call of a tool
+   *   is a frame, at the tool, with a point once its parameters are mapped,
+   *   one at its result, and one at a mapping that fails (DBG-011).
+   *   Undefined to report nothing.
    * @throws Error if `allowedHosts` or `allowedOrigins` names none, or an
    *   entry that is not a host name (LMCP-010).
    */
@@ -231,6 +245,7 @@ export class McpListener implements IListener, IInjectable {
     private readonly events: IEventEmitter<McpListenerEvent>,
     private readonly context?: IExecutionContext,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {
     this.durations = telemetry.histogram('mcp.server.operation.duration', {
       description: 'Duration of the MCP requests a server handles',
@@ -530,7 +545,9 @@ export class McpListener implements IListener, IInjectable {
   }
 
   // Calls one tool: its workflow or agent, through the runtime, with the
-  // client's arguments and the parameters the script binds.
+  // client's arguments and the parameters the script binds. Each call is a
+  // debug frame of its own, at the tool, on a thread named after it, and
+  // its result is the reply's point, before it is sent (DBG-011).
   private async call(
     tool: McpTool,
     args: Record<string, unknown>,
@@ -538,6 +555,35 @@ export class McpListener implements IListener, IInjectable {
     progress: { token: ProgressToken; notify: (notification: Notification) => Promise<void> } | undefined,
     span: ISpan,
   ): Promise<CallToolResult> {
+    const source = tool.getSource();
+    const frame = { name: debugName(tool.getDebugType(), tool.getId()), thread: `tools/call ${tool.getId()}`, source };
+    return this.debug.frame(frame, async () => {
+      const { result, shown } = await this.callTool(tool, args, context, progress, span);
+      if (this.debug.enabled) {
+        await this.debug.point({ name: 'reply', source, values: { ...this.executionValues(), response: shown } });
+      }
+      return result;
+    });
+  }
+
+  // What the debug points of a call expose of its execution (EXC-002): its
+  // values, without the project's config, which the debugger shows beside
+  // them.
+  private executionValues(): Record<string, unknown> {
+    const values = this.current.getStore()?.values() ?? {};
+    return Object.fromEntries(Object.entries(values).filter(([name]) => name !== 'config'));
+  }
+
+  // A tool's call, and its result as the reply's debug point shows it: the
+  // target's, masked where its Result marks it sensitive.
+  private async callTool(
+    tool: McpTool,
+    args: Record<string, unknown>,
+    context: ListenerContext,
+    progress: { token: ProgressToken; notify: (notification: Notification) => Promise<void> } | undefined,
+    span: ISpan,
+  ): Promise<{ result: CallToolResult; shown: CallToolResult }> {
+    const failed = (result: CallToolResult) => ({ result, shown: result });
     const start = performance.now();
     const name = tool.getId();
     const values = this.current.getStore()?.values() ?? { config: context.config };
@@ -545,11 +591,30 @@ export class McpListener implements IListener, IInjectable {
     try {
       params = tool.paramsFor(args, await tool.getBound(values));
     } catch (error) {
+      // A mapping of the script's that fails, or that gives no value for a
+      // parameter it binds (DBG-011).
+      if (this.debug.enabled) {
+        await this.debug.point({
+          name: 'failure',
+          source: tool.getSource(),
+          values: { ...this.executionValues(), ...tool.shownCall(args) },
+          error,
+        });
+      }
       this.events.emit('tool.rejected', { tool: name, reason: 'mapping', problems: [messageOf(error)] });
       if (span.isRecording()) {
         span.setAttributes({ 'tessere.outcome': 'rejected' });
       }
-      return errorOf('The arguments could not be mapped');
+      return failed(errorOf('The arguments could not be mapped'));
+    }
+    // The call's point, which is its event's too: the call takes the event
+    // (DBG-011). The run of what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: tool.getSource(),
+        values: { ...this.executionValues(), ...tool.shownCall(args, { value: params }) },
+      });
     }
     // A client that asks for progress, on a tool that sends it, is told of
     // the run's events as notifications.
@@ -575,7 +640,7 @@ export class McpListener implements IListener, IInjectable {
         : executions.withValue(PROGRESS, channel, run));
       await channel?.drained();
       this.events.emit('tool.completed', { tool: name, duration: since(start) });
-      return resultOf(result);
+      return { result: resultOf(result), shown: resultOf(this.debug.enabled ? tool.shownResult(result) : result) };
     } catch (error) {
       await channel?.drained();
       if (error instanceof WorkflowParamsError) {
@@ -583,14 +648,14 @@ export class McpListener implements IListener, IInjectable {
         if (span.isRecording()) {
           span.setAttributes({ 'tessere.outcome': 'rejected' });
         }
-        return errorOf('The arguments are not valid', error.problems);
+        return failed(errorOf('The arguments are not valid', error.problems));
       }
       this.events.emit('tool.failed', { tool: name, error: messageOf(error), duration: since(start) });
       span.fail(error);
       if (span.isRecording()) {
         span.setAttributes({ 'tessere.outcome': 'failed' });
       }
-      return errorOf('The tool failed');
+      return failed(errorOf('The tool failed'));
     }
   }
 }

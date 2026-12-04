@@ -1,5 +1,6 @@
-import { isInjectable } from '@tessere/core';
-import type { Config, IListener, IWorkflow, ListenerContext, WorkflowRequest } from '@tessere/core';
+import { isInjectable, SENSITIVE_MASK } from '@tessere/core';
+import type { Config, IListener, IWorkflow, ListenerContext, SourceLocation, WorkflowRequest } from '@tessere/core';
+import { redact } from '@tessere/schema';
 import type { StepRun, WorkflowRun } from '@tessere/workflow';
 import type { CallOutcome } from './Expect';
 import { errorValue } from './Values';
@@ -7,6 +8,34 @@ import { errorValue } from './Values';
 /** The call of a test: what it runs, as a listener would start it, and what that gave. */
 export interface ITestCall {
   run(context: ListenerContext): Promise<CallOutcome>;
+  /** Its place in the test file, which its debug point is at. */
+  getSource(): SourceLocation | undefined;
+  /**
+   * What its debug point exposes, before it runs: its `params`, masked where
+   * the schemas of what it runs mark them `sensitive` (WF-024), with the
+   * `step` and `state` of a step's call, or the `event` a listener is given.
+   */
+  debugValues(): Readonly<Record<string, unknown>>;
+  /**
+   * What it gave, as the debug points of the expectations expose it: the
+   * result masked as its `params` are.
+   */
+  shown(outcome: CallOutcome): CallOutcome;
+}
+
+// Params, masked where the Params of a workflow or an agent mark them
+// `sensitive` (WF-024).
+function maskedParams(target: IWorkflow, params: unknown): unknown {
+  return redact(target.getSignature().params, params, { mask: SENSITIVE_MASK });
+}
+
+// What a workflow or an agent gave, its result masked where its Result
+// marks it `sensitive` (WF-024).
+function maskedOutcome(target: IWorkflow, outcome: CallOutcome): CallOutcome {
+  if (outcome.result === undefined) {
+    return outcome;
+  }
+  return { ...outcome, result: redact(target.getSignature().result, outcome.result, { mask: SENSITIVE_MASK }) };
 }
 
 // A workflow that gives its state with how its run ended, as the standard
@@ -77,6 +106,7 @@ export class WorkflowCall implements ITestCall {
     private readonly params: WorkflowRequest | undefined,
     private readonly step?: string,
     private readonly state?: Readonly<Record<string, unknown>>,
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
@@ -85,6 +115,20 @@ export class WorkflowCall implements ITestCall {
 
   getStep(): string | undefined {
     return this.step;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  debugValues(): Readonly<Record<string, unknown>> {
+    const params = maskedParams(this.target, this.params);
+    return this.step === undefined ? { params } : { params, step: this.step, state: this.state ?? {} };
+  }
+
+  // A step's value has no schema of the workflow's to mask it by.
+  shown(outcome: CallOutcome): CallOutcome {
+    return this.step === undefined ? maskedOutcome(this.target, outcome) : outcome;
   }
 
   run(context: ListenerContext): Promise<CallOutcome> {
@@ -131,10 +175,23 @@ export class AgentCall implements ITestCall {
     private readonly id: string,
     private readonly target: IWorkflow,
     private readonly params: WorkflowRequest | undefined,
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  debugValues(): Readonly<Record<string, unknown>> {
+    return { params: maskedParams(this.target, this.params) };
+  }
+
+  shown(outcome: CallOutcome): CallOutcome {
+    return maskedOutcome(this.target, outcome);
   }
 
   run(context: ListenerContext): Promise<CallOutcome> {
@@ -153,10 +210,23 @@ export class ListenerCall implements ITestCall {
     private readonly id: string,
     private readonly target: IListener,
     private readonly event: unknown,
+    private readonly source?: SourceLocation,
   ) {}
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  debugValues(): Readonly<Record<string, unknown>> {
+    return { event: this.event };
+  }
+
+  shown(outcome: CallOutcome): CallOutcome {
+    return outcome;
   }
 
   async run(context: ListenerContext): Promise<CallOutcome> {

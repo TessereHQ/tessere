@@ -1,11 +1,22 @@
-import type { IExecutionContext, IResolver, LogLevelName, Schema, SchemaFormats, SourceLocation } from '@tessere/core';
+import type {
+  DebugFrame,
+  IDebugger,
+  IExecutionContext,
+  IResolver,
+  LogLevelName,
+  Schema,
+  SchemaFormats,
+  SourceLocation,
+} from '@tessere/core';
+import { debugName, NOOP_DEBUGGER } from '@tessere/core';
 import { toJsonSchema } from '@tessere/schema';
 import type { JsonSchema } from '@tessere/schema';
 import { AbstractStep, assertSchema } from '@tessere/workflow';
-import type { StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
+import type { IStepRunner, StepContext, StepOutcome, StepResultSpec } from '@tessere/workflow';
 import { checkStop, readAnswer, repairText } from './Answer';
+import { replyValue, requestValue } from './Debug';
 import { AgentError } from './Errors';
-import type { IModel, ModelMessage, ModelReply } from './Model';
+import type { IModel, ModelMessage, ModelReply, ModelRequest } from './Model';
 import { RUN_SIGNAL, TOKEN_BUDGET, tokensOf } from './Run';
 
 export const TYPE = 'PromptStep';
@@ -19,11 +30,17 @@ export const TYPE = 'PromptStep';
  * Inside an agent's run, such as in a workflow that is one of its tools, it
  * spends from the run's budget (AGT-012), and stops when the run does
  * (AGT-006).
+ *
+ * In debug mode, the model's calls run in a frame of their own, named after
+ * the model, at the step, with a point before each call, exposing the
+ * `request`, and one after it, exposing the `reply`, or the `error` of a call
+ * that failed, as a connector step's call has (AGT-030, DBG-011).
  */
 export class PromptStep extends AbstractStep {
   private readonly output: Schema | undefined;
   // The shape of the answer, as the model is asked for it.
   private readonly format: JsonSchema | undefined;
+  private frame: DebugFrame | undefined;
 
   /**
    * @param instructions The system prompt. Undefined for none.
@@ -57,31 +74,50 @@ export class PromptStep extends AbstractStep {
     this.format = result === undefined ? undefined : toJsonSchema(result.schema, formats);
   }
 
-  async run(context: StepContext): Promise<StepOutcome> {
+  /** @param runner Gives the workflow's debugger handle. Without one, the calls report nothing. */
+  async run(context: StepContext, runner?: IStepRunner): Promise<StepOutcome> {
+    const prompt = String(await this.prompt.resolve(context));
+    const debug = runner?.debug ?? NOOP_DEBUGGER;
+    this.frame ??= { name: debugName(this.model.getType?.() ?? 'Model', this.model.getId()), source: this.getSource() };
+    return debug.frame(this.frame, () => this.ask(prompt, debug));
+  }
+
+  private async ask(prompt: string, debug: IDebugger): Promise<StepOutcome> {
     const who = `step '${this.id}'`;
     const budget = this.execution?.get(TOKEN_BUDGET);
     const signal = this.execution?.get(RUN_SIGNAL);
-    const messages: ModelMessage[] = [{ role: 'user', text: String(await this.prompt.resolve(context)) }];
+    const messages: ModelMessage[] = [{ role: 'user', text: prompt }];
     for (let attempt = 1; ; attempt += 1) {
       if (budget !== undefined && budget.remaining() <= 0) {
         throw new AgentError('AGENT_BUDGET', `The token budget of the run around ${who} is used up`);
       }
+      const request: ModelRequest = {
+        instructions: this.instructions ?? '',
+        messages,
+        tools: [],
+        output: this.format,
+        signal,
+      };
+      if (debug.enabled) {
+        await debug.point({ name: 'call', values: { request: requestValue(request) } });
+      }
       let reply: ModelReply;
       try {
-        reply = await this.model.generate({
-          instructions: this.instructions ?? '',
-          messages,
-          tools: [],
-          output: this.format,
-          signal,
-        });
+        reply = await this.model.generate(request);
       } catch (error) {
-        if (signal?.aborted === true) {
-          throw new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since the run around it ended`, {
-            cause: error,
-          });
+        const failure =
+          signal?.aborted === true
+            ? new AgentError('AGENT_CANCELLED', `The ${who} was cancelled, since the run around it ended`, {
+                cause: error,
+              })
+            : error;
+        if (debug.enabled) {
+          await debug.point({ name: 'reply', values: {}, error: failure });
         }
-        throw error;
+        throw failure;
+      }
+      if (debug.enabled) {
+        await debug.point({ name: 'reply', values: { reply: replyValue(reply) } });
       }
       budget?.spend(tokensOf(reply.usage));
       checkStop(reply, who);

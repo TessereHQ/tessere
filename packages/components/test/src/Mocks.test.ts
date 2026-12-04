@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import type { ExpressionContext, IExecutionContext, IResolver, IWorkflow, Schema, SourceLocation } from '@tessere/core';
+import { RecordingDebugger, SENSITIVE_MASK } from '@tessere/core';
 import type { ModelRequest } from '@tessere/agent';
 import type { ManifestType } from '@tessere/manifest';
 import {
@@ -475,6 +476,113 @@ describe('ModelMock', () => {
     await mock.generate(request);
     expect(mock.verify()).toEqual([
       { message: 'The model @claude was asked 2 times, so 1 reply of its mock went unused', source: undefined },
+    ]);
+  });
+});
+
+describe('mocks in debug mode', () => {
+  const at = (line: number): SourceLocation => ({ ...source, line });
+  const request: ModelRequest = { instructions: 'Answer', messages: [{ role: 'user', text: 'Hi' }], tools: [] };
+
+  it("report when a connector's mock is asked, at the mock, and when it answers, at the call that answers", async () => {
+    const recording = new RecordingDebugger();
+    const debug = recording.handle('TestSuite/Mocks/Connector', 'api');
+    const mock = new ConnectorMock(
+      'api',
+      [],
+      [
+        new ConnectorCall('fetch', undefined, { method: 'GET' }, undefined, ok, undefined, at(5)),
+        new ConnectorCall('broken', undefined, { method: 'PUT' }, undefined, undefined, { message: 'Down' }, at(8)),
+      ],
+      contextOf(),
+      at(4),
+      debug,
+    );
+    await mock.do({ method: 'GET' });
+    await expect(mock.do({ method: 'PUT' })).rejects.toThrow(MockedError);
+    await expect(mock.do({ method: 'DELETE' })).rejects.toThrow(MockError);
+    expect(
+      recording.points.map(({ name, source: place, values, error }) => [name, place?.line, values, error]),
+    ).toEqual([
+      ['mock', 4, { request: { method: 'GET' } }, undefined],
+      ['answer', 5, { request: { method: 'GET' }, answer: { status: 200 } }, undefined],
+      ['mock', 4, { request: { method: 'PUT' } }, undefined],
+      // The error a call gives is its answer, where a breakpoint pauses.
+      ['answer', 8, { request: { method: 'PUT' }, error: { message: 'Down', name: 'MockedError' } }, undefined],
+      ['mock', 4, { request: { method: 'DELETE' } }, undefined],
+      // A call nothing answers is a failure, at the mock.
+      ['answer', 4, { request: { method: 'DELETE' } }, expect.any(MockError)],
+    ]);
+  });
+
+  it("report a workflow's mock with what its schemas mark sensitive masked", async () => {
+    const recording = new RecordingDebugger();
+    const secretive: IWorkflow = {
+      getId: () => 'pay',
+      getDescription: () => undefined,
+      getSignature: () => ({
+        id: 'pay',
+        params: { type: 'object', properties: [{ name: 'card', schema: { type: 'string', sensitive: true } }] },
+        result: { type: 'object', properties: [{ name: 'token', schema: { type: 'string', sensitive: true } }] },
+      }),
+      run: () => Promise.reject(new Error('The real one ran')),
+    };
+    const mock = new WorkflowMock(
+      'pay',
+      secretive,
+      [
+        new WorkflowMockCall(
+          undefined,
+          undefined,
+          undefined,
+          undefined,
+          resolver(() => ({ token: 't' })),
+          undefined,
+          at(6),
+        ),
+      ],
+      contextOf(),
+      at(5),
+      recording.handle('TestSuite/Mocks/Workflow', 'pay'),
+    );
+    expect(await mock.run({ card: '4242' }, {})).toEqual({ token: 't' });
+    expect(recording.points.map(({ name, source: place, values }) => [name, place?.line, values])).toEqual([
+      ['mock', 5, { params: { card: SENSITIVE_MASK } }],
+      ['answer', 6, { params: { card: SENSITIVE_MASK }, answer: { token: SENSITIVE_MASK } }],
+    ]);
+  });
+
+  it("report a model's mock when it is asked and when it replies, at the reply", async () => {
+    const recording = new RecordingDebugger();
+    const mock = new ModelMock(
+      'claude',
+      [new ModelMockReply('hi', undefined, 'Hello', undefined, undefined, undefined, undefined, at(9))],
+      undefined,
+      at(8),
+      recording.handle('TestSuite/Mocks/Model', 'claude'),
+    );
+    await mock.generate(request);
+    await expect(mock.generate(request)).rejects.toThrow(MockError);
+    const asked = { request: { instructions: 'Answer', messages: [{ role: 'user', text: 'Hi' }], tools: [] } };
+    expect(
+      recording.points.map(({ name, source: place, values, error }) => [name, place?.line, values, error]),
+    ).toEqual([
+      ['mock', 8, asked, undefined],
+      [
+        'answer',
+        9,
+        {
+          ...asked,
+          answer: {
+            message: { role: 'assistant', text: 'Hello', calls: [] },
+            stop: 'end',
+            usage: { input: 0, output: 0, cached: 0 },
+          },
+        },
+        undefined,
+      ],
+      ['mock', 8, asked, undefined],
+      ['answer', 8, asked, expect.any(MockError)],
     ]);
   });
 });

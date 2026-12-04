@@ -1,5 +1,5 @@
-import type { IToolProvider, ProvidedToolResult } from '@tessere/core';
-import { isToolProvider } from '@tessere/core';
+import type { DebugFrame, IToolProvider, ProvidedToolResult, SourceLocation } from '@tessere/core';
+import { debugName, isToolProvider } from '@tessere/core';
 import type { ToolDefinition } from './Model';
 
 // The names providers allow for a tool (ToolDefinition), and what a prefix
@@ -24,6 +24,7 @@ export type ConnectorTool = {
 export class ConnectorTools {
   private readonly provider: IToolProvider;
   private readonly prefix: string;
+  private readonly frame: DebugFrame;
 
   /**
    * @param id The id of the connector.
@@ -34,6 +35,8 @@ export class ConnectorTools {
    * @param prefix Put before the name of each tool the model sees, so that
    *   tools of different systems keep apart, such as `gh_`. Undefined for
    *   none.
+   * @param source Where the entry is written in the agent's `Tools`, which
+   *   the debug points of its tools' calls are at (`$source`).
    * @throws Error if the connector does not provide tools, or the prefix is
    *   not letters, digits, `_` and `-`.
    */
@@ -42,6 +45,7 @@ export class ConnectorTools {
     target: unknown,
     private readonly include: readonly string[] | undefined,
     prefix: string | undefined,
+    private readonly source?: SourceLocation,
   ) {
     if (!isToolProvider(target)) {
       throw new Error(`The connector '${id}' does not provide tools, so it cannot be one of an agent's tools`);
@@ -51,10 +55,24 @@ export class ConnectorTools {
     }
     this.provider = target;
     this.prefix = prefix ?? '';
+    // The frame of a call, named after the connector as the script writes it,
+    // such as `McpConnector(github)`, as a connector step's call is.
+    const { getType } = target as { getType?: unknown };
+    const type = typeof getType === 'function' ? String(getType.call(target)) : 'Connector';
+    this.frame = { name: debugName(type, id), source };
   }
 
   getId(): string {
     return this.id;
+  }
+
+  getSource(): SourceLocation | undefined {
+    return this.source;
+  }
+
+  /** The debug frame of a call of one of its tools, at the entry, named after the connector (DBG-011). */
+  callFrame(): DebugFrame {
+    return this.frame;
   }
 
   /**

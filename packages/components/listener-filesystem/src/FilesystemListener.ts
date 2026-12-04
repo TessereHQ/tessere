@@ -2,6 +2,7 @@ import { posix } from 'node:path';
 import type {
   Config,
   Execution,
+  IDebugger,
   IEventEmitter,
   IHistogram,
   IInjectable,
@@ -14,7 +15,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import { Sandbox, SandboxError } from '@tessere/connector-filesystem';
 import { Queue } from './Queue';
 import type { ChangeKind, Watcher } from './Watcher';
@@ -101,6 +102,12 @@ function messageOf(error: unknown): string {
 }
 
 // Milliseconds since `start`, to a tenth.
+// What the debug points of a run expose of its execution (EXC-002): its
+// values, without the project's config, which the debugger shows beside them.
+function executionValues(execution: Execution): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
+
 function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
 }
@@ -152,6 +159,10 @@ export class FilesystemListener implements IListener, IInjectable {
    * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for starting and stopping, and for faults
    *   the script did not cause.
+   * @param debug Its debugger handle, `$debug`: in debug mode, each change a
+   *   watcher handles is a frame, at the watcher, with a point at the change,
+   *   at its call, and at a failure of the script before the run starts
+   *   (DBG-011).
    * @param fileWatcherFactory Starts watching files. Chokidar's, if not given.
    * @throws Error if a number of the config is not a whole number in range.
    */
@@ -164,6 +175,7 @@ export class FilesystemListener implements IListener, IInjectable {
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<FilesystemListenerEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
     private readonly fileWatcherFactory: FileWatcherFactory = watchFiles,
   ) {
     this.durations = telemetry.histogram('tessere.listener.run.duration', {
@@ -412,30 +424,40 @@ export class FilesystemListener implements IListener, IInjectable {
             })
           : NOOP_SPAN;
         const start = performance.now();
-        const outcome = await span.run(async (): Promise<FilesystemOutcome> => {
-          if (execution.sessionError !== undefined) {
-            this.events.emit('session.unmapped', {
+        // A change is a debug frame of its own, at the watcher, the first of
+        // its execution, on a thread named after the change, from a point
+        // that exposes it (DBG-011).
+        const source = watcher.getSource();
+        const frame = { name: debugName('Watcher', file.watcher), thread: `${file.event} ${file.path}`, source };
+        const outcome = await span.run(() =>
+          this.debug.frame(frame, async (): Promise<FilesystemOutcome> => {
+            if (execution.sessionError !== undefined) {
+              this.events.emit('session.unmapped', {
+                watcher: file.watcher,
+                path: file.path,
+                error: execution.sessionError,
+              });
+            }
+            if (this.debug.enabled) {
+              await this.debug.point({ name: 'event', source, values: { file } });
+            }
+            const call = watcher.getCall();
+            const fields = {
               watcher: file.watcher,
+              event: file.event,
               path: file.path,
-              error: execution.sessionError,
-            });
-          }
-          const call = watcher.getCall();
-          const fields = {
-            watcher: file.watcher,
-            event: file.event,
-            path: file.path,
-            [call.kind]: call.getWorkflowId(),
-          };
-          try {
-            return await this.run(context, call, execution, fields, span);
-          } catch (error) {
-            span.fail(error);
-            this.failedUnexpectedly(file, error);
-            this.events.emit('run.failed', { ...fields, reason: 'internal' });
-            return { outcome: 'failed' };
-          }
-        });
+              [call.kind]: call.getWorkflowId(),
+            };
+            try {
+              return await this.run(context, call, execution, fields, span);
+            } catch (error) {
+              span.fail(error);
+              this.failedUnexpectedly(file, error);
+              this.events.emit('run.failed', { ...fields, reason: 'internal' });
+              return { outcome: 'failed' };
+            }
+          }),
+        );
         if (on) {
           span.setAttributes({ 'tessere.outcome': outcome.outcome });
           this.durations.record(since(start), {
@@ -472,9 +494,19 @@ export class FilesystemListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      await this.failed(call, execution, error);
       span.fail(error);
       this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
       return { outcome: 'failed' };
+    }
+    // The call's point, once its parameters are mapped (DBG-011). The run of
+    // what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: call.getSource(),
+        values: { ...executionValues(execution), params },
+      });
     }
 
     let result: WorkflowResult;
@@ -484,9 +516,11 @@ export class FilesystemListener implements IListener, IInjectable {
       // A run's parameters come from the script and the change, so
       // parameters that are refused fail the run's span too. A workflow that
       // rejects its parameters hasn't started, and reports nothing, so the
-      // run's outcome says what is wrong with them.
+      // run's outcome says what is wrong with them, as the call's failure
+      // does to a debugger.
       span.fail(error);
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call, execution, error, { params });
         this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });
         return { outcome: 'failed' };
       }
@@ -536,6 +570,25 @@ export class FilesystemListener implements IListener, IInjectable {
       error: messageOf(error),
       ...(typeof code === 'string' ? { code } : {}),
     });
+  }
+
+  // Reports a failure of the script's at a call, before the run fails
+  // because of it: its parameters can't be mapped, or what it calls rejects
+  // them (DBG-011). A failure of the workflow or agent is its own to report.
+  private async failed(
+    call: WorkflowCall,
+    execution: Execution,
+    error: unknown,
+    values: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'failure',
+        source: call.getSource(),
+        values: { ...executionValues(execution), ...values },
+        error,
+      });
+    }
   }
 
   // A run failed for a reason the script did not cause: the operator needs

@@ -3,6 +3,7 @@ import { connect, createServer } from 'node:net';
 import type { AddressInfo, Socket } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
+  ComponentEvent,
   DebugOptions,
   DebugPlace,
   DebugService,
@@ -17,7 +18,7 @@ import type {
   ScopeKey,
   SourceLocation,
 } from '@tessere/core';
-import { SECRET_MASK } from '@tessere/core';
+import { APP_LOG_LEVEL, LogLevel, SECRET_MASK } from '@tessere/core';
 import { CAPABILITIES, DebugAdapter, translate } from './DebugAdapter';
 import { encode, MessageReader } from './Protocol';
 import type { Event, Message, Response } from './Protocol';
@@ -242,7 +243,8 @@ type SessionOptions = Partial<DebugOptions> & { secrets?: string[]; config?: Bod
 
 // A session started for a service, as the runtime starts it, on a free port.
 async function session(options: SessionOptions = {}) {
-  const adapter = new DebugAdapter(new Context());
+  const context = new Context();
+  const adapter = new DebugAdapter(context);
   adapters.push(adapter);
   const logs = new Logs();
   let stops = 0;
@@ -265,6 +267,7 @@ async function session(options: SessionOptions = {}) {
   }
   return {
     adapter,
+    context,
     started,
     logs,
     handle: adapter.forComponent({ type: 'HttpListener', id: 'api' }),
@@ -274,7 +277,8 @@ async function session(options: SessionOptions = {}) {
 }
 
 type AttachOptions = {
-  breakpoints?: { line: number; condition?: string }[];
+  breakpoints?: { line: number; condition?: string; hitCondition?: string; logMessage?: string }[];
+  logLevel?: string;
   failures?: boolean;
   launch?: boolean;
   token?: string;
@@ -294,6 +298,7 @@ async function attached(port: number, options: AttachOptions = {}): Promise<Clie
   });
   await client.ok(options.launch === true ? 'launch' : 'attach', {
     ...(options.token === undefined ? {} : { token: options.token }),
+    ...(options.logLevel === undefined ? {} : { logLevel: options.logLevel }),
     ...(options.pathMappings === undefined ? {} : { pathMappings: options.pathMappings }),
   });
   await client.event('initialized');
@@ -538,7 +543,7 @@ describe('breakpoints', () => {
         verified: false,
         message: expect.stringMatching(/^The condition is not valid: /),
       }),
-      { id: 4, verified: false, line: 26, message: 'The debug session has no logpoints yet' },
+      { id: 4, verified: true, line: 26 },
     ]);
     const elsewhere = (await client.ok('setBreakpoints', { source: { path: '/other.tess' }, lines: [4] })) as {
       breakpoints: Body[];
@@ -592,11 +597,103 @@ describe('breakpoints', () => {
     await client.ok('continue', { threadId: failed.threadId });
     expect(await ada).toBe('Hello, ADA!');
     const bob = greet(handle, 'Bob');
-    expect(await client.stopped()).toMatchObject({ reason: 'breakpoint', hitBreakpointIds: [3] });
+    // Set again unchanged, the breakpoint keeps its id.
+    expect(await client.stopped()).toMatchObject({ reason: 'breakpoint', hitBreakpointIds: [1] });
     await client.ok('setBreakpoints', { source: { path: FILE }, breakpoints: [] });
     const [stopped] = client.events.filter(({ event }) => event === 'stopped').slice(-1);
     await client.ok('continue', { threadId: (stopped?.body as Body).threadId });
     expect(await bob).toBe('Hello, BOB!');
+  });
+
+  it('check hit counts and the expressions of logpoints when they are set', async () => {
+    const { port } = await session();
+    const client = await attached(port());
+    const { breakpoints } = (await client.ok('setBreakpoints', {
+      source: { path: FILE },
+      breakpoints: [
+        { line: 4, hitCondition: '2' },
+        { line: 9, hitCondition: 'often' },
+        { line: 26, logMessage: 'Hello, {params.name ==}' },
+      ],
+    })) as { breakpoints: Body[] };
+    expect(breakpoints).toEqual([
+      { id: 1, verified: true, line: 4 },
+      {
+        id: 2,
+        verified: false,
+        line: 9,
+        message:
+          "'often' is not a hit count: give a number, such as 5, to pause from the fifth time, or a number after >, >=, =, <, <= or %",
+      },
+      expect.objectContaining({
+        id: 3,
+        verified: false,
+        line: 26,
+        message: expect.stringMatching(/^The expression \{params\.name ==\} is not valid: /),
+      }),
+    ]);
+  });
+
+  it('pause from the time their hit count says, counting the times their condition holds', async () => {
+    const { port, handle } = await session();
+    const client = await attached(port(), { breakpoints: [{ line: 4, hitCondition: '2' }] });
+    expect(await greet(handle, 'Ada')).toBe('Hello, ADA!');
+    // Set again unchanged, a breakpoint keeps counting.
+    expect(
+      await client.ok('setBreakpoints', { source: { path: FILE }, breakpoints: [{ line: 4, hitCondition: '2' }] }),
+    ).toEqual({ breakpoints: [{ id: 1, verified: true, line: 4 }] });
+    const bob = greet(handle, 'Bob');
+    const second = await client.stopped();
+    expect(second).toMatchObject({ reason: 'breakpoint', hitBreakpointIds: [1] });
+    await client.ok('continue', { threadId: second.threadId });
+    expect(await bob).toBe('Hello, BOB!');
+    // Changed, it counts from the start, the times its condition holds.
+    await client.ok('setBreakpoints', {
+      source: { path: FILE },
+      breakpoints: [{ line: 4, condition: 'request.params.name != "Cy"', hitCondition: '== 2' }],
+    });
+    expect(await greet(handle, 'Cy')).toBe('Hello, CY!');
+    expect(await greet(handle, 'Di')).toBe('Hello, DI!');
+    const eve = greet(handle, 'Eve');
+    const stopped = await client.stopped();
+    expect(stopped).toMatchObject({ reason: 'breakpoint', hitBreakpointIds: [2] });
+    expect(await client.ok('threads')).toEqual({ threads: [{ id: stopped.threadId, name: 'GET /greet/Eve' }] });
+    await client.ok('continue', { threadId: stopped.threadId });
+    expect(await eve).toBe('Hello, EVE!');
+    expect(await greet(handle, 'Fay')).toBe('Hello, FAY!');
+  });
+
+  it('write the message of a logpoint to the debug console, at its place, and go on', async () => {
+    const { port, handle } = await session({ secrets: ['s3cret'], config: { key: 's3cret' } });
+    const client = await attached(port(), {
+      breakpoints: [
+        { line: 26, logMessage: 'upper {params.name}, {state} {nothing.here} {config.key}' },
+        { line: 4, condition: 'nothing.at.all', logMessage: 'never' },
+        { line: 31, hitCondition: '% 2', logMessage: 'every other: {params.name}' },
+      ],
+    });
+    expect(await greet(handle, 'Ada')).toBe('Hello, ADA!');
+    expect(await greet(handle, 'Bob')).toBe('Hello, BOB!');
+    // The answer comes after the events sent before it.
+    await client.ok('threads');
+    const outputs = client.events.filter(({ event }) => event === 'output').map(({ body }) => body);
+    const place = (line: number) => ({ source: { name: 'index.tess', path: FILE }, line, column: 5 });
+    expect(outputs).toEqual([
+      { category: 'stderr', output: "The logpoint's condition failed: nothing is not defined\n", ...place(4) },
+      {
+        category: 'stdout',
+        output: `upper Ada, {} <error: nothing is not defined> ${SECRET_MASK}\n`,
+        ...place(26),
+      },
+      { category: 'stderr', output: "The logpoint's condition failed: nothing is not defined\n", ...place(4) },
+      {
+        category: 'stdout',
+        output: `upper Bob, {} <error: nothing is not defined> ${SECRET_MASK}\n`,
+        ...place(26),
+      },
+      { category: 'stdout', output: 'every other: Bob\n', ...place(31) },
+    ]);
+    expect(client.events.some(({ event }) => event === 'stopped')).toBe(false);
   });
 
   it('count lines and columns from 0 for a debugger that does', async () => {
@@ -631,6 +728,71 @@ describe('breakpoints', () => {
     await handle.frame({ name: 'Workflow(greet)', source: at(20) }, () =>
       handle.point({ name: 'failure', source: at(30), values: {}, error: new Error('no') }),
     );
+  });
+});
+
+describe('the app log (DBG-017)', () => {
+  function event(level: LogLevel, message: string, data?: unknown, component?: string): ComponentEvent {
+    return { name: 'step.ran', type: 'DataStep', component, level, message, data };
+  }
+
+  it("writes the service's events to the debug console, from info, each at the place of its frame", async () => {
+    const { adapter, port, handle } = await session({ secrets: ['s3cret'] });
+    // Before a debugger attaches, there is no one to write to.
+    adapter.receive(event(LogLevel.ERROR, 'Nobody reads this'));
+    const client = await attached(port());
+    await handle.frame({ name: 'Workflow(greet)', source: at(20) }, async () => {
+      adapter.receive(event(LogLevel.INFO, 'The workflow started', { params: { name: 'Ada' } }, 'greet'));
+      await handle.point({ name: 'step', source: at(25), values: {} });
+      adapter.receive(event(LogLevel.DEBUG, 'Hidden from info'));
+      adapter.receive(event(LogLevel.WARN, 'The step was slow', Promise.resolve({ token: 's3cret' })));
+    });
+    adapter.receive(event(LogLevel.ERROR, 'Outside any execution'));
+    const outputs = [];
+    for (let count = 0; count < 3; count += 1) {
+      outputs.push((await client.event('output')).body);
+    }
+    const place = (line: number) => ({ source: { name: 'index.tess', path: FILE }, line, column: 5 });
+    expect(outputs).toEqual([
+      {
+        category: 'stdout',
+        output: 'INFO  The workflow started (component=greet) {"params":{"name":"Ada"}}\n',
+        ...place(21),
+      },
+      { category: 'stderr', output: `WARN  The step was slow {"token":"${SECRET_MASK}"}\n`, ...place(26) },
+      { category: 'stderr', output: 'ERROR Outside any execution\n' },
+    ]);
+  });
+
+  it("writes from the debugger's logLevel, or from a workflow's or a step's own", async () => {
+    const { adapter, context, port } = await session();
+    const client = await attached(port(), { logLevel: 'debug' });
+    adapter.receive(event(LogLevel.TRACE, 'Below debug'));
+    adapter.receive(event(LogLevel.DEBUG, 'From debug'));
+    context.withValue(APP_LOG_LEVEL, LogLevel.TRACE, () => {
+      adapter.receive(event(LogLevel.TRACE, "From the workflow's trace"));
+    });
+    context.withValue(APP_LOG_LEVEL, LogLevel.ERROR, () => {
+      adapter.receive(event(LogLevel.WARN, "Below the step's error"));
+    });
+    expect((await client.event('output')).body).toEqual({ category: 'stdout', output: 'DEBUG From debug\n' });
+    expect((await client.event('output')).body).toEqual({
+      category: 'stdout',
+      output: "TRACE From the workflow's trace\n",
+    });
+    await client.ok('threads');
+    expect(client.events.filter(({ event: name }) => name === 'output')).toHaveLength(2);
+  });
+
+  it('refuses a logLevel that is not a level', async () => {
+    const { port } = await session();
+    const client = await Client.connect(port());
+    clients.push(client);
+    await client.ok('initialize', {});
+    expect(await client.fails('attach', { logLevel: 'loud' })).toBe(
+      "'loud' is not a log level. Use one of: trace, debug, info, warn, error, fatal",
+    );
+    expect(await client.fails('attach', { logLevel: 3 })).toBe('logLevel must be the name of a level, such as debug');
   });
 });
 

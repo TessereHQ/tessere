@@ -1,6 +1,7 @@
 import type {
   Config,
   Execution,
+  IDebugger,
   IEventEmitter,
   IHistogram,
   IInjectable,
@@ -10,10 +11,11 @@ import type {
   ISpan,
   ITelemetry,
   ListenerContext,
+  SourceLocation,
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type {
   GrpcMethod,
   MetadataValues,
@@ -64,6 +66,13 @@ export type GrpcListenerOptions = {
   readonly session?: IResolver | undefined;
   /** A server span for each call, and its duration (OBS-003, OBS-004). Undefined to record nothing. */
   readonly telemetry?: ITelemetry | undefined;
+  /**
+   * Its debugger handle, `$debug`: in debug mode, each call a route takes is
+   * a frame, at the route, with a point at its request, at each handler's
+   * call, at its reply and at a failure of the script (DBG-011). Undefined
+   * to report nothing.
+   */
+  readonly debug?: IDebugger | undefined;
 };
 
 /** The events a gRPC listener emits. */
@@ -113,10 +122,30 @@ type Outcome = {
   readonly event: Exclude<GrpcListenerEvent, 'session.unmapped' | 'request.received' | 'request.cancelled'>;
   readonly data: Readonly<Record<string, unknown>>;
   readonly answer: ServerAnswer;
+  /** The answer as the reply's debug point shows it, as `inject` gives it, with the body as a value. */
+  readonly response: Readonly<Record<string, unknown>>;
+  /** The responder that answered, at which the reply's debug point is. Undefined for the listener's own answer. */
+  readonly source?: SourceLocation | undefined;
 };
+
+// A responder's answer, and as the reply's debug point shows it.
+type Answered = { readonly answer: ServerAnswer; readonly response: Readonly<Record<string, unknown>> };
+
+// What the debug points of a call expose of its execution (EXC-002): its
+// values, without the project's config, which the debugger shows beside them.
+function executionValues(execution: Execution): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// An answer the listener gives itself, which names only its status (RSP-002),
+// and as the reply's debug point shows it.
+function plainAnswer(status: StatusName): Answered {
+  const message = MESSAGES[status];
+  return { answer: { status, message }, response: { code: status, ...(message === undefined ? {} : { message }) } };
 }
 
 // Milliseconds since `start`, in milliseconds since the epoch, to a tenth.
@@ -143,6 +172,7 @@ export class GrpcListener implements IListener, IInjectable {
   private readonly what: string;
   private readonly schema: ProtoSchema;
   private readonly telemetry: ITelemetry;
+  private readonly debug: IDebugger;
   private readonly durations: IHistogram;
   private routes: readonly GrpcRoute[] = [];
   // The route of each method it serves, by the method's full name.
@@ -178,6 +208,7 @@ export class GrpcListener implements IListener, IInjectable {
     checkServerTls(config, this.what);
     this.schema = loadProtos(config.proto, this.what);
     this.telemetry = options.telemetry ?? NOOP_TELEMETRY;
+    this.debug = options.debug ?? NOOP_DEBUGGER;
     this.durations = this.telemetry.histogram('rpc.server.call.duration', {
       description: 'How long answering a gRPC call takes',
       duration: true,
@@ -422,19 +453,34 @@ export class GrpcListener implements IListener, IInjectable {
           if (execution.sessionError !== undefined) {
             this.events.emit('session.unmapped', { ...fields, error: execution.sessionError });
           }
-          let outcome: Outcome;
-          try {
-            outcome =
-              route === undefined
-                ? await this.builtIn('UNIMPLEMENTED', method, execution, 'request.unmatched', fields)
-                : await this.run(context, route, method, execution, problems);
-          } catch (error) {
-            this.failedUnexpectedly(fields, error);
-            outcome = await this.builtIn('INTERNAL', method, execution, 'request.failed', {
-              ...fields,
-              reason: 'internal',
-            });
-          }
+          const outcome =
+            route === undefined
+              ? await this.outcome(method, fields, execution, () =>
+                  this.builtIn('UNIMPLEMENTED', method, execution, 'request.unmatched', fields),
+                )
+              : // A call that a route takes is a debug frame of its own, at
+                // the route, on a thread named after its method (DBG-011).
+                await this.debug.frame(
+                  { name: debugName('Route', route.getId()), thread: method.fullName, source: route.getSource() },
+                  async () => {
+                    const answered = await this.outcome(method, fields, execution, () =>
+                      this.run(context, route, method, execution, problems),
+                    );
+                    // The reply is at the responder that gave it, or at the
+                    // route for an answer of the listener's own. One whose
+                    // call has been cancelled, as when its deadline passed
+                    // while it was paused, isn't sent.
+                    if (this.debug.enabled) {
+                      await this.debug.point({
+                        name: 'reply',
+                        source: answered.source ?? route.getSource(),
+                        values: { ...executionValues(execution), response: answered.response },
+                        ...(signal.aborted ? { note: 'not sent: the call was cancelled' } : {}),
+                      });
+                    }
+                    return answered;
+                  },
+                );
           if (on) {
             this.answered(span, outcome);
           }
@@ -489,6 +535,13 @@ export class GrpcListener implements IListener, IInjectable {
         problems,
       });
     }
+    // The route's point, once the request message is read, before its
+    // handlers (DBG-011). A call whose message can't be read has none: its
+    // reply exposes it.
+    if (this.debug.enabled) {
+      const { request, metadata } = execution.values();
+      await this.debug.point({ name: 'event', source: route.getSource(), values: { request, metadata } });
+    }
     for (const handler of route.getHandlers()) {
       const outcome = await this.runHandler(context, handler, method, execution, fields);
       if (outcome !== undefined) {
@@ -530,6 +583,7 @@ export class GrpcListener implements IListener, IInjectable {
     try {
       stored = await handler.getStore(execution.values());
     } catch (error) {
+      await this.failed(handler.getSource(), execution, error);
       return this.builtIn('INTERNAL', method, execution, 'request.failed', {
         ...ids,
         reason: 'store',
@@ -546,13 +600,14 @@ export class GrpcListener implements IListener, IInjectable {
     for (const responder of handler.getResponders()) {
       const responderId = responder.getId();
       const named = { ...ids, ...(responderId === undefined ? {} : { responder: responderId }) };
-      let answer: ServerAnswer | undefined;
+      let answered: Answered;
       try {
         if (!(await responder.matches(execution.values()))) {
           continue;
         }
-        answer = await this.answer(responder, method, execution, 'OK');
+        answered = await this.answer(responder, method, execution, 'OK');
       } catch (error) {
+        await this.failed(responder.getSource(), execution, error);
         if (error instanceof ValueError) {
           return this.builtIn('INTERNAL', method, execution, 'request.failed', {
             ...named,
@@ -566,7 +621,7 @@ export class GrpcListener implements IListener, IInjectable {
           error: messageOf(error),
         });
       }
-      return { event: 'request.completed', data: named, answer };
+      return { event: 'request.completed', data: named, ...answered, source: responder.getSource() };
     }
     return call === undefined
       ? undefined
@@ -589,10 +644,20 @@ export class GrpcListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      await this.failed(call.getSource(), execution, error);
       return this.builtIn('INTERNAL', method, execution, 'request.failed', {
         ...ids,
         reason: 'mapping',
         error: messageOf(error),
+      });
+    }
+    // The call's point, once its parameters are mapped (DBG-011). The run of
+    // what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: call.getSource(),
+        values: { ...executionValues(execution), params },
       });
     }
     let result: WorkflowResult;
@@ -602,6 +667,7 @@ export class GrpcListener implements IListener, IInjectable {
       // A workflow or agent that rejects its parameters hasn't started, and
       // reports nothing, so the call's outcome says what is wrong with them.
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call.getSource(), execution, error, { params });
         return this.builtIn('INTERNAL', method, execution, 'request.failed', {
           ...ids,
           reason: 'parameters',
@@ -616,21 +682,47 @@ export class GrpcListener implements IListener, IInjectable {
   }
 
   // A responder's answer, its body checked against the method's response
-  // type and encoded, and its metadata checked.
+  // type and encoded, and its metadata checked; and the answer as the
+  // reply's debug point shows it.
   private async answer(
     responder: GrpcResponder,
     method: GrpcMethod,
     execution: Execution,
     status: StatusName,
-  ): Promise<ServerAnswer> {
+  ): Promise<Answered> {
     const response = await responder.respond(execution.values(), status);
     const metadata = writeMetadata(response.metadata, 'metadata');
+    const ok = response.status === 'OK';
     return {
-      status: response.status,
-      message: response.message,
-      ...(response.status === 'OK' ? { body: method.responseType.encode(response.body, 'body') } : {}),
-      metadata,
+      answer: {
+        status: response.status,
+        message: response.message,
+        ...(ok ? { body: method.responseType.encode(response.body, 'body') } : {}),
+        metadata,
+      },
+      response: {
+        code: response.status,
+        ...(ok || response.message === undefined ? {} : { message: response.message }),
+        ...(ok ? { body: response.body ?? {} } : {}),
+        metadata: metadataValues(metadata),
+      },
     };
+  }
+
+  // How a call ends: `fn`'s outcome, or, for a fault the script did not
+  // cause, INTERNAL.
+  private async outcome(
+    method: GrpcMethod,
+    fields: Record<string, unknown>,
+    execution: Execution,
+    fn: () => Promise<Outcome>,
+  ): Promise<Outcome> {
+    try {
+      return await fn();
+    } catch (error) {
+      this.failedUnexpectedly(fields, error);
+      return this.builtIn('INTERNAL', method, execution, 'request.failed', { ...fields, reason: 'internal' });
+    }
   }
 
   // An answer the listener gives itself, with its outcome: the listener-level
@@ -644,18 +736,23 @@ export class GrpcListener implements IListener, IInjectable {
     event: Outcome['event'],
     data: Record<string, unknown>,
   ): Promise<Outcome> {
-    const plain: ServerAnswer = { status, message: MESSAGES[status] };
     const override = this.overrides.get(status);
     if (override === undefined) {
-      return { event, data, answer: plain };
+      return { event, data, ...plainAnswer(status) };
     }
     const responder = override.getId();
     try {
       if (!(await override.matches(execution.values()))) {
-        return { event, data, answer: plain };
+        return { event, data, ...plainAnswer(status) };
       }
-      return { event, data: { ...data, responder }, answer: await this.answer(override, method, execution, status) };
+      return {
+        event,
+        data: { ...data, responder },
+        ...(await this.answer(override, method, execution, status)),
+        source: override.getSource(),
+      };
     } catch (error) {
+      await this.failed(override.getSource(), execution, error);
       return {
         event: 'request.failed',
         data: {
@@ -664,8 +761,22 @@ export class GrpcListener implements IListener, IInjectable {
           responder,
           ...(error instanceof ValueError ? { problems: error.problems } : { error: messageOf(error) }),
         },
-        answer: { status: 'INTERNAL', message: MESSAGES.INTERNAL },
+        ...plainAnswer('INTERNAL'),
       };
+    }
+  }
+
+  // Reports a failure of one of the script's expressions to the debugger, at
+  // the definition that holds it, before the listener answers because of it
+  // (DBG-011). A failure of the workflow or agent is its own to report.
+  private async failed(
+    source: SourceLocation | undefined,
+    execution: Execution,
+    error: unknown,
+    values: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled) {
+      await this.debug.point({ name: 'failure', source, values: { ...executionValues(execution), ...values }, error });
     }
   }
 

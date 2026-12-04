@@ -185,6 +185,11 @@ export class BedrockModel extends AbstractModel {
     });
   }
 
+  /** Its type as scripts write it (CORE-001), which names the debug frame of a prompt step's calls. */
+  getType(): string {
+    return 'BedrockModel';
+  }
+
   getModel(): string {
     return this.config.model;
   }

@@ -2,6 +2,7 @@
 // client, the choice of distribution, the status bar, the commands and the
 // debugger. What can be tested without VS Code is in the modules it uses.
 import { access, constants, readFile, stat } from 'node:fs/promises';
+import { homedir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
 import * as vscode from 'vscode';
 import { LanguageClient, TransportKind } from 'vscode-languageclient/node';
@@ -12,16 +13,20 @@ import {
   DEBUG_TYPE,
   DEFAULT_DEBUG_HOST,
   freePort,
-  launchCommand,
+  isTestFile,
   LaunchPlans,
+  launchRun,
   planLaunch,
+  scriptConfiguration,
+  testsConfiguration,
   versionWarning,
 } from './Debug';
+import type { Configuration } from './Debug';
 import { describeSource, findCommands, findSource, isInside, serviceImageOf } from './Distribution';
 import type { LookupOptions, Probe, Source } from './Distribution';
 import { Exporter, MissingImage, warningsOf } from './Exporter';
 import type { Exported } from './Exporter';
-import { launch, LaunchOutput, stopAfter } from './Launcher';
+import { launch, LaunchOutput, PUBLISHED_SETTLE, stopAfter } from './Launcher';
 import type { Launched } from './Launcher';
 import { run } from './Process';
 import { DISTRIBUTION_REQUEST, DISTRIBUTIONS_CHANGED } from './Protocol';
@@ -194,10 +199,7 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     storage: context.globalStorageUri.fsPath,
     builtin: context.asAbsolutePath(join('out', 'standard.json')),
     run,
-    docker: () => {
-      const command = vscode.workspace.getConfiguration('tessere').get<string>('docker.command')?.trim() ?? '';
-      return command === '' ? 'docker' : command;
-    },
+    docker: () => dockerCommand(),
     changed: () => {
       changed();
     },
@@ -322,6 +324,8 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
     vscode.commands.registerCommand('tessere.showOutput', () => {
       output.show();
     }),
+    vscode.commands.registerCommand('tessere.debugScript', (uri?: vscode.Uri) => debugFrom('script', uri)),
+    vscode.commands.registerCommand('tessere.debugTests', (uri?: vscode.Uri) => debugFrom('tests', uri)),
     ...registerDebugger(distributions, output),
   );
 
@@ -336,6 +340,52 @@ export async function deactivate(): Promise<void> {
 // How long a launched command has to stop by itself once its debugging has
 // ended, as the session stops the service, before it is stopped.
 const STOP_GRACE = 5_000;
+
+// The Docker command, `tessere.docker.command`, of a folder's settings.
+function dockerCommand(scope?: vscode.Uri): string {
+  const command = vscode.workspace.getConfiguration('tessere', scope).get<string>('docker.command')?.trim() ?? '';
+  return command === '' ? 'docker' : command;
+}
+
+// Tessere: Debug Script and Tessere: Debug Tests (EXT-002): the script or the
+// tests given, as from the explorer or the editor's title, or else the file
+// open in the editor, or, for tests, the workspace folder's, each with the
+// launch configuration of the folder's launch.json that launches them, or
+// one of their own.
+async function debugFrom(kind: 'script' | 'tests', given: vscode.Uri | undefined): Promise<void> {
+  const document = vscode.window.activeTextEditor?.document;
+  const open = document?.uri.scheme === 'file' ? document.uri : undefined;
+  let target = given?.scheme === 'file' ? given : open;
+  if (kind === 'tests' && given === undefined && (target === undefined || !isTestFile(target.fsPath))) {
+    let folder = target === undefined ? undefined : vscode.workspace.getWorkspaceFolder(target);
+    const folders = vscode.workspace.workspaceFolders ?? [];
+    if (folder === undefined && folders.length === 1) {
+      folder = folders[0];
+    } else if (folder === undefined && folders.length > 1) {
+      folder = await vscode.window.showWorkspaceFolderPick({ placeHolder: 'The folder whose tests to debug' });
+    }
+    target = folder?.uri;
+  }
+  if (target === undefined) {
+    void vscode.window.showInformationMessage(
+      kind === 'script' ? 'Open a Tessere script to debug it.' : 'Open a test file, or a folder, to debug its tests.',
+    );
+    return;
+  }
+  const folder = vscode.workspace.getWorkspaceFolder(target);
+  const configurations = vscode.workspace.getConfiguration('launch', folder?.uri).get<unknown>('configurations');
+  let config: Configuration;
+  try {
+    config =
+      kind === 'script'
+        ? scriptConfiguration(target.fsPath, folder?.uri.fsPath, configurations)
+        : testsConfiguration(target.fsPath, folder?.uri.fsPath, configurations);
+  } catch (error) {
+    void vscode.window.showErrorMessage(messageOf(error));
+    return;
+  }
+  await vscode.debug.startDebugging(folder, config as vscode.DebugConfiguration);
+}
 
 // The debugger (DBG-012): VS Code speaks the Debug Adapter Protocol to the
 // debug session in the service itself. A launch runs `tessere debug` with the
@@ -354,7 +404,7 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
       const resolved = configurationToDebug(config, document?.uri.scheme === 'file' ? document.uri.fsPath : undefined);
       if (resolved === undefined) {
         void vscode.window.showInformationMessage(
-          'Open a Tessere script to debug it, or add a launch configuration of type tessere.',
+          'Open a Tessere script or test file to debug it, or add a launch configuration of type tessere.',
         );
         return undefined;
       }
@@ -392,20 +442,32 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
         return new vscode.DebugAdapterServer(port, host);
       }
       const plan = plans.take(config);
-      // The command whose distribution checks the script runs it.
-      const command = launchCommand(await findSource(distributions.lookupOptions(dirname(plan.script))));
+      // The command whose distribution checks the script or the tests runs
+      // them, or its image does, as the Docker script runs it.
+      const source = await findSource(distributions.lookupOptions(plan.directory));
+      const run = launchRun(plan, source, {
+        docker: dockerCommand(vscode.Uri.file(plan.directory)),
+        platform: process.platform,
+        home: homedir(),
+        user:
+          process.getuid === undefined || process.getgid === undefined
+            ? undefined
+            : { uid: process.getuid(), gid: process.getgid() },
+      });
       if (terminal?.output.ended === true) {
         terminal.dispose();
       }
-      const shown = launchTerminal(`Tessere: ${session.name}`, () => {
+      const shown = launchTerminal(`Tessere: ${session.name}`, plan.title, () => {
         launchedCommand.stop();
       });
       terminal = shown;
-      const launchedCommand = launch(command, plan.args, {
+      const launchedCommand = launch(run.command, run.args, {
         cwd: plan.cwd,
-        env: plan.env,
+        env: run.env,
         host: DEFAULT_DEBUG_HOST,
         port: plan.port,
+        settle: run.published ? PUBLISHED_SETTLE : 0,
+        title: plan.title,
         output: (text) => {
           shown.output.write(text);
         },
@@ -421,7 +483,9 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
         launchedCommand.stop();
         throw error;
       }
-      output.info(`Debugging ${plan.script} with ${command}, on ${DEFAULT_DEBUG_HOST}:${String(plan.port)}`);
+      const what = plan.test === undefined ? (plan.script ?? '') : `the tests of ${plan.test}`;
+      const how = source.kind === 'image' ? `the image ${source.image}` : run.command;
+      output.info(`Debugging ${what} with ${how}, on ${DEFAULT_DEBUG_HOST}:${String(plan.port)}`);
       return new vscode.DebugAdapterServer(plan.port, DEFAULT_DEBUG_HOST);
     },
   };
@@ -456,11 +520,15 @@ function registerDebugger(distributions: Distributions, output: vscode.LogOutput
 // that its output can be read, until the next launch.
 type LaunchTerminal = { readonly output: LaunchOutput; readonly dispose: () => void };
 
-function launchTerminal(name: string, stop: () => void): LaunchTerminal {
+function launchTerminal(name: string, title: string, stop: () => void): LaunchTerminal {
   const writes = new vscode.EventEmitter<string>();
-  const output = new LaunchOutput((text) => {
-    writes.fire(text);
-  }, stop);
+  const output = new LaunchOutput(
+    (text) => {
+      writes.fire(text);
+    },
+    stop,
+    title,
+  );
   const pty: vscode.Pseudoterminal = {
     onDidWrite: writes.event,
     open: () => {

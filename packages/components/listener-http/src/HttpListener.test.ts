@@ -1999,6 +1999,18 @@ describe('debug points (DBG-011)', () => {
     const { url } = await serve([greeting()], refusing, { debug: recording.handle('HttpListener') });
     expect((await post(`${url}/greet`, {})).status).toBe(500);
     expect(recording.named('reply')[0]).toMatchObject({ source: at(4), values: { response: { statusCode: 500 } } });
+    // Parameters that what the call calls rejects are a failure of the script's, at the call.
+    expect(recording.trace()).toEqual([
+      'event Route(greet)',
+      'call Route(greet)',
+      'failure Route(greet)',
+      'reply Route(greet)',
+    ]);
+    expect(recording.named('failure')[0]).toMatchObject({
+      source: at(8),
+      values: { params: {} },
+      error: expect.any(WorkflowParamsError),
+    });
 
     const replacing = new RecordingDebugger();
     const replacement = new HttpResponder({ id: 'internal-server-error', statusCode: 503, source: at(20) });

@@ -1,6 +1,6 @@
 /**
  * Builds the Standard Distribution's Docker image and checks that it works as the specification
- * says (RT-001 to RT-004, RT-013, DIST-004).
+ * says (RT-001 to RT-004, RT-013, RT-017, DIST-004, DBG-007).
  *
  * Usage:
  *   npm run test:image
@@ -21,15 +21,21 @@
  * - a service image whose script has errors exits with 1, naming them;
  * - `packages/tessere/docker/tessere`, the script that runs the image as the tessere command, runs
  *   it on the files of the folder it is run in, and gives the container the environment it is run
- *   in, but for the host's `PATH` (RT-017).
+ *   in, but for the host's `PATH` (RT-017);
+ * - `docker/tessere debug`, on a network of the container's own, publishes the debug session's
+ *   port to the host's loopback only, where a debugger reaches the session with the token of
+ *   `TESSERE_DEBUG_TOKEN`, which the container gets from the environment; the service starts
+ *   once the debugger is done, and stops when it disconnects (DBG-007, DBG-018, CLI-005).
  *
  * It removes its containers, images and files afterwards. It needs Docker with BuildKit and
  * network access, and fails, rather than skips, if they aren't there. CI runs it in a job of its
  * own; the pre-commit hook doesn't, because Docker may not be available where commits are made.
  */
 import assert from 'node:assert/strict';
-import { spawnSync } from 'node:child_process';
+import { spawn, spawnSync } from 'node:child_process';
+import { randomUUID } from 'node:crypto';
 import { chmodSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { connect, createServer } from 'node:net';
 import { join } from 'node:path';
 import { root } from './workspace.mjs';
 
@@ -61,6 +67,122 @@ function dockerOk(args, options) {
 
 function step(message) {
   process.stderr.write(`${message}\n`);
+}
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+// A port of the host's loopback that nothing listens on.
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = createServer();
+    server.once('error', reject);
+    server.listen(0, '127.0.0.1', () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+// Asks the service of HELLO to greet Ada, on a port of the host's loopback,
+// until it answers, since it may still be starting. Gives what it answered,
+// or undefined if it never did.
+async function hello(port) {
+  for (let attempt = 0; attempt < 60; attempt += 1) {
+    try {
+      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ name: 'Ada' }),
+      });
+      return await response.json();
+    } catch {
+      await sleep(500);
+    }
+  }
+  return undefined;
+}
+
+// A debugger's connection to a debug session, which speaks the Debug Adapter
+// Protocol: it sends requests, and gives each its response.
+class Debugger {
+  static connect(port) {
+    return new Promise((resolve, reject) => {
+      const socket = connect({ host: '127.0.0.1', port });
+      socket.once('error', reject);
+      socket.once('connect', () => {
+        socket.off('error', reject);
+        resolve(new Debugger(socket));
+      });
+    });
+  }
+
+  constructor(socket) {
+    this.socket = socket;
+    this.buffer = Buffer.alloc(0);
+    this.seq = 0;
+    this.waiting = new Map();
+    socket.on('data', (data) => this.received(data));
+    // An error ends the connection, which 'close' reports to the requests waiting.
+    socket.on('error', () => undefined);
+    socket.on('close', () => {
+      for (const { reject } of this.waiting.values()) {
+        reject(new Error('The session closed the connection'));
+      }
+      this.waiting.clear();
+    });
+  }
+
+  received(data) {
+    this.buffer = Buffer.concat([this.buffer, data]);
+    for (;;) {
+      const end = this.buffer.indexOf('\r\n\r\n');
+      if (end === -1) {
+        return;
+      }
+      const length = Number(/Content-Length: *(\d+)/i.exec(this.buffer.subarray(0, end).toString())?.[1]);
+      if (!Number.isInteger(length)) {
+        this.socket.destroy();
+        return;
+      }
+      if (this.buffer.length < end + 4 + length) {
+        return;
+      }
+      const message = JSON.parse(this.buffer.subarray(end + 4, end + 4 + length).toString());
+      this.buffer = this.buffer.subarray(end + 4 + length);
+      if (message.type === 'response') {
+        this.waiting.get(message.request_seq)?.resolve(message);
+        this.waiting.delete(message.request_seq);
+      }
+    }
+  }
+
+  // Sends a request, and gives its response, or fails if none comes in time.
+  request(command, args = {}, timeout = 10_000) {
+    this.seq += 1;
+    const seq = this.seq;
+    const body = JSON.stringify({ seq, type: 'request', command, arguments: args });
+    this.socket.write(`Content-Length: ${Buffer.byteLength(body)}\r\n\r\n${body}`);
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        this.waiting.delete(seq);
+        reject(new Error(`The session didn't answer ${command}`));
+      }, timeout);
+      this.waiting.set(seq, {
+        resolve: (response) => {
+          clearTimeout(timer);
+          resolve(response);
+        },
+        reject: (error) => {
+          clearTimeout(timer);
+          reject(error);
+        },
+      });
+    });
+  }
+
+  close() {
+    this.socket.destroy();
+  }
 }
 
 const HELLO = `Project
@@ -105,6 +227,7 @@ const dir = mkdtempSync(join(root, '.tmp', 'image-check-'));
 // The image's user, whose id may not be the host's, reads these files.
 chmodSync(dir, 0o755);
 const containers = [];
+const processes = [];
 
 try {
   for (const [folder, script] of [
@@ -181,21 +304,8 @@ try {
   const container = dockerOk(['run', '--detach', '--publish', '127.0.0.1::8080', service]);
   containers.push(container);
   const port = dockerOk(['port', container, '8080/tcp']).split('\n')[0].split(':').at(-1);
-  let answer;
-  for (let attempt = 0; attempt < 60 && answer === undefined; attempt += 1) {
-    try {
-      const response = await fetch(`http://127.0.0.1:${port}/hello`, {
-        method: 'POST',
-        headers: { 'content-type': 'application/json' },
-        body: JSON.stringify({ name: 'Ada' }),
-      });
-      answer = await response.json();
-    } catch {
-      await new Promise((resolve) => setTimeout(resolve, 500));
-    }
-  }
   assert.deepEqual(
-    answer,
+    await hello(Number(port)),
     { message: 'Hello, Ada!' },
     `The service didn't answer:\n${docker(['logs', container]).stdout}`,
   );
@@ -231,8 +341,87 @@ try {
   assert.equal(printed.status, 0, `docker/tessere with printenv failed:\n${printed.stdout}${printed.stderr}`);
   assert.match(printed.stdout, /^8081\n\/opt\/tessere\/node_modules\/\.bin:/, `The container has:\n${printed.stdout}`);
 
+  step("docker/tessere debug publishes the session's port to the host's loopback (DBG-007, DBG-018, CLI-005)");
+  // On a network of the container's own, as Docker Desktop has it; the
+  // service's own port is published too, to greet it once it starts.
+  const debugPort = await freePort();
+  const servicePort = await freePort();
+  const token = randomUUID();
+  const debugged = `tessere-image-check-${process.pid}-debug`;
+  containers.push(debugged);
+  const session = spawn(
+    'bash',
+    [
+      join(root, 'packages/tessere/docker/tessere'),
+      'debug',
+      '--script',
+      'service/index.tess',
+      '--debug-port',
+      String(debugPort),
+    ],
+    {
+      cwd: dir,
+      env: {
+        ...process.env,
+        TESSERE_IMAGE: image,
+        TESSERE_NETWORK: 'bridge',
+        TESSERE_DOCKER_OPTS: `--name ${debugged} --publish 127.0.0.1:${servicePort}:8080`,
+        TESSERE_DEBUG_TOKEN: token,
+        LOG_LEVEL: 'info',
+      },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    },
+  );
+  processes.push(session);
+  let logged = '';
+  session.stdout.on('data', (data) => {
+    logged += data;
+  });
+  session.stderr.on('data', (data) => {
+    logged += data;
+  });
+  let ended = false;
+  const exited = new Promise((resolve) => {
+    session.on('close', (code) => {
+      ended = true;
+      resolve(code);
+    });
+  });
+  // Docker accepts a connection on a published port before anything in the
+  // container listens on it, and then closes it, so the debugger tries again
+  // until the session answers.
+  let attached;
+  for (let attempt = 0; attempt < 60 && attached === undefined && !ended; attempt += 1) {
+    const connected = await Debugger.connect(debugPort).catch(() => undefined);
+    const initialized = await connected?.request('initialize', { adapterID: 'tessere' }, 5_000).catch(() => undefined);
+    if (initialized === undefined) {
+      connected?.close();
+      await sleep(500);
+    } else {
+      assert.equal(initialized.success, true, `The session refused initialize: ${initialized.message}`);
+      attached = connected;
+    }
+  }
+  assert.ok(attached, `No debug session answered on 127.0.0.1:${debugPort}:\n${logged}`);
+  assert.equal(dockerOk(['port', debugged, `${debugPort}/tcp`]), `127.0.0.1:${debugPort}`);
+  const launched = await attached.request('launch', { token });
+  assert.equal(launched.success, true, `The session refused the launch: ${launched.message}`);
+  assert.equal((await attached.request('configurationDone')).success, true);
+  assert.deepEqual(await hello(servicePort), { message: 'Hello, Ada!' }, `The service didn't answer:\n${logged}`);
+  assert.equal((await attached.request('disconnect')).success, true);
+  const code = await Promise.race([
+    exited,
+    new Promise((resolve) => setTimeout(resolve, 30_000, 'none, as it was still running after 30 s').unref()),
+  ]);
+  assert.equal(code, 0, `docker/tessere debug ended with ${String(code)}:\n${logged}`);
+  assert.match(logged, new RegExp(`Waiting for a debugger on 0\\.0\\.0\\.0:${debugPort}`), logged);
+  assert.match(logged, /The debugger stopped the service/, logged);
+
   step('The image works as the specification says.');
 } finally {
+  for (const child of processes) {
+    child.kill('SIGKILL');
+  }
   for (const container of containers) {
     docker(['rm', '--force', container]);
   }

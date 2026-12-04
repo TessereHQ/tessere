@@ -491,7 +491,7 @@ export class ServiceLocator implements IServiceLocator {
   readonly debugger: IDebuggerProvider | undefined;
   private debugging = false;
   private readonly services: Readonly<Record<string, unknown>>;
-  private readonly subscribers: readonly IEventSubscriber[];
+  private subscribers: readonly IEventSubscriber[];
   private readonly checker = new ValuesChecker();
   /**
    * The formats the distribution's packages add to the schema language
@@ -708,8 +708,10 @@ export class ServiceLocator implements IServiceLocator {
   /**
    * Builds the instances from now on in debug mode (DBG-008): each that
    * names `$debug` gets its handle from the distribution's `debugger`, and
-   * not `NOOP_DEBUGGER` (FW-019). The runtime calls it for a service that
-   * `tessere debug` runs, before it builds the service.
+   * not `NOOP_DEBUGGER` (FW-019), and a debugger that receives events, as
+   * an event subscriber does, receives theirs, for its debug console
+   * (DBG-017). The runtime calls it for a service that `tessere debug` runs,
+   * before it builds the service.
    *
    * @throws Error if the distribution has no debugger.
    */
@@ -720,6 +722,9 @@ export class ServiceLocator implements IServiceLocator {
       );
     }
     this.debugging = true;
+    if (isSubscriber(this.debugger) && !this.subscribers.includes(this.debugger)) {
+      this.subscribers = [...this.subscribers, this.debugger];
+    }
     return this.debugger;
   }
 

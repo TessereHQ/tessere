@@ -31,7 +31,9 @@ Its `Config` holds `root`, which is required, `createRoot` (false), `readOnly` (
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011).
+The connector reports no debug points of its own (DBG-011): its calls are reported by the code that makes them, a workflow's `ConnectorStep` (WF-040) and an agent's tools, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) gives connectors, so that it has them without code of its own. Each call runs in a frame named after the connector as scripts write it, such as `FilesystemConnector(orders)`, which its `getType()` gives, with a point before the operation, `call`, exposing the `request`, and one after it, `response`, exposing the `response`, or the `error` of a call that failed. A script's `FilesystemConnector`, of kind `connector`, takes no breakpoint: one on the step that calls it pauses before the step, and step into goes to the call. The connector masks nothing in what the points expose, since its manifest marks nothing `sensitive` (WF-024); the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002).
+
+While an execution is paused at one of these points, the connector is not in the middle of an operation for it, since the points come before and after one: it keeps nothing open between operations, and the other executions read and write files as usual.
 
 ## Telemetry
 
@@ -41,6 +43,6 @@ Each operation is in a span, `fs <operation>`, such as `fs read`, with `tessere.
 
 ## Status
 
-Implemented as above, and tested on real directories: links to files and directories outside the root and inside it, links that point nowhere, pipes, permissions, every operation, format and mode, and the events. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Not yet done: tools for agents, health, `O_NOFOLLOW` on Windows, and debug points; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions). Its manifest declares the request a `ConnectorStep` gives it in `options`: `operation`, which is required, and every argument of every operation, which go with which the connector checks when it runs, each value an expression or a literal, which `tessere validate` checks (CONN-008).
+Implemented as above, and tested on real directories: links to files and directories outside the root and inside it, links that point nowhere, pipes, permissions, every operation, format and mode, and the events. The runtime runs it end to end for [examples/hello-files](../../../examples/hello-files/index.tess). Not yet done: tools for agents, health, and `O_NOFOLLOW` on Windows; see the [proposal's open questions](../../../docs/proposals/filesystem.md#14-open-questions). Its manifest declares the request a `ConnectorStep` gives it in `options`: `operation`, which is required, and every argument of every operation, which go with which the connector checks when it runs, each value an expression or a literal, which `tessere validate` checks (CONN-008).
 
 Its manifest declares its `response`, which a test's mock of it is checked against (TEST-009).

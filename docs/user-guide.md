@@ -145,11 +145,11 @@ It runs `ghcr.io/tesserehq/tessere:latest`, the image that each change to Tesser
 
 Three environment variables change what it does:
 
-| Variable              | What it does                                                                                                                                                                                                              |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `TESSERE_IMAGE`       | The image to run, `ghcr.io/tesserehq/tessere:latest` by default. Set it to pin a build, such as `ghcr.io/tesserehq/tessere:sha-1a2b3c4`, named after the commit it was built from, or to your organization's distribution |
-| `TESSERE_NETWORK`     | The container's network, `host` by default. Set it to `bridge`, and publish the ports, where host networking isn't available                                                                                              |
-| `TESSERE_DOCKER_OPTS` | More options for `docker run`, separated by spaces, such as `-v /srv/data:/srv/data -p 8080:8080`                                                                                                                         |
+| Variable              | What it does                                                                                                                                                                                                                                |
+| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `TESSERE_IMAGE`       | The image to run, `ghcr.io/tesserehq/tessere:latest` by default. Set it to pin a build, such as `ghcr.io/tesserehq/tessere:sha-1a2b3c4`, named after the commit it was built from, or to your organization's distribution                   |
+| `TESSERE_NETWORK`     | The container's network, `host` by default. Set it to `bridge`, and publish the ports, where host networking isn't available. The script publishes the debug port of `tessere debug` and `tessere test --debug` itself, to `127.0.0.1` only |
+| `TESSERE_DOCKER_OPTS` | More options for `docker run`, separated by spaces, such as `-v /srv/data:/srv/data -p 8080:8080`                                                                                                                                           |
 
 The command gets the environment you run it in, as an installed `tessere` does. So `PORT=8081 tessere run --script service/index.tess` starts a service whose `Config` has `port = %env(PORT, "8080")%` on port 8081, and a variable you set takes precedence over the `.env` file ([Environment variables](#environment-variables)). Only the variables that set up your machine's own system, which the container has its own of, are left out: `PATH`, `HOSTNAME`, `TMPDIR`, `TMP` and `TEMP`, `NODE_OPTIONS` and `NODE_PATH`, which are for the Node.js on your machine, the `LD_*` variables of its libraries, and the three above, which are for the script. To pass one on all the same, add it to `TESSERE_DOCKER_OPTS`, as in `TESSERE_DOCKER_OPTS="-e NODE_OPTIONS"`.
 
@@ -185,7 +185,7 @@ As you type, it offers what may be written where you are: the entries a block do
 
 It runs that `tessere` once, as `tessere components --json`, and keeps what it prints. The status bar shows the distribution, and clicking it chooses another. In a workspace you haven't trusted, it runs nothing that the workspace provides.
 
-It debugs scripts too: press F5 with a script open, and it runs the script with `tessere debug` and pauses it at your breakpoints ([Debugging](#debugging)).
+It debugs scripts too: press F5 with a script open, and it runs the script with `tessere debug` and pauses it at your breakpoints, or with a test file open, and it runs its tests with `tessere test --debug` ([Debugging](#debugging)).
 
 ## Running a service
 
@@ -3417,14 +3417,14 @@ What helps today:
 
 - **`tessere validate`** in CI catches mistakes before a service is deployed.
 - **`tessere test`** runs your tests, with mocks in place of the systems a script calls ([Testing Tessere scripts](testing.md)).
-- **`tessere debug`** pauses requests at breakpoints in VS Code, and shows what each definition sees ([Debugging](#debugging)).
+- **`tessere debug`** and **`tessere test --debug`** pause requests, messages and tests at breakpoints in VS Code, and show what each definition sees ([Debugging](#debugging)).
 - **`logLevel = "debug"`** on a workflow or a step shows each step and what it produced ([More detail for one workflow or step](#more-detail-for-one-workflow-or-step)).
 - **A `LogStep`** records a value or an outcome at the point you choose ([Records of your own](#records-of-your-own)).
 - **The `pretty` format** of the `ConsoleSink` makes the app log easy to read in a terminal ([The Logger block](#the-logger-block)).
 
 ### Debugging
 
-`tessere debug` runs a service as `tessere run` does, but in debug mode: a debugger, such as VS Code with the Tessere extension, can pause each request at a breakpoint, step through what it runs, and show what each definition sees.
+`tessere debug` runs a service as `tessere run` does, but in debug mode: a debugger, such as VS Code with the Tessere extension, can pause each request, message or other event that a listener takes at a breakpoint, step through what it runs, and show what each definition sees.
 
 ```bash
 tessere debug --script index.tess
@@ -3433,21 +3433,29 @@ tessere debug --script index.tess
 
 It waits for a debugger to set its breakpoints before it starts its listeners, so that no request goes past one; `--no-wait` starts them at once. It runs in one process, whatever `TESSERE_WORKERS` says, and stops on Ctrl+C or when the debugger stops it.
 
-**In VS Code**, open the script and press F5: the extension runs `tessere debug` in a terminal of its own, with the `tessere` that checks the script, and attaches to it. To give the launch its variables, or to attach to a service that runs elsewhere, add a configuration of type `tessere` to `launch.json`, as [the extension's README](../packages/vscode/README.md#debugging) shows. Any other editor whose debugger speaks the Debug Adapter Protocol can attach to the address too.
+**In VS Code**, open the script and press F5: the extension runs `tessere debug` in a terminal of its own, with the `tessere` that checks the script, or the image that `tessere.image` names, and attaches to it. **Tessere: Debug Script**, in the Command Palette and the editor's Run menu, does the same. To give the launch its variables, or to attach to a service that runs elsewhere, add a configuration of type `tessere` to `launch.json`, as [the extension's README](../packages/vscode/README.md#debugging) shows. Any other editor whose debugger speaks the Debug Adapter Protocol can attach to the address too.
 
-**Breakpoints** go on routes, the `Workflow` or `Agent` a handler calls, responders, workflows and steps: click beside the line of the definition. One on any other line, such as an attribute's, stays hollow, and says where breakpoints go. A breakpoint on a route pauses when the route takes a request; on a responder, before the response it gives is sent; on a call or a workflow, before the workflow runs; and on a step, before the step runs. A breakpoint can have a condition, an expression as you would write it between `{{ }}`, such as `params.amount > 100`, which pauses only where it is true. Write `(mus){{ … }}` for another engine.
+**Breakpoints** go on routes, the `Workflow` or `Agent` a handler calls, responders, workflows, agents and their tools, and steps, and in test files on tests and mocks: click beside the line of the definition. One on any other line, such as an attribute's, stays hollow, and says where breakpoints go. A breakpoint on a route pauses when the route takes a request, a message, a schedule's run or a file; on a responder, before the response it gives is sent; on a call, a workflow or an agent, before it runs; on an agent's tool, before the tool runs; and on a step, before the step runs. A breakpoint can have a condition, an expression as you would write it between `{{ }}`, such as `params.amount > 100`, which pauses only where it is true. Write `(mus){{ … }}` for another engine. It can have a hit count too: `3` pauses from the third time it is reached on, `== 3` the third time only, and `% 10` every tenth time. A logpoint writes a message to the Debug Console in place of pausing, with expressions between `{ }`, such as `Order {params.id} for {params.amount}`.
 
-**What a paused request shows.** Each request is a thread, named after it, such as `GET /orders/42`, and pauses by itself: the service goes on answering the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request` at a route; `params` and `state` at a step; a connector call's `request`, and its `response` after it; and **Config**, the project's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
+**What a paused request shows.** Each request, message or other event is a thread, named after it, such as `GET /orders/42`, or `orders[3]@12` for the Kafka message at offset 12 of partition 3, and pauses by itself: the service goes on with the others. Its call stack goes from where it is paused down to its route, such as `Workflow(round)` at a step, `Workflow(convert)` at the step that runs it, and `Route(convert)` at its call. Each frame shows what its definition sees, by the names its expressions use: `request`, `message`, `schedule` or `file` at a route; `params` and `state` at a step; an agent's `params`, and at each of its turns the `request` sent to its model and the model's `reply`; a connector call's `request`, and its `response` after it; and **Config**, the project's config. The Debug Console and watches evaluate expressions against them, written as in a condition.
 
-**Stepping.** Step Over goes to the next definition of the same workflow, or of the route once the workflow is done. Step Into goes into the workflow a handler calls, a sub-workflow, the steps of a bundle, or a step's connector call. Step Out goes back to what ran it. The steps of a concurrent bundle run at once, each on a thread of its own, which Step Into pauses too.
+**Stepping.** Step Over goes to the next definition of the same workflow, from one turn of an agent to the next, or to the route once the workflow is done. Step Into goes into the workflow a handler calls, a sub-workflow, an agent's tools, the steps of a bundle, or a step's connector or model call. Step Out goes back to what ran it. The steps of a concurrent bundle, and the tools an agent runs at once, each run on a thread of their own, which Step Into pauses too.
+
+**The app log.** The Debug Console shows the app log as the service writes it, from `info`, or from the level of the configuration's `logLevel`, each record linked to where its execution was. The app log's sinks get it too, as without a debugger.
 
 **Failures.** Tick **Failures** in the Breakpoints view to pause where a failure is first reported, such as the step whose expression failed, with its error, before the request fails. It pauses there once: not again where the failure is passed on.
 
-**What goes on while a request is paused.** Other requests, and the other steps of a concurrent bundle, go on. So do the clocks of other systems: a client waiting for the reply may give up, and its connection then closes, as it would after a slow workflow.
+**What goes on while a request is paused.** Other requests, and the other steps of a concurrent bundle, go on. An agent's run leaves the time it spends paused out of its `timeout`. The clocks of other systems go on, though: a client waiting for the reply may give up, and its connection then closes, as it would after a slow workflow; and a message from Kafka or AMQP stays unacknowledged, so that if the listener loses its partition or its connection meanwhile, the message is delivered again.
 
 **Secrets.** The values of the script's secrets, `%secret(NAME)%`, show as `‹secret›` wherever they appear, and values a schema marks `sensitive` as `‹sensitive›`. A value made from a secret, such as a part of it, isn't caught, so take care with what you evaluate.
 
 **Keep it to development.** Whoever can connect to the session can evaluate expressions in the service. So it listens on `127.0.0.1` unless `--debug-host` says otherwise, and takes one debugger at a time. Set `TESSERE_DEBUG_TOKEN` to make a debugger give a token first, as the `token` of its attach configuration; a launch from VS Code gives the session a token of its own. `tessere run`, and a distribution's image by default, never debug.
+
+**Debugging tests.** `tessere test --debug` runs tests in debug mode, as `tessere debug` runs a service: once a debugger has attached and set its breakpoints, one at a time, in one process, with the same `--debug-host`, `--debug-port` and token. Each test is a thread, named after it, whose frame, `Test(id)`, holds what its call runs, so a breakpoint on a test pauses before its call, on a mock when it answers, with what it was given and its `answer`, and on a step or a route that the call runs, as in a service. Stepping over a test's call goes to its expectations, each with the outcome it checks, such as `result`, `state`, `error` or `reply`. In VS Code, press F5 with a test file open, or run **Tessere: Debug Tests**, on the test file open, or on a test file or a folder in the Explorer. Stopping the debugger ends the run: the tests that hadn't started fail, with `Not run: the debugger ended the tests`.
+
+```bash
+tessere test --debug --path tests/quote.test.tess
+```
 
 **In a container**, run the image with `debug` in place of `run`, listening on the container's addresses, with the port published to the host's loopback only:
 
@@ -3456,9 +3464,7 @@ docker run --rm -p 127.0.0.1:4711:4711 -e TESSERE_DEBUG_TOKEN ghcr.io/acme/order
   debug --script /app/script/index.tess --debug-host 0.0.0.0
 ```
 
-Then attach, with `pathMappings` from your folder to `/app/script`, so that your breakpoints are found in the container's files.
-
-> **Not available yet.** Debugging tests (`tessere test --debug`), and the points of agents and of the listeners other than HTTP, are planned. Until then, a breakpoint on an agent, or on a route of another listener, is set but doesn't pause.
+Then attach, with `pathMappings` from your folder to `/app/script`, so that your breakpoints are found in the container's files. The [Docker script](#with-docker) does this itself for `tessere debug` and `tessere test --debug` when `TESSERE_NETWORK` isn't `host`, with your folders at their own paths, so that no mapping is needed, and the extension runs a `tessere.image` the same way.
 
 ## Troubleshooting
 

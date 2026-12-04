@@ -4,6 +4,7 @@ import type { AddressInfo, Server, Socket } from 'node:net';
 import { resolve } from 'node:path';
 import { inspect } from 'node:util';
 import type {
+  ComponentEvent,
   Config,
   DebugComponent,
   DebugFrame,
@@ -11,13 +12,14 @@ import type {
   DebugService,
   IDebugger,
   IDebuggerProvider,
+  IEventSubscriber,
   IExecutionContext,
   ILogger,
   SourceLocation,
 } from '@tessere/core';
-import { ScopeKey } from '@tessere/core';
-import { Breakpoints, NO_PLACE } from './Breakpoints';
-import type { Breakpoint } from './Breakpoints';
+import { APP_LOG_LEVEL, LogLevel, parseLogLevel, ScopeKey } from '@tessere/core';
+import { Breakpoints, hitTest, messageParts, NO_PLACE } from './Breakpoints';
+import type { Breakpoint, HitTest, MessagePart } from './Breakpoints';
 import { Evaluator } from './Evaluator';
 import { encode, MessageReader } from './Protocol';
 import type { Event, Message, Request, Response } from './Protocol';
@@ -31,11 +33,13 @@ export const FAILURES = 'failures';
 
 /**
  * What the session tells a debugger it supports, in answer to `initialize`
- * (section 8 of the proposal). Hit counts and logpoints come later.
+ * (section 8 of the proposal).
  */
 export const CAPABILITIES = Object.freeze({
   supportsConfigurationDoneRequest: true,
   supportsConditionalBreakpoints: true,
+  supportsHitConditionalBreakpoints: true,
+  supportsLogPoints: true,
   supportsEvaluateForHovers: true,
   supportsClipboardContext: true,
   supportsTerminateRequest: true,
@@ -71,6 +75,8 @@ type Client = {
   /** Whether it has set its breakpoints (`configurationDone`): only then does a point pause. */
   configured: boolean;
   mappings: readonly PathMapping[];
+  /** The level from which the debug console shows the app log, unless a workflow or a step gives its own. */
+  logLevel: LogLevel;
 };
 
 // What a request gives: its body, and what to do once its response is sent.
@@ -110,9 +116,10 @@ function sameToken(given: unknown, token: string): boolean {
   return timingSafeEqual(digest(given), digest(token));
 }
 
-// What the clipboard gets of a value: JSON, indented, or else as Node.js
-// shows it, such as a value that refers to itself.
-function copied(value: unknown): string {
+// A value as text: a string as it is, and anything else as JSON, indented
+// for the clipboard, or else as Node.js shows it, such as a value that refers
+// to itself.
+function textOf(value: unknown, indent?: number): string {
   const shown = plain(value);
   // What JSON has no text for, such as undefined or a function, is given
   // as its text.
@@ -120,10 +127,16 @@ function copied(value: unknown): string {
     return String(shown);
   }
   try {
-    return JSON.stringify(shown, null, 2);
+    return JSON.stringify(shown, null, indent);
   } catch {
     return inspect(shown);
   }
+}
+
+// An optional text of a request's arguments, trimmed: undefined when empty.
+function optionalText(args: Arguments, name: string): string | undefined {
+  const value = args[name];
+  return typeof value === 'string' && value.trim() !== '' ? value : undefined;
 }
 
 function integer(args: Arguments, name: string): number {
@@ -194,8 +207,11 @@ function fileName(path: string): string {
  * It reads and writes the protocol's messages itself: it needs only their
  * framing, and the requests it answers.
  */
-export class DebugAdapter implements IDebuggerProvider {
-  private readonly current = new ScopeKey<Frame>('debugFrame');
+export class DebugAdapter implements IDebuggerProvider, IEventSubscriber {
+  // Carried into the executions started inside a frame, so that what a
+  // test's call runs, in an execution of its own, is shown in the test's
+  // frame (EXC-006).
+  private readonly current = new ScopeKey<Frame>('debugFrame', true);
   private readonly handle: IDebugger;
   private readonly variables: Variables;
   private readonly threads = new Map<number, Thread>();
@@ -209,12 +225,16 @@ export class DebugAdapter implements IDebuggerProvider {
   private listening: { readonly host: string; readonly port: number } | undefined;
   private client: Client | undefined;
   private requests: Promise<void> = Promise.resolve();
+  // What the debug console is written, in order.
+  private console: Promise<void> = Promise.resolve();
   private waiting: { resolve: () => void; reject: (error: Error) => void } | undefined;
   private stopped = false;
   private failures = false;
   private breakpoints = new Breakpoints([]);
   private evaluator: Evaluator | undefined;
-  private secrets = new Secrets([]);
+  // The secrets, as last read from the service, which gives those of the
+  // test that runs in a run of tests, and whose list grows as more is built.
+  private masks: { readonly from: readonly string[]; readonly count: number; readonly secrets: Secrets } | undefined;
   private threadIds = 0;
   private frameIds = 0;
   private breakpointIds = 0;
@@ -257,7 +277,6 @@ export class DebugAdapter implements IDebuggerProvider {
     this.log = log;
     this.breakpoints = new Breakpoints(service.places);
     this.evaluator = new Evaluator(service.engines);
-    this.secrets = new Secrets(service.secrets);
     const { host, port, wait } = service.options;
     const server = createServer({ noDelay: true }, (socket) => {
       this.accept(socket);
@@ -322,6 +341,17 @@ export class DebugAdapter implements IDebuggerProvider {
   // The project's config, which the debugger shows beside every point.
   private get config(): Config {
     return this.service?.config ?? {};
+  }
+
+  // The values of the service's secrets, read when they are needed, since a
+  // run of tests gives those of the test that runs, and more are read as
+  // more is built.
+  private get secrets(): Secrets {
+    const from = this.service?.secrets ?? [];
+    if (this.masks?.from !== from || this.masks.count !== from.length) {
+      this.masks = { from, count: from.length, secrets: new Secrets(from) };
+    }
+    return this.masks.secrets;
   }
 
   // Runs `fn` in a frame held by the current one, on its thread, or on a
@@ -408,7 +438,9 @@ export class DebugAdapter implements IDebuggerProvider {
 
   // Why a thread pauses at a point, if it does: a failure, while Failures is
   // on; a pause the debugger asked for; a step; or a breakpoint, which a
-  // point that reports a failure doesn't pause at.
+  // point that reports a failure doesn't pause at. The breakpoints at the
+  // point's place count it, and their logpoints write, whatever else pauses
+  // there.
   private async stopAt(
     frame: Frame,
     point: DebugPoint,
@@ -416,6 +448,10 @@ export class DebugAdapter implements IDebuggerProvider {
     first: boolean,
   ): Promise<Stop | undefined> {
     const { thread } = frame;
+    const hit =
+      point.error === undefined && point.source !== undefined
+        ? await this.breakpointsAt(point.source, values)
+        : undefined;
     if (point.error !== undefined && first && this.failures) {
       return { reason: 'exception', description: 'Paused on a failure', text: messageOf(point.error) };
     }
@@ -430,10 +466,6 @@ export class DebugAdapter implements IDebuggerProvider {
     if (thread.step !== undefined && stepsTo(thread.step, frame)) {
       return noted('step');
     }
-    if (point.error !== undefined || point.source === undefined) {
-      return undefined;
-    }
-    const hit = await this.breakpointsAt(point.source, values);
     if (hit === undefined) {
       return undefined;
     }
@@ -443,8 +475,10 @@ export class DebugAdapter implements IDebuggerProvider {
   }
 
   // The breakpoints that pause at a place, for the values of a point there:
-  // those without a condition, those whose condition is truthy, and those
-  // whose condition fails, so that the author sees why.
+  // those whose condition holds, or that have none, and whose hit count
+  // holds, or that have none; and those whose condition fails, so that the
+  // author sees why. A logpoint writes its message instead, or, when its
+  // condition fails, why.
   private async breakpointsAt(
     source: SourceLocation,
     values: Readonly<Record<string, unknown>>,
@@ -458,21 +492,54 @@ export class DebugAdapter implements IDebuggerProvider {
     }
     const ids: number[] = [];
     let failed: string | undefined;
-    for (const { id, condition } of this.breakpoints.at(file, source.line)) {
-      if (condition === undefined) {
-        ids.push(id);
+    for (const { id, condition, hits, message } of this.breakpoints.at(file, source.line)) {
+      if (condition !== undefined) {
+        let holds: boolean;
+        try {
+          holds = Boolean(await this.evaluate(condition, values));
+        } catch (error) {
+          if (message === undefined) {
+            ids.push(id);
+            failed = `Paused: the breakpoint's condition failed: ${messageOf(error)}`;
+          } else {
+            this.write(`The logpoint's condition failed: ${messageOf(error)}`, 'stderr', source);
+          }
+          continue;
+        }
+        if (!holds) {
+          continue;
+        }
+      }
+      // Reached once its condition holds: a hit count counts those times.
+      const count = this.breakpoints.hit(id);
+      if (hits !== undefined && !hits(count)) {
         continue;
       }
-      try {
-        if (await this.evaluate(condition, values)) {
-          ids.push(id);
-        }
-      } catch (error) {
+      if (message === undefined) {
         ids.push(id);
-        failed = `Paused: the breakpoint's condition failed: ${messageOf(error)}`;
+      } else {
+        this.write(await this.logged(message, values), 'stdout', source);
       }
     }
     return ids.length === 0 ? undefined : { ids, ...(failed === undefined ? {} : { failed }) };
+  }
+
+  // A logpoint's message, with each expression's value in its place, or the
+  // error of one that fails.
+  private async logged(message: readonly MessagePart[], values: Readonly<Record<string, unknown>>): Promise<string> {
+    let text = '';
+    for (const part of message) {
+      if (typeof part === 'string') {
+        text += part;
+        continue;
+      }
+      try {
+        text += textOf(await this.evaluate(part.expression, values));
+      } catch (error) {
+        text += `<error: ${messageOf(error)}>`;
+      }
+    }
+    return text;
   }
 
   // Pauses a thread at a point, until the debugger lets it go on.
@@ -656,6 +723,7 @@ export class DebugAdapter implements IDebuggerProvider {
       launched: false,
       configured: false,
       mappings: [],
+      logLevel: LogLevel.INFO,
     };
     this.client = client;
     this.log?.info('A debugger connected', { address: socket.remoteAddress });
@@ -837,6 +905,10 @@ export class DebugAdapter implements IDebuggerProvider {
       );
     }
     client.mappings = mappingsOf(args.pathMappings);
+    if (args.logLevel !== undefined && typeof args.logLevel !== 'string') {
+      throw new Error('logLevel must be the name of a level, such as debug');
+    }
+    client.logLevel = parseLogLevel(args.logLevel);
     client.admitted = true;
     client.launched = command === 'launch';
     return {
@@ -858,29 +930,43 @@ export class DebugAdapter implements IDebuggerProvider {
     }
     const offset = client.linesStartAt1 ? 1 : 0;
     const kept: Breakpoint[] = [];
+    const taken = new Set<number>();
     const breakpoints = requested.map((each) => {
-      const { line, condition, logMessage } = (each ?? {}) as {
-        line?: unknown;
-        condition?: unknown;
-        logMessage?: unknown;
-      };
-      const id = ++this.breakpointIds;
-      const unverified = (message: string) => ({ id, verified: false, line, message });
+      const given = (typeof each === 'object' && each !== null ? each : {}) as Arguments;
+      const { line } = given;
+      const unverified = (message: string) => ({ id: ++this.breakpointIds, verified: false, line, message });
       if (typeof line !== 'number') {
         return unverified('A breakpoint needs a line');
       }
       if (file === undefined || !this.breakpoints.hasPlace(file, line - offset)) {
         return unverified(NO_PLACE);
       }
-      if (logMessage !== undefined) {
-        return unverified('The debug session has no logpoints yet');
-      }
-      const expression = typeof condition === 'string' && condition.trim() !== '' ? condition : undefined;
-      const problem = expression === undefined ? undefined : this.evaluator?.check(expression);
+      const condition = optionalText(given, 'condition');
+      const problem = condition === undefined ? undefined : this.evaluator?.check(condition);
       if (problem !== undefined) {
         return unverified(`The condition is not valid: ${problem}`);
       }
-      kept.push({ id, line: line - offset, condition: expression });
+      const hitCondition = optionalText(given, 'hitCondition');
+      let hits: HitTest | undefined;
+      try {
+        hits = hitCondition === undefined ? undefined : hitTest(hitCondition);
+      } catch (error) {
+        return unverified(messageOf(error));
+      }
+      const logMessage = typeof given.logMessage === 'string' && given.logMessage !== '' ? given.logMessage : undefined;
+      const message = logMessage === undefined ? undefined : messageParts(logMessage);
+      for (const part of message ?? []) {
+        const invalid = typeof part === 'string' ? undefined : this.evaluator?.check(part.expression);
+        if (invalid !== undefined && typeof part !== 'string') {
+          return unverified(`The expression {${part.expression}} is not valid: ${invalid}`);
+        }
+      }
+      // A breakpoint set again unchanged keeps its id, and the times it has
+      // been reached.
+      const setting = { line: line - offset, condition, hitCondition, logMessage };
+      const id = this.breakpoints.same(file, setting, taken)?.id ?? ++this.breakpointIds;
+      taken.add(id);
+      kept.push({ id, ...setting, hits, message });
       return { id, verified: true, line };
     });
     if (file !== undefined) {
@@ -950,17 +1036,81 @@ export class DebugAdapter implements IDebuggerProvider {
     const at = frame.reached?.point.source ?? frame.source;
     const note = frame.reached?.point.note;
     const name = note === undefined ? frame.name : `${frame.name} (${note})`;
-    if (at === undefined || at.file === null) {
-      return { id, name, line: 0, column: 0 };
+    return { id, name, ...(this.location(client, at) ?? { line: 0, column: 0 }) };
+  }
+
+  // A place, as the debugger reads it: the debugger's path, and its lines and
+  // columns. Undefined for no place, or one outside a file.
+  private location(
+    client: Client,
+    place: SourceLocation | undefined,
+  ): { source: { name: string; path: string }; line: number; column: number } | undefined {
+    if (place === undefined || place.file === null) {
+      return undefined;
     }
-    const path = this.toClient(client, this.servicePath(at.file));
+    const path = this.toClient(client, this.servicePath(place.file));
     return {
-      id,
-      name,
       source: { name: fileName(path), path },
-      line: at.line + (client.linesStartAt1 ? 1 : 0),
-      column: at.column + (client.columnsStartAt1 ? 1 : 0),
+      line: place.line + (client.linesStartAt1 ? 1 : 0),
+      column: place.column + (client.columnsStartAt1 ? 1 : 0),
     };
+  }
+
+  // Writes a line to the debug console, linked to a place when it has one:
+  // what a logpoint writes, and the app log (DBG-017).
+  private write(text: string, category: 'stdout' | 'stderr', place?: SourceLocation): void {
+    const { client } = this;
+    if (client?.admitted !== true) {
+      return;
+    }
+    this.send(client, {
+      type: 'event',
+      event: 'output',
+      body: { category, output: `${text}\n`, ...this.location(client, place) },
+    });
+  }
+
+  /**
+   * An event of the service, which the session writes to the debug console
+   * as the app log would write it, from the level of the debugger's
+   * `logLevel`, or of a workflow's or a step's own (LOG-014), with the place
+   * of the frame its execution was at (DBG-017). The sinks get it as before.
+   * The runtime gives it the events of a service in debug mode.
+   */
+  receive(event: ComponentEvent): void {
+    const { client } = this;
+    if (
+      client?.admitted !== true ||
+      this.stopped ||
+      event.level < (this.context.get(APP_LOG_LEVEL) ?? client.logLevel)
+    ) {
+      return;
+    }
+    const frame = this.context.get(this.current);
+    const place = frame?.reached?.point.source ?? frame?.source;
+    // Data given as a factory is built here, if no subscriber has built it
+    // yet, and may be a promise (LOG-025).
+    const data: unknown = event.data;
+    this.console = this.console
+      .then(async () => {
+        let shown: unknown;
+        try {
+          shown = await data;
+        } catch (error) {
+          shown = { logEventFailed: messageOf(error) };
+        }
+        const level = LogLevel[event.level];
+        const component = event.component === undefined ? '' : ` (component=${event.component})`;
+        const details = shown === undefined ? '' : ` ${textOf(shown)}`;
+        this.write(
+          `${level}${' '.repeat(Math.max(0, 5 - level.length))} ${event.message}${component}${details}`,
+          event.level >= LogLevel.WARN ? 'stderr' : 'stdout',
+          place,
+        );
+      })
+      .catch((error: unknown) => {
+        this.log?.error('The debug session failed to write the app log', { error: messageOf(error) });
+      });
   }
 
   // What a frame shows: what its last point exposed, under the point's name,
@@ -1000,7 +1150,7 @@ export class DebugAdapter implements IDebuggerProvider {
     }
     const value = await this.evaluate(expression, values);
     if (args.context === 'clipboard') {
-      return { result: this.secrets.mask(copied(value)), variablesReference: 0 };
+      return { result: this.secrets.mask(textOf(value, 2)), variablesReference: 0 };
     }
     const trimmed = expression.trim();
     const shown = this.variables.variable(owner, trimmed, value, PATH.test(trimmed) ? trimmed : undefined);

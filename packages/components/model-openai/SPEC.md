@@ -17,6 +17,12 @@ Its `Config` holds `apiKey`, `model`, `organization`, `effort`, `maxTokens` (160
 - **MDL-022** (MUST) It MUST read function calls as tool calls, refusal content without text or calls as a refusal, and an incomplete response cut off at `max_output_tokens` as a reply cut off. Its usage MUST give the cached input tokens as `cached`.
 - **MDL-023** (MUST) It MUST stream the response (`responses.stream`), so that a long reply does not run into an HTTP timeout, pass the text of `response.output_text.delta` on to `onText` (MDL-007), and read the reply from the final response. The public fields of `call.completed` (CORE-039) MUST be `model`, `stop`, `tokens` and `duration`.
 
+## 3. Debugging
+
+The model reports no debug points of its own (DBG-011): `model` has no Core interface (CORE-019), and its calls are reported by the code that makes them, as [the agent SPEC, section 7](../agent/SPEC.md#7-debugging) describes: an agent's, at its `turn` point before each call, exposing the `request`, and its `reply` point after it, in the agent's run, and a `PromptStep`'s, in a frame at the step named after the model as scripts write it, such as `OpenAIModel(claude)`, which its `getType()` gives, with a `call` point before each call and a `reply` point after it. A script's `OpenAIModel`, of kind `model`, takes no breakpoint. What the points expose is the request and the reply in the form every model shares, without the provider's own form of a reply; the session shows the values of the script's secrets as `‹secret›` wherever they appear (NFR-002), and a value that a prompt puts in a message's text is shown as the model sees it.
+
+While an execution is paused at one of these points, the model is not called for it, since the points come before and after a call, so that its `timeout` and the provider's clock count only the call. The other executions call the provider as usual.
+
 ## Telemetry
 
 The type takes its telemetry handle as `$telemetry`, which it gives to `AbstractModel`, and names its provider `openai` in `gen_ai.provider.name`, so that each call is in a `chat <model>` span, with the GenAI metrics, as [the agent SPEC](../agent/SPEC.md#telemetry) describes.

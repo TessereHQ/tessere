@@ -17,45 +17,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { packages, parseArgs, root } from './workspace.mjs';
 
-// The components whose debugging was still to be specified when this check was added, which #149
-// specifies, and placeholders, whose components aren't built yet. A component that is built is
-// never added: its debugging is specified before it is built (DBG-011).
+// The placeholders, whose components aren't built yet, and whose debugging is specified with the
+// rest of their design. A component that is built is never added: its debugging is specified
+// before it is built (DBG-011).
 const EXEMPTIONS = new Set([
-  // #149
-  'agent',
-  'config',
-  'connector-amqp',
-  'connector-filesystem',
-  'connector-graphql',
-  'connector-grpc',
-  'connector-http',
-  'connector-kafka',
-  'connector-mcp',
-  'connector-mongodb',
-  'connector-mysql',
-  'connector-neo4j',
-  'connector-openapi',
-  'connector-postgres',
-  'connector-redis',
-  'expression-coffeescript',
-  'expression-javascript',
-  'expression-mustache',
-  'listener-amqp',
-  'listener-filesystem',
-  'listener-graphql',
-  'listener-grpc',
-  'listener-kafka',
-  'listener-mcp',
-  'listener-openapi',
-  'listener-schedule',
-  'model-anthropic',
-  'model-bedrock',
-  'model-openai',
-  'project',
-  'sink-console',
-  'sink-otel',
-  'telemetry-otel',
-  // Placeholders
   'listener-mongodb', // #173
   'listener-postgres', // #174
   'sink-splunk', // #175

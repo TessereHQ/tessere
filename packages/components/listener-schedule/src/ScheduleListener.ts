@@ -2,6 +2,7 @@ import type {
   Config,
   Execution,
   ICounter,
+  IDebugger,
   IEventEmitter,
   IHistogram,
   IInjectable,
@@ -14,7 +15,7 @@ import type {
   WorkflowRequest,
   WorkflowResult,
 } from '@tessere/core';
-import { NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
+import { debugName, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, WorkflowParamsError } from '@tessere/core';
 import type { Schedule } from './Schedule';
 import { checkTimezone } from './Timetable';
 import type { Timetable } from './Timetable';
@@ -67,6 +68,12 @@ function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
 }
 
+// What the debug points of a run expose of its execution (EXC-002): its
+// values, without the project's config, which the debugger shows beside them.
+function executionValues(execution: Execution): Record<string, unknown> {
+  return Object.fromEntries(Object.entries(execution.values()).filter(([name]) => name !== 'config'));
+}
+
 // A schedule, as the listener waits for it.
 type Entry = {
   readonly schedule: Schedule;
@@ -113,6 +120,10 @@ export class ScheduleListener implements IListener, IInjectable {
    * @param session The session mapping (EXC-004). Undefined for none.
    * @param logger The system log, for starting and stopping, and for faults
    *   the script did not cause.
+   * @param debug Its debugger handle, `$debug`: in debug mode, each time a
+   *   schedule runs is a frame, at the schedule, with a point at the time,
+   *   at its call, and at a failure of the script before the run starts
+   *   (DBG-011).
    * @throws Error if the config's time zone is not one.
    */
   constructor(
@@ -124,6 +135,7 @@ export class ScheduleListener implements IListener, IInjectable {
     private readonly logger: ILogger,
     private readonly events: IEventEmitter<ScheduleListenerEvent>,
     private readonly telemetry: ITelemetry = NOOP_TELEMETRY,
+    private readonly debug: IDebugger = NOOP_DEBUGGER,
   ) {
     this.enabled = enabled ?? true;
     this.timezone = config?.timezone ?? DEFAULT_TIMEZONE;
@@ -341,21 +353,31 @@ export class ScheduleListener implements IListener, IInjectable {
           })
         : NOOP_SPAN;
       const start = performance.now();
-      const reply = await span.run(async (): Promise<ScheduleReply> => {
-        if (execution.sessionError !== undefined) {
-          this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
-        }
-        const call = schedule.getCall();
-        const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
-        try {
-          return await this.run(context, call, execution, fields, delay, span);
-        } catch (error) {
-          span.fail(error);
-          this.failedUnexpectedly(value.id, error);
-          this.events.emit('run.failed', { ...fields, reason: 'internal' });
-          return { outcome: 'failed' };
-        }
-      });
+      // A time the schedule runs is a debug frame of its own, at the
+      // schedule, the first of its execution, on a thread named after the
+      // schedule and the time, from a point that exposes them (DBG-011).
+      const source = schedule.getSource();
+      const frame = { name: debugName('Schedule', value.id), thread: `${value.id} ${value.time}`, source };
+      const reply = await span.run(() =>
+        this.debug.frame(frame, async (): Promise<ScheduleReply> => {
+          if (execution.sessionError !== undefined) {
+            this.events.emit('session.unmapped', { schedule: value.id, error: execution.sessionError });
+          }
+          if (this.debug.enabled) {
+            await this.debug.point({ name: 'event', source, values: { schedule: value } });
+          }
+          const call = schedule.getCall();
+          const fields = { schedule: value.id, [call.kind]: call.getWorkflowId(), time: value.time };
+          try {
+            return await this.run(context, call, execution, fields, delay, span);
+          } catch (error) {
+            span.fail(error);
+            this.failedUnexpectedly(value.id, error);
+            this.events.emit('run.failed', { ...fields, reason: 'internal' });
+            return { outcome: 'failed' };
+          }
+        }),
+      );
       if (on) {
         span.setAttributes({ 'tessere.outcome': reply.outcome });
         this.durations.record(since(start), {
@@ -424,9 +446,19 @@ export class ScheduleListener implements IListener, IInjectable {
     try {
       params = await call.getParams(execution.values());
     } catch (error) {
+      await this.failed(call, execution, error);
       span.fail(error);
       this.events.emit('run.failed', { ...fields, reason: 'mapping', error: messageOf(error) });
       return { outcome: 'failed' };
+    }
+    // The call's point, once its parameters are mapped (DBG-011). The run of
+    // what it calls has a frame of its own.
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'call',
+        source: call.getSource(),
+        values: { ...executionValues(execution), params },
+      });
     }
 
     let result: WorkflowResult;
@@ -436,9 +468,11 @@ export class ScheduleListener implements IListener, IInjectable {
       // A run's parameters come from the script, so parameters that are
       // refused are the script's mistake, and fail the run's span too. A
       // workflow that rejects its parameters hasn't started, and reports
-      // nothing, so the run's outcome says what is wrong with them.
+      // nothing, so the run's outcome says what is wrong with them, as the
+      // call's failure does to a debugger.
       span.fail(error);
       if (error instanceof WorkflowParamsError) {
+        await this.failed(call, execution, error, { params });
         this.events.emit('run.failed', { ...fields, reason: 'parameters', problems: error.problems });
         return { outcome: 'failed' };
       }
@@ -475,6 +509,25 @@ export class ScheduleListener implements IListener, IInjectable {
         listener: this.id,
         drainTimeout,
         schedules: this.entries.filter(({ running }) => running > 0).map(({ schedule }) => schedule.getId()),
+      });
+    }
+  }
+
+  // Reports a failure of the script's at a call, before the run fails
+  // because of it: its parameters can't be mapped, or what it calls rejects
+  // them (DBG-011). A failure of the workflow or agent is its own to report.
+  private async failed(
+    call: WorkflowCall,
+    execution: Execution,
+    error: unknown,
+    values: Readonly<Record<string, unknown>> = {},
+  ): Promise<void> {
+    if (this.debug.enabled) {
+      await this.debug.point({
+        name: 'failure',
+        source: call.getSource(),
+        values: { ...executionValues(execution), ...values },
+        error,
       });
     }
   }

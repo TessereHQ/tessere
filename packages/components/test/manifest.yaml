@@ -214,7 +214,7 @@ types:
           additionalProperties: false
           x-tessere: { exactlyOne: [Workflow, Agent, Listener] }
         construct:
-          args: [$id, description, Workflow, Agent, Listener, Expect, $source]
+          args: [$id, description, Workflow, Agent, Listener, Expect, $source, $debug]
 
         types:
           Workflow:
@@ -245,7 +245,7 @@ types:
                   x-tessere: { expression: instantiation }
               additionalProperties: false
             construct:
-              args: [$id, $target, params, step, state]
+              args: [$id, $target, params, step, state, $source]
 
           Agent:
             kind: call
@@ -262,7 +262,7 @@ types:
                     keysOf: { reference: $id, schema: Params }
               additionalProperties: false
             construct:
-              args: [$id, $target, params]
+              args: [$id, $target, params, $source]
 
           Listener:
             kind: call
@@ -284,7 +284,7 @@ types:
               required: [event]
               additionalProperties: false
             construct:
-              args: [$id, $target, event]
+              args: [$id, $target, event, $source]
 
           Expect:
             kind: test
@@ -508,7 +508,7 @@ types:
                   x-tessere: { inline: true }
               additionalProperties: false
             construct:
-              args: [$id, tools, Calls, $context, $source]
+              args: [$id, tools, Calls, $context, $source, $debug]
 
             types:
               Call:
@@ -581,7 +581,7 @@ types:
                   x-tessere: { inline: true }
               additionalProperties: false
             construct:
-              args: [$id, $target, Calls, $context, $source]
+              args: [$id, $target, Calls, $context, $source, $debug]
 
             types:
               Call:
@@ -650,7 +650,7 @@ types:
                   x-tessere: { inline: true }
               additionalProperties: false
             construct:
-              args: [$id, $target, Calls, $context, $source]
+              args: [$id, $target, Calls, $context, $source, $debug]
 
             types:
               Call:
@@ -715,7 +715,7 @@ types:
                   x-tessere: { inline: true }
               additionalProperties: false
             construct:
-              args: [$id, Replies, $context, $source]
+              args: [$id, Replies, $context, $source, $debug]
 
             types:
               Reply:

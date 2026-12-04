@@ -7,12 +7,15 @@ import {
   DEFAULT_DEBUG_PORT,
   freePort,
   LAUNCH_KEY,
-  launchCommand,
   LaunchPlans,
+  launchRun,
   planLaunch,
+  scriptConfiguration,
+  testsConfiguration,
   TOKEN_VARIABLE,
   versionWarning,
 } from './Debug';
+import type { RunOptions } from './Debug';
 
 // The debugger's configurations, as VS Code gives them once it has
 // substituted their variables.
@@ -38,6 +41,15 @@ describe('the default configuration', () => {
     });
   });
 
+  it('debugs the tests of the test file open in the editor', () => {
+    expect(defaultConfiguration('/work/shop/quote.test.tess')).toEqual({
+      type: 'tessere',
+      request: 'launch',
+      name: 'Debug the tests',
+      test: '/work/shop/quote.test.tess',
+    });
+  });
+
   it('is none for a file that is not a script, or none', () => {
     expect(defaultConfiguration('/work/shop/README.md')).toBeUndefined();
     expect(defaultConfiguration(undefined)).toBeUndefined();
@@ -60,22 +72,30 @@ describe('a launch', () => {
     expect(plan.script).toBe(resolve(folder, 'index.tess'));
     expect(plan.args).toEqual(['debug', '--script', resolve(folder, 'index.tess'), '--debug-port', '51234']);
     expect(plan.cwd).toBe(folder);
+    expect(plan.directory).toBe(folder);
+    expect(plan.title).toBe('tessere debug');
     expect(plan.port).toBe(51234);
   });
 
-  it('runs the tessere command that checks the script', () => {
-    expect(launchCommand({ kind: 'command', command: '/work/shop/tessere', origin: 'project' })).toBe(
-      '/work/shop/tessere',
-    );
+  it('runs the tessere command that checks the script, as it is', async () => {
+    const plan = await launch({ script: 'index.tess' });
+    expect(
+      launchRun(
+        plan,
+        { kind: 'command', command: '/work/shop/tessere', origin: 'project' },
+        { docker: 'docker', platform: 'linux' },
+      ),
+    ).toEqual({ command: '/work/shop/tessere', args: plan.args, env: plan.env, published: false });
   });
 
-  it("runs nothing for an image, or for the export built into the extension, which can't run a script", () => {
-    expect(() => launchCommand({ kind: 'image', image: 'ghcr.io/acme/orders:1.4' })).toThrow(
-      "Launching a script on a Docker image, ghcr.io/acme/orders:1.4, isn't supported yet",
-    );
-    expect(() => launchCommand({ kind: 'builtin' })).toThrow(
+  it("runs nothing for the export built into the extension, which can't run a script", async () => {
+    const options: RunOptions = { docker: 'docker', platform: 'linux' };
+    const script = await launch({ script: 'index.tess' });
+    expect(() => launchRun(script, { kind: 'builtin' }, options)).toThrow(
       'Debugging runs a tessere command, and there is none for this script: choose one with Tessere: Select Distribution',
     );
+    const tests = await launch({ test: '.' });
+    expect(() => launchRun(tests, { kind: 'builtin' }, options)).toThrow('there is none for these tests');
   });
 
   it('gives the session a configuration that names its plan, with its script and its token, and keeps the rest', async () => {
@@ -139,8 +159,18 @@ describe('a launch', () => {
     expect((await launch({ script: 'index.tess', env: { [TOKEN_VARIABLE]: 's3cret' } })).token).toBe('s3cret');
   });
 
+  it('shows the app log in the debug console from its logLevel, which the session reads (DBG-017)', async () => {
+    await expect(launch({ script: 'index.tess', logLevel: 'Debug' })).resolves.toBeDefined();
+    await expect(launch({ script: 'index.tess', logLevel: 'verbose' })).rejects.toThrow(
+      'The launch configuration\'s logLevel must be a level, one of trace, debug, info, warn, error, fatal, not "verbose"',
+    );
+    await expect(launch({ script: 'index.tess', logLevel: 3 })).rejects.toThrow('logLevel must be a level');
+  });
+
   it('refuses a configuration without a script, or with entries it cannot use', async () => {
-    await expect(launch({})).rejects.toThrow('A launch configuration needs script, the script to debug');
+    await expect(launch({})).rejects.toThrow(
+      'A launch configuration needs script, the script to debug, such as "${workspaceFolder}/index.tess", or test, the tests to debug',
+    );
     await expect(launch({ script: '  ' })).rejects.toThrow(
       "The launch configuration's script must be a path or a text",
     );
@@ -159,6 +189,233 @@ describe('a launch', () => {
   });
 });
 
+describe('a launch of tests', () => {
+  it('runs tessere test --debug on a test file or a folder, from the workspace folder', async () => {
+    const file = await launch({ test: 'quotes/quote.test.tess' });
+    expect(file.args).toEqual([
+      'test',
+      '--path',
+      resolve(folder, 'quotes/quote.test.tess'),
+      '--debug',
+      '--debug-port',
+      '51234',
+    ]);
+    expect(file.script).toBeUndefined();
+    expect(file.directory).toBe(resolve(folder, 'quotes'));
+    expect(file.cwd).toBe(folder);
+    expect(file.title).toBe('tessere test');
+    expect((await launch({ test: '.' })).directory).toBe(folder);
+  });
+
+  it('runs only the tests that only names, checked against its script, with its root and its args', async () => {
+    const plan = await launch({
+      test: '.',
+      script: 'index.tess',
+      root: '.',
+      only: ['quotes-a-parcel', 'france-weight-limit'],
+      args: ['--quiet'],
+    });
+    expect(plan.args).toEqual([
+      'test',
+      '--path',
+      folder,
+      '--debug',
+      '--script',
+      resolve(folder, 'index.tess'),
+      '--root',
+      folder,
+      '--only',
+      'quotes-a-parcel,france-weight-limit',
+      '--debug-port',
+      '51234',
+      '--quiet',
+    ]);
+    expect((await launch({ test: '.', only: 'quotes-a-parcel' })).args).toContain('quotes-a-parcel');
+  });
+
+  it("runs in the tests' folder without a workspace folder", async () => {
+    const plan = await planLaunch(
+      { type: 'tessere', request: 'launch', test: '/elsewhere/app/tests/quote.test.tess' },
+      { port: 1, env: {}, read },
+    );
+    expect(plan.cwd).toBe(resolve('/elsewhere/app/tests'));
+  });
+
+  it('refuses only without test, or ids that are not texts', async () => {
+    await expect(launch({ script: 'index.tess', only: 'quotes-a-parcel' })).rejects.toThrow(
+      "The launch configuration's only names tests to debug, and needs test",
+    );
+    for (const only of [[], [''], [7], { id: 'quotes-a-parcel' }]) {
+      await expect(launch({ test: '.', only })).rejects.toThrow(
+        "The launch configuration's only must name the tests to debug by their ids",
+      );
+    }
+  });
+
+  it('gives the session a configuration that names its plan, with its tests', async () => {
+    const plan = await launch({ test: '.' });
+    const config = new LaunchPlans().add({ type: 'tessere', request: 'launch', name: 'Debug', test: '.' }, plan);
+    expect(config).toMatchObject({ test: folder, token: plan.token });
+    expect(config).not.toHaveProperty('script');
+  });
+});
+
+describe('a launch on an image', () => {
+  const home = resolve('/home/ada');
+  const project = resolve(home, 'shop');
+  const image = { kind: 'image', image: 'ghcr.io/acme/orders:1.4' } as const;
+  const linux: RunOptions = { docker: '/usr/bin/docker', platform: 'linux', home, user: { uid: 1000, gid: 1000 } };
+  const plan = (config: Record<string, unknown>, env: Record<string, string> = {}) =>
+    planLaunch(
+      { type: 'tessere', request: 'launch', name: 'Debug', ...config },
+      { folder: project, port: 51234, env: { PATH: '/usr/bin', HOME: home, ...env }, read },
+    );
+
+  it("runs the image as the Docker script does: on the host's network on Linux, as the user, with the environment by name", async () => {
+    const launched = await plan({ script: 'index.tess' }, { LD_PRELOAD: '/lib/x.so', GREETING: 'Hi' });
+    const run = launchRun(launched, image, linux);
+    expect(run.command).toBe('/usr/bin/docker');
+    expect(run.env).toBe(launched.env);
+    expect(run.published).toBe(false);
+    expect(run.args).toEqual([
+      'run',
+      '--rm',
+      '--network',
+      'host',
+      '--mount',
+      `type=bind,src=${home},dst=${home}`,
+      '--workdir',
+      project,
+      '--user',
+      '1000:1000',
+      '--env',
+      'HOME',
+      '--env',
+      'GREETING',
+      '--env',
+      TOKEN_VARIABLE,
+      'ghcr.io/acme/orders:1.4',
+      ...launched.args,
+    ]);
+  });
+
+  it("publishes the session's port to the host's loopback on a network of the container's own, as on macOS", async () => {
+    const launched = await plan({ test: '.' });
+    const run = launchRun(launched, image, { docker: 'docker', platform: 'darwin', home });
+    expect(run.published).toBe(true);
+    expect(run.args.slice(0, 4)).toEqual(['run', '--rm', '--network', 'bridge']);
+    expect(run.args).not.toContain('--user');
+    const at = run.args.indexOf('--publish');
+    expect(run.args.slice(at)).toEqual([
+      '--publish',
+      '127.0.0.1:51234:51234',
+      'ghcr.io/acme/orders:1.4',
+      ...launched.args,
+      '--debug-host',
+      '0.0.0.0',
+    ]);
+    // Unless the configuration's args say where the session listens.
+    const placed = await plan({ script: 'index.tess', args: ['--debug-host', '10.0.0.5'] });
+    expect(launchRun(placed, image, { docker: 'docker', platform: 'darwin', home }).args.slice(-2)).toEqual([
+      '--debug-host',
+      '10.0.0.5',
+    ]);
+  });
+
+  it('runs on the network TESSERE_NETWORK names, with the options of TESSERE_DOCKER_OPTS, which the container does not get', async () => {
+    const launched = await plan(
+      { script: 'index.tess' },
+      { TESSERE_NETWORK: 'host', TESSERE_DOCKER_OPTS: ' -p 8080:8080  -v /srv/data:/srv/data ' },
+    );
+    const run = launchRun(launched, image, { docker: 'docker', platform: 'darwin', home });
+    expect(run.published).toBe(false);
+    expect(run.args.slice(0, 4)).toEqual(['run', '--rm', '--network', 'host']);
+    expect(run.args).toEqual(
+      expect.arrayContaining(['-p', '8080:8080', '-v', '/srv/data:/srv/data', 'ghcr.io/acme/orders:1.4']),
+    );
+    expect(run.args).not.toContain('TESSERE_NETWORK');
+    expect(run.args).not.toContain('TESSERE_DOCKER_OPTS');
+    expect(
+      launchRun(await plan({ script: 'index.tess' }, { TESSERE_NETWORK: 'orders' }), image, linux).args.slice(2, 4),
+    ).toEqual(['--network', 'orders']);
+  });
+
+  it('mounts the folders the command reads that are outside the home folder', async () => {
+    const launched = await planLaunch(
+      { type: 'tessere', request: 'launch', script: '/srv/app/index.tess', test: '/srv/tests' },
+      { folder: '/work/shop', port: 51234, env: {}, read },
+    );
+    const mounts = launchRun(launched, image, linux).args.filter((arg) => arg.startsWith('type=bind'));
+    expect(mounts).toEqual([
+      `type=bind,src=${home},dst=${home}`,
+      `type=bind,src=${resolve('/work/shop')},dst=${resolve('/work/shop')}`,
+      `type=bind,src=${resolve('/srv/app')},dst=${resolve('/srv/app')}`,
+      `type=bind,src=${resolve('/srv/tests')},dst=${resolve('/srv/tests')}`,
+    ]);
+  });
+
+  it("refuses a folder whose mount would hide the image's files, and Windows, as the Docker script does", async () => {
+    const launched = await planLaunch(
+      { type: 'tessere', request: 'launch', script: '/usr/index.tess', cwd: '/tmp' },
+      { port: 51234, env: {}, read },
+    );
+    expect(() => launchRun(launched, image, linux)).toThrow(
+      "/usr can't be mounted in the container, since it would hide the image's own files",
+    );
+    expect(() => launchRun(launched, image, { docker: 'docker', platform: 'win32' })).toThrow(
+      'Launching on a Docker image, ghcr.io/acme/orders:1.4, works on Linux and macOS, as the Docker script does: on Windows, open the folder in WSL',
+    );
+  });
+});
+
+describe('Tessere: Debug Script and Tessere: Debug Tests', () => {
+  const script = resolve(folder, 'index.tess');
+  const tests = resolve(folder, 'quotes/quote.test.tess');
+
+  it('debug a script, or the tests of a test file or a folder, with a configuration of their own', () => {
+    expect(scriptConfiguration(script, folder, undefined)).toEqual({
+      type: 'tessere',
+      request: 'launch',
+      name: 'Debug index.tess',
+      script,
+    });
+    expect(testsConfiguration(tests, folder, [])).toEqual({
+      type: 'tessere',
+      request: 'launch',
+      name: 'Debug quote.test.tess',
+      test: tests,
+    });
+    expect(testsConfiguration(folder, folder, [])).toMatchObject({ name: 'Debug the tests of shop', test: folder });
+  });
+
+  it("debug them with the launch.json's configuration that launches them, when it has one", () => {
+    const configurations = [
+      { type: 'node', request: 'launch', name: 'Node', script },
+      { type: 'tessere', request: 'launch', name: 'Any script', script: '${file}' },
+      { type: 'tessere', request: 'attach', name: 'Attach', script },
+      { type: 'tessere', request: 'launch', name: 'Its tests', script, test: '${workspaceFolder}/quotes' },
+      { type: 'tessere', request: 'launch', name: 'The shop', script: '${workspaceFolder}/index.tess', env: {} },
+      { type: 'tessere', request: 'launch', name: 'The quotes', test: 'quotes/quote.test.tess' },
+    ];
+    expect(scriptConfiguration(script, folder, configurations)).toBe(configurations[4]);
+    expect(testsConfiguration(tests, folder, configurations)).toBe(configurations[5]);
+    expect(testsConfiguration(resolve(folder, 'quotes'), folder, configurations)).toBe(configurations[3]);
+    expect(scriptConfiguration(resolve(folder, 'other.tess'), folder, configurations)).toMatchObject({
+      name: 'Debug other.tess',
+    });
+  });
+
+  it('refuse a file of the other kind', () => {
+    expect(() => scriptConfiguration(tests, folder, [])).toThrow(
+      "quote.test.tess isn't a Tessere script: open a script to debug it, or debug a test file's tests with Tessere: Debug Tests",
+    );
+    expect(() => scriptConfiguration(resolve(folder, 'README.md'), folder, [])).toThrow("isn't a Tessere script");
+    expect(() => testsConfiguration(script, folder, [])).toThrow(
+      "index.tess isn't a test file: debug the tests of a file whose name ends in .test.tess",
+    );
+  });
+});
+
 describe('an attach', () => {
   it('connects to 127.0.0.1:4711 by default, or where it says', () => {
     expect(attachTarget({ request: 'attach' })).toEqual({ host: '127.0.0.1', port: DEFAULT_DEBUG_PORT });
@@ -170,6 +427,13 @@ describe('an attach', () => {
         pathMappings: [{ localRoot: folder, remoteRoot: '/srv/app' }],
       }),
     ).toEqual({ host: 'orders.internal', port: 9229 });
+  });
+
+  it('shows the app log from its logLevel, which must be a level (DBG-017)', () => {
+    expect(attachTarget({ logLevel: 'warn' })).toEqual({ host: '127.0.0.1', port: DEFAULT_DEBUG_PORT });
+    expect(() => attachTarget({ logLevel: 'loud' })).toThrow(
+      "The attach configuration's logLevel must be a level, one of trace, debug, info, warn, error, fatal",
+    );
   });
 
   it('refuses an address it cannot connect to, and path mappings that are not pairs of folders', () => {

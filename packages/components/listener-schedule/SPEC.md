@@ -8,12 +8,12 @@ The design is in [the proposal](../../../docs/proposals/schedule-listener.md), a
 
 The types this component provides to scripts, and how each is constructed, are declared in [manifest.yaml](manifest.yaml) (CORE-016):
 
-| Script type                          | Export             | Kind       | Constructed as                                                                                                     |
-| ------------------------------------ | ------------------ | ---------- | ------------------------------------------------------------------------------------------------------------------ |
-| `ScheduleListener`                   | `ScheduleListener` | `listener` | `(id, description, enabled, Config, Session, @Logger, $events)`, then `setSchedules(Schedules)`                    |
-| `ScheduleListener/Schedule`          | `Schedule`         | `route`    | `(id, description, cron, timezone, overlap, enabled, Workflow, Agent)`, with exactly one of `Workflow` and `Agent` |
-| `ScheduleListener/Schedule/Workflow` | `WorkflowCall`     | `call`     | `(id, params)`, with the id of the workflow it calls (DSL-107)                                                     |
-| `ScheduleListener/Schedule/Agent`    | `AgentCall`        | `call`     | `(id, params)`, with the id of the agent it calls (DSL-107)                                                        |
+| Script type                          | Export             | Kind       | Constructed as                                                                                                              |
+| ------------------------------------ | ------------------ | ---------- | --------------------------------------------------------------------------------------------------------------------------- |
+| `ScheduleListener`                   | `ScheduleListener` | `listener` | `(id, description, enabled, Config, Session, @Logger, $events, $telemetry, $debug)`, then `setSchedules(Schedules)`         |
+| `ScheduleListener/Schedule`          | `Schedule`         | `route`    | `(id, description, cron, timezone, overlap, enabled, Workflow, Agent, $source)`, with exactly one of `Workflow` and `Agent` |
+| `ScheduleListener/Schedule/Workflow` | `WorkflowCall`     | `call`     | `(id, params, $source)`, with the id of the workflow it calls (DSL-107)                                                     |
+| `ScheduleListener/Schedule/Agent`    | `AgentCall`        | `call`     | `(id, params, $source)`, with the id of the agent it calls (DSL-107)                                                        |
 
 The listener's `enabled` and `Config`, with `timezone` (`UTC`) and `drainTimeout` (10000 milliseconds), and a schedule's `cron`, `timezone` and `enabled` are expressions evaluated at instantiation. `Session` and `params` are run-time values, each one `IResolver` (CORE-037). `Session` has `schedule` in scope, and a schedule's call `schedule` and `session`, with `config` in both (DSL-092).
 
@@ -33,7 +33,17 @@ Its type declares `workers: one` ([the draft proposal for workers](../../../docs
 
 ## 3. Debugging
 
-To be specified (CORE-011, DBG-011): each time a schedule is due is the listener's debug point, before the workflow starts, exposing `schedule` and the mapped parameters.
+The listener reports its debug points (CORE-011, DBG-011) through its handle, `$debug`, as [section 5 of the core SPEC](../../core/SPEC.md#5-debugging) describes. Each time a schedule runs is a frame of its own, `Schedule(id)`, at the schedule, the first of its execution, whose thread is named after the schedule and the time it was due, as `nightly 2026-11-24T06:00:00.000Z`. The workflow or agent that its call starts runs in the same execution, so its frames are held by the schedule's. A time that is skipped, because the schedule's last run is still going, runs nothing of the script, and has no frame.
+
+| Point     | At                                                                                                 | Exposes                                                                            |
+| --------- | -------------------------------------------------------------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `event`   | The schedule, each time it runs, before anything of the script runs for it                         | `schedule`                                                                         |
+| `call`    | The schedule's `Workflow` or `Agent`, once its parameters are mapped, before it starts             | What the call's expressions read, `schedule` and `session`, and its `params`       |
+| `failure` | The call, when its parameters can't be mapped, or what it calls rejects them, before the run fails | What the call's expressions read, the `params` that were rejected, and the `error` |
+
+- **Breakpoints** go on schedules and their calls (`BREAKPOINT_KINDS`), whose types take `$source`. A breakpoint on a schedule pauses each time it runs.
+- **No reply.** Nothing waits for a run, so the listener has no reply point. A failure of the workflow or agent is its own to report.
+- **While a run is paused,** the schedule comes due as usual: with `overlap: skip`, a time that comes while the paused run is still going is skipped, and with `allow`, it runs beside it.
 
 ## Telemetry
 
@@ -45,6 +55,6 @@ The type takes its telemetry handle as `$telemetry` (FW-016), which records noth
 
 ## Status
 
-Implemented as above, and tested with stand-in executions and workflows on Jest's fake clock: on the days the clocks change in Amsterdam in 2026, after the host was suspended, after the clock was set back, and for waits longer than Node's timers allow. The runtime runs it end to end for [examples/hello-schedule](../../../examples/hello-schedule/index.tess). Not yet done: coordination between the instances of a service, catching up missed times, checking expressions and time zones when the script is validated, and debug points; see the [proposal's open questions](../../../docs/proposals/schedule-listener.md#11-open-questions).
+Implemented as above, and tested with stand-in executions and workflows on Jest's fake clock: on the days the clocks change in Amsterdam in 2026, after the host was suspended, after the clock was set back, and for waits longer than Node's timers allow. The runtime runs it end to end for [examples/hello-schedule](../../../examples/hello-schedule/index.tess). Debugging works as section 3 describes, tested with Core's `RecordingDebugger`. Not yet done: coordination between the instances of a service, catching up missed times, and checking expressions and time zones when the script is validated; see the [proposal's open questions](../../../docs/proposals/schedule-listener.md#11-open-questions).
 
 `ScheduleListener` implements `IInjectable`: `inject` handles one time a schedule is due, whether it is enabled or not, without being started, with the schedule's values for that time, refusing a schedule it doesn't have and a time its cron expression doesn't give, and gives the run's outcome, `completed` or `failed`, with the result. `handle` and `run` return the outcome for it (CORE-048).

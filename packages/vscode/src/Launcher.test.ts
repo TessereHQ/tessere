@@ -128,6 +128,74 @@ describe('launching a script', () => {
   });
 });
 
+// A stand-in for tessere debug in a container whose port Docker publishes:
+// the port accepts connections at once, and closes them, as Docker does
+// while nothing listens behind it, until the session listens a while later.
+const PUBLISHED = `
+const port = Number(process.argv[1]);
+let listening = false;
+const held = [];
+const server = require('node:net').createServer((socket) => {
+  if (!listening) {
+    socket.destroy();
+    return;
+  }
+  socket.on('error', () => undefined);
+  held.push(socket);
+});
+server.listen(port, '127.0.0.1', () => process.stdout.write('Published\\n'));
+setTimeout(() => {
+  listening = true;
+  process.stdout.write('Listening\\n');
+}, 400);
+process.on('SIGINT', () => {
+  for (const socket of held) socket.destroy();
+  server.close(() => process.exit(0));
+});
+`;
+
+describe('launching on a published port', () => {
+  it('goes on once a connection stays open, rather than once the port accepts one', async () => {
+    const port = await freePort();
+    const written: string[] = [];
+    const launched = launch(process.execPath, ['-e', PUBLISHED, String(port)], {
+      cwd: tmpdir(),
+      env: { ...(process.env as Record<string, string>) },
+      host: '127.0.0.1',
+      port,
+      settle: 100,
+      output: (text) => written.push(text),
+    });
+    await launched.listening;
+    expect(written.join('')).toContain('Listening');
+    launched.stop();
+    expect(await launched.ended).toBe(0);
+  });
+
+  it('names the command it runs, such as tessere test', async () => {
+    const launched = launch(process.execPath, ['-e', 'process.exit(2)'], {
+      cwd: tmpdir(),
+      env: {},
+      host: '127.0.0.1',
+      port: await freePort(),
+      title: 'tessere test',
+      output: () => undefined,
+    });
+    await expect(launched.listening).rejects.toThrow(
+      'tessere test ended before its debug session listened, with exit code 2',
+    );
+    const shown: string[] = [];
+    const output = new LaunchOutput(
+      (text) => shown.push(text),
+      () => undefined,
+      'tessere test',
+    );
+    output.open();
+    output.end(0);
+    expect(shown.at(-1)).toBe('\r\ntessere test ended with exit code 0\r\n');
+  });
+});
+
 describe("a launch's terminal", () => {
   it('shows what the command writes once it opens, with the line ends of a terminal, and how it ended', () => {
     const shown: string[] = [];
