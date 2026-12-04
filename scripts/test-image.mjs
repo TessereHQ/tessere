@@ -147,8 +147,6 @@ try {
       '/tmp',
       '--cap-drop',
       'ALL',
-      '--security-opt',
-      'no-new-privileges',
       image,
       'components',
       '--json',

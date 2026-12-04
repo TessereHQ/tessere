@@ -320,12 +320,11 @@ With `tessere.image`, the extension runs the image itself:
 
 ```
 docker run --rm --pull never --network none --read-only --tmpfs /tmp \
-  --cap-drop ALL --security-opt no-new-privileges \
-  <image> components --json
+  --cap-drop ALL <image> components --json
 ```
 
 - **Nothing is mounted,** since the export doesn't depend on the project. So the same command works on Linux, macOS and Windows, with rootless Docker and Podman, and with a Docker host on another machine.
-- **No network, no capabilities, and a read-only file system.** Exporting reaches nothing.
+- **No network, no capabilities, and a read-only file system.** Exporting reaches nothing. It leaves out `--security-opt no-new-privileges`, which Docker installed as a snap refuses (#250): AppArmor then won't let the snap's confined daemon start the container's program. With no capabilities, a set-user-ID program gains none anyway.
 - **`--pull never`.** The extension pulls an image itself, after asking, and shows the pull's progress.
 - **Kept by the image's id,** which `docker image inspect` gives. After a pull of a tag that moves, the id changes, and the extension exports again.
 - **Problems are explained,** rather than reported raw: Docker that isn't installed, or isn't running; an image that isn't there and wasn't pulled; an image whose `tessere` can't export.
