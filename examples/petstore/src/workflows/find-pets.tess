@@ -1,10 +1,7 @@
 Workflow(find-pets)
-  description = "The pets, by id, of one of the tags if any are given, for a caller whose token security accepts"
+  description = "The pets, by id, of one of the tags if any are given"
 
   Params
-    // The caller's bearer token. A handler calls one workflow, so this one
-    // calls security, which checks it, rather than a handler before it.
-    token: uuid
     tags?: [string]
     // The document sets no bounds. The connector gives a step at most 1000
     // rows, so more can't be asked for.
@@ -13,28 +10,16 @@ Workflow(find-pets)
       maximum = 1000
 
   Result
-    // False when security refused the token, with no pets.
-    authorized: boolean
     pets: [@pet]
 
     resolver = {{
-      const pets = (state.pets?.rows ?? []).map(pet => ({ ...pet, tag: pet.tag ?? undefined }))
-      
-      return {
-        authorized: state.authorized,
-        pets
-      }
+      const pets = state.pets.rows.map(pet => ({ ...pet, tag: pet.tag ?? undefined }))
+
+      return { pets }
     }}
 
   Steps
-    WorkflowStep(authorized)
-      workflow = @security
-      params
-        token = {{ params.token }}
-
-    // Skipped for a token that security refused: its value is then null.
     ConnectorStep(pets)
-      condition = {{ state.authorized }}
       connector = @petstore
       options
         query = @find-pets

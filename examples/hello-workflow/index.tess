@@ -16,6 +16,7 @@ Project
   title = "Hello Workflow"
 
   Config
+    pid = {{ process.pid }}
     port = %env(PORT, "8080")%
     greeting = "Hello"
 
@@ -33,7 +34,7 @@ Project
             Workflow(@greet)
               params
                 name = {{ request.body?.name }}
-
+            
             Responders
               Responder(greeting)
                 body

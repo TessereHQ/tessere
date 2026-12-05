@@ -1,13 +1,21 @@
 Workflow(security)
   Params
-    token: uuid
+    authorization: string
 
-  Result: boolean
+  Result:
+    authorized: boolean
+    // Why the token was refused, when it was.
+    error?: string
 
   Steps
-    AssertStep(assert)
-      condition = {{ params.token != "" }}
-      message = "Token must not be empty"
+    // Halts, refusing the token, unless the header is a bearer token that is a
+    // UUID.
+    HaltStep(isBearer)
+      condition = {{ !/^Bearer [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.authorization ?? '') }}
+      resolver
+        authorized = false
+        error = "Authorization header must be a bearer token"
 
     DataStep(value)
-      resolver = true
+      resolver
+        authorized = true

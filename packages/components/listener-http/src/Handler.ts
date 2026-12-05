@@ -29,9 +29,10 @@ export type HandlerOptions = {
  * `HttpListener/Handler`. It checks the request with its validators, if it
  * has any, calls a workflow or an agent, if it has a call, stores what the
  * script asks it to in `vars`, and has responders, the first of which whose
- * condition holds answers the request. When none does, a handler with a call
- * fails the request, and one without lets the next handler run, so that it
- * can refuse some requests before the handler that calls.
+ * condition holds answers the request. When none does, the next handler runs,
+ * so that a handler can refuse some requests, with or without a call of its
+ * own, such as a workflow that checks a token, before the handler that
+ * answers the others.
  */
 export class Handler {
   private readonly id: string | undefined;

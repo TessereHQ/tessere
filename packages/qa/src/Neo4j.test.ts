@@ -718,11 +718,13 @@ function portTaken(error: unknown): boolean {
 
 const closing: (() => Promise<void>)[] = [];
 
+// A runtime that is stopped while it answers a request waits for it, so the
+// hook has as long as the test.
 afterEach(async () => {
   for (const close of closing.splice(0).reverse()) {
     await close();
   }
-});
+}, 60_000);
 
 describe('a Neo4j connector', () => {
   it('reads customers, records purchases and suggests products from what others bought', async () => {
@@ -828,5 +830,7 @@ describe('a Neo4j connector', () => {
     expect(neo4j.runs().at(-1)?.params).toEqual({ customer: 'ann', sku: 'pot', quantity: 0n });
     expect(neo4j.named('ROLLBACK').length + neo4j.named('RESET').length).toBeGreaterThan(rollbacks);
     expect(neo4j.bought.get('ann')).toEqual(new Map([['tea', 2n]]));
-  });
+    // A whole service, and many requests to it, which take longer than
+    // Jest's 5 seconds when every package's tests run at once.
+  }, 60_000);
 });

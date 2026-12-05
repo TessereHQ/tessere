@@ -327,8 +327,9 @@ function replyBody(body: string, contentType: string | string[] | undefined): un
  * runs the route's handlers in order (LHTTP-012): each calls a workflow, an
  * agent or nothing, keeps the result as `workflow` or `agent`, keeps what its
  * `store` gives in `vars`, and answers with the first of its responders whose
- * condition holds. When none does, a handler that called something fails the
- * request, and one that called nothing lets the next handler run. What
+ * condition holds. When none does, the next handler runs, with what the
+ * handler stored, but not what it called; when no handler is left, the
+ * request fails. What
  * happens to requests is reported as events (LOG-021); the system log gets
  * the listener starting and stopping, and the error behind a request that
  * fails unexpectedly.
@@ -898,9 +899,8 @@ export class HttpListener implements IListener, IInjectable {
   // which that the request doesn't pass answers (see `validate`), calls its
   // workflow or agent, if it has one (see `runCall`), keeps what its store
   // gives in `vars`, and answers with its first responder whose condition
-  // holds. When none does, a handler that called something ends the request
-  // with a 500, since only its own responders read what it called, and one
-  // that called nothing gives undefined, for the next handler. A store that
+  // holds. When none does, it gives undefined, for the next handler, which
+  // doesn't see what this one called, only what it stored. A store that
   // fails ends the request with a 500, without trying the responders, which
   // only ever see what succeeded.
   private async runHandler(
@@ -966,9 +966,12 @@ export class HttpListener implements IListener, IInjectable {
         });
       }
     }
-    return call === undefined
-      ? undefined
-      : this.builtIn(500, execution, 'request.failed', { ...idsOf(ids), reason: 'responder' });
+    // What it called is for its own store and responders: the next handler
+    // reads what it stored in `vars`.
+    if (call !== undefined) {
+      execution.set(call.kind, undefined);
+    }
+    return undefined;
   }
 
   // Checks the request with one validator of a handler: undefined when it
