@@ -939,9 +939,9 @@ The handler then proceeds as follows:
 1. If `params` can't be evaluated, for example because it reads a field of a body that isn't there, or if the workflow rejects the parameters, the script has a mistake, and the listener answers 500. The log's `request.failed` says what is wrong, with the reason `mapping` or `parameters`. Make sure of what a request holds with a [validator](#validators) first.
 2. If the workflow fails, the listener answers 500.
 3. Otherwise the workflow's result becomes `workflow`. The handler's `store`, if it has one, then adds its values to `vars`, and the handler tries its [responders](#responders).
-4. If none of the responders matches, the listener answers 500. A handler that calls a workflow answers the request: the workflow's result is only for its own responders.
+4. If none of the responders matches, the next handler runs. When no handler is left, the listener answers 500.
 
-So the handlers of a route never chain workflows: when a request needs several, one workflow calls the others, as in [Calling another workflow](#calling-another-workflow). A handler after one that calls a workflow never runs, and `tessere validate` warns about it. A handler that calls nothing is different: when none of its responders matches, the next handler runs. So a first handler can refuse some requests, such as those without a token, before the handler that calls the workflow. A check of what a request holds, such as the shape of its body, is written as a [validator](#validators) instead, which a handler checks before these steps. A handler's `store` keeps values in `vars`, for its responders and, in a handler that calls nothing, for the handlers after it:
+So a first handler can refuse some requests, such as those without a token, before the handler that answers the others, whether it checks them itself or with a workflow it calls. A workflow's result is only for the handler that called it: the next handler sees `workflow` and `agent` as undefined again, and reads what the handlers before it kept in `vars`, with their `store`. When a request needs the results of several workflows together, one workflow calls the others, as in [Calling another workflow](#calling-another-workflow). A check of what a request holds, such as the shape of its body, is written as a [validator](#validators) instead, which a handler checks before these steps. A handler's `store` keeps values in `vars`, for its responders and for the handlers after it:
 
 ```text
 HttpListener(api)
@@ -956,22 +956,32 @@ HttpListener(api)
           condition = {{ !vars.token }}
           statusCode = 401
 
+    // A handler that calls a workflow answers only the requests it refuses
+    // too: the others go on to the next handler.
+    Handler(check-account)
+      Workflow(@check-account)
+        params
+          token = {{ vars.token }}
+      store
+        account = {{ workflow.account }}
+      Responders
+        Responder
+          condition = {{ !workflow.active }}
+          statusCode = 403
+
   Routes
     Route(get-orders)
       method = "GET"
       path = "/orders"
       Handlers
         Handler(@check-token)
+        Handler(@check-account)
         Handler
-          // list-orders checks the token first, with a workflow it calls.
           Workflow(@list-orders)
             params
-              token = {{ vars.token }}
+              account = {{ vars.account }}
 
           Responders
-            Responder
-              condition = {{ !workflow.authorized }}
-              statusCode = 401
             Responder
               body = {{ workflow.orders }}
   // ...
@@ -1277,7 +1287,7 @@ Requests are always checked, since they come from outside.
 
 ### What the listener leaves to you
 
-- **Credentials.** The listener doesn't enforce the document's `security`. Check them in a handler that calls nothing, before the one that calls the operation's workflow, and put it in the listener's `Handlers` to use it in several routes, as `Handler(@check-token)`. Each operation that uses it must document the 401 it answers, or the service doesn't start. A check that needs a workflow, such as whether a token is valid, is the operation's workflow's to make, by calling another ([Handlers](#handlers)).
+- **Credentials.** The listener doesn't enforce the document's `security`. Check them in a handler before the one that answers the operation, and put it in the listener's `Handlers` to use it in several routes, as `Handler(@check-token)`. Each operation that uses it must document the 401 it answers, or the service doesn't start. A check that needs a workflow, such as whether a token is valid, is a handler that calls it, and answers only the requests whose token it refuses ([Handlers](#handlers)).
 - **Operations you haven't written yet** are answered with `501 Not Implemented`; a `Responder(not-implemented)` in the listener's `Responders` gives them your own body. An operation needs an `operationId` to get a route.
 - **A prefix.** `basePath = "/v1"` in `Config` serves every path of the document under `/v1`. The document's `servers` are not read.
 - **The format of a 400.** With `checkResponses`, your `bad-request` responder is held to what the document says the operation's `400` looks like. Describe your error format in the document, or leave the `400` out of it.
@@ -2531,7 +2541,7 @@ When the service stops, the listener takes no more calls, and lets those in prog
 
 ### Checking calls with handlers
 
-A check that every route needs, such as one of a caller's token, is a handler of the listener, in its own `Handlers`, with an id. It runs only where a route refers to it, as `Handler(@check-token)`, before the route's own handler. It calls nothing: it answers a call that doesn't pass, and one that does goes on to the next handler. Its `store` keeps what the handlers after it need in `vars`, and a responder of the listener with an id of your own, such as `unauthenticated`, is one that handlers reuse, as `Responder(@unauthenticated)`:
+A check that every route needs, such as one of a caller's token, is a handler of the listener, in its own `Handlers`, with an id. It runs only where a route refers to it, as `Handler(@check-token)`, before the route's own handler. It answers a call that doesn't pass, by itself or with a workflow it calls, and one that does goes on to the next handler. Its `store` keeps what the handlers after it need in `vars`, and a responder of the listener with an id of your own, such as `unauthenticated`, is one that handlers reuse, as `Responder(@unauthenticated)`:
 
 ```text
 GrpcListener(catalog)

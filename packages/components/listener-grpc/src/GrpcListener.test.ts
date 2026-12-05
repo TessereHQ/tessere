@@ -905,11 +905,42 @@ describe('GrpcListener', () => {
       ]);
     });
 
-    it('answers INTERNAL when none of the responders of a handler that calls answers, without running the next', async () => {
+    it('runs the next handler when none of the responders of a handler that calls answers, without its result', async () => {
+      let seen: unknown;
+      const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-5' }));
+      const route = new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [
+        new GrpcHandler({
+          id: 'check',
+          workflow: placeOrder(),
+          store: expr((values) => ({ checked: (values as Values).workflow?.orderId })),
+          responders: [outOfStock()],
+        }),
+        new GrpcHandler({
+          responders: [
+            new GrpcResponder({
+              condition: expr((values) => {
+                seen = { workflow: values.workflow, agent: values.agent, vars: values.vars };
+                return false;
+              }),
+            }),
+          ],
+        }),
+        placeHandler(),
+      ]);
+      const reply = await listenerOf({}, [route]).inject(contextOf(resolve), {
+        method: 'shop.v1.Orders/PlaceOrder',
+        body: ORDER,
+      });
+      expect(reply).toMatchObject({ code: 'OK', body: { orderId: 'o-5' } });
+      expect(calls.map(([id]) => id)).toEqual(['place-order', 'place-order']);
+      expect(seen).toEqual({ workflow: undefined, agent: undefined, vars: { checked: 'o-5' } });
+      expect(events.data('request.failed')).toEqual([]);
+    });
+
+    it('answers INTERNAL when none of the responders of the last handler answers, though it calls', async () => {
       const { calls, resolve } = resolverOf(() => Promise.resolve({ orderId: 'o-5' }));
       const route = new GrpcRoute('place', 'shop.v1.Orders/PlaceOrder', [
         new GrpcHandler({ id: 'check', workflow: placeOrder(), responders: [outOfStock()] }),
-        placeHandler(),
       ]);
       const reply = await listenerOf({}, [route]).inject(contextOf(resolve), {
         method: 'shop.v1.Orders/PlaceOrder',
@@ -921,8 +952,6 @@ describe('GrpcListener', () => {
         {
           route: 'place',
           method: 'shop.v1.Orders/PlaceOrder',
-          handler: 'check',
-          workflow: 'place-order',
           reason: 'responder',
           code: 'INTERNAL',
           duration: expect.any(Number),

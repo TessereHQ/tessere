@@ -91,7 +91,7 @@ A handler written in the listener's `Handlers`, with an id, runs only where a ro
 
 ### Responders
 
-After a handler's workflow finishes, its `Responders` are tried from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put it last as a fallback. If none matches, the request is answered with 500: the workflow's result is only for the responders of the handler that called it, so handlers never chain workflows, and a request that needs several runs one that calls the others. Only after a handler that calls no workflow does the next handler run, and after the last one, the request is answered with 500.
+After a handler's workflow finishes, its `Responders` are tried from top to bottom, and the first one whose `condition` holds sends the response. A responder without a `condition` always matches, so put it last as a fallback. If none matches, the next handler runs, so that a handler, with or without a workflow, can answer only the requests it refuses, and after the last one, the request is answered with 500. The workflow's result is only for the handler that called it: the next handler sees `workflow` as undefined, and reads what the handlers before it kept in `vars`, with their `store`.
 
 | Attribute    | Default | Meaning                                                            |
 | ------------ | ------- | ------------------------------------------------------------------ |

@@ -1269,7 +1269,7 @@ When the service stops, the listener takes no new requests and waits for those i
 
 The listener sets no time limit on a request: it waits as long as the handlers' workflows and agents take, so bound those with their own timeouts. A connection that a client keeps open without sending a request is closed after 72 seconds.
 
-A request that matches a route runs its handlers in order. Each first checks the request with its validators, if it has any, the first of which that the request doesn't pass answers it. Then it maps the request to its workflow's parameters, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the request is answered with 500. Only after a handler without a call, which answers just the requests it refuses, does the next handler run. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
+A request that matches a route runs its handlers in order. Each first checks the request with its validators, if it has any, the first of which that the request doesn't pass answers it. Then it maps the request to its workflow's parameters, if it calls one, the workflow runs, and the first of the handler's responders whose condition holds sends the response; when none does, the next handler runs, so that a handler can answer just the requests it refuses. When no handler answers, the request is answered with 500. The listener answers some requests itself, with a body such as `{ "message": "Not Found" }`, and puts the details in the log, never in the response:
 
 | Status | Body's `message`         | When                                                                                                                                                                                                             | Ends as             | Replaced by the responder |
 | ------ | ------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------- | ------------------------- |
@@ -1556,9 +1556,9 @@ Since a missing body is `null`, an expression that reads a field of it writes `r
 
 One step of answering a request: it checks the request with its validators, if it has any, calls a workflow or an agent, if it has a call, keeps values in `vars`, and answers with the first of its responders whose condition holds. Only valid inside an `HttpListener` or an [OpenApiListener](#openapilistener), whose handlers take no `Validators`. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the request's [events](#httplistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered. [Manifest](../packages/components/listener-http/manifest.yaml)
 
-| Attribute | Value                                                                                                                    | Expression  |
-| --------- | ------------------------------------------------------------------------------------------------------------------------ | ----------- |
-| `store`   | An object: values to add to `vars`, for the handler's responders and, in a handler without a call, the handlers after it | Per request |
+| Attribute | Value                                                                                      | Expression  |
+| --------- | ------------------------------------------------------------------------------------------ | ----------- |
+| `store`   | An object: values to add to `vars`, for the handler's responders and the handlers after it | Per request |
 
 | Entry        | Holds                                                                                                                            | Required               |
 | ------------ | -------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
@@ -1593,9 +1593,9 @@ A handler does four things in this order, and each reads what the ones before it
 3. Its `store`. Each key it gives is added to `vars`, replacing a key of that name. A key whose value is undefined is left out; `null` is kept. All the expressions of one `store` read `vars` as the handlers before it left it.
 4. Its `Responders`, in order, which read `vars` with what this handler stored.
 
-A `store` that fails, or that is one expression that doesn't give an object, ends the request with 500 (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler with a call matches, the request is answered with 500 (`request.failed`, reason `responder`), and the next handler doesn't run: the result of a call is for the responders of its own handler. So the handlers of a route never chain workflows: a request that needs several runs one workflow that calls the others, with a [WorkflowStep](#workflowstep). A handler after one with a call never runs, and `tessere validate` warns about it (`DSL_NO_EFFECT`).
+A `store` that fails, or that is one expression that doesn't give an object, ends the request with 500 (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler matches, the next handler runs, with what its `store` kept in `vars`, and when the last handler doesn't answer, the request is answered with 500 (`request.failed`, reason `responder`). So a handler can refuse some requests before the handler that answers the others, such as those without a header the route needs, or whose token a workflow it calls doesn't accept. The result of a call is for its own handler's `store` and responders: the next handler sees `workflow` and `agent` as undefined, and reads what the handlers before it kept in `vars`. A request that needs the results of several workflows together runs one workflow that calls the others, with a [WorkflowStep](#workflowstep).
 
-A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect. It can also refuse some requests before the handler that calls, such as those without a header the route needs: when none of its responders matches, the next handler runs, with what its `store` kept in `vars`, and when the last handler doesn't answer, the request is answered with 500 (`request.failed`, reason `responder`). Written in the listener's `Handlers`, such a handler gives several routes the same check. To give several routes the same validators, refer to the listener's in each handler, as `Validator(@id)`.
+A handler without a call only runs its `store` and tries its responders, such as for a page, a health check or a redirect. Written in the listener's `Handlers`, a handler, with or without a call, gives several routes the same check. To give several routes the same validators, refer to the listener's in each handler, as `Validator(@id)`.
 
 A block in a route with the id of one of the listener's handlers, validators or responders, written without the `@`, such as `Handler(check-token)`, is a new block, not the listener's: `tessere validate` warns about it (`DSL_SHADOWED_ID`).
 
@@ -5370,9 +5370,9 @@ The listener's own answers name only their status, as `Invalid argument`, `Inter
 
 One step of answering a call, as an [HttpListener](#handler)'s handler is, without `Validators`: the `.proto` checks every request message. It calls a workflow or an agent, if it has a call, keeps values in `vars`, and answers with the first of its responders whose condition holds. It takes an id in the listener's `Handlers`, where a route refers to it by that id, and may take one in a route. A handler's id is the `handler` of the call's [events](#grpclistener-events), so give the handlers of a route that has several of them ids, to see in the log which one answered.
 
-| Attribute | Value                                                                                                                    | Expression |
-| --------- | ------------------------------------------------------------------------------------------------------------------------ | ---------- |
-| `store`   | An object: values to add to `vars`, for the handler's responders and, in a handler without a call, the handlers after it | Per call   |
+| Attribute | Value                                                                                      | Expression |
+| --------- | ------------------------------------------------------------------------------------------ | ---------- |
+| `store`   | An object: values to add to `vars`, for the handler's responders and the handlers after it | Per call   |
 
 | Entry        | Holds                                                                                                                        | Required               |
 | ------------ | ---------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
@@ -5386,7 +5386,7 @@ A call's `params` are checked as those of an [HttpListener's handler](#handler) 
 2. Its `store`. Each key it gives is added to `vars`, replacing a key of that name. A key whose value is undefined is left out; `null` is kept.
 3. Its `Responders`, in order, which read `vars` with what this handler stored.
 
-A `store` that fails, or that doesn't give an object, ends the call `INTERNAL` (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler with a call answers, the call is answered `INTERNAL` (`request.failed`, reason `responder`), and the next handler doesn't run: the handlers of a route never chain workflows, as an [HttpListener's](#handler) don't. A handler without a call only runs its `store` and tries its responders, such as one that refuses a call without a request id; when none of them answers, the next handler runs, and when the last handler doesn't answer, the call is answered `INTERNAL` (`request.failed`, reason `responder`).
+A `store` that fails, or that doesn't give an object, ends the call `INTERNAL` (`request.failed`, reason `store`), without trying the responders. When none of the responders of a handler answers, the next handler runs, with what its `store` kept in `vars`, as an [HttpListener's](#handler) does, and when the last handler doesn't answer, the call is answered `INTERNAL` (`request.failed`, reason `responder`). The next handler sees `workflow` and `agent` as undefined: the result of a call is for its own handler. A handler without a call only runs its `store` and tries its responders, such as one that refuses a call without a request id.
 
 A handler of the listener without a call can keep what the route's own handler needs, and answer with a responder of the listener that other handlers reuse:
 

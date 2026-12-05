@@ -21,10 +21,10 @@ export type GrpcHandlerOptions = {
  * One step of answering a call: the script type `GrpcListener/Handler`. It
  * calls a workflow or an agent, if it has a call, keeps what its `store`
  * gives in `vars`, and has responders, the first of which whose condition
- * holds answers the call. When none does, a handler with a call fails the
- * call, and one without lets the next handler of the route run. A handler
- * that only checks the call, such as its token, and answers one that doesn't
- * pass, runs before the handler that calls, which a route lists after it.
+ * holds answers the call. When none does, the next handler of the route
+ * runs. A handler that checks the call, such as its token, by itself or with
+ * a workflow, and answers one that doesn't pass, runs before the handler that
+ * answers the others, which a route lists after it.
  */
 export class GrpcHandler {
   private readonly call: WorkflowCall | undefined;

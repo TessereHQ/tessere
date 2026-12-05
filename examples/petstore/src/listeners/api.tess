@@ -34,25 +34,19 @@ OpenApiListener(api)
         message = "Something went wrong"
 
   Handlers
-    Handler(request-id)
-      Responders
-        Responder(missing)
-          condition = {{ !request.headers["x-request-id"] }}
-          statusCode = 400
-          body
-            code = "MISSING_REQUEST_ID"
-            message = "X-Request-Id header missing"
+    // The document can't check the Authorization header, so this handler
+    // has the security workflow check it, and answers a request whose token
+    // it refuses with 401: the client's mistake. A request whose token it
+    // accepts matches none of its responders, so it goes on to the next
+    // handler, which doesn't see the security workflow's result.
+    Handler(authorization)
+      Workflow(@security)
+        params
+          authorization = {{ request.headers.authorization }}
 
-    // The security workflow requires a token, a UUID. The document can't
-    // check the Authorization header, so this handler, which calls nothing,
-    // answers a request without a bearer token that is a UUID with 401:
-    // the client's mistake. A request that passes goes on to the next
-    // handler, and gives the workflow what it requires; one that didn't
-    // would be the script's mistake, answered with 500.
-    Handler(bearer-token)
       Responders
         Responder(unauthorized)
-          condition = {{ !/^Bearer [0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(request.headers.authorization ?? '') }}
+          condition = {{ !workflow.authorized }}
           statusCode = 401
           body
             code = "UNAUTHORIZED"
@@ -61,27 +55,18 @@ OpenApiListener(api)
   Routes
     Route(findPets)
       Handlers
-        Handler(@request-id)
-        Handler(@bearer-token)
+        // Answers the requests whose token it refuses, and lets the next
+        // handler answer the others.
+        Handler(@authorization)
         Handler
-          // find-pets checks the token, with the security workflow it calls.
-          // A handler that calls a workflow answers, so it says what the
-          // client gets when the token is refused.
           Workflow(@find-pets)
             params
-              token = {{ request.headers.authorization.replace(/^Bearer /i, '') }}
               // Already a list of strings and an integer, or undefined:
               // the listener decoded the query as the document says.
               tags = {{ request.query.tags }}
               limit = {{ request.query.limit }}
 
           Responders
-            Responder(refused)
-              condition = {{ !workflow.authorized }}
-              statusCode = 401
-              body
-                code = "UNAUTHORIZED"
-                message = "The token was not accepted"
             Responder
               headers
                 x-request-id = {{ request.headers["x-request-id"] }}
@@ -89,7 +74,6 @@ OpenApiListener(api)
 
     Route(addPet)
       Handlers
-        Handler(@request-id)
         Handler
           Workflow(@add-pet)
             params
@@ -108,7 +92,6 @@ OpenApiListener(api)
       operation = "find pet by id"
 
       Handlers
-        Handler(@request-id)
         Handler
           Workflow(@get-pet)
             params
@@ -129,7 +112,6 @@ OpenApiListener(api)
 
     Route(deletePet)
       Handlers
-        Handler(@request-id)
         Handler
           Workflow(@delete-pet)
             params
