@@ -14,7 +14,7 @@ x-request-id: {{$guid}}
 Authorization: Bearer 3f8e2a1c-5b7d-4e9f-a0c2-6d1b8e4f7a90
 
 ### One pet
-GET http://localhost:8080/pets/1
+GET http://localhost:8080/pets/10000
 x-request-id: {{$guid}}
 
 ### A pet without a tag: sent without one
@@ -38,7 +38,7 @@ content-type: application/json
 
 ### A pet without a name: 400, before the workflow runs
 POST http://localhost:8080/pets
-x-request-id: {{$guid}}
+# x-request-id: {{$guid}}
 content-type: application/json
 
 { "tag": "rabbit" }

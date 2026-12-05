@@ -107,7 +107,7 @@ OpenApiListener(api)
             Responder(missing)
               statusCode = 404
               body
-                code = 404
+                code = "NOT_FOUND"
                 message = "No such pet"
 
     Route(deletePet)
@@ -125,5 +125,5 @@ OpenApiListener(api)
             Responder(missing)
               statusCode = 404
               body
-                code = 404
+                code = "NOT_FOUND"
                 message = "No such pet"
