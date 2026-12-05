@@ -27,6 +27,11 @@ updates:
         update-types: ['version-update:semver-major']
       - dependency-name: '@types/node'
         update-types: ['version-update:semver-major']
+      # The VS Code extension's types must be no newer than the oldest VS Code
+      # it supports, its engines.vscode, or vsce refuses to package it: raise
+      # both together by hand.
+      - dependency-name: '@types/vscode'
+        update-types: ['version-update:semver-major', 'version-update:semver-minor']
 
   - package-ecosystem: github-actions
     directory: /
