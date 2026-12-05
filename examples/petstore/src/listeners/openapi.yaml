@@ -23,13 +23,7 @@ paths:
         Sed tempus felis lobortis leo pulvinar rutrum. Nam mattis velit nisl, eu condimentum ligula luctus nec. Phasellus semper velit eget aliquet faucibus. In a mattis elit. Phasellus vel urna viverra, condimentum lorem id, rhoncus nibh. Ut pellentesque posuere elementum. Sed a varius odio. Morbi rhoncus ligula libero, vel eleifend nunc tristique vitae. Fusce et sem dui. Aenean nec scelerisque tortor. Fusce malesuada accumsan magna vel tempus. Quisque mollis felis eu dolor tristique, sit amet auctor felis gravida. Sed libero lorem, molestie sed nisl in, accumsan tempor nisi. Fusce sollicitudin massa ut lacinia mattis. Sed vel eleifend lorem. Pellentesque vitae felis pretium, pulvinar elit eu, euismod sapien.
       operationId: findPets
       parameters:
-        - name: requestId
-          in: header
-          description: request ID for tracking
-          required: false
-          schema:
-            type: string
-            format: uuid
+        - $ref: '#/components/parameters/RequestId'
         - name: tags
           in: query
           description: tags to filter by
@@ -64,6 +58,8 @@ paths:
     post:
       description: Creates a new pet in the store. Duplicates are allowed
       operationId: addPet
+      parameters:
+        - $ref: '#/components/parameters/RequestId'
       requestBody:
         description: Pet to add to the store
         required: true
@@ -89,6 +85,7 @@ paths:
       description: Returns a user based on a single ID, if the user does not have access to the pet
       operationId: find pet by id
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - name: id
           in: path
           description: ID of pet to fetch
@@ -113,6 +110,7 @@ paths:
       description: deletes a single pet based on the ID supplied
       operationId: deletePet
       parameters:
+        - $ref: '#/components/parameters/RequestId'
         - name: id
           in: path
           description: ID of pet to delete
@@ -130,6 +128,15 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
 components:
+  parameters:
+    RequestId:
+      name: x-request-id
+      in: header
+      description: request ID for tracking
+      required: true
+      schema:
+        type: string
+        format: uuid
   schemas:
     Pet:
       allOf:
