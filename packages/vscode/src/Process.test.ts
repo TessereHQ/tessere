@@ -1,3 +1,4 @@
+import { realpathSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { describe, expect, it } from '@jest/globals';
 import { batchArgument, isBatch, run } from './Process';
@@ -20,7 +21,9 @@ describe('run', () => {
       cwd: tmpdir(),
       timeout: 30_000,
     });
-    expect(stdout).toBe(tmpdir());
+    // A process sees the real path of its folder, without symbolic links: on
+    // macOS, the temporary folder is under /var, a link to /private/var.
+    expect(stdout).toBe(realpathSync(tmpdir()));
   });
 
   it('says why a command could not start, without an exit code', async () => {
