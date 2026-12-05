@@ -21,7 +21,7 @@ updates:
       production-dependencies:
         dependency-type: production
         update-types: ['minor', 'patch']
-    # typescript-eslint and madge do not support TypeScript 6 or later yet; upgrade it by hand.
+    # typescript-eslint, ts-jest and madge do not support TypeScript 7 yet; upgrade it by hand.
     ignore:
       - dependency-name: typescript
         update-types: ['version-update:semver-major']
