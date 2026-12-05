@@ -103,16 +103,20 @@ class FakeConnection extends EventEmitter {
     return command;
   }
 
-  prepare(sql: string, callback: (error: unknown) => void): void {
+  prepare(sql: string, callback: (error: unknown, statement?: { close(): void }) => void): void {
     server.prepared.push(sql);
     const error = server.prepareError(sql);
     setImmediate(() => {
-      callback(error ?? null);
+      if (error !== undefined) {
+        callback(error);
+        return;
+      }
+      callback(null, {
+        close: () => {
+          server.unprepared.push(sql);
+        },
+      });
     });
-  }
-
-  unprepare(sql: string): void {
-    server.unprepared.push(sql);
   }
 
   release(): void {

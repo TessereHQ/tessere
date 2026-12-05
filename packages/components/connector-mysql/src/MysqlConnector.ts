@@ -1018,12 +1018,12 @@ export class MysqlConnector implements IConnector<MysqlConnectorRequest, MysqlCo
   // column it names, without running it, and forgets it again.
   private prepare(connection: PoolConnection, statement: Statement, sql: Sql): Promise<void> {
     return new Promise((resolve, reject) => {
-      connection.prepare(statement.text, (error) => {
+      connection.prepare(statement.text, (error, prepared) => {
         if (error) {
           reject(this.located(error, statement, sql));
           return;
         }
-        connection.unprepare(statement.text);
+        prepared.close();
         resolve();
       });
     });
