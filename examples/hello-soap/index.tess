@@ -84,7 +84,9 @@ Project
     Config
       port = {{ Number(config.soap_port) }}
       // The WSDL, and the schema it imports.
-      wsdl = [%file("catalog.wsdl")%, %file("catalog.xsd")%]
+      wsdl
+        - %file("catalog.wsdl")%
+        - %file("catalog.xsd")%
       // So that SoapUI and other clients can read the WSDL, at
       // /catalog?wsdl. It shows the service to whoever can reach the port,
       // so it is off by default.
