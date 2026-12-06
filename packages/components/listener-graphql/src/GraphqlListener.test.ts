@@ -1480,6 +1480,46 @@ describe('GraphqlListener', () => {
         ],
       ]);
     });
+
+    it('answers 500 with Connection: close while the listener stops, and stops with the answer', async () => {
+      let arrive: () => void = () => undefined;
+      let release: () => void = () => undefined;
+      const arrived = new Promise<void>((resolve) => {
+        arrive = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const execute: ExecutionStarter = async () => {
+        arrive();
+        await released;
+        throw new Error('The runtime is gone');
+      };
+      const listener = listenerOf({ drainTimeout: 60_000 });
+      const url = await startedOf(listener, { ...contextOf(shop().resolve), execute });
+      // fetch keeps a connection for its next request, unless told not to.
+      const response = post(url, { query: '{ health }' });
+      await arrived;
+
+      const stopped = listener.stop();
+      release();
+      const answer = await response;
+
+      expect(answer.status).toBe(500);
+      expect(answer.headers.get('connection')).toBe('close');
+      expect(await answer.json()).toEqual({ errors: [{ message: 'Internal error' }] });
+      expect(
+        await Promise.race([
+          stopped.then(() => 'stopped'),
+          new Promise((resolve) => setTimeout(resolve, 2_000, 'still draining').unref()),
+        ]),
+      ).toBe('stopped');
+      expect(records.map(([level, message]) => [level, message])).toEqual([
+        ['info', 'The GraphQL listener started'],
+        ['error', 'A GraphQL request failed unexpectedly'],
+        ['info', 'The GraphQL listener stopped'],
+      ]);
+    });
   });
 
   describe('inject', () => {

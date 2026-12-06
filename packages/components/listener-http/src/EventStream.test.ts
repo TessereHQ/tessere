@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
+import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
   ExecutionScope,
@@ -128,15 +129,22 @@ async function serve(
     stream?: ProgressOptions | undefined;
     agent?: boolean;
     keepAlive?: number;
+    drainTimeout?: number;
     validators?: Validator[];
   } = {},
-): Promise<{ url: string; events: Events }> {
+): Promise<{ url: string; events: Events; listener: HttpListener; warnings: string[] }> {
   const runtime = new Runtime();
   const events = new Events();
+  const warnings: string[] = [];
   const listener = new HttpListener(
     'api',
-    { port: 0, host: '127.0.0.1', keepAlive: options.keepAlive },
-    quiet,
+    { port: 0, host: '127.0.0.1', keepAlive: options.keepAlive, drainTimeout: options.drainTimeout },
+    {
+      ...quiet,
+      warn: (message) => {
+        warnings.push(message);
+      },
+    },
     events,
     runtime,
   );
@@ -166,7 +174,35 @@ async function serve(
   await listener.start({ workflowResolver: resolve, config: {}, execute: runtime.execute });
   running.push(listener);
   const address = (listener as unknown as { server: { server: { address: () => { port: number } } } }).server.server;
-  return { url: `http://127.0.0.1:${address.address().port}/ask`, events };
+  return { url: `http://127.0.0.1:${address.address().port}/ask`, events, listener, warnings };
+}
+
+// `value`, after `ms` milliseconds, on a timer that keeps nothing running.
+function delay<T>(ms: number, value: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(resolve, ms, value).unref());
+}
+
+// Resolves once the listener at `url` refuses connections: its server has
+// closed, and waits only for the connections it has. Fastify closes it a
+// little after `close` is called, once its hooks have run.
+async function refusing(url: string): Promise<void> {
+  const { hostname, port } = new URL(url);
+  for (;;) {
+    const refused = await new Promise<boolean>((resolve) => {
+      const socket = connect(Number(port), hostname);
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once('error', () => {
+        resolve(true);
+      });
+    });
+    if (refused) {
+      return;
+    }
+    await delay(5, undefined);
+  }
 }
 
 function ask(url: string, body: unknown, accept = 'text/event-stream', signal?: AbortSignal): Promise<Response> {
@@ -412,5 +448,68 @@ describe('a streaming call', () => {
       name: 'request.cancelled',
       data: { route: 'ask', agent: 'assistant', method: 'POST', path: '/ask' },
     });
+  });
+});
+
+describe('a stream while the listener stops', () => {
+  // A run that waits until it is released, after it started, or before.
+  function gated(startFirst: boolean): { run: Run; arrived: Promise<void>; release: () => void } {
+    let release: () => void = () => undefined;
+    let arrive: () => void = () => undefined;
+    const arrived = new Promise<void>((resolve) => {
+      arrive = resolve;
+    });
+    const released = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const run: Run = async (progress) => {
+      if (startFirst) {
+        progress?.started('assistant');
+      }
+      arrive();
+      await released;
+      if (!startFirst) {
+        progress?.started('assistant');
+      }
+      return 'done';
+    };
+    return { run, arrived, release };
+  }
+
+  it('ends the connection of a stream that started before the stop with the stream', async () => {
+    const { run, arrived, release } = gated(true);
+    const { url, listener, warnings } = await serve(run, { agent: false, drainTimeout: 60_000 });
+    const response = await ask(url, {});
+    await arrived;
+    // The headers went out before the stop, keeping the connection.
+    expect(response.headers.get('connection')).toBe('keep-alive');
+    const stopped = listener.stop();
+    await refusing(url);
+    release();
+    expect(eventsOf(await response.text()).at(-1)).toEqual({
+      event: 'result',
+      data: { status: 200, body: { answer: 'done' } },
+    });
+    expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+    expect(warnings).toEqual([]);
+  });
+
+  it('answers with Connection: close in a stream that starts while the listener stops', async () => {
+    const { run, arrived, release } = gated(false);
+    const { url, listener, warnings } = await serve(run, { agent: false, drainTimeout: 60_000 });
+    const response = ask(url, {});
+    await arrived;
+    const stopped = listener.stop();
+    await refusing(url);
+    release();
+    const answer = await response;
+    expect(answer.headers.get('content-type')).toBe('text/event-stream; charset=utf-8');
+    expect(answer.headers.get('connection')).toBe('close');
+    expect(eventsOf(await answer.text()).at(-1)).toEqual({
+      event: 'result',
+      data: { status: 200, body: { answer: 'done' } },
+    });
+    expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+    expect(warnings).toEqual([]);
   });
 });

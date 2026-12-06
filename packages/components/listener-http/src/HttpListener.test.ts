@@ -1,5 +1,6 @@
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { request as httpRequest } from 'node:http';
+import { connect } from 'node:net';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import type {
   Config,
@@ -334,6 +335,33 @@ async function serve(
   const started = logs.entries.find(({ message }) => /^The \w+ listener started$/.test(message));
   const { port } = started?.event as { port: number };
   return { url: `http://127.0.0.1:${port}`, port, logs, events, calls, listener, sessions };
+}
+
+// `value`, after `ms` milliseconds, on a timer that keeps nothing running.
+function delay<T>(ms: number, value: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(resolve, ms, value).unref());
+}
+
+// Resolves once the port refuses connections: the server has closed, and
+// waits only for the connections it has. Fastify closes it a little after
+// `close` is called, once its hooks have run.
+async function refusing(port: number): Promise<void> {
+  for (;;) {
+    const refused = await new Promise<boolean>((resolve) => {
+      const socket = connect(port, '127.0.0.1');
+      socket.once('connect', () => {
+        socket.destroy();
+        resolve(false);
+      });
+      socket.once('error', () => {
+        resolve(true);
+      });
+    });
+    if (refused) {
+      return;
+    }
+    await delay(5, undefined);
+  }
 }
 
 function post(url: string, body: unknown, headers: Record<string, string> = {}): Promise<Response> {
@@ -1700,6 +1728,38 @@ describe('lifecycle', () => {
     release();
     expect((await response).status).toBe(200);
     await stopped;
+  });
+
+  it('answers a request in flight on stop with Connection: close, and stops with the answer', async () => {
+    let release: () => void = () => undefined;
+    let arrived: () => void = () => undefined;
+    const inFlight = new Promise<void>((resolve) => {
+      arrived = resolve;
+    });
+    const { url, port, listener, logs } = await serve(
+      [route()],
+      async () => {
+        arrived();
+        await new Promise<void>((resolve) => {
+          release = resolve;
+        });
+        return {};
+      },
+      { drainTimeout: 60_000 },
+    );
+    // fetch keeps a connection for its next request, unless told not to.
+    const response = post(`${url}/things`, {});
+    await inFlight;
+    const stopped = listener.stop();
+    await refusing(port);
+    release();
+    const answer = await response;
+    expect(answer.status).toBe(200);
+    expect(answer.headers.get('connection')).toBe('close');
+    await answer.text();
+    // The stop ends once the connection does, long before the drain timeout.
+    expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+    expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
   });
 
   it('closes requests still in flight after the drain timeout', async () => {

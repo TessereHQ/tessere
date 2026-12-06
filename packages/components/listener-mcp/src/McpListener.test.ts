@@ -123,6 +123,7 @@ async function serve(
     telemetry?: ITelemetry;
     debug?: IDebugger;
     config?: Pick<McpListenerConfig, 'allowedHosts' | 'allowedOrigins'>;
+    drainTimeout?: number;
   } = {},
 ) {
   const logs = new Logs();
@@ -133,7 +134,7 @@ async function serve(
     {
       port: 0,
       host: '127.0.0.1',
-      drainTimeout: 50,
+      drainTimeout: options.drainTimeout ?? 50,
       ...(options.path === undefined ? {} : { path: options.path }),
       ...options.config,
     },
@@ -213,6 +214,45 @@ function post(port: number, headers: Record<string, string>): Promise<{ status: 
     request.on('error', reject);
     request.end(JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/list' }));
   });
+}
+
+// A tools/call of `name`, without arguments, as an MCP client of the
+// 2026-07-28 revision sends it, which is answered with JSON, and of the
+// 2025-06-18 revision, which is answered with a stream of server-sent events.
+function callTool(base: string, name: string, revision: '2026-07-28' | '2025-06-18'): Promise<Response> {
+  const modern = revision === '2026-07-28';
+  return fetch(`${base}/mcp`, {
+    method: 'POST',
+    headers: {
+      'content-type': 'application/json',
+      accept: 'application/json, text/event-stream',
+      'mcp-protocol-version': revision,
+      ...(modern ? { 'mcp-method': 'tools/call', 'mcp-name': name } : {}),
+    },
+    body: JSON.stringify({
+      jsonrpc: '2.0',
+      id: 1,
+      method: 'tools/call',
+      params: {
+        name,
+        arguments: {},
+        ...(modern
+          ? {
+              _meta: {
+                'io.modelcontextprotocol/protocolVersion': revision,
+                'io.modelcontextprotocol/clientCapabilities': {},
+                'io.modelcontextprotocol/clientInfo': { name: 'test', version: '1.0.0' },
+              },
+            }
+          : {}),
+      },
+    }),
+  });
+}
+
+// `value`, after `ms` milliseconds, on a timer that keeps nothing running.
+function delay<T>(ms: number, value: T): Promise<T> {
+  return new Promise((resolve) => setTimeout(resolve, ms, value).unref());
 }
 
 // What the listener answers a request it refuses with (LMCP-009).
@@ -425,6 +465,59 @@ describe('McpListener', () => {
       'The MCP listener started',
       'The MCP listener stopped',
     ]);
+  });
+
+  describe('a call in progress when it stops', () => {
+    // A tool whose workflow waits until it is released.
+    function gated(): { resolve: WorkflowResolver; arrived: Promise<void>; release: () => void } {
+      let release: () => void = () => undefined;
+      let arrive: () => void = () => undefined;
+      const arrived = new Promise<void>((resolve) => {
+        arrive = resolve;
+      });
+      const released = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      const resolve: WorkflowResolver = async () => {
+        arrive();
+        await released;
+        return { status: 'shipped' };
+      };
+      return { resolve, arrived, release };
+    }
+
+    const tool = new McpTool('ship', workflow('ship', { type: 'object' }, { type: 'object' }), undefined, undefined);
+
+    it('is answered with Connection: close, and the listener stops with its answer', async () => {
+      const { resolve, arrived, release } = gated();
+      const { listener, logs, base } = await serve([tool], resolve, { drainTimeout: 60_000 });
+      // fetch keeps a connection for its next request, unless told not to.
+      const response = callTool(base, 'ship', '2026-07-28');
+      await arrived;
+      const stopped = listener.stop();
+      release();
+      const answer = await response;
+      expect(answer.headers.get('content-type')).toBe('application/json');
+      expect(answer.headers.get('connection')).toBe('close');
+      expect(await answer.json()).toMatchObject({ result: { structuredContent: { status: 'shipped' } } });
+      expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+      expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
+    });
+
+    it('ends its connection with its stream, whose headers went out before, and the listener stops with it', async () => {
+      const { resolve, arrived, release } = gated();
+      const { listener, logs, base } = await serve([tool], resolve, { drainTimeout: 60_000 });
+      const response = callTool(base, 'ship', '2025-06-18');
+      await arrived;
+      const stopped = listener.stop();
+      release();
+      const answer = await response;
+      expect(answer.headers.get('content-type')).toBe('text/event-stream');
+      expect(answer.headers.get('connection')).toBe('keep-alive');
+      expect(await answer.text()).toContain('"structuredContent":{"status":"shipped"}');
+      expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+      expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
+    });
   });
 
   it('closes connections still open after its drain timeout', async () => {

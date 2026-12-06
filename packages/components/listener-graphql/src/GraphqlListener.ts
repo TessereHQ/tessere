@@ -604,7 +604,7 @@ export class GraphqlListener implements IListener, IInjectable {
       this.serveHttp(context, request, response).catch((error: unknown) => {
         this.failedUnexpectedly({ method: request.method, path: pathOf(request.url) }, error);
         if (!response.headersSent) {
-          response.writeHead(500, { 'content-type': JSON_TYPE });
+          response.writeHead(500, { 'content-type': JSON_TYPE, ...(this.stopping ? { connection: 'close' } : {}) });
         }
         response.end(JSON.stringify({ errors: [{ message: INTERNAL.message }] }));
       });

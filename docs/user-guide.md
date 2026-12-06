@@ -907,7 +907,7 @@ HttpListener(api)
                 message = "No such customer"
 ```
 
-The listener's `Config` sets its `port`. It can also set its `host` (`0.0.0.0` by default), its `drainTimeout`, the number of milliseconds that requests in progress get to finish when the service stops (10000 by default, or 10 seconds), and its `keepAlive`, for [streams](#streaming-a-run-to-a-client). The listener sets no time limit on a request, and reads a body of at most 1 MiB. The [Reference](reference.md#an-httplistener-at-a-glance) shows every entry of a listener in its place.
+The listener's `Config` sets its `port`. It can also set its `host` (`0.0.0.0` by default), its `drainTimeout`, the number of milliseconds that requests in progress get to finish when the service stops (10000 by default, or 10 seconds), and its `keepAlive`, for [streams](#streaming-a-run-to-a-client). While the service stops, the listener answers with `Connection: close`, so that a client sends its next request on a new connection, which a load balancer gives to an instance that runs. The listener sets no time limit on a request, and reads a body of at most 1 MiB. The [Reference](reference.md#an-httplistener-at-a-glance) shows every entry of a listener in its place.
 
 ### Routes
 
