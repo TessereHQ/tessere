@@ -1,0 +1,47 @@
+{
+  "name": "@tessere/soap",
+  "version": "0.1.0",
+  "description": "SOAP for Tessere's SOAP listener and connector: XML, WSDL and XML Schema, messages as values, envelopes and faults, WS-Security and WS-Addressing, and the HTTP server and client.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "soap",
+    "wsdl"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/soap#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/soap"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": [
+    "dist",
+    "src",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "saxes": "^6.0.0"
+  }
+}

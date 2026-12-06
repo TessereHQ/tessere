@@ -23,6 +23,9 @@
       "path": "packages/components/grpc"
     },
     {
+      "path": "packages/components/soap"
+    },
+    {
       "path": "packages/components/connector-amqp"
     },
     {
