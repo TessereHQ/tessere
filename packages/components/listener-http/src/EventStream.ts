@@ -10,7 +10,8 @@ export const DEFAULT_KEEP_ALIVE = 15_000;
  * the first streaming call whose workflow or agent starts, so that a request
  * answered before that is answered as usual, and ended with the request's
  * response as its last event. When the client goes away first, the runs that
- * stream to it are cancelled.
+ * stream to it are cancelled. While the listener stops, the stream ends its
+ * connection when it ends.
  */
 export class EventStream {
   private opened = false;
@@ -20,10 +21,14 @@ export class EventStream {
   private timer: NodeJS.Timeout | undefined;
   private readonly channels = new Set<ProgressChannel>();
 
-  /** @param keepAlive Milliseconds without an event after which a comment is sent. */
+  /**
+   * @param keepAlive Milliseconds without an event after which a comment is sent.
+   * @param stopping Whether the listener is stopping.
+   */
   constructor(
     private readonly reply: FastifyReply,
     private readonly keepAlive: number,
+    private readonly stopping: () => boolean,
   ) {
     reply.raw.on('close', () => {
       clearInterval(this.timer);
@@ -78,7 +83,7 @@ export class EventStream {
     this.reply.raw.writeHead(200, {
       'content-type': 'text/event-stream; charset=utf-8',
       'cache-control': 'no-cache',
-      connection: 'keep-alive',
+      connection: this.stopping() ? 'close' : 'keep-alive',
       'x-accel-buffering': 'no',
     });
     this.lastWrite = performance.now();
@@ -98,12 +103,20 @@ export class EventStream {
     this.writeRaw(`event: ${name}\ndata: ${data === undefined ? 'null' : JSON.stringify(data)}\n\n`);
   }
 
-  /** Sends the last event, and ends the response. */
+  /**
+   * Sends the last event, and ends the response, and its connection too
+   * while the listener stops: one whose headers went out before kept it.
+   */
   end(name: string, data: unknown): void {
     this.write(name, data);
     this.ended = true;
     clearInterval(this.timer);
-    this.reply.raw.end();
+    const { socket } = this.reply.raw;
+    this.reply.raw.end(() => {
+      if (this.stopping()) {
+        socket?.end();
+      }
+    });
   }
 
   private writeRaw(text: string): void {

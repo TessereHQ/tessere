@@ -35,7 +35,7 @@ Core defines no interfaces for routes, handlers or responders (CORE-019), and th
 ### Starting and stopping
 
 - **LHTTP-001** (MUST) `start(context)` MUST resolve once the listener accepts requests on its `host` and `port`. If it cannot listen, it MUST reject with an error that names the listener and the address, and MUST NOT end the process. Starting a listener that is already started MUST be rejected.
-- **LHTTP-009** (MUST) `stop()` MUST stop accepting requests and let requests in flight finish (LSN-002). After `drainTimeout` milliseconds (default 10000, NFR-014), it MUST close the connections still open, log a warning, and resolve.
+- **LHTTP-009** (MUST) `stop()` MUST stop accepting requests and let requests in flight finish (LSN-002). After `drainTimeout` milliseconds (default 10000, NFR-014), it MUST close the connections still open, log a warning, and resolve. Once `stop()` is called, it MUST answer each request with `Connection: close`, so that its connection ends with its answer, and a client that keeps connections, such as `fetch`, a browser or a proxy, sends its next request on a new one, which reaches a running instance; a stream whose headers went out before (LHTTP-017) MUST close its connection when it ends. The stop then ends with the last answer, not with the drain timeout.
 
 ### Routes
 

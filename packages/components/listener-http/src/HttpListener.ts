@@ -340,6 +340,8 @@ export class HttpListener implements IListener, IInjectable {
   private routes: readonly Route[] = [];
   private overrides = new Map<number, IHttpResponder>();
   private server: FastifyInstance | null = null;
+  // Whether the listener is stopping: each answer then ends its connection.
+  private stopping = false;
   private readonly name: string;
   private readonly builtInResponses: Readonly<Record<string, number>>;
   private readonly telemetry: ITelemetry;
@@ -424,6 +426,16 @@ export class HttpListener implements IListener, IInjectable {
       throw new Error(`The ${this.name} listener '${this.id}' is already started`);
     }
     const server = this.createServer(context);
+    // While the listener stops, each answer ends its connection, so that the
+    // client's next request opens another, which reaches a running
+    // instance, and the drain ends with the last answer (LHTTP-009).
+    server.addHook('onSend', (_request, reply, payload, done) => {
+      if (this.stopping) {
+        void reply.header('connection', 'close');
+      }
+      done(null, payload);
+    });
+    this.stopping = false;
 
     // Listen. If the port cannot be opened, nothing is left running.
     const host = this.config.host ?? DEFAULT_HOST;
@@ -509,7 +521,7 @@ export class HttpListener implements IListener, IInjectable {
             // a stream, once a streaming call's run starts.
             const stream =
               acceptsEventStream(httpRequest) && this.context !== undefined
-                ? new EventStream(reply, this.config.keepAlive ?? DEFAULT_KEEP_ALIVE)
+                ? new EventStream(reply, this.config.keepAlive ?? DEFAULT_KEEP_ALIVE, () => this.stopping)
                 : undefined;
             const answered = await this.outcome(route, execution, workflowResolver, stream);
             if (stream?.isClosed() === true) {
@@ -634,8 +646,10 @@ export class HttpListener implements IListener, IInjectable {
       return;
     }
     this.server = null;
+    this.stopping = true;
     const drainTimeout = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
-    // Closing stops new requests and waits for those in flight (LSN-002).
+    // Closing stops new requests and waits for those in flight (LSN-002),
+    // whose answers end their connections.
     const timer = setTimeout(() => {
       this.logger.warn('Closing requests still in flight after the drain timeout', {
         listener: this.id,

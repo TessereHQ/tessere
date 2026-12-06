@@ -116,6 +116,21 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// Makes a response end its connection, while the listener stops: with
+// `Connection: close`, if its headers haven't gone out, so that the client
+// opens another connection for its next request, and by closing it once the
+// response is sent, for one whose headers kept it, as the SDK's streams say
+// `keep-alive`.
+function closingConnection(response: ServerResponse): void {
+  if (!response.headersSent) {
+    response.setHeader('connection', 'close');
+  }
+  const { socket } = response.req;
+  response.once('finish', () => {
+    socket.end();
+  });
+}
+
 // Milliseconds since `start`, to a tenth.
 function since(start: number): number {
   return Math.round((performance.now() - start) * 10) / 10;
@@ -212,6 +227,10 @@ export class McpListener implements IListener, IInjectable {
   private server: HttpServer | undefined;
   private handler: McpHttpHandler | undefined;
   private readonly sockets = new Set<Socket>();
+  // The responses in progress, and whether the listener is stopping: each
+  // response then ends its connection.
+  private readonly responses = new Set<ServerResponse>();
+  private stopping = false;
   // The execution of the request being handled, which the MCP server's
   // handlers run in.
   private readonly current = new AsyncLocalStorage<Execution>();
@@ -296,6 +315,7 @@ export class McpListener implements IListener, IInjectable {
     let hosts: readonly string[] | undefined = [];
 
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      this.inProgress(res);
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname !== path) {
         res.writeHead(404, { 'content-type': 'application/json' }).end(JSON.stringify({ message: 'Not Found' }));
@@ -350,7 +370,19 @@ export class McpListener implements IListener, IInjectable {
       });
     });
     this.server = server;
+    this.stopping = false;
     this.logger.info('The MCP listener started', { listener: this.id, host, port: this.getPort(), path });
+  }
+
+  // Keeps a response until it ends, so that stopping can end its connection
+  // with it (LMCP-005), or ends it with it already, while the listener stops.
+  private inProgress(response: ServerResponse): void {
+    if (this.stopping) {
+      closingConnection(response);
+      return;
+    }
+    this.responses.add(response);
+    response.once('close', () => this.responses.delete(response));
   }
 
   async stop(): Promise<void> {
@@ -359,6 +391,14 @@ export class McpListener implements IListener, IInjectable {
       return;
     }
     this.server = undefined;
+    // The responses in progress end their connections, so that the drain
+    // ends with the last of them, and their clients open new connections,
+    // which reach a running instance.
+    this.stopping = true;
+    for (const response of this.responses) {
+      closingConnection(response);
+    }
+    this.responses.clear();
     const closed = new Promise<void>((resolve) =>
       server.close(() => {
         resolve();
