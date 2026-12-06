@@ -10,6 +10,7 @@ import type {
   ISoapHandler,
   ServerOutcome,
   SoapCall,
+  SoapRejection,
   SoapReply,
   SoapServerOptions,
 } from './Server';
@@ -575,6 +576,122 @@ describe('SoapServer refusing a call', () => {
     const failing = serverOf({ call: () => Promise.resolve(ORDERED), replace: () => Promise.reject(new Error('no')) });
     expect(read(await failing.server.handle(request('1.1', '<x'))).fault?.code).toBe('Receiver');
     expect(failing.outcomes).toMatchObject([{ kind: 'failed', reason: 'internal' }]);
+  });
+});
+
+describe('SoapServer writing for its handler', () => {
+  it("writes a call's reply for its handler to check, and answers with what it wrote", async () => {
+    const checked: unknown[] = [];
+    const handler: ISoapHandler = {
+      call: (call) => {
+        const wrong: SoapReply = { body: { orderId: 'seven' } };
+        const right: SoapReply = { body: { orderId: '7' }, headers: { Correlation: 'c-1' } };
+        checked.push(made.server.write(wrong, call), made.server.write(right, call));
+        expect(made.server.write(right, call)).toEqual(checked[1]);
+        return Promise.resolve(right);
+      },
+    };
+    const made = serverOf(handler);
+    const { server } = made;
+    const answer = read(await server.handle({ ...request('1.1', envelope('1.1', PLACE)), arrivedAt: 1_000 }));
+    expect(answer.status).toBe(200);
+    expect(checked).toEqual([
+      { status: 500, fault: undefined, problems: [expect.stringContaining('orderId')] },
+      { status: 200, fault: undefined, problems: [] },
+    ]);
+    expect(made.outcomes).toMatchObject([{ kind: 'completed', call: { arrivedAt: 1_000 } }]);
+    expect(() =>
+      server.write({}, made.outcomes[0]?.kind === 'completed' ? { ...made.outcomes[0].call } : ({} as SoapCall)),
+    ).toThrow("SoapListener(orders): the call isn't one it gave a handler");
+  });
+
+  it('gives a refused call what was read of it, and writes the fault its handler gives in place of its own', async () => {
+    const rejections: SoapRejection[] = [];
+    const written: unknown[] = [];
+    const made = serverOf({
+      call: () => Promise.resolve(ORDERED),
+      replace: (rejection) => {
+        rejections.push(rejection);
+        const reply: SoapReply = { fault: { code: 'Sender', reason: 'No', subcodes: ['Checked'] } };
+        written.push(
+          made.server.write({ body: {} }, rejection),
+          made.server.write({ fault: { reason: 'x' }, headers: { Correlation: 'c' } }, rejection),
+          made.server.write(reply, rejection),
+        );
+        return Promise.resolve(reply);
+      },
+    });
+    const { server } = made;
+    const answer = read(
+      await server.handle({ ...request('1.2', envelope('1.2', '<PlaceOrder xmlns="urn:orders"/>')), arrivedAt: 5 }),
+    );
+    expect([answer.status, answer.fault?.code, answer.fault?.subcodes]).toEqual([
+      400,
+      'Sender',
+      ['{urn:orders}Checked'],
+    ]);
+    expect(rejections).toMatchObject([
+      {
+        reason: 'message',
+        code: 'Sender',
+        subcodes: [],
+        message: "The request message doesn't fit the operation",
+        problems: ['PlaceOrder/sku: is required, and missing', 'PlaceOrder/quantity: is required, and missing'],
+        action: 'urn:PlaceOrder',
+        client: null,
+        arrivedAt: 5,
+        operation: { name: 'PlaceOrder' },
+      },
+    ]);
+    expect(written).toEqual([
+      {
+        status: 500,
+        fault: undefined,
+        problems: ['a refused call is answered with a fault', "a fault can't be given with a body"],
+      },
+      { status: 500, fault: undefined, problems: ["a refused call's fault carries no headers"] },
+      { status: 400, fault: 'Sender', problems: [] },
+    ]);
+    expect(made.outcomes).toMatchObject([{ kind: 'rejected', reason: 'message', status: 400 }]);
+    expect(made.outcomes[0]).toHaveProperty('rejection', rejections[0]);
+  });
+
+  it("refuses HTTP headers of a reply that can't be sent", async () => {
+    const written: unknown[] = [];
+    const made = serverOf({
+      call: (call) => {
+        for (const httpHeaders of [{ 'bad name': 'x' }, { 'x-a': 'one\ntwo' }, { 'x-a': 1 }, 'x-a'] as unknown[]) {
+          written.push(made.server.write({ body: { orderId: '7' }, httpHeaders } as SoapReply, call).problems);
+        }
+        return Promise.resolve({ body: { orderId: '7' }, httpHeaders: { 'x-a': 1 } } as unknown as SoapReply);
+      },
+      replace: () => Promise.resolve({ fault: { reason: 'No' }, httpHeaders: { 'x-a': 'one\rtwo' } }),
+    });
+    const { server } = made;
+    expect(read(await server.handle(request('1.1', envelope('1.1', PLACE)))).status).toBe(500);
+    expect(written).toEqual([
+      ['httpHeaders: "bad name" isn\'t the name of an HTTP header'],
+      ['httpHeaders.x-a: must be a text on one line'],
+      ['httpHeaders.x-a: must be a text on one line'],
+      ['httpHeaders: must be an object, of texts by name'],
+    ]);
+    expect(read(await server.handle(request('1.1', '<x'))).fault?.reason).toBe('The request could not be answered');
+    expect(made.outcomes).toMatchObject([
+      { kind: 'failed', reason: 'response', problems: ['httpHeaders.x-a: must be a text on one line'] },
+      { kind: 'failed', reason: 'response', problems: ['httpHeaders.x-a: must be a text on one line'] },
+    ]);
+  });
+
+  it('answers the plain Receiver fault for a refused call whose handler gives no fault', async () => {
+    const { server, outcomes } = serverOf({
+      call: () => Promise.resolve(ORDERED),
+      replace: () => Promise.resolve({ httpHeaders: { 'x-a': 'b' } }),
+    });
+    const answer = read(await server.handle(request('1.1', '<x')));
+    expect([answer.status, answer.fault?.code]).toEqual([500, 'Receiver']);
+    expect(outcomes).toMatchObject([
+      { kind: 'failed', reason: 'response', problems: ['a refused call is answered with a fault'] },
+    ]);
   });
 });
 

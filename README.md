@@ -21,9 +21,9 @@ The result is a more direct relationship between business, engineering and opera
 
 Out of the box Tessere comes as the **Standard Distribution**, which includes:
 
-- **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a GraphQL query, a gRPC call, a Kafka message posted on a topic, a message on a RabbitMQ or ActiveMQ queue, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
+- **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a GraphQL query, a gRPC call, a SOAP call, a Kafka message posted on a topic, a message on a RabbitMQ or ActiveMQ queue, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
 - **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
-- **Connectors**, Connect to HTTP APIs, GraphQL APIs, gRPC services, PostgreSQL, MySQL and MongoDB databases, Neo4j graphs or Redis, or post a message on a Kafka topic or to a RabbitMQ or ActiveMQ broker. Connectors allow for powerful integrations with external systems.
+- **Connectors**, Connect to HTTP APIs, GraphQL APIs, gRPC services, SOAP services, PostgreSQL, MySQL and MongoDB databases, Neo4j graphs or Redis, or post a message on a Kafka topic or to a RabbitMQ or ActiveMQ broker. Connectors allow for powerful integrations with external systems.
 - **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agents allows you build sophisticated agentic workflows.
 - **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
 - **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.

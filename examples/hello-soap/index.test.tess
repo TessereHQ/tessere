@@ -1,0 +1,275 @@
+// The tests of index.tess: tessere test --path examples/hello-soap runs them.
+// They need no network. The HTTP API's connector is replaced by a mock,
+// whose calls say what each step must send, and what the catalogue answers:
+// a step whose request no call matches fails, and so does its test. The
+// listener is sent calls as a client would make them, without listening.
+TestSuite
+  description = "The shop's catalogue over SOAP, and the HTTP API that calls it"
+
+  Mocks
+    Connector(@catalog-client)
+      // A request is an example: an object checks only the keys it gives.
+      Call(tea)
+        request
+          operation = "GetProduct"
+          body
+            sku = "tea"
+        response
+          body
+            sku = "tea"
+            name = "Earl Grey, 100 g"
+            price = "6.50"
+
+      Call(quote)
+        request
+          operation = "Quote"
+        response
+          body
+            total = "13.00"
+            currency = "EUR"
+
+  Test(a-product-is-shown)
+    description = "The API asks the catalogue for the product, and gives its price as a number"
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/tea"
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          sku = "tea"
+          name = "Earl Grey, 100 g"
+          price = 6.5
+
+  Test(an-order-is-priced)
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "tea"
+              quantity = 2
+
+    Expect
+      reply
+        statusCode = 200
+        body
+          total = 13
+          currency = "EUR"
+
+  // The catalogue's UnknownProduct fault is its answer, which the step
+  // stores: the test's own call gives it as its response, and is tried
+  // before the suite's.
+  Test(a-product-the-shop-does-not-sell-is-not-found)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            operation = "GetProduct"
+            body
+              sku = "kettle"
+          response
+            status = 400
+            fault
+              name = "UnknownProduct"
+              code = "Sender"
+              reason = "The shop sells no kettle"
+              detail
+                sku = ["kettle"]
+
+    Listener(@api)
+      event
+        method = "GET"
+        path = "/products/kettle"
+
+    Expect
+      reply
+        statusCode = 404
+        body
+          code = "NOT_FOUND"
+          message = "The shop sells no kettle"
+
+  Test(an-order-of-what-the-shop-does-not-sell-is-refused)
+    Mocks
+      Connector(@catalog-client)
+        Call
+          request
+            operation = "Quote"
+          response
+            status = 400
+            fault
+              name = "UnknownProduct"
+              code = "Sender"
+              reason = "The shop sells no kettle"
+              detail
+                sku = ["kettle"]
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines
+            - sku = "kettle"
+              quantity = 1
+
+    Expect
+      reply
+        statusCode = 422
+        body
+          code = "NOT_SOLD"
+          message = "The shop sells no kettle"
+
+  Test(an-order-without-lines-is-refused)
+    description = "The validator refuses it, so the catalogue isn't called"
+
+    Listener(@api)
+      event
+        method = "POST"
+        path = "/quotes"
+        body
+          lines = []
+
+    Expect
+      reply
+        statusCode = 400
+        body
+          code = "INVALID_ORDER"
+
+  // The listener is sent one call, with its operation, its request message
+  // and its WS-Security username token, in SOAP 1.1, the version of its
+  // first endpoint, unless the event gives one: its route's handlers run,
+  // and the reply is the answer a client would get, its status, and its body
+  // or its fault.
+  Test(the-catalogue-gives-a-product)
+    Listener(@catalog)
+      event
+        operation = "GetProduct"
+        body
+          sku = "tea"
+        security
+          usernameToken
+            username = "shop"
+            password = "tea-time"
+
+    // A decimal, such as the price, is a text.
+    Expect
+      reply
+        status = 200
+        fault = null
+        body
+          sku = "tea"
+          name = "Earl Grey, 100 g"
+          price = "6.50"
+
+  // A fault's detail is a value of its element, whose sku may repeat, and
+  // so is a list, even of one. SOAP 1.1 answers every fault 500.
+  Test(the-catalogue-sells-no-kettle)
+    Listener(@catalog)
+      event
+        operation = "GetProduct"
+        body
+          sku = "kettle"
+        security
+          usernameToken
+            username = "shop"
+            password = "tea-time"
+
+    Expect
+      reply
+        status = 500
+        body = null
+        fault
+          name = "UnknownProduct"
+          code = "Sender"
+          reason = "The shop sells no kettle"
+          detail
+            sku = ["kettle"]
+
+  Test(the-catalogue-quotes-an-order)
+    Listener(@catalog)
+      event
+        operation = "Quote"
+        body
+          line
+            - sku = "tea"
+              quantity = 2
+            - sku = "pot"
+              quantity = 1
+        security
+          usernameToken
+            username = "shop"
+            password = "tea-time"
+
+    Expect
+      reply
+        status = 200
+        body
+          total = "37.00"
+          currency = "EUR"
+
+  // SOAP 1.2 answers a Sender fault 400.
+  Test(the-catalogue-refuses-what-it-does-not-sell)
+    Listener(@catalog)
+      event
+        operation = "Quote"
+        version = "1.2"
+        body
+          line
+            - sku = "tea"
+              quantity = 1
+            - sku = "kettle"
+              quantity = 1
+        security
+          usernameToken
+            username = "shop"
+            password = "tea-time"
+
+    Expect
+      reply
+        status = 400
+        fault
+          name = "UnknownProduct"
+          reason = "The shop sells no kettle"
+          detail
+            sku = ["kettle"]
+
+  Test(the-catalogue-refuses-a-call-without-a-username-token)
+    description = "The listener's caller handler answers, before the route's own handler runs"
+
+    Listener(@catalog)
+      event
+        operation = "GetProduct"
+        version = "1.2"
+        body
+          sku = "tea"
+
+    Expect
+      reply
+        status = 400
+        fault
+          name = null
+          code = "Sender"
+          reason = "The call needs the shop's WS-Security username token"
+
+  Test(the-catalogue-refuses-a-wrong-password)
+    Listener(@catalog)
+      event
+        operation = "GetProduct"
+        version = "1.2"
+        body
+          sku = "tea"
+        security
+          usernameToken
+            username = "shop"
+            password = "coffee"
+
+    Expect
+      reply
+        status = 400
+        fault
+          code = "Sender"

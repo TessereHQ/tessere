@@ -1,0 +1,85 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The shop's catalogue, CatalogService, which the SoapListener of index.tess
+  serves, and its SoapConnector calls: document/literal, in SOAP 1.1 and 1.2,
+  both at /catalog, told apart by their media types. Its messages are in
+  catalog.xsd.
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:cat="urn:example:shop:catalog"
+    xmlns:tns="urn:example:shop:catalog:wsdl"
+    targetNamespace="urn:example:shop:catalog:wsdl">
+
+  <wsdl:types>
+    <xs:schema>
+      <xs:import namespace="urn:example:shop:catalog" schemaLocation="catalog.xsd"/>
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="GetProductIn"><wsdl:part name="parameters" element="cat:GetProduct"/></wsdl:message>
+  <wsdl:message name="GetProductOut"><wsdl:part name="parameters" element="cat:GetProductResponse"/></wsdl:message>
+  <wsdl:message name="QuoteIn"><wsdl:part name="parameters" element="cat:Quote"/></wsdl:message>
+  <wsdl:message name="QuoteOut"><wsdl:part name="parameters" element="cat:QuoteResponse"/></wsdl:message>
+  <wsdl:message name="UnknownProductFault"><wsdl:part name="detail" element="cat:UnknownProduct"/></wsdl:message>
+
+  <wsdl:portType name="Catalog">
+    <!-- A product, by its SKU: the UnknownProduct fault for one the shop
+         doesn't sell. -->
+    <wsdl:operation name="GetProduct">
+      <wsdl:input message="tns:GetProductIn"/>
+      <wsdl:output message="tns:GetProductOut"/>
+      <wsdl:fault name="UnknownProduct" message="tns:UnknownProductFault"/>
+    </wsdl:operation>
+    <!-- What an order costs: the UnknownProduct fault, with each SKU, for
+         products the shop doesn't sell. -->
+    <wsdl:operation name="Quote">
+      <wsdl:input message="tns:QuoteIn"/>
+      <wsdl:output message="tns:QuoteOut"/>
+      <wsdl:fault name="UnknownProduct" message="tns:UnknownProductFault"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="CatalogSoap11" type="tns:Catalog">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetProduct">
+      <soap:operation soapAction="urn:example:shop:catalog/GetProduct"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownProduct"><soap:fault name="UnknownProduct" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="Quote">
+      <soap:operation soapAction="urn:example:shop:catalog/Quote"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownProduct"><soap:fault name="UnknownProduct" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:binding name="CatalogSoap12" type="tns:Catalog">
+    <soap12:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetProduct">
+      <soap12:operation soapAction="urn:example:shop:catalog/GetProduct"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownProduct"><soap12:fault name="UnknownProduct" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+    <wsdl:operation name="Quote">
+      <soap12:operation soapAction="urn:example:shop:catalog/Quote"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="UnknownProduct"><soap12:fault name="UnknownProduct" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="CatalogService">
+    <wsdl:port name="CatalogSoap11" binding="tns:CatalogSoap11">
+      <soap:address location="http://localhost:8081/catalog"/>
+    </wsdl:port>
+    <wsdl:port name="CatalogSoap12" binding="tns:CatalogSoap12">
+      <soap12:address location="http://localhost:8081/catalog"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

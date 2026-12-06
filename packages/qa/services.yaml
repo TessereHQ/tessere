@@ -47,6 +47,8 @@ components:
   - '@tessere/connector-neo4j'
   - '@tessere/connector-graphql'
   - '@tessere/listener-graphql'
+  - '@tessere/connector-soap'
+  - '@tessere/listener-soap'
 
 services:
   # Where the system log goes (LOG-013), and the app log until a script gives

@@ -1,0 +1,67 @@
+### A product, which the API asks the catalogue for over SOAP
+GET http://localhost:8080/products/tea
+
+### A product the shop doesn't sell: the catalogue answers with its UnknownProduct fault, which the step stores, and the API answers 404
+GET http://localhost:8080/products/kettle
+
+### What an order costs
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "tea", "quantity": 2 }, { "sku": "pot", "quantity": 1 }] }
+
+### An order of something the shop doesn't sell: the catalogue answers UnknownProduct, and the API 422
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [{ "sku": "kettle", "quantity": 1 }] }
+
+### An order without lines: 400, and the catalogue isn't called
+POST http://localhost:8080/quotes
+content-type: application/json
+
+{ "lines": [] }
+
+### The catalogue's WSDL, which the listener publishes
+GET http://localhost:8081/catalog?wsdl
+
+### The catalogue itself, in SOAP 1.1, with the shop's username token
+POST http://localhost:8081/catalog
+content-type: text/xml; charset=utf-8
+SOAPAction: "urn:example:shop:catalog/GetProduct"
+
+<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/">
+  <s:Header>
+    <wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
+      <wsse:UsernameToken>
+        <wsse:Username>shop</wsse:Username>
+        <wsse:Password>tea-time</wsse:Password>
+      </wsse:UsernameToken>
+    </wsse:Security>
+  </s:Header>
+  <s:Body>
+    <GetProduct xmlns="urn:example:shop:catalog">
+      <sku>tea</sku>
+    </GetProduct>
+  </s:Body>
+</s:Envelope>
+
+### The same in SOAP 1.2, whose action goes in the media type
+POST http://localhost:8081/catalog
+content-type: application/soap+xml; charset=utf-8; action="urn:example:shop:catalog/GetProduct"
+
+<s:Envelope xmlns:s="http://www.w3.org/2003/05/soap-envelope">
+  <s:Header>
+    <wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd">
+      <wsse:UsernameToken>
+        <wsse:Username>shop</wsse:Username>
+        <wsse:Password>tea-time</wsse:Password>
+      </wsse:UsernameToken>
+    </wsse:Security>
+  </s:Header>
+  <s:Body>
+    <GetProduct xmlns="urn:example:shop:catalog">
+      <sku>kettle</sku>
+    </GetProduct>
+  </s:Body>
+</s:Envelope>

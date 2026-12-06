@@ -33,6 +33,7 @@ This guide is for people who write Tessere scripts and run the services they des
 - [Working with AMQP brokers](#working-with-amqp-brokers)
 - [Working with gRPC](#working-with-grpc)
 - [Working with GraphQL](#working-with-graphql)
+- [Working with SOAP](#working-with-soap)
 - [Agents](#agents)
 - [Testing scripts](#testing-scripts)
 
@@ -511,46 +512,48 @@ The [Reference](reference.md#blocks) says which attributes take an expression, a
 
 An expression can read only the names that are in scope where it is written. `config` is in scope everywhere:
 
-| Where                                                                   | Names                                                                   |
-| ----------------------------------------------------------------------- | ----------------------------------------------------------------------- |
-| The project's `Config`                                                  | `config`, with the keys above the expression                            |
-| Values evaluated when the service starts, such as a listener's `Config` | `config`                                                                |
-| An HTTP listener's `Session`                                            | `config`, `request`                                                     |
-| An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars`             |
-| The `Responder` of a validator                                          | The same, and `errors`                                                  |
-| The `Events` of a handler's `Stream`                                    | The handler's names, and `event`                                        |
-| An OpenAPI listener's own `Responders`                                  | The handlers' names, and `errors`                                       |
-| A schedule listener's `Session`                                         | `config`, `schedule`                                                    |
-| A schedule listener's schedules                                         | `config`, `schedule`, `session`                                         |
-| A filesystem listener's `Session`                                       | `config`, `file`                                                        |
-| A filesystem listener's watchers                                        | `config`, `file`, `session`                                             |
-| An MCP listener's `Session`                                             | `config`, `request`                                                     |
-| An MCP listener's tools                                                 | `config`, `request`, `session`                                          |
-| A gRPC listener's `Session`                                             | `config`, `request`, `metadata`                                         |
-| A gRPC listener's handlers, their calls and responders                  | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars` |
-| A workflow's `Steps` and `Result`                                       | `config`, `params`, `state`                                             |
-| The `Rules` of a `Params` block                                         | `config`, `params`                                                      |
-| An agent's `prompt` and `messages`, and the `params` of its tools       | `config`, `params`                                                      |
-| The `Logger`'s `layout`                                                 | `config`, `log`, `session`, `workflow`, `vars`                          |
+| Where                                                                   | Names                                                                                            |
+| ----------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------ |
+| The project's `Config`                                                  | `config`, with the keys above the expression                                                     |
+| Values evaluated when the service starts, such as a listener's `Config` | `config`                                                                                         |
+| An HTTP listener's `Session`                                            | `config`, `request`                                                                              |
+| An HTTP listener's handlers, their validators, calls and responders     | `config`, `request`, `session`, `workflow`, `agent`, `vars`                                      |
+| The `Responder` of a validator                                          | The same, and `errors`                                                                           |
+| The `Events` of a handler's `Stream`                                    | The handler's names, and `event`                                                                 |
+| An OpenAPI listener's own `Responders`                                  | The handlers' names, and `errors`                                                                |
+| A schedule listener's `Session`                                         | `config`, `schedule`                                                                             |
+| A schedule listener's schedules                                         | `config`, `schedule`, `session`                                                                  |
+| A filesystem listener's `Session`                                       | `config`, `file`                                                                                 |
+| A filesystem listener's watchers                                        | `config`, `file`, `session`                                                                      |
+| An MCP listener's `Session`                                             | `config`, `request`                                                                              |
+| An MCP listener's tools                                                 | `config`, `request`, `session`                                                                   |
+| A gRPC listener's `Session`                                             | `config`, `request`, `metadata`                                                                  |
+| A gRPC listener's handlers, their calls and responders                  | `config`, `request`, `metadata`, `session`, `workflow`, `agent`, `vars`                          |
+| A SOAP listener's `Session`                                             | `config`, `request`, `headers`, `httpHeaders`, `soap`, `security`, `addressing`, `client`        |
+| A SOAP listener's handlers, their calls and responders                  | The same, and `session`, `workflow`, `agent`, `vars`; a responder of the listener `problems` too |
+| A workflow's `Steps` and `Result`                                       | `config`, `params`, `state`                                                                      |
+| The `Rules` of a `Params` block                                         | `config`, `params`                                                                               |
+| An agent's `prompt` and `messages`, and the `params` of its tools       | `config`, `params`                                                                               |
+| The `Logger`'s `layout`                                                 | `config`, `log`, `session`, `workflow`, `vars`                                                   |
 
 Each name holds this:
 
-| Name       | What it holds                                                                                                                                              |
-| ---------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `config`   | The project's `Config`: every key, by name                                                                                                                 |
-| `request`  | The incoming request ([The request](#the-request) describes an HTTP request), or a gRPC call's request message ([Messages as values](#messages-as-values)) |
-| `metadata` | A gRPC call's metadata, by lower-case name ([Serving methods](#serving-methods))                                                                           |
-| `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records))           |
-| `workflow` | The result of the workflow the handler called                                                                                                              |
-| `agent`    | The result of the agent the handler called                                                                                                                 |
-| `vars`     | What handlers stored with `store`                                                                                                                          |
-| `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                                  |
-| `event`    | The event a stream is about to send ([Streaming a run to a client](#streaming-a-run-to-a-client))                                                          |
-| `schedule` | The schedule that is due, and when ([What a run knows](#what-a-run-knows))                                                                                 |
-| `file`     | The file that changed, and how ([Reacting to files](#reacting-to-files))                                                                                   |
-| `params`   | A workflow's or an agent's parameters, with defaults applied                                                                                               |
-| `state`    | The values of the steps that have run so far, by step id                                                                                                   |
-| `log`      | The record a layout is writing, with `log.workflow`, the workflow and step it belongs to                                                                   |
+| Name       | What it holds                                                                                                                                                                                                                    |
+| ---------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `config`   | The project's `Config`: every key, by name                                                                                                                                                                                       |
+| `request`  | The incoming request ([The request](#the-request) describes an HTTP request), or a gRPC call's request message ([Messages as values](#messages-as-values)), or a SOAP call's ([XML messages as values](#xml-messages-as-values)) |
+| `metadata` | A gRPC call's metadata, by lower-case name ([Serving methods](#serving-methods))                                                                                                                                                 |
+| `session`  | The request's session: its `id`, and the values the listener's `Session` block adds ([Finding a request's records](#finding-a-requests-records))                                                                                 |
+| `workflow` | The result of the workflow the handler called                                                                                                                                                                                    |
+| `agent`    | The result of the agent the handler called                                                                                                                                                                                       |
+| `vars`     | What handlers stored with `store`                                                                                                                                                                                                |
+| `errors`   | What a validator found wrong with the request ([Validators](#validators))                                                                                                                                                        |
+| `event`    | The event a stream is about to send ([Streaming a run to a client](#streaming-a-run-to-a-client))                                                                                                                                |
+| `schedule` | The schedule that is due, and when ([What a run knows](#what-a-run-knows))                                                                                                                                                       |
+| `file`     | The file that changed, and how ([Reacting to files](#reacting-to-files))                                                                                                                                                         |
+| `params`   | A workflow's or an agent's parameters, with defaults applied                                                                                                                                                                     |
+| `state`    | The values of the steps that have run so far, by step id                                                                                                                                                                         |
+| `log`      | The record a layout is writing, with `log.workflow`, the workflow and step it belongs to                                                                                                                                         |
 
 `tessere validate` reports an expression that uses any other name. The names are read-only: an expression can't change them. A test file has names of its own, such as `fixtures` and `result`: see [Testing Tessere scripts](testing.md). The [Reference](reference.md#names-in-scope) lists every place.
 
@@ -874,6 +877,7 @@ A **listener** receives requests from outside and starts workflows. This section
 | `AmqpListener`       | A message arrives on a queue of an AMQP broker, such as RabbitMQ | [Working with AMQP brokers](#working-with-amqp-brokers)                           |
 | `GrpcListener`       | A call of a method of a gRPC service arrives                     | [Working with gRPC](#working-with-grpc)                                           |
 | `GraphqlListener`    | A GraphQL request arrives, for each field a resolver resolves    | [Working with GraphQL](#working-with-graphql)                                     |
+| `SoapListener`       | A call of an operation of a SOAP service arrives                 | [Working with SOAP](#working-with-soap)                                           |
 | `McpListener`        | An agent elsewhere calls a tool                                  | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp) |
 
 > **Not available yet.** Listeners for other systems, such as PostgreSQL and MongoDB, are planned. Their packages exist, but don't work yet.
@@ -1313,6 +1317,7 @@ A **connector** calls another system on a workflow's behalf. You declare a conne
 - `AmqpConnector` sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ ([Working with AMQP brokers](#working-with-amqp-brokers)).
 - `GrpcConnector` calls the methods of gRPC services ([Working with gRPC](#working-with-grpc)).
 - `GraphqlConnector` sends queries and mutations to GraphQL APIs ([Working with GraphQL](#working-with-graphql)).
+- `SoapConnector` calls the operations of SOAP services ([Working with SOAP](#working-with-soap)).
 
 A step always gives its connector's request in `options`. What `options` may hold is declared by the connector, and `tessere validate` checks it: a field the connector doesn't take, a value it doesn't accept, such as `method = "FETCH"`, and a field it requires but that is missing are reported before the service runs.
 
@@ -2884,6 +2889,189 @@ To test a workflow that calls an API, mock its connector: a mock's `Call` names 
 ### Serving GraphQL on several instances
 
 Every instance of a service runs its `GraphqlListener`, and so does every one of its [workers](#running-on-several-workers), each connection reaching one of them, as for HTTP. Nothing is kept between requests, so any instance answers any request.
+
+## Working with SOAP
+
+[SOAP](https://www.w3.org/TR/soap12/) is how many enterprise systems offer their services: those of .NET's WCF, Java's JAX-WS, SAP, banks and governments. A service and its **operations** are declared in a **WSDL**, an XML document, with the XML **messages** each operation takes and gives, in schemas of XML Schema, and the **faults** it may answer with. A call is an XML **envelope**, posted over HTTP, whose body holds the message, and whose header holds **header blocks**, such as WS-Security's credentials. Both ends work from the same WSDL, so a call that doesn't fit it is refused before it is sent.
+
+```xml
+<wsdl:portType name="Catalog">
+  <wsdl:operation name="GetProduct">
+    <wsdl:input message="tns:GetProductIn"/>
+    <wsdl:output message="tns:GetProductOut"/>
+    <wsdl:fault name="UnknownProduct" message="tns:UnknownProductFault"/>
+  </wsdl:operation>
+</wsdl:portType>
+```
+
+Two blocks speak SOAP: a `SoapListener` serves the operations of a service, and runs a workflow for each call, and a `SoapConnector` calls the operations of a service for workflows. Both read the WSDL, and the schemas it imports, when the script is read, with `%file(...)%`:
+
+```text
+SoapListener(catalog)
+  Config
+    port = {{ Number(config.soap_port) }}
+    wsdl = [%file("catalog.wsdl")%, %file("catalog.xsd")%]
+
+  Routes
+    Route(get-product)
+      operation = "GetProduct"
+
+      Handlers
+        Handler
+          Workflow(@find-product)
+            params
+              sku = {{ request.sku }}
+
+          Responders
+            Responder(unknown)
+              condition = {{ workflow.product === null }}
+              fault
+                name = "UnknownProduct"
+                code = "Sender"
+                reason = {{ `The shop sells no ${request.sku}` }}
+                detail
+                  sku = {{ [request.sku] }}
+            Responder(found)
+              body = {{ workflow.product }}
+
+SoapConnector(catalog-client)
+  Config
+    wsdl = [%file("catalog.wsdl")%, %file("catalog.xsd")%]
+    address = {{ config.catalog_address }}
+```
+
+To try them, run [examples/hello-soap](../examples/hello-soap/index.tess). Its listener serves the catalogue, and its HTTP routes call it through its connector, so that the service calls itself and needs nothing else. It publishes its WSDL, so that SoapUI can call it too, and refuses a call without the shop's WS-Security username token, with a handler of its own that every route runs first.
+
+> The SOAP listener and connector are drafts, described in [the proposal](proposals/soap.md). They speak SOAP 1.1 and 1.2 over HTTP, with WSDL 1.1, document/literal and rpc/literal, WS-Security's username token and timestamp, and WS-Addressing. WS-Security's X.509 signatures and encryption, MTOM's attachments, NTLM and Kerberos, and rpc/encoded are not available yet: a WSDL that needs one is refused when the service starts.
+
+### XML messages as values
+
+A message is a value of the script, an object, by the **local names** of its elements, without their prefixes or namespaces, which the schema says: `<cat:sku>tea</cat:sku>` is `sku: "tea"`. A listener's handlers read the request message as `request`, such as `request.sku`, and a responder gives the response message as its `body`; a connector's step gives its request message as `body`, and stores the response message as `body`. A few values aren't what JavaScript would make of them:
+
+- **An element that may repeat** is always a list, even of one: `<line>` of `maxOccurs="unbounded"` is `line: [{ sku: "tea", quantity: 2 }]`.
+- **`decimal`**, `long`, `integer` and the other integers that may be large are texts, such as `"6.50"` and `"650"`, so that money keeps its digits and none loses its precision. Read one with `Number(…)` to calculate with it, and write one as a text, such as `(cents / 100).toFixed(2)`. `int` and the smaller integers, `float` and `double` are numbers.
+- **Dates and times** are their texts, such as `"2026-12-06"`; `boolean` is a boolean.
+- **An attribute** is a key too; one whose name an element has too is `"@name"`, and an element's text beside attributes is `"$value"`.
+- **An optional element** that is absent is left out, and an element that is `nil` is `null`.
+
+A message to send is checked against its schema before it is sent: a key the type doesn't have, a value of the wrong kind, or a required element left out, is refused, with the path of each problem, such as `body.line[0].quantity`. [Messages of SOAP calls](reference.md#messages-of-soap-calls) in the Reference has every type.
+
+### Serving operations
+
+A `SoapListener` listens on its `port`, and serves every endpoint of its WSDL's service, at the path of its address, or all at `Config.path`, in SOAP 1.1 and 1.2 alike: one route for each operation, by its name. An operation that no route serves is answered with a `Receiver` fault, `Not implemented`. Each call is handled in an execution of its own, as an HTTP request is, with these in scope:
+
+- `request`: the request message.
+- `headers`: its SOAP header blocks, by local name, and `httpHeaders`, its HTTP headers, by lower-case name.
+- `soap`: its `version`, `"1.1"` or `"1.2"`, its `action`, and the `endpoint` and the `operation` it was dispatched to.
+- `security`: its WS-Security `usernameToken`, with `username`, `password` and `passwordType`, and `timestamp`, each `null` without one.
+- `addressing`: its WS-Addressing headers, such as `messageId`, or `null`; `client`: with TLS, the certificate its client showed, or `null`.
+- `session`, `workflow`, `agent` and `vars`, as for an HTTP request.
+
+A route's `Handlers` answer its calls, as an HTTP route's do ([Handlers](#handlers)): each runs its workflow or agent, if it calls one, with `params` from the call, and the first of its `Responders` whose `condition` holds, or that has none, answers. When none of the responders of a handler answers, the next handler runs, and when none is left, the listener answers with a `Receiver` fault. A responder answers with its `body`, the response message, or with a `fault`, and with `headers`, header blocks, and `httpHeaders`:
+
+```text
+Responders
+  Responder(unknown)
+    condition = {{ workflow.unknown.length > 0 }}
+    fault
+      name = "UnknownProduct"
+      code = "Sender"
+      reason = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+      detail
+        sku = {{ workflow.unknown }}
+  Responder(quoted)
+    body
+      total = {{ workflow.total }}
+      currency = "EUR"
+```
+
+A `body` must fit the operation's output. A fault is one of two kinds ([Faults of SOAP](reference.md#faults-of-soap)):
+
+- **One the WSDL declares**, by its `name`, as the operation's `wsdl:fault` names it, whose `detail` must fit its element, so that the client reads it as a typed value. Its code is `Receiver` unless it gives `code = "Sender"`, for a mistake of the client's.
+- **One of SOAP's own**, by its `code`: `Sender`, for a mistake of the client's, or `Receiver`, for one of the service's, with a `reason` for people.
+
+The listener writes it in the call's version, with SOAP's status: `500` for every fault in SOAP 1.1, and in SOAP 1.2 `400` for `Sender` and `500` for the others. A one-way operation, which has no output, is answered `202`, without a body.
+
+The listener answers some calls itself, with a reason that says only what kind of thing went wrong:
+
+- **`Sender`**, to a call whose XML, envelope, operation, header blocks or message can't be read, or don't fit the WSDL, or whose WS-Security timestamp expired. Nothing runs.
+- **`MustUnderstand`** and **`VersionMismatch`**, to a call with a header block it must understand and doesn't, or of another version than its endpoint's.
+- **`Receiver`**, `Not implemented`, to a call of an operation that no route serves; and `The request could not be answered`, to a call whose parameters can't be mapped, whose workflow or `store` failed, that no handler answered, or whose responder gave an answer that doesn't fit.
+
+What went wrong is in the app log, never in the answer. A responder of the listener, in its own `Responders`, replaces one of these faults, named by its id: `sender`, `receiver`, `not-implemented`, `must-understand` or `version-mismatch`. It reads `problems`, what was wrong with the call, and keeps the fault's code and reason unless it gives its own:
+
+```text
+SoapListener(catalog)
+  …
+  Responders
+    Responder(sender)
+      fault
+        reason = "The request isn't a catalogue request"
+```
+
+A `Session` adds attributes to the session of each call, as an HTTP listener's does from the request: `messageId = {{ addressing?.messageId }}` puts the caller's id of the call in every record of it. Each call ends with an event in the app log, `request.completed`, `request.unmatched`, `request.rejected`, `request.failed` or `request.cancelled`, with its HTTP status and the fault's code ([SoapListener events](reference.md#soaplistener-events)).
+
+When the service stops, the listener takes no more calls, and lets those in progress finish, for up to `Config.drainTimeout` milliseconds, 10000 by default, after which it closes their connections. A call whose client goes away gets no answer, and ends as `request.cancelled`; its workflow still runs to its end.
+
+### Security, addressing and TLS
+
+- **A username token.** WS-Security's username token is how most SOAP services are told who calls. The listener reads it as `security.usernameToken`, and refuses a call whose timestamp expired, but checks no password itself: a handler of the listener does, with a secret of the script's, before the route's own handler, as `caller` does in [hello-soap](../examples/hello-soap/index.tess). A password sent as its `digest` can't be checked yet, and a signature or encryption is refused with a `Sender` fault.
+- **WS-Addressing.** The listener reads a call's WS-Addressing headers as `addressing`, and answers with `RelatesTo`, as WCF's `wsHttpBinding` needs. It answers only on the call's own connection, so it refuses a reply address that isn't anonymous.
+- **Publishing the WSDL.** With `publishWsdl = true`, `GET <path>?wsdl` gives the WSDL, and the schemas it imports, at the address the client called, or at `publicUrl` behind a proxy, so that SoapUI and .NET's and Java's tools can generate a client. It shows the service to whoever can reach the port, so it is off by default.
+- **TLS.** With `tlsCert` and `tlsKey`, the listener serves HTTPS, as a service whose calls carry passwords should. With `tlsCa` and `requireClientCert = true` too, it takes only clients with a certificate that `tlsCa` signed: mutual TLS, which the call reads as `client.certificate`.
+
+### Calling operations
+
+A `SoapConnector` calls the operations of one endpoint of its WSDL's service: its `endpoint`, by name, when the service has more than one, such as a SOAP 1.1 and a SOAP 1.2 port, at the address of its `soap:address`, or `Config.address`. A `ConnectorStep` names the `operation`, and gives the request message as `body`:
+
+```text
+SoapConnector(crm)
+  Config
+    wsdl = %file("crm.wsdl")%
+    endpoint = "CustomerServiceSoap12"
+    address = {{ config.crm.address }}
+    security
+      usernameToken
+        username = {{ config.crm.user }}
+        password = {{ config.crm.password }}
+    idempotent = ["GetCustomer"]
+
+ConnectorStep(customer)
+  connector = @crm
+  options
+    operation = "GetCustomer"
+    body
+      customerId = {{ params.customerId }}
+```
+
+The step stores the server's answer, whatever it is: `status`, the HTTP status; `body`, the response message, or `null` with a fault; `fault`, `null`, or the fault, with its `name`, when the WSDL declares it, `code`, `reason` and `detail`, a value of its element; `headers`, the answer's header blocks; and `httpHeaders`. So a later step reads `state.customer.body.name`. A fault doesn't fail the step, any more than an HTTP response with status 404 does: the workflow decides what it means. Here, a customer the CRM doesn't know gives the tier `unknown`, and any other fault is an internal error:
+
+```text
+Workflow(customer-tier)
+  …
+  Result
+    tier: string
+    resolver = {{ ({ tier: state.customer.body?.tier ?? "unknown" }) }}
+
+  Steps
+    ConnectorStep(customer)
+      …
+
+    // The CRM answers with the customer, or its CustomerNotFound fault.
+    AssertStep(answered)
+      condition = {{ state.customer.fault === null || state.customer.fault.name === "CustomerNotFound" }}
+      message = "The CRM must give the customer, or answer CustomerNotFound"
+```
+
+Only a call that gets no answer fails the step: with `SOAP_UNAVAILABLE` when the server can't be reached, after the retries there are; `SOAP_TIMEOUT` when it takes longer than `Config.timeout`, 30000 milliseconds by default, or the step's own `timeout`; and `SOAP_CANCELLED` when the service stops while it's going.
+
+- **Security.** `Config.security` adds WS-Security's header to every call: a `usernameToken`, with the password as `text`, the default, or as its `digest`, and a `timestamp`, which the server refuses once its `ttl` has passed. `Config.auth` gives HTTP's Basic authentication instead, or as well. Send a password only over `https:`: the connector warns about one that goes to an `http:` address.
+- **Addressing.** `addressing = true` sends WS-Addressing's headers with every call, as WCF's `wsHttpBinding` needs.
+- **Headers.** `Config.headers` are SOAP header blocks sent with every call, by local name, and `Config.httpHeaders` HTTP headers. A step's `headers` and `httpHeaders` add to them, and replace the connector's of the same names.
+- **Retries.** A call that surely wasn't sent, since the connector couldn't connect, is tried again, up to `Config.retryCount` times, 2 by default. A call that may have been sent, whose connection dropped, is tried again only for the operations listed in `idempotent`, since a WSDL doesn't say which are safe to call twice.
+- **TLS** is used for an `https:` address, with the server's certificate checked against the authorities Node.js trusts, or `tlsCa`. `tlsCert` and `tlsKey` give the connector a certificate of its own, for a server that asks for one.
+
+To test a workflow that calls a service, mock its connector: a mock's `Call` gives the `response` the step stores, its `status`, 200 if you leave it out, `body` and `fault`, such as a fault with `name = "CustomerNotFound"`; or an `error` with a code, such as `SOAP_UNAVAILABLE`, for a call that gets no answer. To test a route, send its listener a call, with its `operation`, `body` and `security`, and check the answer, its `status`, `body` and `fault`, without a port ([Testing a listener](testing.md#testing-a-listener)).
 
 ## Agents
 

@@ -4,9 +4,12 @@ export type {
   ClientTlsSettings,
   FaultValue,
   IHttpAuth,
+  SoapAttempt,
   SoapClientOptions,
   SoapRequest,
   SoapResponse,
+  SoapTransportAnswer,
+  SoapTransportRequest,
 } from './Client';
 export {
   bodyCodecOf,
@@ -92,6 +95,7 @@ export type {
   SoapRejection,
   SoapReply,
   SoapServerOptions,
+  WrittenReply,
 } from './Server';
 export { builtinType, compareDecimals, readSimple, translatePattern, writeSimple } from './Types';
 export type { Builtin, Facets, SimpleRead, SimpleType, SimpleWrite, WhiteSpace } from './Types';

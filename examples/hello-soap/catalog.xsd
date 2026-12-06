@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The messages of the shop's catalogue, which catalog.wsdl imports. The
+  SoapListener and the SoapConnector of index.tess read this file with the
+  WSDL, with %file("catalog.xsd")%: an import is found among the files given,
+  by its namespace, and never fetched.
+-->
+<xs:schema xmlns:xs="http://www.w3.org/2001/XMLSchema" xmlns:tns="urn:example:shop:catalog"
+    targetNamespace="urn:example:shop:catalog" elementFormDefault="qualified">
+
+  <!-- A product, by its SKU. -->
+  <xs:element name="GetProduct">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="sku" type="xs:string"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- A price is a decimal, which a script reads as a text, such as "6.50",
+       so that it keeps its digits. -->
+  <xs:element name="GetProductResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="sku" type="xs:string"/>
+        <xs:element name="name" type="xs:string"/>
+        <xs:element name="price" type="xs:decimal"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- What an order costs: its lines, one or more. An element that may
+       repeat is a list in a script, even of one. -->
+  <xs:element name="Quote">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="line" type="tns:Line" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <xs:complexType name="Line">
+    <xs:sequence>
+      <xs:element name="sku" type="xs:string"/>
+      <!-- An int is a number in a script: at least 1 here. -->
+      <xs:element name="quantity">
+        <xs:simpleType>
+          <xs:restriction base="xs:int">
+            <xs:minInclusive value="1"/>
+          </xs:restriction>
+        </xs:simpleType>
+      </xs:element>
+    </xs:sequence>
+  </xs:complexType>
+
+  <xs:element name="QuoteResponse">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="total" type="xs:decimal"/>
+        <xs:element name="currency" type="xs:string"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+
+  <!-- The detail of the fault for products the shop doesn't sell. -->
+  <xs:element name="UnknownProduct">
+    <xs:complexType>
+      <xs:sequence>
+        <xs:element name="sku" type="xs:string" maxOccurs="unbounded"/>
+      </xs:sequence>
+    </xs:complexType>
+  </xs:element>
+</xs:schema>

@@ -29,6 +29,7 @@ TestSuite
     KAFKA_PASSWORD = "unused"
     AMQP_PASSWORD = "unused"
     STOCK_SERVICE_TOKEN = "unused"
+    CRM_PASSWORD = "unused"
     REDIS_URL = "redis://unused"
     // A directory that doesn't exist: the filesystem listener is never
     // started, so it never looks.
@@ -808,6 +809,120 @@ TestSuite
       reply
         code = "UNAUTHENTICATED"
         message = "Give a bearer token, in the authorization metadata"
+
+  // A workflow that calls a SOAP service: the mock's call is an example of
+  // what the step sends, its operation and request message, and its
+  // response what the service answers, the response message as body, which
+  // is checked against what the SoapConnector declares.
+  Test(reads-a-customer-tier-over-soap)
+    Mocks
+      Connector(@my-crm)
+        Call
+          times = 1
+          request
+            operation = "GetCustomer"
+            body
+              customerId = "c-42"
+          response
+            body
+              customerId = "c-42"
+              name = "Ada"
+              tier = "gold"
+
+    Workflow(@customer-tier)
+      params
+        customerId = "c-42"
+
+    Expect
+      result
+        customerId = "c-42"
+        tier = "gold"
+
+  // A fault is the service's answer, which the step stores: the mock's call
+  // gives it as its response, with its status, and the fault's name and
+  // detail.
+  Test(a-customer-the-crm-does-not-know)
+    Mocks
+      Connector(@my-crm)
+        Call
+          response
+            status = 500
+            fault
+              name = "CustomerNotFound"
+              code = "Receiver"
+              reason = "No such customer"
+              detail
+                customerId = "c-0"
+
+    Workflow(@customer-tier)
+      params
+        customerId = "c-0"
+
+    Expect
+      result
+        customerId = "c-0"
+        tier = "unknown"
+
+  // A SOAP listener: the test sends it one call, with its operation, its
+  // request message and its WS-Security username token, and the reply is
+  // the answer a client would get: its status, and its body or its fault.
+  // Nothing listens, so no port is opened.
+  Test(quotes-shipping-over-soap)
+    Listener(@my-soap-listener)
+      event
+        operation = "Quote"
+        body
+          weight = 2
+          country = "NL"
+        security
+          usernameToken
+            username = "shop"
+            password = "secret"
+
+    Expect
+      reply
+        status = 200
+        fault = null
+        body
+          cost = 6.5
+          currency = "EUR"
+
+  // The route's first handler, the listener's check-caller, answers a call
+  // without a username token, before the route's own handlers run: SOAP 1.2
+  // answers a Sender fault 400.
+  Test(a-soap-quote-without-a-token-is-refused)
+    Listener(@my-soap-listener)
+      event
+        operation = "Quote"
+        body
+          weight = 2
+          country = "NL"
+
+    Expect
+      reply
+        status = 400
+        fault
+          code = "Sender"
+          reason = "Give a WS-Security username token"
+
+  Test(a-heavy-parcel-to-france-is-refused-over-soap)
+    Listener(@my-soap-listener)
+      event
+        operation = "Quote"
+        body
+          weight = 25
+          country = "FR"
+        security
+          usernameToken
+            username = "shop"
+            password = "secret"
+
+    Expect
+      reply
+        status = 400
+        fault
+          code = "Sender"
+          reason = "A parcel to France weighs at most 20 kg"
 
   // A schedule: the params it gives the workflow it runs, from the day it
   // was due.

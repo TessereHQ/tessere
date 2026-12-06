@@ -63,6 +63,8 @@ export type HttpRequest = {
   readonly tls: { readonly certificate: ClientCertificate | null } | null;
   /** Aborted when the client goes away before it is answered. */
   readonly signal?: AbortSignal | undefined;
+  /** When it arrived, in milliseconds since 1970: now if not given. */
+  readonly arrivedAt?: number | undefined;
 };
 
 /** An HTTP answer. */
@@ -89,6 +91,8 @@ export type SoapCall = {
   readonly client: { readonly certificate: ClientCertificate | null } | null;
   /** Aborted when the client goes away before it is answered. */
   readonly signal: AbortSignal;
+  /** When it arrived, in milliseconds since 1970. */
+  readonly arrivedAt: number;
 };
 
 /** A fault of an answer, as a script gives one (the proposal's section 6). */
@@ -119,15 +123,37 @@ export type SoapReply = {
   readonly meta?: unknown;
 };
 
-/** A call refused before it reaches an operation, which a handler may answer with its own fault. */
+/** A call refused before its operation answers it, which a handler may answer with a fault of its own. */
 export type SoapRejection = {
   readonly reason: RejectReason;
   readonly code: 'Sender' | 'VersionMismatch' | 'MustUnderstand';
+  readonly subcodes: readonly string[];
+  /** The reason of the server's own fault, which names only what went wrong. */
+  readonly message: string;
+  /** What was wrong, each naming where, never a value. */
   readonly problems: readonly string[];
   readonly version: SoapVersion;
+  /** The endpoint and the operation, once they are known. */
   readonly endpoint: Endpoint | undefined;
   readonly operation: Operation | undefined;
+  /** Its action, as far as it was read: `''` without one. */
+  readonly action: string;
   readonly httpHeaders: Readonly<Record<string, string | readonly string[]>>;
+  readonly client: { readonly certificate: ClientCertificate | null } | null;
+  /** When it arrived, in milliseconds since 1970. */
+  readonly arrivedAt: number;
+};
+
+/**
+ * A reply as the server writes it: its HTTP status, its fault's code, and
+ * what of it doesn't fit, for which the plain `Receiver` fault is answered.
+ */
+export type WrittenReply = {
+  readonly status: number;
+  /** The fault's code, by SOAP 1.2's names, or `{namespace}local`, for a fault. */
+  readonly fault: string | undefined;
+  /** What doesn't fit, each with its path; none for a reply that is answered as it is. */
+  readonly problems: readonly string[];
 };
 
 /** How each request ended, for the listener's events. */
@@ -147,12 +173,16 @@ export type ServerOutcome =
       readonly operation: string | undefined;
       readonly status: number;
       readonly replaced: SoapReply | undefined;
+      /** What its handler was given, for a call refused once it is read as a SOAP request. */
+      readonly rejection: SoapRejection | undefined;
       readonly duration: number;
     }
   | { readonly kind: 'unmatched'; readonly path: string; readonly status: number; readonly duration: number }
   | {
       readonly kind: 'failed';
       readonly call: SoapCall | undefined;
+      /** For a refused call whose handler's fault failed, or doesn't fit. */
+      readonly rejection: SoapRejection | undefined;
       readonly reply: SoapReply | undefined;
       readonly reason: 'response' | 'internal';
       readonly problems: readonly string[];
@@ -163,11 +193,17 @@ export type ServerOutcome =
   | { readonly kind: 'cancelled'; readonly call: SoapCall; readonly duration: number }
   | { readonly kind: 'wsdl'; readonly document: string; readonly status: number; readonly duration: number };
 
-/** What answers the calls of a server. */
+/**
+ * What answers the calls of a server. It may check its answer with the
+ * server's `write`, which the server then sends as written.
+ */
 export interface ISoapHandler {
   /** Answers a call, its message read and checked. */
   call(call: SoapCall): Promise<SoapReply>;
-  /** Gives an answer in place of the server's own fault for a call it refuses, or undefined to keep it. */
+  /**
+   * Gives a fault in place of the server's own for a call it refuses once it
+   * is read as a SOAP request, or undefined to keep the server's.
+   */
   replace?(rejection: SoapRejection): Promise<SoapReply | undefined>;
 }
 
@@ -232,6 +268,18 @@ export function checkServerTls(tls: ServerTlsSettings | undefined, what: string)
 }
 
 const TEXT_TYPE = 'text/plain; charset=utf-8';
+
+// What a reply is written for: a call, with its codec and its processors, or
+// a rejection, with its codec and the header blocks its fault carries.
+type Target =
+  | { readonly kind: 'call'; readonly codec: IMessageCodec; readonly processors: IEnvelopeProcessor[] }
+  | { readonly kind: 'rejection'; readonly codec: IMessageCodec; readonly extra: readonly XmlElement[] };
+
+type Written = {
+  readonly answer: HttpAnswer;
+  readonly problems: readonly string[];
+  readonly fault: string | undefined;
+};
 const RECEIVER_REASON = 'The request could not be answered';
 
 /**
@@ -248,6 +296,9 @@ export class SoapServer {
   private readonly calls = new Set<AbortController>();
   private stopping = false;
   private boundPort: number | undefined;
+  // The calls and rejections it has given a handler, and the replies written for them.
+  private readonly targets = new WeakMap<SoapCall | SoapRejection, Target>();
+  private readonly writes = new WeakMap<SoapReply, { target: SoapCall | SoapRejection; written: Written }>();
 
   /**
    * @throws Error if its TLS settings, or its endpoints' paths, don't fit.
@@ -295,9 +346,39 @@ export class SoapServer {
     this.options.observer?.(outcome);
   }
 
+  /**
+   * Writes a handler's reply to a call or a rejection it was given, as it
+   * will be answered, and says how: so that a handler checks its reply
+   * before it gives it. The server answers with what it wrote.
+   *
+   * @throws Error if the call or the rejection isn't one the server gave.
+   */
+  write(reply: SoapReply, target: SoapCall | SoapRejection): WrittenReply {
+    const { answer, fault, problems } = this.written(reply, target);
+    return { status: answer.status, fault, problems };
+  }
+
+  private written(reply: SoapReply, target: SoapCall | SoapRejection): Written {
+    const cached = this.writes.get(reply);
+    if (cached?.target === target) {
+      return cached.written;
+    }
+    const known = this.targets.get(target);
+    if (known === undefined) {
+      throw new Error(`${this.options.what}: the call isn't one it gave a handler`);
+    }
+    const written =
+      known.kind === 'call'
+        ? this.writeReply(reply, target as SoapCall, known.codec, known.processors)
+        : this.writeRejection(reply, target as SoapRejection, known.codec, known.extra);
+    this.writes.set(reply, { target, written });
+    return written;
+  }
+
   /** Answers one request, as though it came over HTTP. */
   async handle(request: HttpRequest): Promise<HttpAnswer> {
     const started = performance.now();
+    const arrivedAt = request.arrivedAt ?? Date.now();
     const duration = (): number => Math.round(performance.now() - started);
     const [rawPath = '/', query = ''] = request.url.split('?', 2);
     const path = decodePath(rawPath);
@@ -333,6 +414,8 @@ export class SoapServer {
       return textAnswer(415, 'Unsupported Media Type');
     }
     const httpHeaders = readHttpHeaders(request.headers);
+    const httpAction = codec.actionOf(mediaType ?? { type: '', parameters: {} }, header(request.headers, 'soapaction'));
+    let action = httpAction;
     let endpoint: Endpoint | undefined;
     let operation: Operation | undefined;
     try {
@@ -367,12 +450,8 @@ export class SoapServer {
       );
       const message = soapMessage(envelope.version, [...envelope.headers]);
       receive(processors, message);
-      const httpAction = codec.actionOf(
-        mediaType ?? { type: '', parameters: {} },
-        header(request.headers, 'soapaction'),
-      );
       const addressed = message.addressing?.action ?? null;
-      const action = addressed ?? httpAction;
+      action = addressed ?? httpAction;
       if (addressed !== null && httpAction !== '' && httpAction !== addressed) {
         throw new MessageError(`The request's actions differ`, 'action', {
           subcodes: [clark({ ns: NS.wsa, local: 'ActionMismatch' })],
@@ -418,13 +497,16 @@ export class SoapServer {
         addressing: message.addressing,
         client: request.tls,
         signal: request.signal ?? new AbortController().signal,
+        arrivedAt,
       };
+      this.targets.set(call, { kind: 'call', codec, processors });
       return await this.answer(call, codec, processors, duration);
     } catch (error) {
       if (!(error instanceof MessageError)) {
         this.observe({
           kind: 'failed',
           call: undefined,
+          rejection: undefined,
           reply: undefined,
           reason: 'internal',
           problems: [],
@@ -434,7 +516,15 @@ export class SoapServer {
         });
         return this.faultAnswer(codec, receiverFault(), [], undefined);
       }
-      return this.reject(error, codec, endpoint, operation, httpHeaders, duration);
+      return this.reject(error, codec, {
+        endpoint,
+        operation,
+        action,
+        httpHeaders,
+        client: request.tls,
+        arrivedAt,
+        duration,
+      });
     }
   }
 
@@ -456,6 +546,7 @@ export class SoapServer {
         this.observe({
           kind: 'failed',
           call,
+          rejection: undefined,
           reply: undefined,
           reason: 'internal',
           problems: [],
@@ -466,7 +557,7 @@ export class SoapServer {
       }
       return this.faultAnswer(codec, receiverFault(), processors, call);
     }
-    const written = this.writeReply(reply, call, codec, processors);
+    const written = this.written(reply, call);
     if (call.signal.aborted) {
       this.observe({ kind: 'cancelled', call, duration: duration() });
       return written.answer;
@@ -475,6 +566,7 @@ export class SoapServer {
       this.observe({
         kind: 'failed',
         call,
+        rejection: undefined,
         reply,
         reason: 'response',
         problems: written.problems,
@@ -505,7 +597,7 @@ export class SoapServer {
     const schemas = this.options.contract.schemas;
     const operation = call.operation;
     const prefixes = new Prefixes();
-    const problems: string[] = [];
+    const problems: string[] = httpHeaderProblems(reply.httpHeaders);
     const headers = writeHeaders(reply.headers, operation.output, schemas, { prefixes, path: 'headers' });
     problems.push(...headers.problems);
     if (reply.fault !== undefined) {
@@ -646,17 +738,78 @@ export class SoapServer {
   private async reject(
     error: MessageError,
     codec: IMessageCodec,
-    endpoint: Endpoint | undefined,
-    operation: Operation | undefined,
-    httpHeaders: Readonly<Record<string, string | readonly string[]>>,
-    duration: () => number,
+    read: {
+      readonly endpoint: Endpoint | undefined;
+      readonly operation: Operation | undefined;
+      readonly action: string;
+      readonly httpHeaders: Readonly<Record<string, string | readonly string[]>>;
+      readonly client: { readonly certificate: ClientCertificate | null } | null;
+      readonly arrivedAt: number;
+      readonly duration: () => number;
+    },
   ): Promise<HttpAnswer> {
+    const { operation, duration } = read;
     const extra: XmlElement[] = [];
     if (error.code === 'VersionMismatch') {
       extra.push(upgradeHeader([...new Set(this.endpoints.map((known) => known.version))]));
     }
     if (error.code === 'MustUnderstand' && codec.version === '1.2') {
       extra.push(...notUnderstoodHeaders(error.notUnderstood));
+    }
+    const rejection: SoapRejection = {
+      reason: error.reason,
+      code: error.code,
+      subcodes: error.subcodes,
+      message: error.message,
+      problems: error.problems,
+      version: codec.version,
+      endpoint: read.endpoint,
+      operation,
+      action: read.action,
+      httpHeaders: read.httpHeaders,
+      client: read.client,
+      arrivedAt: read.arrivedAt,
+    };
+    this.targets.set(rejection, { kind: 'rejection', codec, extra });
+    let replaced: SoapReply | undefined;
+    try {
+      replaced = await this.options.handler.replace?.(rejection);
+    } catch (failure) {
+      this.observe({
+        kind: 'failed',
+        call: undefined,
+        rejection,
+        reply: undefined,
+        reason: 'internal',
+        problems: error.problems,
+        error: failure,
+        status: faultStatus(codec.version, 'Receiver'),
+        duration: duration(),
+      });
+      return this.faultAnswer(codec, receiverFault(), [], undefined);
+    }
+    if (replaced !== undefined) {
+      const written = this.written(replaced, rejection);
+      if (written.problems.length > 0) {
+        this.observe({
+          kind: 'failed',
+          call: undefined,
+          rejection,
+          reply: replaced,
+          reason: 'response',
+          problems: written.problems,
+          error: undefined,
+          status: written.answer.status,
+          duration: duration(),
+        });
+      } else {
+        this.observe({
+          ...rejectedOutcome(error.reason, error.problems, written.answer.status, duration(), operation?.name),
+          replaced,
+          rejection,
+        });
+      }
+      return written.answer;
     }
     const own: SoapFault = {
       code: error.code,
@@ -667,59 +820,44 @@ export class SoapServer {
       node: undefined,
       detail: undefined,
     };
-    let replaced: SoapReply | undefined;
-    const rejection: SoapRejection = {
-      reason: error.reason,
-      code: error.code,
-      problems: error.problems,
-      version: codec.version,
-      endpoint,
-      operation,
-      httpHeaders,
-    };
-    try {
-      replaced = await this.options.handler.replace?.(rejection);
-    } catch (failure) {
-      const status = faultStatus(codec.version, 'Receiver');
-      this.observe({
-        kind: 'failed',
-        call: undefined,
-        reply: undefined,
-        reason: 'internal',
-        problems: error.problems,
-        error: failure,
-        status,
-        duration: duration(),
-      });
-      return this.faultAnswer(codec, receiverFault(), [], undefined);
-    }
-    if (replaced?.fault !== undefined) {
-      const problems: string[] = [];
-      const fault = this.faultOf(replaced.fault, operation, new Prefixes(), problems);
-      if (fault === undefined || problems.length > 0) {
-        const status = faultStatus(codec.version, 'Receiver');
-        this.observe({
-          kind: 'failed',
-          call: undefined,
-          reply: replaced,
-          reason: 'response',
-          problems,
-          error: undefined,
-          status,
-          duration: duration(),
-        });
-        return this.faultAnswer(codec, receiverFault(), [], undefined);
-      }
-      const answer = this.faultAnswer(codec, fault, [], undefined, [], `${NS.wsa}/fault`, replaced, extra);
-      this.observe({
-        ...rejectedOutcome(error.reason, error.problems, answer.status, duration(), operation?.name),
-        replaced,
-      });
-      return answer;
-    }
     const answer = this.faultAnswer(codec, own, [], undefined, [], `${NS.wsa}/fault`, undefined, extra);
-    this.observe(rejectedOutcome(error.reason, error.problems, answer.status, duration(), operation?.name));
+    this.observe({
+      ...rejectedOutcome(error.reason, error.problems, answer.status, duration(), operation?.name),
+      rejection,
+    });
     return answer;
+  }
+
+  // Writes a handler's fault for a refused call, with the header blocks the
+  // server's own would carry, or, when it doesn't fit, the plain Receiver
+  // fault, with what didn't. A refused call is answered with a fault: one
+  // that its operation doesn't declare, until its operation is known.
+  private writeRejection(
+    reply: SoapReply,
+    rejection: SoapRejection,
+    codec: IMessageCodec,
+    extra: readonly XmlElement[],
+  ): Written {
+    const problems: string[] = httpHeaderProblems(reply.httpHeaders);
+    if (reply.fault === undefined) {
+      problems.push(`a refused call is answered with a fault`);
+    }
+    if (reply.body !== undefined) {
+      problems.push(`a fault can't be given with a body`);
+    }
+    if (reply.headers !== undefined && Object.keys(reply.headers).length > 0) {
+      problems.push(`a refused call's fault carries no headers`);
+    }
+    const fault =
+      reply.fault === undefined ? undefined : this.faultOf(reply.fault, rejection.operation, new Prefixes(), problems);
+    if (fault === undefined || problems.length > 0) {
+      return { answer: this.faultAnswer(codec, receiverFault(), [], undefined), problems, fault: undefined };
+    }
+    return {
+      answer: this.faultAnswer(codec, fault, [], undefined, [], `${NS.wsa}/fault`, reply, extra),
+      problems,
+      fault: normalizeCode(fault.code),
+    };
   }
 
   // Serves the WSDL and its files, with the addresses of the endpoints served and of the files.
@@ -893,6 +1031,27 @@ export class SoapServer {
 }
 
 // A script's HTTP headers, by lower-case name, without Content-Type and Content-Length, which are the server's.
+const TOKEN = /^[!#$%&'*+.^_`|~0-9A-Za-z-]+$/;
+
+// What of a reply's HTTP headers can't be sent: a name that isn't a token, or
+// a value that isn't a text on one line.
+function httpHeaderProblems(headers: unknown): string[] {
+  if (headers === undefined) {
+    return [];
+  }
+  if (typeof headers !== 'object' || headers === null || Array.isArray(headers)) {
+    return ['httpHeaders: must be an object, of texts by name'];
+  }
+  return Object.entries(headers).flatMap(([name, value]) => {
+    if (!TOKEN.test(name)) {
+      return [`httpHeaders: "${name}" isn't the name of an HTTP header`];
+    }
+    return typeof value === 'string' && !/[\r\n\0]/.test(value)
+      ? []
+      : [`httpHeaders.${name}: must be a text on one line`];
+  });
+}
+
 function scriptHeaders(headers: Readonly<Record<string, string>> | undefined): Record<string, string> {
   const own: Record<string, string> = {};
   for (const [name, value] of Object.entries(headers ?? {})) {
@@ -923,7 +1082,7 @@ function rejectedOutcome(
   duration: number,
   operation?: string,
 ): ServerOutcome & { kind: 'rejected' } {
-  return { kind: 'rejected', reason, problems, operation, status, replaced: undefined, duration };
+  return { kind: 'rejected', reason, problems, operation, status, replaced: undefined, rejection: undefined, duration };
 }
 
 function textAnswer(status: number, text: string, headers: Record<string, string> = {}): HttpAnswer {

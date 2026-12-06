@@ -37,7 +37,7 @@ It is written for the people who review changes to the [specification](../../SPE
 
 ## 2. Where things stand
 
-- **Packages.** The repository has 47 workspaces that aren't private, every one at version `0.1.0`. `packages/qa` is private and is never published. `packages/vscode` is not a workspace. Nothing is on the npm registry yet. The `tessere` npm organization exists.
+- **Packages.** The repository has 59 workspaces that aren't private, every one at version `0.1.0`. `packages/qa` is private and is never published. `packages/vscode` is not a workspace. Nothing is on the npm registry yet. The `tessere` npm organization exists.
 - **Publishing.** `npm run publish:packages` ([scripts/package.mjs](../../scripts/package.mjs)) cleans and builds the packages, then runs `npm publish` for each workspace with `--ignore-scripts`. It is run by hand, with a maintainer's credentials. If any version it publishes already exists on the registry, it stops there.
 - **The image.** The `publish-image` job of [the CI workflow](../../.github/workflows/ci.yml) pushes `ghcr.io/tesserehq/tessere:latest` and `:sha-<commit>` from each push to `main`. No image of a released version exists yet ([RT-001](../../SPEC.md#52-docker-image) says it SHOULD).
 - **The rules.** [Section 1.7 of the specification](../../SPEC.md#17-versioning), VER-001 to VER-008, says:

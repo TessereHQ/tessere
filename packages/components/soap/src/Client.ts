@@ -121,6 +121,46 @@ export type SoapClientOptions = {
   /** Told of each retry. */
   readonly onRetry?:
     ((retry: { readonly operation: string; readonly attempt: number; readonly error: SoapError }) => void) | undefined;
+  /**
+   * Runs each attempt of a call, as a span would enclose it: `run` sends the
+   * attempt, with `httpHeaders` added to its own, such as a trace's, and
+   * gives its answer, or throws its failure, which `around` throws on.
+   */
+  readonly around?:
+    | ((
+        attempt: SoapAttempt,
+        run: (httpHeaders?: Record<string, string>) => Promise<SoapResponse>,
+      ) => Promise<SoapResponse>)
+    | undefined;
+  /**
+   * Sends each call's bytes in place of HTTP, and gives the answer, for calls
+   * that don't go over the network, such as a listener's test sends: no
+   * connection is opened, and the timeout doesn't apply.
+   */
+  readonly transport?: ((request: SoapTransportRequest) => Promise<SoapTransportAnswer>) | undefined;
+};
+
+/** A call as `transport` is given it. */
+export type SoapTransportRequest = {
+  /** The URL it is for. */
+  readonly url: string;
+  /** Its HTTP headers, by lower-case name. */
+  readonly headers: Readonly<Record<string, string>>;
+  readonly body: Uint8Array;
+};
+
+/** The answer `transport` gives. */
+export type SoapTransportAnswer = {
+  readonly status: number;
+  readonly headers: Readonly<Record<string, string | readonly string[]>>;
+  readonly body: Uint8Array;
+};
+
+/** An attempt of a call, as `around` is told of it. */
+export type SoapAttempt = {
+  readonly operation: Operation;
+  /** From 1. */
+  readonly attempt: number;
 };
 
 /** A call of an operation. */
@@ -270,20 +310,33 @@ export class SoapClient {
     const idempotent = this.options.idempotent?.includes(operation.name) === true;
     for (let attempt = 1; ; attempt += 1) {
       const message = this.write(operation, request);
+      // Whether the attempt got no answer, and whether it surely wasn't sent.
+      const outcome: { noAnswer?: NoAnswer } = {};
+      const run = async (httpHeaders: Record<string, string> = {}): Promise<SoapResponse> => {
+        try {
+          const raw = await this.exchange(message.bytes, { ...message.headers, ...lowerCase(httpHeaders) }, request);
+          return this.read(operation, raw, attempt);
+        } catch (error) {
+          if (!(error instanceof NoAnswer)) {
+            throw error;
+          }
+          outcome.noAnswer = error;
+          throw new SoapError(`${this.options.what}: ${error.message}`, 'SOAP_UNAVAILABLE', {
+            cause: error.cause ?? error,
+          });
+        }
+      };
       try {
-        const raw = await this.exchange(message.bytes, message.headers, request);
-        return this.read(operation, raw, attempt);
+        return await (this.options.around === undefined ? run() : this.options.around({ operation, attempt }, run));
       } catch (error) {
-        if (!(error instanceof NoAnswer)) {
+        const { noAnswer } = outcome;
+        if (noAnswer === undefined || !(error instanceof SoapError) || error.code !== 'SOAP_UNAVAILABLE') {
           throw error;
         }
-        const failure = new SoapError(`${this.options.what}: ${error.message}`, 'SOAP_UNAVAILABLE', {
-          cause: error.cause ?? error,
-        });
-        if (attempt > retries || !(error.notSent || idempotent)) {
-          throw failure;
+        if (attempt > retries || !(noAnswer.notSent || idempotent)) {
+          throw error;
         }
-        this.options.onRetry?.({ operation: operation.name, attempt, error: failure });
+        this.options.onRetry?.({ operation: operation.name, attempt, error });
         await this.delay((this.options.retryDelay ?? 200) * 2 ** (attempt - 1), request.signal);
       }
     }
@@ -325,7 +378,9 @@ export class SoapClient {
   private async exchange(bytes: Buffer, headers: Record<string, string>, request: SoapRequest): Promise<RawResponse> {
     let sent = headers;
     for (let leg = 1; ; leg += 1) {
-      const raw = await this.post(bytes, sent, request);
+      const raw = await (this.options.transport === undefined
+        ? this.post(bytes, sent, request)
+        : this.transported(this.options.transport, bytes, sent));
       if (raw.status !== 401 || this.options.auth === undefined || leg >= MAX_AUTH_LEGS) {
         return raw;
       }
@@ -335,6 +390,15 @@ export class SoapClient {
       }
       sent = { ...headers, ...next };
     }
+  }
+
+  private async transported(
+    transport: (request: SoapTransportRequest) => Promise<SoapTransportAnswer>,
+    bytes: Buffer,
+    headers: Record<string, string>,
+  ): Promise<RawResponse> {
+    const answer = await transport({ url: this.url.href, headers, body: bytes });
+    return { status: answer.status, headers: { ...answer.headers }, body: Buffer.from(answer.body) };
   }
 
   private post(bytes: Buffer, headers: Record<string, string>, request: SoapRequest): Promise<RawResponse> {

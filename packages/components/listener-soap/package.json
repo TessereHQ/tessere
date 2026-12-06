@@ -1,0 +1,52 @@
+{
+  "name": "@tessere/listener-soap",
+  "version": "0.1.0",
+  "description": "SOAP listener component for Tessere: serves the operations of a SOAP service, as its WSDL declares them, and runs a workflow or agent for each call.",
+  "keywords": [
+    "tessere",
+    "microservices",
+    "soap",
+    "wsdl",
+    "listener"
+  ],
+  "homepage": "https://github.com/TessereHQ/tessere/tree/main/packages/components/listener-soap#readme",
+  "bugs": {
+    "url": "https://github.com/TessereHQ/tessere/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/TessereHQ/tessere.git",
+    "directory": "packages/components/listener-soap"
+  },
+  "license": "GPL-3.0-only",
+  "author": "Tessere Project",
+  "type": "module",
+  "engines": {
+    "node": ">=24"
+  },
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "tessere": {
+    "manifest": "manifest.yaml"
+  },
+  "files": [
+    "dist",
+    "src",
+    "manifest.yaml",
+    "!dist/**/*.test.*",
+    "!src/**/*.test.ts"
+  ],
+  "publishConfig": {
+    "access": "public"
+  },
+  "dependencies": {
+    "@tessere/core": "^0",
+    "@tessere/soap": "^0"
+  }
+}

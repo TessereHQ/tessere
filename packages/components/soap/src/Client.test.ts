@@ -286,6 +286,27 @@ describe('SoapClient calling a SoapServer', () => {
     ]);
   });
 
+  it('sends a call through its transport, in place of HTTP, to a server that handles it', async () => {
+    const handler = replying(ORDERED);
+    const server = new SoapServer({ what: 'SoapListener(orders)', contract, port: 0, handler });
+    const sent: string[] = [];
+    const client = clientOf(1, {
+      transport: async (request) => {
+        sent.push(request.url);
+        return server.handle({
+          method: 'POST',
+          url: '/orders',
+          headers: request.headers,
+          body: request.body,
+          tls: null,
+        });
+      },
+    });
+    expect(await client.call(ORDER)).toMatchObject({ status: 200, body: { orderId: '7' }, fault: null });
+    expect(sent).toEqual(['http://127.0.0.1:1/orders']);
+    expect(handler.calls[0]).toMatchObject({ request: { sku: 'A', quantity: 2 } });
+  });
+
   it("adds its own header blocks, which a call's replace", async () => {
     const handler = replying(ORDERED);
     const client = clientOf(await soapServer(handler), { headers: { Correlation: 'from-client' } });
@@ -456,6 +477,32 @@ describe('SoapClient retrying', () => {
       /the connection to 127\.0\.0\.1:\d+ failed during the call/,
     );
     expect(received).toHaveLength(1);
+  });
+
+  it('runs each attempt through around, which adds HTTP headers and sees its answer or its failure', async () => {
+    const { port, received } = await rawServer((entry, response, index) => {
+      (index === 0 ? answering(503, 'busy', 'text/plain') : answering(200, envelope('1.1', RESPONSE)))(entry, response);
+    });
+    const seen: [string, number, string][] = [];
+    const client = clientOf(port, {
+      idempotent: ['PlaceOrder'],
+      around: async ({ operation, attempt }, run) => {
+        try {
+          const response = await run({ 'X-Attempt': String(attempt) });
+          seen.push([operation.name, attempt, String(response.status)]);
+          return response;
+        } catch (error) {
+          seen.push([operation.name, attempt, error instanceof SoapError ? error.code : 'other']);
+          throw error;
+        }
+      },
+    });
+    expect(await client.call({ ...ORDER, httpHeaders: { 'x-attempt': 'mine' } })).toMatchObject({ attempts: 2 });
+    expect(seen).toEqual([
+      ['PlaceOrder', 1, 'SOAP_UNAVAILABLE'],
+      ['PlaceOrder', 2, '200'],
+    ]);
+    expect(received.map((entry) => entry.headers['x-attempt'])).toEqual(['1', '2']);
   });
 
   it('stops retrying when cancelled', async () => {

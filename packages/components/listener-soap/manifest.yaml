@@ -1,0 +1,599 @@
+# Manifest of @tessere/listener-soap: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/soap.md, a draft; SPEC.md says what is
+# implemented.
+types:
+  SoapListener:
+    kind: listener
+    export: SoapListener
+    description: Serves the operations of a SOAP service, as its WSDL declares them, and runs a workflow or agent for each call.
+    id: required
+    # It runs in every worker of a service that runs on several: each
+    # connection reaches one of them, and nothing is kept between calls.
+    workers: all
+    schema:
+      type: object
+      properties:
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        # The session mapping (EXC-004).
+        Session:
+          type: object
+          description: >-
+            Values of your own for the session each call is handled in, such as
+            `messageId = {{ addressing?.messageId }}`. Every record of the call holds them in its `session`, beside the
+            `id`, which can't be one of them; one that is undefined is left out. They read the call as it came in,
+            before anything else runs.
+          x-tessere: { expression: runtime, scope: [request, headers, httpHeaders, soap, security, addressing, client] }
+        Config:
+          type: object
+          description: >-
+            The listener's settings: where it listens, the service it serves, and how. Each can come from the
+            project's config, as `port = {{ Number(config.soap.port) }}`.
+          properties:
+            port:
+              type: integer
+              minimum: 1
+              maximum: 65535
+              description: The port to listen on.
+              x-tessere: { expression: instantiation }
+            host:
+              type: string
+              default: '0.0.0.0'
+              description: The address to listen on, such as `127.0.0.1` to take calls only from this machine.
+              x-tessere: { expression: instantiation }
+            # Never an expression, so that it is the same on every start.
+            wsdl:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The text of the WSDL, read with `%file("orders.wsdl")%`, or a list of it and the WSDLs and schemas it
+                imports, which are found by their namespaces, never fetched.
+            service:
+              type: string
+              description: The WSDL's service to serve, by name. Required when the WSDL has more than one.
+              x-tessere: { expression: instantiation }
+            path:
+              type: string
+              pattern: '^/'
+              description: >-
+                The path to serve every endpoint at, such as `/orders`, in place of the paths of their addresses. Two
+                endpoints of different versions at one path are told apart by their media types.
+              x-tessere: { expression: instantiation }
+            drainTimeout:
+              type: integer
+              minimum: 0
+              default: 10000
+              description: >-
+                Milliseconds the calls in progress get to finish when the service stops, after which their connections
+                are closed.
+              x-tessere: { expression: instantiation }
+            maxBodySize:
+              type: integer
+              minimum: 1
+              default: 4194304
+              description: The largest body it reads, in bytes. A larger one is answered 413.
+              x-tessere: { expression: instantiation }
+            maxDepth:
+              type: integer
+              minimum: 1
+              default: 64
+              description: How deep a message may nest elements. A deeper one is answered with a Sender fault.
+              x-tessere: { expression: instantiation }
+            publishWsdl:
+              type: boolean
+              default: false
+              description: >-
+                Whether it answers `GET <path>?wsdl` with its WSDL, and the files it imports, as SOAP's tools ask. It
+                shows the service's contract to whoever can reach the port.
+              x-tessere: { expression: instantiation }
+            publicUrl:
+              type: string
+              description: >-
+                The URL the published WSDL gives as the service's address, such as `https://api.example.com`, for a
+                listener behind a proxy. Without it, the scheme and Host of the request for the WSDL.
+              x-tessere: { expression: instantiation }
+            clockSkew:
+              type: integer
+              minimum: 0
+              default: 300000
+              description: Milliseconds a WS-Security timestamp's times may be off from the listener's clock.
+              x-tessere: { expression: instantiation }
+            tlsCert:
+              type: string
+              description: Its certificate chain, in PEM, to serve HTTPS, with `tlsKey`. Without them, it serves HTTP.
+              x-tessere: { expression: instantiation }
+            tlsKey:
+              type: string
+              description: 'The key of tlsCert, in PEM, from a secret: `%secret(NAME)%`.'
+              x-tessere: { expression: instantiation }
+            tlsCa:
+              type: string
+              description: The certificate of the authority whose client certificates it takes, in PEM, for requireClientCert.
+              x-tessere: { expression: instantiation }
+            requireClientCert:
+              type: boolean
+              default: false
+              description: 'Whether a client must show a certificate that tlsCa signed: mutual TLS.'
+              x-tessere: { expression: instantiation }
+          required: [port, wsdl]
+          additionalProperties: false
+        # Routes refer to them, as an HttpListener's do to its own.
+        Handlers:
+          type: array
+          description: >-
+            Reusable handlers for the listener, such as one that checks a call's username token, which run only where a
+            route refers to one, as `Handler(@my-handler)`.
+          items: { x-tessere: { component: { type: Handler }, id: required } }
+          x-tessere:
+            scope: [request, headers, httpHeaders, soap, security, addressing, client, session, workflow, agent, vars]
+        # The ids that replace the listener's own faults are BUILT_IN_RESPONSES's.
+        Responders:
+          type: array
+          description: >-
+            Responders that replace the faults the listener gives itself, or that handlers reuse. One whose id is
+            `sender`, `receiver`, `not-implemented`, `must-understand` or `version-mismatch` replaces that fault, with
+            its code and reason unless its `fault` gives its own, and reads `problems`, what was wrong with the call; a
+            handler reuses any other as `Responder(@my-responder)`.
+          items: { x-tessere: { component: { type: Responder }, id: required } }
+          x-tessere:
+            scope:
+              [
+                request,
+                headers,
+                httpHeaders,
+                soap,
+                security,
+                addressing,
+                client,
+                session,
+                workflow,
+                agent,
+                vars,
+                problems,
+              ]
+        # One route per operation (LSN-003).
+        Routes:
+          type: array
+          minItems: 1
+          description: >-
+            The operations it serves, one per route. An operation of the service that no route serves is answered with
+            a Receiver fault, Not implemented.
+          items: { x-tessere: { component: { type: Route } } }
+          x-tessere:
+            scope: [request, headers, httpHeaders, soap, security, addressing, client, session, workflow, agent, vars]
+      required: [Config, Routes]
+      additionalProperties: false
+    # Each call that reaches the listener ends in exactly one of
+    # request.completed, request.unmatched, request.rejected, request.failed,
+    # request.cancelled and wsdl.served, each with its duration. None holds a
+    # message, a header, a password or a fault's detail, which are the call's
+    # data, and none of their fields is public: no client follows a run.
+    events:
+      session.unmapped:
+        level: warn
+        message: The session mapping failed for a call
+        description: >-
+          The session mapping threw, did not give an object, or gave id, which only the runtime sets. The call is
+          handled in a session with what the mapping gave correctly, or only its id. Emitted before anything else.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            operation: { type: string }
+            error: { type: string }
+      request.received:
+        level: debug
+        message: The call was received
+        description: A route took the call, its message read, before its handlers run.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            endpoint: { type: string, description: 'The endpoint, the WSDL port, it was called at' }
+            operation: { type: string }
+            version: { type: string, description: 'The SOAP version, 1.1 or 1.2' }
+      request.completed:
+        level: info
+        message: The call was answered
+        description: A responder of one of the route's handlers answered the call, with a message or a fault.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            endpoint: { type: string }
+            operation: { type: string }
+            version: { type: string }
+            handler: { type: string, description: 'The handler that answered, if it has an id' }
+            workflow: { type: string, description: 'The workflow that handler calls, if it calls one' }
+            agent: { type: string, description: 'The agent that handler calls, if it calls one' }
+            responder: { type: string, description: 'The responder that answered, if it has an id' }
+            status: { type: integer, description: 'The HTTP status' }
+            fault: { type: string, description: "The fault's code, such as Sender, if it answered with a fault" }
+            duration: { type: number, description: Milliseconds }
+      request.unmatched:
+        level: info
+        message: No route serves the operation, or the path
+        description: >-
+          The call is of an operation of the service that no route serves, answered with a Receiver fault, Not
+          implemented; or it is at a path the listener doesn't serve, answered 404.
+        data:
+          type: object
+          properties:
+            endpoint: { type: string }
+            operation: { type: string }
+            version: { type: string }
+            path: { type: string, description: "The path it doesn't serve" }
+            responder: { type: string, description: 'The listener-level responder that answered, if one did' }
+            status: { type: integer }
+            fault: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.rejected:
+        level: info
+        message: The call was rejected
+        description: >-
+          The call was answered with a Sender, MustUnderstand or VersionMismatch fault, since its message can't be
+          read, doesn't fit the operation, or its headers are refused; or answered 405, 413 or 415, before it was read.
+        data:
+          type: object
+          properties:
+            route: { type: string, description: 'The route of its operation, once that is known' }
+            operation: { type: string }
+            responder: { type: string, description: 'The listener-level responder that answered, if one did' }
+            reason:
+              enum:
+                - method
+                - media-type
+                - size
+                - xml
+                - envelope
+                - version
+                - must-understand
+                - operation
+                - action
+                - message
+                - header
+                - security
+                - addressing
+            problems:
+              type: array
+              items: { type: string }
+              description: What was wrong, and where, such as `PlaceOrder/item[2]/quantity`, never a value of the call.
+            status: { type: integer }
+            fault: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.failed:
+        level: error
+        message: The call failed
+        description: >-
+          The call was answered with the Receiver fault: a handler's parameters could not be mapped (mapping), or its
+          workflow or agent rejected them (parameters), which are mistakes in the script; a handler's workflow or agent
+          failed, its store failed, no responder of the handler that called it answered, no handler answered, a
+          responder failed or gave an answer that doesn't fit the operation, or something failed unexpectedly, whose
+          error is in the system log. The workflow or agent reports its own failure, in workflow.failed or
+          agent.failed.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            endpoint: { type: string }
+            operation: { type: string }
+            version: { type: string }
+            handler: { type: string, description: 'The handler that was running, if it has an id' }
+            workflow: { type: string }
+            agent: { type: string }
+            responder: { type: string }
+            reason: { enum: [mapping, parameters, workflow, agent, store, responder, response, internal] }
+            error: { type: string }
+            problems:
+              type: array
+              items: { type: [string, object] }
+              description: >-
+                For parameters, what the workflow or agent found wrong with them (WF-002, WF-045); for response, what
+                of the answer doesn't fit, by its path.
+            status: { type: integer }
+            fault: { type: string }
+            duration: { type: number, description: Milliseconds }
+      request.cancelled:
+        level: info
+        message: The client went away
+        description: >-
+          The client closed its connection before the call was answered. Its run went on to its end, but nothing was
+          sent.
+        data:
+          type: object
+          properties:
+            route: { type: string }
+            endpoint: { type: string }
+            operation: { type: string }
+            version: { type: string }
+            handler: { type: string, description: 'The handler that would have answered, if it has an id' }
+            workflow: { type: string }
+            agent: { type: string }
+            duration: { type: number, description: Milliseconds }
+      operation.unimplemented:
+        level: warn
+        message: No route serves an operation
+        description: >-
+          When the listener starts, for each operation of an endpoint it serves that no route serves, which it answers
+          with a Receiver fault, Not implemented.
+        data:
+          type: object
+          properties:
+            endpoint: { type: string }
+            operation: { type: string }
+      wsdl.served:
+        level: debug
+        message: The WSDL was published
+        description: With publishWsdl, a GET of the WSDL, or of a file it imports, was answered.
+        data:
+          type: object
+          properties:
+            document: { type: string, description: 'What was asked for, such as wsdl or xsd=1' }
+            status: { type: integer }
+            duration: { type: number, description: Milliseconds }
+    # What a test sends the listener, which handles it as a call it receives,
+    # without listening (IInjectable), and the answer it gives, as a
+    # connector's step stores it.
+    inject:
+      event:
+        type: object
+        properties:
+          # The operation, by name, of the endpoint of its version.
+          operation: { type: string, minLength: 1 }
+          # 1.1 or 1.2: the version of the endpoint it calls, that of the
+          # first if not given.
+          version: { enum: ['1.1', '1.2'] }
+          # The request message, as a value, which must fit the operation's
+          # input. The empty message if not given.
+          body: {}
+          headers: { type: object }
+          httpHeaders: { type: object, additionalProperties: { type: string } }
+          # A username token and a timestamp, as a connector's security.
+          security:
+            type: object
+            properties:
+              usernameToken:
+                type: object
+                properties:
+                  username: { type: string }
+                  password: { type: string }
+                  passwordType: { enum: [text, digest] }
+                required: [username, password]
+                additionalProperties: false
+              timestamp:
+                type: object
+                properties:
+                  ttl: { type: integer, minimum: 1 }
+                additionalProperties: false
+            additionalProperties: false
+          # Whether it carries WS-Addressing's headers.
+          addressing: { type: boolean }
+        required: [operation]
+        additionalProperties: false
+      reply:
+        type: object
+        properties:
+          # The HTTP status, such as 200, or 500 with a fault.
+          status: { type: integer }
+          # The response message, as a value, or null with a fault, or for a
+          # one-way operation.
+          body: {}
+          # The fault, or null.
+          fault:
+            type: [object, 'null']
+            properties:
+              name: { type: [string, 'null'] }
+              code: { type: string }
+              subcodes: { type: array, items: { type: string } }
+              reason: { type: string }
+              lang: { type: string }
+              role: { type: [string, 'null'] }
+              node: { type: [string, 'null'] }
+              detail: {}
+          headers: { type: [object, 'null'] }
+          httpHeaders: { type: object }
+        additionalProperties: false
+    construct:
+      args: [$id, Config, '@Logger', $events, { description, session: Session, telemetry: $telemetry, debug: $debug }]
+      calls:
+        - method: setResponders
+          args: [Responders]
+        - method: setRoutes
+          args: [Routes]
+    types:
+      # Inside a SoapListener, "Route" means this type.
+      Route:
+        kind: route
+        export: SoapRoute
+        description: Serves one operation with its handlers, which run in order until one answers.
+        id: required
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            operation:
+              type: string
+              pattern: '^(?:[^/\s]+/)?[^/\s]+$'
+              description: >-
+                The operation it serves, by its name in the WSDL's port type, such as `PlaceOrder`, of every endpoint
+                that has it; or, where endpoints have operations of the name with different port types,
+                `<endpoint>/<operation>`.
+            Handlers:
+              type: array
+              minItems: 1
+              description: >-
+                The handlers that answer the operation's calls, tried in order until one answers. Each is written here,
+                or is one of the listener's, as `Handler(@my-handler)`. A handler that answers only some calls, such as
+                a check of a username token, with or without a workflow, goes before the one that answers the others.
+                When none answers, the call is answered with a Receiver fault.
+              items: { x-tessere: { component: { type: Handler } } }
+          required: [operation, Handlers]
+          additionalProperties: false
+        construct:
+          args: [$id, operation, Handlers, { description, source: $source }]
+
+      # Inside a SoapListener, "Handler" means this type. It runs as an
+      # HttpListener's handler does, without validators: the WSDL's schemas
+      # check every request message.
+      Handler:
+        kind: handler
+        export: SoapHandler
+        description: >-
+          One step of answering a call. It calls a workflow or an agent, or nothing when it only responds, such as to
+          refuse a call without a username token, and answers with the first of its responders whose `condition`
+          holds. When none does, the next handler runs, with what it stored in `vars`, but not what it called.
+        id: optional
+        schema:
+          type: object
+          properties:
+            Workflow:
+              description: >-
+                The workflow the handler calls, whose result is kept as `workflow`. A handler calls a workflow or an
+                agent, not both.
+              x-tessere: { component: { type: Workflow } }
+            Agent:
+              description: >-
+                The agent the handler calls, whose result is kept as `agent`. A handler calls a workflow or an agent,
+                not both.
+              x-tessere: { component: { type: Agent } }
+            store:
+              type: object
+              description: >-
+                Values to keep in `vars`, such as `username = {{ security.usernameToken?.username }}`, for the
+                handler's responders, and, in a handler that calls nothing, for the handlers after it. One that is
+                undefined is left out.
+              x-tessere: { expression: runtime }
+            # The result of the call they read has the shape of the Result of
+            # what it calls (DSL-094). The first whose condition holds answers,
+            # so one after a responder without a condition never does (DSL-127).
+            Responders:
+              type: array
+              minItems: 1
+              description: >-
+                The responders that can answer the call, tried in order: the first whose `condition` holds answers, so
+                one without a condition goes last. Each is written here, or is one of the listener's, as
+                `Responder(@my-responder)`. When none answers, the next handler runs, and after the last one, the call
+                is answered with a Receiver fault.
+              items: { x-tessere: { component: { type: Responder } } }
+              x-tessere:
+                firstMatch: { attribute: condition }
+                schemas:
+                  workflow: { child: Workflow, of: Result }
+                  agent: { child: Agent, of: Result }
+          required: [Responders]
+          additionalProperties: false
+          x-tessere: { atMostOne: [Workflow, Agent] }
+        construct:
+          args: [{ id: $id, workflow: Workflow, agent: Agent, store, responders: Responders, source: $source }]
+        types:
+          # Its result is kept as workflow.
+          Workflow:
+            kind: call
+            export: WorkflowCall
+            description: The call of a workflow, with the parameters to pass it. It is not the workflow itself.
+            id: { reference: workflow }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the workflow, from `request`, `headers`, `security`, `session`, `config` and
+                    what the handlers before it kept, such as `orderId = {{ request.orderId }}` below it. Their names
+                    are checked against the workflow's `Params` when the script is validated. A call whose parameters
+                    can't be mapped, or aren't valid, is answered with a Receiver fault.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params, $source]
+          # Its result is kept as agent.
+          Agent:
+            kind: call
+            export: AgentCall
+            description: The call of an agent, with the parameters to pass it. It is not the agent itself.
+            id: { reference: agent }
+            schema:
+              type: object
+              properties:
+                params:
+                  description: >-
+                    The parameters to pass the agent, from `request`, `headers`, `security`, `session`, `config` and
+                    what the handlers before it kept, such as `question = {{ request.question }}` below it. Their names
+                    are checked against the agent's `Params` when the script is validated. A call whose parameters
+                    can't be mapped, or aren't valid, is answered with a Receiver fault.
+                  x-tessere:
+                    expression: runtime
+                    keysOf: { reference: $id, schema: Params }
+              additionalProperties: false
+            construct:
+              args: [$id, params, $source]
+
+      # Inside a SoapListener, "Responder" means this type.
+      Responder:
+        kind: responder
+        export: SoapResponder
+        description: The answer to a call, a message or a fault, given when its `condition` holds.
+        id: optional
+        schema:
+          type: object
+          properties:
+            condition:
+              description: When the responder answers, such as `{{ workflow.order === null }}`. Without one, it always does.
+              x-tessere: { expression: runtime }
+            # Each run-time value reaches the responder as one compiled
+            # expression for the whole value, including any data around the
+            # expressions.
+            body:
+              description: >-
+                The response message, by the local names of its elements, such as `orderId = {{ workflow.orderId }}`
+                below it. It must fit the operation's output: an element it doesn't have, or a value of the wrong kind,
+                answers the call with a Receiver fault. Without one, the empty message. A responder gives a body or a
+                fault, not both.
+              x-tessere: { expression: runtime }
+            headers:
+              type: object
+              description: >-
+                SOAP header blocks to send, by local name: those the binding declares for the operation's output as
+                values of their types, and others as their XML, a text.
+              x-tessere: { expression: runtime }
+            httpHeaders:
+              type: object
+              additionalProperties: { type: [string, number, boolean] }
+              description: HTTP headers to send, by name, such as `x-served-by = "orders"` below it. Content-Type is the listener's.
+              x-tessere: { expression: runtime }
+            fault:
+              type: object
+              description: >-
+                A fault, in place of the response message, such as `name = "OutOfStock"` and its `detail` below it.
+              properties:
+                name:
+                  type: string
+                  description: >-
+                    One of the operation's faults in the WSDL, whose `detail` must fit its element. Without it, a fault
+                    the WSDL doesn't declare.
+                code:
+                  type: string
+                  description: >-
+                    Sender, or Receiver, the default; SOAP 1.1's Client and Server are taken too, and each is written in
+                    the call's version.
+                subcodes:
+                  type: array
+                  items: { type: string }
+                  description: Qualified names, `{namespace}local` or a local name in the WSDL's target namespace, outermost first.
+                reason:
+                  type: string
+                  description: The fault's text. Required without `name`, whose name it is by default.
+                lang: { type: string, description: "The reason's language, en by default." }
+                role: { type: string, description: "The role in which the fault arose, SOAP 1.1's faultactor." }
+                node: { type: string, description: "SOAP 1.2's Node, left out of SOAP 1.1." }
+                detail:
+                  description: With `name`, the fault's element as a value; without it, XML, a text.
+              additionalProperties: false
+              x-tessere: { expression: runtime }
+          additionalProperties: false
+          x-tessere: { atMostOne: [body, fault] }
+        construct:
+          args: [{ id: $id, condition, body, headers, httpHeaders, fault, source: $source }]

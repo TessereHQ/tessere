@@ -41,6 +41,9 @@
       "path": "packages/components/connector-http"
     },
     {
+      "path": "packages/components/connector-soap"
+    },
+    {
       "path": "packages/components/connector-mcp"
     },
     {
@@ -114,6 +117,9 @@
     },
     {
       "path": "packages/components/listener-schedule"
+    },
+    {
+      "path": "packages/components/listener-soap"
     },
     {
       "path": "packages/components/logger"
