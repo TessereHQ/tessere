@@ -1,0 +1,395 @@
+/*
+The smallest service with SOAP: a SoapListener that serves the shop's
+catalogue, CatalogService, as catalog.wsdl and catalog.xsd declare it, and an
+HTTP API whose requests call the catalogue through a SoapConnector. The
+service calls itself, so that it needs nothing else to run: in a real system,
+the connector would call another service, such as one of WCF or JAX-WS.
+
+  GET  /products/{sku}  calls GetProduct, and answers with the product
+  POST /quotes          calls Quote, with the lines of an order, and answers
+                        with its total
+
+Run the service:
+  tessere run --script examples/hello-soap/index.tess
+
+Add --watch after run to restart it each time you save a file it reads.
+
+And try it, or use the REST Client script in this directory:
+  curl localhost:8080/products/tea
+  curl -X POST localhost:8080/quotes -H 'content-type: application/json' -d '{"lines": [{"sku": "tea", "quantity": 2}, {"sku": "pot", "quantity": 1}]}'
+
+A product the shop doesn't sell, as in curl localhost:8080/products/kettle,
+is answered 404: the catalogue answers with its UnknownProduct fault, which
+the step that called it stores, as it does any answer the catalogue gives,
+so that the workflow decides what it means. An order of something the shop
+doesn't sell is answered 422 the same way.
+
+The listener publishes its WSDL, so that SoapUI, or any client that reads a
+WSDL, can call it: import http://localhost:8081/catalog?wsdl. Each call
+needs a WS-Security username token, shop with the password tea-time, or
+CATALOG_PASSWORD when it is set; a call without one is answered with a
+Sender fault. Or post the envelope yourself:
+  curl localhost:8081/catalog -H 'content-type: text/xml; charset=utf-8' -H 'SOAPAction: "urn:example:shop:catalog/GetProduct"' -d '<s:Envelope xmlns:s="http://schemas.xmlsoap.org/soap/envelope/"><s:Header><wsse:Security xmlns:wsse="http://docs.oasis-open.org/wss/2004/01/oasis-200401-wss-wssecurity-secext-1.0.xsd"><wsse:UsernameToken><wsse:Username>shop</wsse:Username><wsse:Password>tea-time</wsse:Password></wsse:UsernameToken></wsse:Security></s:Header><s:Body><GetProduct xmlns="urn:example:shop:catalog"><sku>tea</sku></GetProduct></s:Body></s:Envelope>'
+
+The terminal shows what happens to each call: the listener's records, such as
+"The call was answered", with its status, and, with APP_LOG_LEVEL=debug, the
+connector's records of each call it makes. None holds a message or a
+password.
+*/
+Project
+  title = "Hello, SOAP"
+
+  Config
+    port = %env(PORT, "8080")%
+    soap_port = %env(SOAP_PORT, "8081")%
+    // Where the catalogue is: by default, this service's own listener.
+    catalog_address = %env(CATALOG_ADDRESS, "http://localhost:8081/catalog")%
+    // The password of the catalogue's one user, shop. A real service keeps
+    // it as a secret, %secret(CATALOG_PASSWORD)%, and gives it no default.
+    catalog_password = %env(CATALOG_PASSWORD, "tea-time")%
+    app_log_level = %env(APP_LOG_LEVEL, "info")%
+
+    // What the shop sells, by SKU, with prices in cents.
+    products
+      tea
+        name = "Earl Grey, 100 g"
+        priceCents = 650
+      pot
+        name = "Teapot"
+        priceCents = 2400
+      mug
+        name = "Mug"
+        priceCents = 900
+
+  // The app log, in a format for reading in a terminal, on stderr: what the
+  // listeners, the workflows and the connector do.
+  Logger
+    level = {{ config.app_log_level }}
+
+    Sinks
+      ConsoleSink
+        output = "stderr"
+        format = "pretty"
+
+  // Serves CatalogService. Each call is handled in an execution of its own,
+  // with its request message as request, by the local names of its
+  // elements, such as request.sku, its SOAP header blocks as headers, and its
+  // WS-Security header as security. The handlers of its operation's route
+  // run in order, as an HTTP route's do, until the first responder of one
+  // whose condition holds answers. A message that doesn't fit the WSDL is
+  // answered with a Sender fault before any handler runs.
+  SoapListener(catalog)
+    description = "The shop's catalogue"
+
+    Config
+      port = {{ Number(config.soap_port) }}
+      // The WSDL, and the schema it imports.
+      wsdl
+        - %file("catalog.wsdl")%
+        - %file("catalog.xsd")%
+      // So that SoapUI and other clients can read the WSDL, at
+      // /catalog?wsdl. It shows the service to whoever can reach the port,
+      // so it is off by default.
+      publishWsdl = true
+
+    // A handler of the listener runs only where a route refers to it, as
+    // Handler(@caller), so that every route checks calls the same way. This
+    // one calls nothing: it refuses a call without the user's username
+    // token, with a fault of SOAP's own, and when its responder's condition
+    // doesn't hold, the next handler of the route runs.
+    Handlers
+      Handler(caller)
+        Responders
+          Responder(unauthenticated)
+            condition = {{
+              const token = security.usernameToken
+              return token?.username !== "shop" || token.passwordType !== "text" || token.password !== config.catalog_password
+            }}
+            fault
+              code = "Sender"
+              reason = "The call needs the shop's WS-Security username token"
+
+    Routes
+      Route(get-product)
+        operation = "GetProduct"
+
+        Handlers
+          Handler(@caller)
+          Handler
+            Workflow(@find-product)
+              params
+                sku = {{ request.sku }}
+
+            // A responder answers with its body, the response message,
+            // which must fit the operation's output, or with a fault: one
+            // the WSDL declares, by its name, whose detail must fit its
+            // element, or one of SOAP's own, Sender or Receiver.
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.product === null }}
+                fault
+                  name = "UnknownProduct"
+                  code = "Sender"
+                  reason = {{ `The shop sells no ${request.sku}` }}
+                  detail
+                    sku = {{ [request.sku] }}
+              Responder(found)
+                body = {{ workflow.product }}
+
+      Route(quote)
+        operation = "Quote"
+
+        Handlers
+          Handler(@caller)
+          Handler
+            Workflow(@quote)
+              params
+                lines = {{ request.line }}
+
+            Responders
+              Responder(unknown)
+                condition = {{ workflow.unknown.length > 0 }}
+                fault
+                  name = "UnknownProduct"
+                  code = "Sender"
+                  reason = {{ `The shop sells no ${workflow.unknown.join(", ")}` }}
+                  detail
+                    sku = {{ workflow.unknown }}
+              Responder(quoted)
+                body
+                  total = {{ workflow.total }}
+                  currency = "EUR"
+
+  // Calls the catalogue, at its SOAP 1.2 endpoint. A step names the
+  // operation, and gives the request message, in its options. It stores the
+  // catalogue's answer, whatever it is: its status, its body, the response
+  // message, its fault, null without one, and its headers. Only a call that
+  // gets no answer fails the step, such as one to a catalogue that can't be
+  // reached, with SOAP_UNAVAILABLE.
+  SoapConnector(catalog-client)
+    description = "The shop's catalogue, as the HTTP API calls it"
+
+    Config
+      wsdl = [%file("catalog.wsdl")%, %file("catalog.xsd")%]
+      endpoint = "CatalogSoap12"
+      address = {{ config.catalog_address }}
+      // Each call carries a WS-Security username token. Across a network,
+      // call the catalogue over https, since its password is sent as text:
+      // the listener serves TLS with its tlsCert and tlsKey.
+      security
+        usernameToken
+          username = "shop"
+          password = {{ config.catalog_password }}
+      timeout = 5000
+      // Safe to call again when the catalogue couldn't be reached, since
+      // they change nothing. WSDL 1.1 doesn't say which operations are.
+      idempotent = ["GetProduct", "Quote"]
+
+  HttpListener(api)
+    Config
+      port = {{ Number(config.port) }}
+
+    Routes
+      Route(product)
+        method = "GET"
+        path = "/products/{sku}"
+
+        Handlers
+          Handler
+            Workflow(@show-product)
+              params
+                sku = {{ request.params.sku }}
+
+            Responders
+              Responder(not-found)
+                condition = {{ !workflow.isFound }}
+                statusCode = 404
+                body
+                  code = "NOT_FOUND"
+                  message = {{ workflow.message }}
+
+              Responder(ok)
+                statusCode = 200
+                body = {{ workflow }}
+
+      Route(quote)
+        method = "POST"
+        path = "/quotes"
+
+        Handlers
+          Handler
+            // The order a client may post. One without lines, or with a
+            // line without a quantity, is the client's mistake, answered
+            // with 400, and the catalogue isn't called.
+            Validators
+              Validator(order)
+                Body
+                  lines:
+                    minItems = 1
+                    - sku: string
+                      quantity: integer
+                        minimum = 1
+
+                Responder
+                  body
+                    code = "INVALID_ORDER"
+                    message = "An order has lines, each with a sku and a quantity of at least 1"
+                    errors = {{ errors }}
+
+            Workflow(@price-order)
+              params
+                lines = {{ request.body?.lines }}
+
+            Responders
+              Responder(not-sold)
+                condition = {{ !workflow.isQuoted }}
+                statusCode = 422
+                body
+                  code = "NOT_SOLD"
+                  message = {{ workflow.message }}
+
+              Responder(ok)
+                statusCode = 200
+                body
+                  total = {{ workflow.total }}
+                  currency = {{ workflow.currency }}
+
+  // What the listener runs for GetProduct. A workflow knows nothing of SOAP,
+  // so an HTTP route could run it just as well.
+  Workflow(find-product)
+    description = "A product the shop sells, by its SKU, or null"
+
+    Params
+      sku: string
+
+    Result
+      product:
+        nullable = true
+        sku: string
+        name: string
+        price: string
+          description = "Euros, as a decimal"
+
+    Steps
+      DataStep(found)
+        resolver = {{
+          const product = config.products[params.sku]
+          return {
+            product: product === undefined ? null : { sku: params.sku, name: product.name, price: (product.priceCents / 100).toFixed(2) }
+          }
+        }}
+
+  // What the listener runs for Quote.
+  Workflow(quote)
+    description = "What an order costs, and the products of it the shop doesn't sell"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      total: string
+        description = "Euros, as a decimal"
+      unknown: [string]
+
+    Steps
+      DataStep(quoted)
+        resolver = {{
+          const skus = Object.keys(config.products)
+          const cents = params.lines
+            .filter((line) => skus.includes(line.sku))
+            .reduce((total, line) => total + config.products[line.sku].priceCents * line.quantity, 0)
+          return {
+            total: (cents / 100).toFixed(2),
+            unknown: params.lines.filter((line) => !skus.includes(line.sku)).map((line) => line.sku)
+          }
+        }}
+
+  // What GET /products/{sku} runs: it calls the catalogue for the product.
+  Workflow(show-product)
+    description = "Shows a product, as the catalogue gives it"
+
+    Params
+      sku: string
+        minLength = 1
+
+    Result
+      isFound: boolean
+      sku: string
+      name?: string
+      price?: number
+        description = "Euros"
+      message?: string
+        description = "Why the catalogue didn't give the product"
+
+      resolver = {{
+        const fault = state.product.fault
+        if (fault?.name === "UnknownProduct") {
+          return { isFound: false, sku: params.sku, message: fault.reason }
+        }
+        const product = state.product.body
+        return { isFound: true, sku: product.sku, name: product.name, price: Number(product.price) }
+      }}
+
+    Steps
+      ConnectorStep(product)
+        connector = @catalog-client
+        options
+          operation = "GetProduct"
+          body
+            sku = {{ params.sku }}
+
+      // Any fault but UnknownProduct is a mistake, which fails the workflow
+      // as an internal error.
+      AssertStep(answered)
+        condition = {{ state.product.fault === null || state.product.fault.name === "UnknownProduct" }}
+        message = "The catalogue must give the product, or answer UnknownProduct"
+        data
+          fault = {{ state.product.fault?.code }}
+
+  // What POST /quotes runs: it asks the catalogue what an order costs. The
+  // catalogue answers with its UnknownProduct fault for an order of
+  // something the shop doesn't sell, whose detail lists each SKU.
+  Workflow(price-order)
+    description = "What an order costs, as the catalogue quotes it"
+
+    Params
+      lines:
+        minItems = 1
+        - sku: string
+          quantity: integer
+            minimum = 1
+
+    Result
+      isQuoted: boolean
+      total?: number
+      currency?: string
+      message?: string
+        description = "Why the catalogue didn't quote the order"
+
+      resolver = {{
+        const fault = state.quote.fault
+        if (fault?.name === "UnknownProduct") {
+          return { isQuoted: false, message: `The shop sells no ${fault.detail.sku.join(", ")}` }
+        }
+        return { isQuoted: true, total: Number(state.quote.body.total), currency: state.quote.body.currency }
+      }}
+
+    Steps
+      // An element that may repeat is a list, by its local name: the
+      // order's lines are the message's line elements.
+      ConnectorStep(quote)
+        connector = @catalog-client
+        options
+          operation = "Quote"
+          body
+            line = {{ params.lines }}
+
+      AssertStep(answered)
+        condition = {{ state.quote.fault === null || state.quote.fault.name === "UnknownProduct" }}
+        message = "The catalogue must quote the order, or answer UnknownProduct"
+        data
+          fault = {{ state.quote.fault?.code }}

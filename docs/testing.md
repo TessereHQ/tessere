@@ -882,6 +882,7 @@ Each type of listener takes an event and gives a reply of its own shape, which t
 | `AmqpListener`                       | `address`, one its routes read; `value` or `bytes`; `messageId`, `correlationId`, `subject`, `replyTo`, `to`, `contentType`, `properties`, `annotations`, `durable`, `priority`, `deliveryCount`, `creationTime`; and `attempt` | `route`, the one that took it, if any; `outcome`; `action`, what the listener does next; `delay`; and the `result`                 |
 | `GrpcListener`                       | `method`, as `<package>.<Service>/<Method>`, of a service it serves; `body`, the request message; and `metadata`                                                                                                                | `code`, the status's name; `message`, with a status other than `OK`; `body`, the response message, with `OK`; and `metadata`       |
 | `GraphqlListener`                    | `query`, the document; `operationName`; `variables`; and `headers`                                                                                                                                                              | `status`, the HTTP status; `data`, for a request whose operation ran; and `errors`, if it has any                                  |
+| `SoapListener`                       | `operation`, one of an endpoint it serves; `version`, `1.1` or `1.2`; `body`, the request message; `headers`, `httpHeaders`; `security`, a `usernameToken` and a `timestamp`; and `addressing`                                  | `status`, the HTTP status; `body`, the response message; `fault`, or `null`; and `headers` and `httpHeaders`                       |
 
 A request sent to an `HttpListener` goes through everything a real one does: routes, the reading of the body with its limits, validators, handlers and responders, so a test can also check a 404, a 405 with its `Allow` header, or a 415. In the `event`:
 
@@ -1028,6 +1029,34 @@ Test(the-catalogue-refuses-a-mutation-without-the-key)
 ```
 
 A mock of a `GraphqlConnector` sends nothing: its `request` is compared with the step's `options`, its `query`, as `query = @product`, or its `document`, and its `variables` and `headers`, and its `response` is what the step stores. A response with errors is a `response` too, since it doesn't fail the step: give its `errors`, each with its `message` and `extensions`, and the `status` the API would answer with, such as `294`. To show a call that gets no response, which fails the step, give it an `error` with the code, such as `code = "GRAPHQL_CALL_FAILED"`.
+
+A `SoapListener` is sent one call, as a client would make it: `operation` names the operation, as its routes do; `version`, `1.1` or `1.2`, that of an endpoint it serves, that of its first if you leave it out; `body` is the request message, the empty message if you leave it out; `headers` its SOAP header blocks and `httpHeaders` its HTTP headers; `security` its WS-Security header, a `usernameToken`, with `username`, `password` and `passwordType`, and a `timestamp`, with its `ttl`; and `addressing = true` gives it WS-Addressing's headers. The envelope is written as a connector would write it, and goes through everything a real one does: the checks of its envelope, its header blocks and its message against the WSDL, and the handlers of its operation's route, with their workflows or agents and their responders. The reply is the answer the client would get, read as a connector reads it: its `status`, such as `200`, or `500` with a fault in SOAP 1.1; its `body`, the response message, or `null` with a fault; its `fault`, with its `name`, `code`, `reason` and `detail`, or `null`; and its `headers` and `httpHeaders`. An operation no route serves is answered with `Not implemented`, as it would be. An operation the listener doesn't serve, and a `body` or `headers` that a client couldn't send, such as an element that the operation's input doesn't have, fail the test instead, since no client could make the call. Nothing listens, so a test needs no port. [examples/hello-soap](../examples/hello-soap/index.test.tess) asks its catalogue for a product it doesn't sell, with the username token that the listener's first handler requires:
+
+```text
+Test(the-catalogue-sells-no-kettle)
+  Listener(@catalog)
+    event
+      operation = "GetProduct"
+      body
+        sku = "kettle"
+      security
+        usernameToken
+          username = "shop"
+          password = "tea-time"
+
+  Expect
+    reply
+      status = 500
+      body = null
+      fault
+        name = "UnknownProduct"
+        code = "Sender"
+        reason = "The shop sells no kettle"
+        detail
+          sku = ["kettle"]
+```
+
+A message is a value by the local names of its elements, so a `decimal`, such as a price, is a text, and an element that may repeat is a list, even of one, as a client would read them. A mock of a `SoapConnector` calls nothing: its `request` is compared with the step's `options`, its `operation`, `body`, `headers` and `httpHeaders`, and its `response` is what the step stores, `status`, `body`, `fault`, `headers` and `httpHeaders`, checked against what the connector declares. A fault the server answers with is a `response` too, since it doesn't fail the step: `status = 500`, with its `fault`, such as `name = "CustomerNotFound"`, `code`, `reason` and `detail`. To show a call that gets no answer, which fails the step, give it an `error` with the code, such as `code = "SOAP_UNAVAILABLE"`.
 
 ## Environment and determinism
 

@@ -125,6 +125,8 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-graphql`        | `packages/components/listener-graphql`        | Components        |
 | `@tessere/grpc`                    | `packages/components/grpc`                    | Components        |
 | `@tessere/listener-grpc`           | `packages/components/listener-grpc`           | Components        |
+| `@tessere/soap`                    | `packages/components/soap`                    | Components        |
+| `@tessere/listener-soap`           | `packages/components/listener-soap`           | Components        |
 | `@tessere/kafka`                   | `packages/components/kafka`                   | Components        |
 | `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
 | `@tessere/amqp`                    | `packages/components/amqp`                    | Components        |
@@ -140,6 +142,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/connector-filesystem`    | `packages/components/connector-filesystem`    | Components        |
 | `@tessere/connector-graphql`       | `packages/components/connector-graphql`       | Components        |
 | `@tessere/connector-grpc`          | `packages/components/connector-grpc`          | Components        |
+| `@tessere/connector-soap`          | `packages/components/connector-soap`          | Components        |
 | `@tessere/connector-kafka`         | `packages/components/connector-kafka`         | Components        |
 | `@tessere/connector-amqp`          | `packages/components/connector-amqp`          | Components        |
 | `@tessere/connector-postgres`      | `packages/components/connector-postgres`      | Components        |
@@ -414,6 +417,8 @@ A draft of the gRPC connector, `GrpcConnector`, which calls the unary methods of
 
 A draft of the GraphQL connector, `GraphqlConnector`, which sends queries and mutations to a GraphQL API over HTTP, as GraphQL over HTTP says, each written in a step's `options` as one of the connector's queries or a document of the step's own, with its variables, which checks its queries against the API's schema when the service starts, and each call's variables before anything is sent, which gives a step the API's response whatever its status and errors (CONN-009), and which tries a call again only of a query, never of a mutation, is in [the GraphQL proposal](docs/proposals/graphql.md), with the GraphQL listener, and the [connector-graphql SPEC](packages/components/connector-graphql/SPEC.md) says what is implemented.
 
+A draft of the SOAP connector, `SoapConnector`, which calls the operations of one endpoint of a SOAP service, in SOAP 1.1 or 1.2, as its WSDL declares them, each call written in a step's `options` with its operation and its request message, by the local names of its elements, which is checked against the operation's input before anything is sent, with WS-Security's username token and timestamp, WS-Addressing and HTTP's Basic authentication, which gives a step the server's answer whatever it is, a fault among them (CONN-009), and which tries a call again only when it got no answer, and, when it may have been sent, only of an operation listed as safe to repeat, is in [the SOAP proposal](docs/proposals/soap.md), with the SOAP listener, and the [connector-soap SPEC](packages/components/connector-soap/SPEC.md) says what is implemented.
+
 ### 3.4 Listeners
 
 A listener receives events from outside, starts workflows and replies, following the flow in [2.3](#23-request-flow). It knows everything about its protocol; the workflow knows nothing about it.
@@ -466,6 +471,8 @@ A draft of the AMQP listener, `AmqpListener`, is in [the AMQP proposal](docs/pro
 A draft of the gRPC listener, `GrpcListener`, is in [the gRPC proposal](docs/proposals/grpc.md), with the gRPC connector and `@tessere/grpc`, which both build on. The listener serves the unary methods of the services that `.proto` files declare, one route for each method, whose handlers run for each call as an HTTP route's do, each with its workflow or agent and its responders, which answer with a status, and with `OK` a response message that must fit the method's response type. It serves gRPC's health service, and server reflection when asked, over TLS, with mutual TLS, when it is given a certificate. The [listener-grpc SPEC](packages/components/listener-grpc/SPEC.md) says what is implemented, and the [grpc SPEC](packages/components/grpc/SPEC.md) what the two share.
 
 A draft of the GraphQL listener, `GraphqlListener`, is in [the GraphQL proposal](docs/proposals/graphql.md), with the GraphQL connector and `@tessere/graphql`, which both build on. The listener serves a GraphQL schema over HTTP, as GraphQL over HTTP says, and checks each request's document and variables against it before anything runs. It resolves the schema's fields as GraphQL's servers do, with a resolver for each field it resolves, named by the field: in `Queries`, those of the query type, in `Mutations`, those of the mutation type, and in `Resolvers`, by type, those of the schema's other object types. A resolver runs for each value of its field that a request reads: its handlers, such as a check of a request's token, then the workflow or agent it calls, if any, then its errors, the first of which whose condition holds answers the field, and else its value, the result of its call unless it gives another, checked against the field's type. A field without a resolver reads the property of its name of its parent's value. In development, it serves GraphiQL, in which to read the schema and try requests in a browser. The [listener-graphql SPEC](packages/components/listener-graphql/SPEC.md) says what is implemented, and the [graphql SPEC](packages/components/graphql/SPEC.md) what the two share.
+
+A draft of the SOAP listener, `SoapListener`, is in [the SOAP proposal](docs/proposals/soap.md), with the SOAP connector and `@tessere/soap`, which both build on. The listener serves the operations of a WSDL's service, in SOAP 1.1 and 1.2, document/literal and rpc/literal, one route for each operation, whose handlers run for each call as an HTTP route's do, each with its workflow or agent and its responders, which answer with a response message that must fit the operation's output, or with a fault, one the WSDL declares, with its typed detail, or one of SOAP's own. It checks each call's envelope, header blocks and message against the WSDL before anything runs, reads its WS-Security username token and timestamp and its WS-Addressing headers, publishes its WSDL when asked, and serves HTTPS, with mutual TLS, when it is given a certificate. The [listener-soap SPEC](packages/components/listener-soap/SPEC.md) says what is implemented, and the [soap SPEC](packages/components/soap/SPEC.md) what the two share.
 
 ### 3.5 DSL and CLI
 

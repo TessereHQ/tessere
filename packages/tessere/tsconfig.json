@@ -49,6 +49,9 @@
       "path": "../components/connector-redis"
     },
     {
+      "path": "../components/connector-soap"
+    },
+    {
       "path": "../components/connector-neo4j"
     },
     {
@@ -89,6 +92,9 @@
     },
     {
       "path": "../components/listener-schedule"
+    },
+    {
+      "path": "../components/listener-soap"
     },
     {
       "path": "../components/logger"

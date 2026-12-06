@@ -1,0 +1,91 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The CRM's customer service, which the SoapConnector of index.tess calls, as
+  a WCF service would publish it: document/literal, in SOAP 1.1 and 1.2.
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap="http://schemas.xmlsoap.org/wsdl/soap/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:wsaw="http://www.w3.org/2006/05/addressing/wsdl"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:tns="urn:example:crm"
+    targetNamespace="urn:example:crm">
+
+  <wsdl:types>
+    <xs:schema targetNamespace="urn:example:crm" elementFormDefault="qualified">
+      <xs:element name="GetCustomer">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="customerId" type="xs:string"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="GetCustomerResponse">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="customerId" type="xs:string"/>
+            <xs:element name="name" type="xs:string"/>
+            <xs:element name="tier">
+              <xs:simpleType>
+                <xs:restriction base="xs:string">
+                  <xs:enumeration value="standard"/>
+                  <xs:enumeration value="gold"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:element>
+            <!-- Optional: left out of the value when the CRM doesn't say. -->
+            <xs:element name="since" type="xs:date" minOccurs="0"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="CustomerNotFound">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="customerId" type="xs:string"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="GetCustomerIn"><wsdl:part name="parameters" element="tns:GetCustomer"/></wsdl:message>
+  <wsdl:message name="GetCustomerOut"><wsdl:part name="parameters" element="tns:GetCustomerResponse"/></wsdl:message>
+  <wsdl:message name="CustomerNotFoundFault"><wsdl:part name="detail" element="tns:CustomerNotFound"/></wsdl:message>
+
+  <wsdl:portType name="CustomerService">
+    <wsdl:operation name="GetCustomer">
+      <wsdl:input message="tns:GetCustomerIn" wsaw:Action="urn:example:crm/GetCustomer"/>
+      <wsdl:output message="tns:GetCustomerOut" wsaw:Action="urn:example:crm/GetCustomerResponse"/>
+      <wsdl:fault name="CustomerNotFound" message="tns:CustomerNotFoundFault"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="CustomerServiceSoap11" type="tns:CustomerService">
+    <soap:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetCustomer">
+      <soap:operation soapAction="urn:example:crm/GetCustomer"/>
+      <wsdl:input><soap:body use="literal"/></wsdl:input>
+      <wsdl:output><soap:body use="literal"/></wsdl:output>
+      <wsdl:fault name="CustomerNotFound"><soap:fault name="CustomerNotFound" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:binding name="CustomerServiceSoap12" type="tns:CustomerService">
+    <soap12:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="GetCustomer">
+      <soap12:operation soapAction="urn:example:crm/GetCustomer"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+      <wsdl:fault name="CustomerNotFound"><soap12:fault name="CustomerNotFound" use="literal"/></wsdl:fault>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="CustomerService">
+    <wsdl:port name="CustomerServiceSoap11" binding="tns:CustomerServiceSoap11">
+      <soap:address location="https://crm.internal/CustomerService.svc"/>
+    </wsdl:port>
+    <wsdl:port name="CustomerServiceSoap12" binding="tns:CustomerServiceSoap12">
+      <soap12:address location="https://crm.internal/CustomerService.svc/soap12"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

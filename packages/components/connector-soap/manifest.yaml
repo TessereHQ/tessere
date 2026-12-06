@@ -1,0 +1,290 @@
+# Manifest of @tessere/connector-soap: the types it provides to scripts (CORE-016).
+#
+# The design is in docs/proposals/soap.md, a draft; SPEC.md says what is
+# implemented.
+types:
+  SoapConnector:
+    kind: connector
+    export: SoapConnector
+    description: Calls the operations of one endpoint of a SOAP service, as its WSDL declares them.
+    id: required
+    schema:
+      type: object
+      properties:
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        Config:
+          type: object
+          description: >-
+            The connector's settings: the WSDL, the endpoint it calls, and how. Each can come from the project's
+            config, as `address = {{ config.crm.address }}`.
+          properties:
+            # Never an expression, so that it is the same on every start.
+            wsdl:
+              type: [string, array]
+              minLength: 1
+              minItems: 1
+              items: { type: string, minLength: 1 }
+              description: >-
+                The text of the WSDL, read with `%file("crm.wsdl")%`, or a list of it and the WSDLs and schemas it
+                imports, which are found by their namespaces, never fetched.
+            service:
+              type: string
+              minLength: 1
+              description: "The WSDL's service, by name. Needed when it has more than one."
+              x-tessere: { expression: instantiation }
+            endpoint:
+              type: string
+              minLength: 1
+              description: >-
+                The service's port to call, by name, which says the SOAP version and the binding. Needed when the
+                service has more than one of SOAP over HTTP.
+              x-tessere: { expression: instantiation }
+            address:
+              type: string
+              minLength: 1
+              description: >-
+                The URL to call, in place of the endpoint's `soap:address`, which a WSDL often gives for another
+                environment. `https:` connects with TLS.
+              x-tessere: { expression: instantiation }
+            headers:
+              type: object
+              description: >-
+                SOAP header blocks for every call, by local name: those the binding declares as values, others as
+                their XML, a text.
+              x-tessere: { expression: instantiation }
+            httpHeaders:
+              type: object
+              description: HTTP headers for every call, by name.
+              additionalProperties: { type: [string, number, boolean] }
+              x-tessere: { expression: instantiation }
+            security:
+              type: object
+              description: WS-Security for every call.
+              properties:
+                usernameToken:
+                  type: object
+                  description: A username token, which a server checks against its users.
+                  properties:
+                    username: { type: string, minLength: 1, description: The username the token names. }
+                    password: { type: string, description: 'From a secret: `%secret(NAME)%`.' }
+                    passwordType:
+                      type: string
+                      enum: [text, digest]
+                      description: >-
+                        `text` sends the password, which only TLS protects, and is the default; `digest` its digest,
+                        with a fresh nonce and the time.
+                  required: [username, password]
+                  additionalProperties: false
+                timestamp:
+                  type: object
+                  description: A timestamp, created as the call is sent.
+                  properties:
+                    ttl:
+                      type: integer
+                      minimum: 1
+                      description: Milliseconds until it expires, 300000 if not given.
+                  additionalProperties: false
+              additionalProperties: false
+              x-tessere: { expression: instantiation }
+            auth:
+              type: object
+              description: HTTP authentication, sent with every call.
+              properties:
+                type: { type: string, enum: [basic], description: '`basic`, the only one for now and the default.' }
+                username: { type: string, minLength: 1, description: 'The username, which has no colon.' }
+                password: { type: string, description: 'From a secret: `%secret(NAME)%`.' }
+              required: [username, password]
+              additionalProperties: false
+              x-tessere: { expression: instantiation }
+            addressing:
+              type: boolean
+              description: >-
+                Whether each call carries WS-Addressing's headers, `Action`, `MessageID`, `To` and an anonymous
+                `ReplyTo`, as WCF's `wsHttpBinding` needs: false if not given.
+              x-tessere: { expression: instantiation }
+            tlsCa:
+              type: string
+              description: The certificate of the authority to trust, in PEM. Without it, those Node.js trusts.
+              x-tessere: { expression: instantiation }
+            tlsCert:
+              type: string
+              description: The client's certificate, in PEM, for a server that asks for one.
+              x-tessere: { expression: instantiation }
+            tlsKey:
+              type: string
+              description: 'The key of tlsCert, in PEM, from a secret: `%secret(NAME)%`.'
+              x-tessere: { expression: instantiation }
+            serverName:
+              type: string
+              minLength: 1
+              description: "The name to check the server's certificate against, in place of the address's host."
+              x-tessere: { expression: instantiation }
+            timeout:
+              type: integer
+              minimum: 1
+              description: Milliseconds each call may take, 30000 if not given.
+              x-tessere: { expression: instantiation }
+            retryCount:
+              type: integer
+              minimum: 0
+              description: >-
+                Retries of a call that got no answer, 2 if not given: of any operation when the call surely wasn't
+                sent, and only of those in `idempotent` when it may have been.
+              x-tessere: { expression: instantiation }
+            retryDelay:
+              type: integer
+              minimum: 0
+              description: Milliseconds before the first retry, doubled for each retry after it, 200 if not given.
+              x-tessere: { expression: instantiation }
+            idempotent:
+              type: array
+              items: { type: string, minLength: 1 }
+              description: The operations safe to repeat, by name, which WSDL can't say.
+              x-tessere: { expression: instantiation }
+            maxBodySize:
+              type: integer
+              minimum: 1
+              description: The largest response it reads, in bytes, 16 MiB if not given.
+              x-tessere: { expression: instantiation }
+            maxDepth:
+              type: integer
+              minimum: 1
+              description: How deep a response may nest elements, 64 if not given.
+              x-tessere: { expression: instantiation }
+          required: [wsdl]
+          additionalProperties: false
+      required: [Config]
+      additionalProperties: false
+    # What a ConnectorStep gives the connector, in its options (CONN-008).
+    request:
+      type: object
+      properties:
+        operation:
+          type: string
+          minLength: 1
+          description: "The name of an operation of the connector's endpoint, such as `GetCustomer`."
+          x-tessere: { expression: runtime }
+        body:
+          description: >-
+            The request message, which must fit the operation's input: a key its type doesn't have, or a value of the
+            wrong kind, fails the step before anything is sent. Without it, the empty message.
+          x-tessere: { expression: runtime }
+        headers:
+          type: object
+          description: >-
+            SOAP header blocks for this call, by local name, which replace the connector's of the same names: those
+            the binding declares as values, others as their XML, a text.
+          x-tessere: { expression: runtime }
+        httpHeaders:
+          type: object
+          description: HTTP headers for this call, by name, which replace the connector's of the same names.
+          x-tessere: { expression: runtime }
+        timeout:
+          type: integer
+          minimum: 1
+          description: Milliseconds this call may take, in place of the connector's timeout.
+          x-tessere: { expression: runtime }
+      required: [operation]
+      additionalProperties: false
+    # What the connector gives a ConnectorStep, which it stores: what a test's
+    # mock of it must give too. The server's answer, whatever it is: the
+    # response, a fault, or an answer of HTTP without an envelope (CONN-009).
+    # A call that gets no answer fails the step instead.
+    response:
+      type: object
+      properties:
+        status:
+          type: integer
+          description: The HTTP status, such as 200, or 500 with a fault.
+          default: 200
+        httpHeaders:
+          type: object
+          description: "The response's HTTP headers, by lower-case name: a text, or a list of texts."
+          additionalProperties: { type: [string, array], items: { type: string } }
+          default: {}
+        headers:
+          type: [object, 'null']
+          description: "The response's SOAP header blocks, by local name. Null for an answer without an envelope."
+          default: {}
+        body:
+          description: >-
+            The response message, as a value, or null with a fault, for a one-way operation, or for an answer without
+            an envelope.
+          default: null
+        fault:
+          type: [object, 'null']
+          description: The fault the server answered with, or null.
+          properties:
+            name:
+              type: [string, 'null']
+              description: "The name of the operation's fault whose element its detail holds, or null."
+              default: null
+            code:
+              type: string
+              description: >-
+                By SOAP 1.2's names for both versions, `Sender`, `Receiver`, `MustUnderstand`, `VersionMismatch` or
+                `DataEncodingUnknown`, or `{namespace}local` for one of the service's own.
+            subcodes:
+              type: array
+              items: { type: string }
+              description: 'Its subcodes, each `{namespace}local`.'
+              default: []
+            reason: { type: string, description: 'Its reason, in English where the server gave one.' }
+            lang: { type: string, description: "The reason's language, `en` where the server didn't say.", default: en }
+            role:
+              type: [string, 'null']
+              description: "The role of the node that faulted, SOAP 1.1's actor, or null."
+              default: null
+            node: { type: [string, 'null'], description: 'The node that faulted, or null.', default: null }
+            detail:
+              description: >-
+                A value of the fault's element, with a `name`, and else its XML, a text, or null without a detail.
+              default: null
+          required: [code, reason]
+          additionalProperties: false
+          default: null
+      additionalProperties: false
+    # One event for each step that calls, and one for each retry. None holds a
+    # message, a header or a fault's detail.
+    events:
+      call.completed:
+        level: debug
+        message: A SOAP call was answered
+        description: The server answered, with the response, a fault, or an answer of HTTP, which the step stores.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            status: { type: integer, description: 'The HTTP status' }
+            fault: { type: string, description: "The fault's code, when the server answered with one" }
+            attempts: { type: integer, description: 'How many times it was called, when more than once' }
+            ignored:
+              type: array
+              items: { type: string }
+              description: "The paths of what the answer held that its schema doesn't declare, which were left out"
+            duration: { type: number, description: Milliseconds }
+      call.retried:
+        level: info
+        message: A SOAP call got no answer and is tried again
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            attempt: { type: integer, description: 'The attempt that failed, from 1' }
+            error: { type: string }
+      call.failed:
+        level: warn
+        message: A SOAP call failed
+        description: >-
+          The call got no answer: the server couldn't be reached, the connection dropped, or a proxy answered 502, 503
+          or 504 (SOAP_UNAVAILABLE); it took longer than its timeout (SOAP_TIMEOUT); or the connector closed
+          (SOAP_CANCELLED). Or the call couldn't be made, or its answer couldn't be read.
+        data:
+          type: object
+          properties:
+            operation: { type: string }
+            code: { type: string, description: "The connector's code, such as SOAP_UNAVAILABLE" }
+            error: { type: string }
+            duration: { type: number, description: Milliseconds }
+    construct:
+      args: [$id, Config, '@Logger', $events, { description, telemetry: $telemetry }]

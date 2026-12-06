@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  The shipping quotes that the SoapListener of index.tess serves, as the
+  GrpcListener serves them from proto/shipping.proto: in SOAP 1.2, at
+  /shipping.
+-->
+<wsdl:definitions xmlns:wsdl="http://schemas.xmlsoap.org/wsdl/"
+    xmlns:soap12="http://schemas.xmlsoap.org/wsdl/soap12/"
+    xmlns:xs="http://www.w3.org/2001/XMLSchema"
+    xmlns:tns="urn:example:shipping"
+    targetNamespace="urn:example:shipping">
+
+  <wsdl:types>
+    <xs:schema targetNamespace="urn:example:shipping" elementFormDefault="qualified">
+      <!-- What shipping a parcel costs: its weight, in kilograms, and the
+           country it goes to. -->
+      <xs:element name="Quote">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="weight" type="xs:double"/>
+            <xs:element name="country">
+              <xs:simpleType>
+                <xs:restriction base="xs:string">
+                  <xs:enumeration value="NL"/>
+                  <xs:enumeration value="DE"/>
+                  <xs:enumeration value="FR"/>
+                </xs:restriction>
+              </xs:simpleType>
+            </xs:element>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+      <xs:element name="QuoteResponse">
+        <xs:complexType>
+          <xs:sequence>
+            <xs:element name="cost" type="xs:double"/>
+            <xs:element name="currency" type="xs:string"/>
+          </xs:sequence>
+        </xs:complexType>
+      </xs:element>
+    </xs:schema>
+  </wsdl:types>
+
+  <wsdl:message name="QuoteIn"><wsdl:part name="parameters" element="tns:Quote"/></wsdl:message>
+  <wsdl:message name="QuoteOut"><wsdl:part name="parameters" element="tns:QuoteResponse"/></wsdl:message>
+
+  <wsdl:portType name="Shipping">
+    <wsdl:operation name="Quote">
+      <wsdl:input message="tns:QuoteIn"/>
+      <wsdl:output message="tns:QuoteOut"/>
+    </wsdl:operation>
+  </wsdl:portType>
+
+  <wsdl:binding name="ShippingSoap12" type="tns:Shipping">
+    <soap12:binding style="document" transport="http://schemas.xmlsoap.org/soap/http"/>
+    <wsdl:operation name="Quote">
+      <soap12:operation soapAction="urn:example:shipping/Quote"/>
+      <wsdl:input><soap12:body use="literal"/></wsdl:input>
+      <wsdl:output><soap12:body use="literal"/></wsdl:output>
+    </wsdl:operation>
+  </wsdl:binding>
+
+  <wsdl:service name="ShippingService">
+    <wsdl:port name="ShippingSoap12" binding="tns:ShippingSoap12">
+      <soap12:address location="http://localhost:8081/shipping"/>
+    </wsdl:port>
+  </wsdl:service>
+</wsdl:definitions>

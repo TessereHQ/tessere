@@ -95,6 +95,11 @@ Project
     stock_service
       address = %env(STOCK_SERVICE_ADDRESS, "stock.internal:443")%
       token = %secret(STOCK_SERVICE_TOKEN)%
+    // Where the CRM's SOAP service is, and who the service signs in as.
+    crm
+      address = %env(CRM_ADDRESS, "https://crm.internal/CustomerService.svc/soap12")%
+      user = %env(CRM_USER, "my-service")%
+      password = %secret(CRM_PASSWORD)%
     // A url of Redis can hold the user and password it signs in with, as
     // rediss://user:password@host:6380, so it is a secret as a whole.
     redis
@@ -488,6 +493,56 @@ Project
       // doubled for each retry: only for a method that the .proto marks
       // safe to repeat, with idempotency_level.
       retryCount = 3
+
+    /*
+    SoapConnector calls the operations of one endpoint of a SOAP service, as
+    its WSDL declares them, in SOAP 1.1 or 1.2, such as one of WCF or JAX-WS.
+    A ConnectorStep's options name the operation, and give the request
+    message as a value, by the local names of its elements, with SOAP header
+    blocks and HTTP headers of the call's own. A message that doesn't fit
+    the WSDL fails the step before anything is sent. The step stores the
+    server's answer, whatever it is, so that the workflow decides what a
+    fault means: its status, its body, the response message, its fault,
+    null without one, with the name of the WSDL's fault and its detail as a
+    value, and its headers. Only a call that gets no answer fails the step:
+    SOAP_UNAVAILABLE, when the server can't be reached, SOAP_TIMEOUT, when
+    the call takes longer than its timeout, and SOAP_CANCELLED, when the
+    service stops. No message, header or password is in its events.
+    */
+  SoapConnector(my-crm)
+    description = "The CRM's customers, over SOAP"
+
+    Config
+      // The text of the WSDL, read when the script is: one, or a list of it
+      // and the WSDLs and schemas it imports, which are found among them by
+      // their namespaces, never fetched.
+      wsdl = %file("wsdl/crm.wsdl")%
+      // The service's port to call, when it has more than one: its version
+      // is that of its binding.
+      endpoint = "CustomerServiceSoap12"
+      // In place of the port's soap:address. https connects with TLS, with
+      // the server's certificate checked against the authorities Node.js
+      // trusts, or tlsCa; tlsCert and tlsKey give the client's own.
+      address = {{ config.crm.address }}
+      // WS-Security's username token, with the password as its digest, and
+      // a timestamp, which the CRM refuses once ttl milliseconds have
+      // passed. HTTP authentication goes in auth, such as type = "basic".
+      security
+        usernameToken
+          username = {{ config.crm.user }}
+          password = {{ config.crm.password }}
+          passwordType = "digest"
+        timestamp
+          ttl = 60_000
+      // WS-Addressing's headers on every call, as WCF's wsHttpBinding needs.
+      addressing = true
+      // Milliseconds each call may take, 30000 if not given.
+      timeout = 5_000
+      // A call that got no answer is tried again, up to retryCount times, 2
+      // if not given: one that surely wasn't sent, for any operation; one
+      // that may have been, only for the operations listed here, since
+      // WSDL 1.1 doesn't say which are safe to repeat.
+      idempotent = ["GetCustomer"]
 
     /*
     RedisConnector runs one Redis command for each step: a ConnectorStep's
@@ -1204,6 +1259,93 @@ Project
             // Tried in order: the first whose condition holds, or that has
             // none, answers. Its code is OK if it gives none, and its body,
             // the response message, must fit the method's response type.
+            Responders
+              Responder
+                body = {{ workflow }}
+
+  // The SoapListener serves the operations of a SOAP service, as its WSDL
+  // declares them, in SOAP 1.1 and 1.2, and runs a workflow or agent for
+  // each call. Each Route serves one operation, by its name; an operation
+  // that no route serves is answered with a Receiver fault, "Not
+  // implemented". Each call is handled in an execution of its own, with its
+  // request message as `request`, by the local names of its elements, its
+  // SOAP header blocks as `headers`, its WS-Security header as `security`,
+  // and its WS-Addressing headers as `addressing`. A message that doesn't
+  // fit the WSDL is answered with a Sender fault before any handler runs. A
+  // route's handlers run in order until one answers, as an HttpListener's
+  // do, and a responder answers with the response message as `body`, which
+  // must fit the operation's output, or with a `fault`.
+  SoapListener(my-soap-listener)
+    description = "Shipping quotes over SOAP"
+
+    Config
+      port = 8081
+      wsdl = %file("wsdl/shipping.wsdl")%
+      // Serves GET /shipping?wsdl, the WSDL, with the address the client
+      // called, or publicUrl, for SoapUI and other tools: off by default.
+      publishWsdl = true
+      // Milliseconds the calls in progress get to finish when the service
+      // stops, 10000 if not given. tlsCert and tlsKey serve HTTPS, and
+      // tlsCa with requireClientCert mutual TLS.
+      drainTimeout = 5_000
+
+    // The session of each call, from its WS-Addressing headers.
+    Session
+      messageId = {{ addressing?.messageId }}
+
+    // Reusable handlers, which run only where a route refers to one by its
+    // id, as Handler(@check-caller). This one keeps the username of the
+    // call's WS-Security username token in vars, and refuses a call
+    // without one. The listener reads a token's password, as text or as its
+    // digest, but doesn't check it against anything: a handler compares a
+    // text password with a secret of the script's.
+    Handlers
+      Handler(check-caller)
+        store
+          caller = {{ security.usernameToken?.username ?? null }}
+
+        Responders
+          Responder(unauthenticated)
+            condition = {{ vars.caller === null }}
+            fault
+              code = "Sender"
+              reason = "Give a WS-Security username token"
+
+    // Responders that replace the faults the listener gives itself, by
+    // their ids: sender, for a message it can't read or that doesn't fit
+    // the WSDL, receiver, not-implemented, must-understand and
+    // version-mismatch. Each reads `problems`, what was wrong with the
+    // call, which the listener's own fault never shows.
+    Responders
+      // It keeps the code, Sender, and gives a reason of its own.
+      Responder(sender)
+        fault
+          reason = "The request isn't a shipping quote request"
+
+    Routes
+      Route(quote-shipping)
+        operation = "Quote"
+
+        Handlers
+          Handler(@check-caller)
+          // The WSDL's schema already refused a country the shop doesn't
+          // ship to. A parcel to France that weighs more than 20 kg is the
+          // client's mistake too: this handler, which calls nothing,
+          // answers it with a Sender fault, and no workflow runs.
+          Handler
+            Responders
+              Responder(too-heavy)
+                condition = {{ request.country === "FR" && request.weight > 20 }}
+                fault
+                  code = "Sender"
+                  reason = "A parcel to France weighs at most 20 kg"
+
+          Handler
+            Workflow(@shipping-cost)
+              params
+                weight = {{ request.weight }}
+                country = {{ request.country }}
+
             Responders
               Responder
                 body = {{ workflow }}
@@ -2148,6 +2290,43 @@ Project
           value = {{ state.level }}
           ttl = 60_000
           format = "json"
+
+  // A customer's tier, as the CRM says, over SOAP.
+  Workflow(customer-tier)
+    description = "A customer's tier, standard or gold"
+
+    Params
+      customerId: string
+        minLength = 1
+
+    Result
+      customerId: string
+      tier: "standard" | "gold" | "unknown"
+
+      resolver = {{ ({ customerId: params.customerId, tier: state.customer.body?.tier ?? "unknown" }) }}
+
+    Steps
+      ConnectorStep(customer)
+        connector = @my-crm
+        options
+          // An operation of the connector's endpoint.
+          operation = "GetCustomer"
+          // The request message, checked against the operation's input
+          // before anything is sent.
+          body
+            customerId = {{ params.customerId }}
+
+      // The CRM answers with the WSDL's CustomerNotFound fault for a
+      // customer it doesn't know: the step stores that answer, with the
+      // fault's name, as any fault the CRM answers with, and the result
+      // says "unknown". Any other fault is a mistake, which fails the
+      // workflow as an internal error.
+      AssertStep(answered)
+        condition = {{ state.customer.fault === null || state.customer.fault.name === "CustomerNotFound" }}
+        message = "The CRM must give the customer, or answer CustomerNotFound"
+        data
+          fault = {{ state.customer.fault?.code }}
+          reason = {{ state.customer.fault?.reason }}
 
   Workflow(shipping-report)
     description = "Sends the report of a day's shipments"
