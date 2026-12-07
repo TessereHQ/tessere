@@ -1762,6 +1762,22 @@ describe('lifecycle', () => {
     expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
   });
 
+  it('closes a connection that has carried no request when it stops, rather than wait for it', async () => {
+    const { url, port, listener, logs } = await serve([route()], () => ({}), { drainTimeout: 60_000 });
+    // One kept alive after a request, and one that has carried none, as a
+    // browser's spare connection.
+    expect((await post(`${url}/things`, {})).status).toBe(200);
+    const spare = connect(port, '127.0.0.1');
+    spare.on('error', () => undefined);
+    const closed = new Promise((resolve) => spare.once('close', resolve));
+    await new Promise((resolve) => spare.once('connect', resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    const stopped = listener.stop();
+    expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+    await closed;
+    expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
+  });
+
   it('closes requests still in flight after the drain timeout', async () => {
     let arrived: () => void = () => undefined;
     const inFlight = new Promise<void>((resolve) => {

@@ -292,6 +292,9 @@ export class SoapServer {
   private readonly maxBodySize: number;
   private server: HttpServer | undefined;
   private readonly sockets = new Set<Socket>();
+  // How many calls each connection has in progress, by the socket HTTP reads
+  // them from: over HTTPS, the TLS socket, once its handshake is done.
+  private readonly connections = new Map<Socket, number>();
   // The calls in progress over HTTP, aborted when their connections are cut off.
   private readonly calls = new Set<AbortController>();
   private stopping = false;
@@ -905,6 +908,10 @@ export class SoapServer {
     const host = this.options.host ?? '0.0.0.0';
     const tls = this.options.tls;
     const listener = (request: IncomingMessage, response: ServerResponse): void => {
+      this.count(request.socket, 1);
+      response.on('close', () => {
+        this.count(request.socket, -1);
+      });
       this.serveHttp(request, response).catch(() => {
         if (!response.headersSent) {
           response.writeHead(500, { 'content-type': TEXT_TYPE });
@@ -912,22 +919,31 @@ export class SoapServer {
         response.end();
       });
     };
-    const server =
-      tls?.tlsCert !== undefined && tls.tlsKey !== undefined
-        ? createHttpsServer(
-            {
-              cert: tls.tlsCert,
-              key: tls.tlsKey,
-              ...(tls.tlsCa === undefined ? {} : { ca: tls.tlsCa }),
-              requestCert: tls.tlsCa !== undefined,
-              rejectUnauthorized: tls.requireClientCert === true,
-            },
-            listener,
-          )
-        : createHttpServer(listener);
+    const secure = tls?.tlsCert !== undefined && tls.tlsKey !== undefined;
+    const server = secure
+      ? createHttpsServer(
+          {
+            cert: tls.tlsCert,
+            key: tls.tlsKey,
+            ...(tls.tlsCa === undefined ? {} : { ca: tls.tlsCa }),
+            requestCert: tls.tlsCa !== undefined,
+            rejectUnauthorized: tls.requireClientCert === true,
+          },
+          listener,
+        )
+      : createHttpServer(listener);
     server.on('connection', (socket: Socket) => {
       this.sockets.add(socket);
       socket.on('close', () => this.sockets.delete(socket));
+    });
+    server.on(secure ? 'secureConnection' : 'connection', (socket: Socket) => {
+      // A handshake that ends once it is stopping brings no more calls.
+      if (this.stopping) {
+        socket.destroy();
+        return;
+      }
+      this.connections.set(socket, 0);
+      socket.on('close', () => this.connections.delete(socket));
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', (error) => {
@@ -945,7 +961,8 @@ export class SoapServer {
   }
 
   /**
-   * Takes no more calls, answers those that arrive meanwhile with
+   * Takes no more calls, closes the connections without one in progress,
+   * answers those that arrive meanwhile on the others with
    * `Connection: close`, and lets those in progress finish, for up to the
    * drain timeout, after which it closes their connections.
    */
@@ -962,7 +979,14 @@ export class SoapServer {
         resolve();
       });
     });
-    server.closeIdleConnections();
+    // Node.js counts a connection idle only once it has carried a call, so it
+    // would wait the drain timeout for one that never has, such as the spare
+    // connection a browser opens.
+    for (const [socket, calls] of this.connections) {
+      if (calls === 0) {
+        socket.destroy();
+      }
+    }
     const drainTimeout = this.options.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
     let timer: NodeJS.Timeout | undefined;
     const drained = await Promise.race([
@@ -985,6 +1009,13 @@ export class SoapServer {
         socket.destroy();
       }
       await closed;
+    }
+  }
+
+  private count(socket: Socket, change: 1 | -1): void {
+    const calls = this.connections.get(socket);
+    if (calls !== undefined) {
+      this.connections.set(socket, calls + change);
     }
   }
 

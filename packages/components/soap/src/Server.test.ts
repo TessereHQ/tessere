@@ -1,5 +1,6 @@
 import { request as httpRequest } from 'node:http';
 import type { IncomingHttpHeaders } from 'node:http';
+import { connect } from 'node:net';
 import { readEnvelope, readFault } from './Envelope';
 import type { Envelope, SoapFault } from './Envelope';
 import { NS } from './Names';
@@ -920,6 +921,34 @@ describe('SoapServer over HTTP', () => {
     release();
     expect(await answer).toMatchObject({ status: 200, headers: { connection: 'close' } });
     await stopped;
+  });
+
+  it('closes the connections without a call in progress when it stops, rather than wait for them', async () => {
+    const cutOff: number[] = [];
+    const { server, port } = await listening(replying(ORDERED), {
+      drainTimeout: 2_000,
+      onCutOff: (connections) => cutOff.push(connections),
+    });
+    // One kept alive after a call, and one that has carried none, as a
+    // browser's spare connection.
+    expect((await post(port, envelope('1.1', PLACE))).status).toBe(200);
+    const spare = connect(port, '127.0.0.1');
+    const closed = new Promise<void>((resolve) => {
+      spare.on('close', () => {
+        resolve();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      spare.once('connect', () => {
+        resolve();
+      });
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const started = Date.now();
+    await server.stop();
+    await closed;
+    expect(cutOff).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 
   it('cuts off the calls that outlast its drain timeout, and tells how many', async () => {

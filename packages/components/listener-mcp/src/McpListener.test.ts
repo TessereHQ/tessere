@@ -520,6 +520,20 @@ describe('McpListener', () => {
     });
   });
 
+  it('closes a connection that has carried no request when it stops, rather than wait for it', async () => {
+    const { listener, logs } = await serve([boundCustomer], () => Promise.resolve({}), { drainTimeout: 60_000 });
+    // One that has carried none, as a browser's spare connection.
+    const spare = connect(listener.getPort() ?? 0, '127.0.0.1');
+    spare.on('error', () => undefined);
+    const closed = new Promise((resolve) => spare.once('close', resolve));
+    await new Promise((resolve) => spare.once('connect', resolve));
+    await new Promise((resolve) => setImmediate(resolve));
+    const stopped = listener.stop();
+    expect(await Promise.race([stopped.then(() => 'stopped'), delay(2_000, 'still draining')])).toBe('stopped');
+    await closed;
+    expect(logs.entries).not.toContainEqual(expect.objectContaining({ level: 'warn' }));
+  });
+
   it('closes connections still open after its drain timeout', async () => {
     const { listener, logs } = await serve([boundCustomer], () => Promise.resolve({}));
     // A request whose body never arrives keeps its connection open.

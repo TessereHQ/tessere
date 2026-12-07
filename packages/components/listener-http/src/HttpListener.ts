@@ -1,4 +1,6 @@
 import { STATUS_CODES } from 'node:http';
+import type { IncomingMessage, ServerResponse } from 'node:http';
+import type { Socket } from 'node:net';
 import type {
   Config,
   Execution,
@@ -342,6 +344,8 @@ export class HttpListener implements IListener, IInjectable {
   private server: FastifyInstance | null = null;
   // Whether the listener is stopping: each answer then ends its connection.
   private stopping = false;
+  // The open connections, with how many requests each has in progress.
+  private readonly connections = new Map<Socket, number>();
   private readonly name: string;
   private readonly builtInResponses: Readonly<Record<string, number>>;
   private readonly telemetry: ITelemetry;
@@ -434,6 +438,29 @@ export class HttpListener implements IListener, IInjectable {
         void reply.header('connection', 'close');
       }
       done(null, payload);
+    });
+    server.server.on('connection', (socket: Socket) => {
+      this.connections.set(socket, 0);
+      socket.on('close', () => this.connections.delete(socket));
+    });
+    server.server.on('request', (request: IncomingMessage, response: ServerResponse) => {
+      this.count(request.socket, 1);
+      response.on('close', () => {
+        this.count(request.socket, -1);
+      });
+    });
+    // Node.js closes a kept-alive connection once it is idle, but not one
+    // that hasn't carried a request yet, such as the spare connection a
+    // browser opens, which would hold the stop until the drain timeout.
+    // Fastify stops listening right after this hook, so that no other
+    // connection arrives meanwhile.
+    server.addHook('preClose', (done) => {
+      for (const [socket, requests] of this.connections) {
+        if (requests === 0) {
+          socket.destroy();
+        }
+      }
+      done();
     });
     this.stopping = false;
 
@@ -638,6 +665,14 @@ export class HttpListener implements IListener, IInjectable {
       }),
     );
     return server;
+  }
+
+  // Counts a request that starts, or ends, on its connection.
+  private count(socket: Socket, change: 1 | -1): void {
+    const requests = this.connections.get(socket);
+    if (requests !== undefined) {
+      this.connections.set(socket, requests + change);
+    }
   }
 
   async stop(): Promise<void> {

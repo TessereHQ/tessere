@@ -1,9 +1,12 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { availableParallelism, hostname, tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // What a script's Config reads as process (CORE-045), from @tessere/config's
 // ProcessValues, on the distribution of the end-to-end tests (NFR-019): what

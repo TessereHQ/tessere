@@ -7,6 +7,9 @@ import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
+
 // Telemetry end to end, on the distribution of the end-to-end tests
 // (NFR-019), which wires the OpenTelemetry engine as the Standard
 // Distribution does: a request to a script's HTTP listener, whose workflow

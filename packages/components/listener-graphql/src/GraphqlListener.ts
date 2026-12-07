@@ -345,7 +345,8 @@ export class GraphqlListener implements IListener, IInjectable {
   private server: Server | undefined;
   private port: number | undefined;
   private stopping = false;
-  private readonly sockets = new Set<Socket>();
+  // The open connections, with how many requests each has in progress.
+  private readonly connections = new Map<Socket, number>();
 
   /**
    * @param logger The system log, for starting and stopping, and faults the script did not cause.
@@ -601,6 +602,10 @@ export class GraphqlListener implements IListener, IInjectable {
     }
     const host = this.config.host ?? DEFAULT_HOST;
     const server = createServer((request, response) => {
+      this.count(request.socket, 1);
+      response.on('close', () => {
+        this.count(request.socket, -1);
+      });
       this.serveHttp(context, request, response).catch((error: unknown) => {
         this.failedUnexpectedly({ method: request.method, path: pathOf(request.url) }, error);
         if (!response.headersSent) {
@@ -610,8 +615,8 @@ export class GraphqlListener implements IListener, IInjectable {
       });
     });
     server.on('connection', (socket: Socket) => {
-      this.sockets.add(socket);
-      socket.on('close', () => this.sockets.delete(socket));
+      this.connections.set(socket, 0);
+      socket.on('close', () => this.connections.delete(socket));
     });
     await new Promise<void>((resolve, reject) => {
       server.once('error', (error) => {
@@ -630,9 +635,18 @@ export class GraphqlListener implements IListener, IInjectable {
     this.logger.info('The GraphQL listener started', { listener: this.id, host, port: this.port, path: this.path });
   }
 
+  // Counts a request that starts, or ends, on its connection.
+  private count(socket: Socket, change: 1 | -1): void {
+    const requests = this.connections.get(socket);
+    if (requests !== undefined) {
+      this.connections.set(socket, requests + change);
+    }
+  }
+
   /**
-   * Takes no more requests, and lets those in progress finish, for up to
-   * the drain timeout (LSN-002), after which it closes their connections.
+   * Takes no more requests, closes the connections without one in progress,
+   * and lets those in progress finish, for up to the drain timeout (LSN-002),
+   * after which it closes their connections.
    */
   async stop(): Promise<void> {
     const server = this.server;
@@ -649,6 +663,14 @@ export class GraphqlListener implements IListener, IInjectable {
         resolve();
       });
     });
+    // Node.js closes a kept-alive connection once it is idle, but not one that
+    // hasn't carried a request yet, such as the spare connection a browser
+    // opens, which would hold the stop until the drain timeout.
+    for (const [socket, requests] of this.connections) {
+      if (requests === 0) {
+        socket.destroy();
+      }
+    }
     const drainTimeout = this.config.drainTimeout ?? DEFAULT_DRAIN_TIMEOUT;
     let timer: NodeJS.Timeout | undefined;
     const drained = await Promise.race([
@@ -664,9 +686,9 @@ export class GraphqlListener implements IListener, IInjectable {
       this.logger.warn('Requests still in progress were cut off after the drain timeout', {
         listener: this.id,
         drainTimeout,
-        connections: this.sockets.size,
+        connections: this.connections.size,
       });
-      for (const socket of this.sockets) {
+      for (const socket of this.connections.keys()) {
         socket.destroy();
       }
       await closed;

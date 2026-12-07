@@ -1,3 +1,5 @@
+import { connect as netConnect } from 'node:net';
+import type { Socket } from 'node:net';
 import type { Grpc } from './Libraries';
 import { grpc } from './Libraries';
 import { loadProtos } from './Protos';
@@ -411,6 +413,67 @@ describe('GrpcServer', () => {
     expect(await (server as GrpcServer | undefined)?.shutdown(50)).toBe(false);
     expect((await cancelled).error?.code).toBe(grpc.status.CANCELLED);
     server = undefined;
+  });
+});
+
+describe('GrpcServer shutting down', () => {
+  const servers: GrpcServer[] = [];
+  afterEach(async () => {
+    await Promise.all(servers.splice(0).map((server) => server.shutdown(0)));
+  });
+
+  async function serving(): Promise<{ server: GrpcServer; port: number }> {
+    const server = new GrpcServer({ what: 'The test' });
+    server.serve(methods, () => () => Promise.resolve({ status: 'OK' }));
+    servers.push(server);
+    return { server, port: await server.listen('127.0.0.1', 0) };
+  }
+
+  // A connection of plain TCP, which sends what it is given, and tells when
+  // it closes, which it learns only once it reads what the server sent.
+  async function opened(
+    port: number,
+    sent?: string,
+    reading = true,
+  ): Promise<{ socket: Socket; closed: Promise<unknown> }> {
+    const socket = netConnect(port, '127.0.0.1');
+    socket.on('error', () => undefined);
+    if (reading) {
+      socket.resume();
+    }
+    const closed = new Promise((resolve) => socket.once('close', resolve));
+    await new Promise((resolve) => socket.once('connect', resolve));
+    if (sent !== undefined) {
+      socket.write(sent);
+    }
+    await new Promise((resolve) => setTimeout(resolve, 20));
+    return { socket, closed };
+  }
+
+  it('closes a connection that has sent nothing at once, rather than wait for it', async () => {
+    const { server, port } = await serving();
+    // A gRPC client's, idle after its call, and one that has sent nothing and
+    // reads nothing, whose session grpc-js can't close, which held the
+    // process even after the drain timeout.
+    const client = new grpc.Client(`127.0.0.1:${String(port)}`, grpc.credentials.createInsecure());
+    expect((await call(client, greet, new Uint8Array())).error).toBeNull();
+    const { socket, closed } = await opened(port, undefined, false);
+    const shutdown = server.shutdown(60_000);
+    const draining = new Promise((resolve) => setTimeout(resolve, 2_000, 'still draining').unref());
+    expect(await Promise.race([shutdown, draining])).toBe(true);
+    socket.resume();
+    await closed;
+    client.close();
+  });
+
+  it('closes every connection after the drain timeout, such as one that sent part of the preface', async () => {
+    const { server, port } = await serving();
+    // It reads nothing, so that its session can't close: only the shutdown
+    // closes its connection.
+    const { socket, closed } = await opened(port, 'PRI * HTTP/2.0\r\n', false);
+    expect(await server.shutdown(50)).toBe(false);
+    socket.resume();
+    await closed;
   });
 });
 

@@ -1,10 +1,13 @@
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, describe, expect, it } from '@jest/globals';
+import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import type { ServiceModelNode, ServiceModelReference } from '@tessere/core';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // What the manifests of the components accept and refuse, and the service
 // model they build, for a project of the test's own that uses much of what

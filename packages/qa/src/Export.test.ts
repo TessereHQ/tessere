@@ -1,7 +1,7 @@
 import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import type { IExpressionEngine } from '@tessere/core';
 import { Dsl, dslOptionsOf, readExport } from '@tessere/dsl';
 import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
@@ -9,6 +9,9 @@ import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javasc
 import { ExpressionEngine as MustacheEngine } from '@tessere/expression-mustache';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // The export of a distribution holds everything the DSL needs (DIST-005): a
 // DSL built from the export, read back from its JSON, with the standard

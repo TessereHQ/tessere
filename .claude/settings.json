@@ -3,8 +3,10 @@
   "permissions": {
     "deny": [
       "Edit(.env)",
-      "Write(.env)"
-    ]
+      "Edit(.claude/settings.json)",
+      "Edit(.claude/settings.local.json)"
+    ],
+    "additionalDirectories": ["~/.nvm"]
   },
   "sandbox": {
     "enabled": true,

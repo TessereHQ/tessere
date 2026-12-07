@@ -1,3 +1,5 @@
+import { createServer } from 'node:net';
+import type { AddressInfo, Server as NetServer, Socket } from 'node:net';
 import { Health } from './Health';
 import type { Grpc } from './Libraries';
 import { grpc, protoLoader, reflection } from './Libraries';
@@ -100,6 +102,10 @@ type GrpcFailure = { code: number; details: string; metadata?: Grpc.Metadata };
 export class GrpcServer {
   private readonly server: Grpc.Server;
   private health: Health | undefined;
+  // The socket it listens on, whose connections it hands grpc-js, and keeps,
+  // so that it can close them when it shuts down.
+  private listener: NetServer | undefined;
+  private readonly sockets = new Set<Socket>();
 
   constructor(private readonly options: GrpcServerOptions) {
     checkServerTls(options.tls, options.what);
@@ -153,36 +159,78 @@ export class GrpcServer {
    */
   async listen(host: string, port: number): Promise<number> {
     const address = `${host.includes(':') ? `[${host}]` : host}:${String(port)}`;
-    return new Promise((resolve, reject) => {
-      this.server.bindAsync(address, credentialsOf(this.options.tls), (error, bound) => {
-        if (error !== null) {
-          reject(new Error(`${this.options.what} can't listen on ${address}: ${error.message}`, { cause: error }));
-          return;
-        }
-        resolve(bound);
+    const injector = this.server.createConnectionInjector(credentialsOf(this.options.tls));
+    const listener = createServer((socket) => {
+      this.sockets.add(socket);
+      socket.on('close', () => this.sockets.delete(socket));
+      injector.injectConnection(socket);
+    });
+    await new Promise<void>((resolve, reject) => {
+      listener.once('error', (error) => {
+        reject(new Error(`${this.options.what} can't listen on ${address}: ${error.message}`, { cause: error }));
+      });
+      listener.listen(port, host, () => {
+        resolve();
       });
     });
+    this.listener = listener;
+    return (listener.address() as AddressInfo).port;
   }
 
   /**
-   * Takes no more calls, and waits for those in progress, for up to the drain
-   * timeout, after which it cancels them.
+   * Takes no more calls, closes the connections that have sent nothing, and
+   * waits for the calls in progress, for up to the drain timeout, after which
+   * it cancels them and closes every connection.
    *
    * @returns Whether the calls in progress finished in time.
    */
   async shutdown(drainTimeout: number): Promise<boolean> {
     this.health?.set(false);
     this.health?.end();
-    return new Promise((resolve) => {
-      const timer = setTimeout(() => {
-        this.server.forceShutdown();
-        resolve(false);
-      }, drainTimeout);
-      this.server.tryShutdown(() => {
-        clearTimeout(timer);
-        resolve(true);
+    const listener = this.listener;
+    this.listener = undefined;
+    // Its connections are its own, not grpc-js's, whose shutdown ends without
+    // waiting for them: it ends once the last of them closes.
+    const closed = new Promise<void>((resolve) => {
+      if (listener === undefined) {
+        resolve();
+        return;
+      }
+      listener.close(() => {
+        resolve();
       });
     });
+    // grpc-js closes a connection once its calls end, but not one that hasn't
+    // sent HTTP/2's preface, such as the spare connection a browser opens,
+    // which would hold the shutdown until the drain timeout, and the process
+    // after it.
+    this.server.tryShutdown(() => undefined);
+    for (const socket of this.sockets) {
+      if (socket.bytesRead === 0) {
+        socket.destroy();
+      }
+    }
+    let timer: NodeJS.Timeout | undefined;
+    const drained = await Promise.race([
+      closed.then(() => true),
+      new Promise<boolean>((resolve) => {
+        timer = setTimeout(() => {
+          resolve(false);
+        }, drainTimeout);
+      }),
+    ]);
+    clearTimeout(timer);
+    if (!drained) {
+      // Cancels the calls, then closes the connections that are still open
+      // once their cancellations are sent.
+      this.server.forceShutdown();
+      await new Promise((resolve) => setImmediate(resolve));
+      for (const socket of this.sockets) {
+        socket.destroy();
+      }
+      await closed;
+    }
+    return drained;
   }
 
   // How grpc-js calls a method's handler, for each kind of method.

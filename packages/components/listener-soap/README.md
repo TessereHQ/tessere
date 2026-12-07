@@ -99,7 +99,7 @@ A message is written and read by the local names of its elements, as the WSDL's 
 - **By the route's handlers, in order**: the first responder of a handler whose `condition` holds answers, with its `body`, or its `fault`: `name`, one of the operation's faults, whose `detail` is a value of its element, or `code`, `Sender` or `Receiver`, `subcodes` and `reason`, for one the WSDL doesn't declare. Its `headers` and `httpHeaders` go with it. A fault's HTTP status is SOAP's: `500` in SOAP 1.1, and `400` for a `Sender` fault in SOAP 1.2. A one-way operation is answered `202`.
 - **Or by the listener itself**: a `Sender` fault for a message it can't read or that doesn't fit the operation, `MustUnderstand` for a header it must understand and doesn't, `VersionMismatch` for another version; the `Receiver` fault for mistakes in the script, a run or a store that fails, or no handler answering. Its own faults name only what went wrong, never a value. A responder of the listener whose id names one replaces it, reading `problems`, what was wrong with the call.
 
-The listener reads WS-Security's username token and timestamp, refusing a message that expired, and a signature it can't check yet; it answers WS-Addressing's headers with `RelatesTo`. When the service stops, the listener takes no more calls, and lets those in progress finish, for up to `drainTimeout`.
+The listener reads WS-Security's username token and timestamp, refusing a message that expired, and a signature it can't check yet; it answers WS-Addressing's headers with `RelatesTo`. When the service stops, the listener takes no more calls, closes the connections that have none in progress, and lets those in progress finish, for up to `drainTimeout`.
 
 ## Events
 

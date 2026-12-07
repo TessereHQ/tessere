@@ -226,7 +226,8 @@ export class McpListener implements IListener, IInjectable {
   private tools: readonly McpTool[] = [];
   private server: HttpServer | undefined;
   private handler: McpHttpHandler | undefined;
-  private readonly sockets = new Set<Socket>();
+  // The open connections, with how many requests each has in progress.
+  private readonly connections = new Map<Socket, number>();
   // The responses in progress, and whether the listener is stopping: each
   // response then ends its connection.
   private readonly responses = new Set<ServerResponse>();
@@ -315,6 +316,10 @@ export class McpListener implements IListener, IInjectable {
     let hosts: readonly string[] | undefined = [];
 
     const server = createServer((req: IncomingMessage, res: ServerResponse) => {
+      this.count(req.socket, 1);
+      res.on('close', () => {
+        this.count(req.socket, -1);
+      });
       this.inProgress(res);
       const url = new URL(req.url ?? '/', 'http://localhost');
       if (url.pathname !== path) {
@@ -353,8 +358,8 @@ export class McpListener implements IListener, IInjectable {
         });
     });
     server.on('connection', (socket: Socket) => {
-      this.sockets.add(socket);
-      socket.on('close', () => this.sockets.delete(socket));
+      this.connections.set(socket, 0);
+      socket.on('close', () => this.connections.delete(socket));
     });
 
     await new Promise<void>((resolve, reject) => {
@@ -385,6 +390,14 @@ export class McpListener implements IListener, IInjectable {
     response.once('close', () => this.responses.delete(response));
   }
 
+  // Counts a request that starts, or ends, on its connection.
+  private count(socket: Socket, change: 1 | -1): void {
+    const requests = this.connections.get(socket);
+    if (requests !== undefined) {
+      this.connections.set(socket, requests + change);
+    }
+  }
+
   async stop(): Promise<void> {
     const server = this.server;
     if (server === undefined) {
@@ -404,6 +417,14 @@ export class McpListener implements IListener, IInjectable {
         resolve();
       }),
     );
+    // Node.js closes a kept-alive connection once it is idle, but not one that
+    // hasn't carried a request yet, such as the spare connection a browser
+    // opens, which would hold the stop until the drain timeout.
+    for (const [socket, requests] of this.connections) {
+      if (requests === 0) {
+        socket.destroy();
+      }
+    }
     const timeout = this.config.drainTimeout ?? 10_000;
     let timer: NodeJS.Timeout | undefined;
     const drained = await Promise.race([
@@ -418,9 +439,9 @@ export class McpListener implements IListener, IInjectable {
     if (!drained) {
       this.logger.warn('The MCP listener closed connections still open after its drain timeout', {
         listener: this.id,
-        connections: this.sockets.size,
+        connections: this.connections.size,
       });
-      for (const socket of this.sockets) {
+      for (const socket of this.connections.keys()) {
         socket.destroy();
       }
       await closed;

@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import type { IExpressionEngine } from '@tessere/core';
 import { Dsl, dslOptionsOf, LanguageService, readExport } from '@tessere/dsl';
 import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
@@ -6,6 +6,9 @@ import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javasc
 import { ExpressionEngine as MustacheEngine } from '@tessere/expression-mustache';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // Completion never offers what validation rejects: every entry offered at a
 // place of a script, written there, is one the validator knows there, on the
