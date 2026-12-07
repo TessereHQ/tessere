@@ -104,6 +104,7 @@ export function toTelemetry(record: LogRecord): TelemetryLogRecord {
       'tessere.session.id': record.session?.id,
       'tessere.workflow.id': record.workflow?.id,
       'tessere.step.id': record.workflow?.stepId,
+      'tessere.step.index': record.workflow?.index,
       'tessere.event.data': jsonOf(event === undefined ? record.event : event.data),
     },
     trace: record.trace,

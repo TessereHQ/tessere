@@ -40,7 +40,8 @@ const step: LogRecord = {
   event: { name: 'step.completed', type: 'Workflow' },
   component: 'greet',
   session: { id: 's1' },
-  workflow: { id: 'greet', stepId: 'text' },
+  // In the run of a collection step for an item.
+  workflow: { id: 'greet', stepId: 'text', index: 2 },
 };
 
 const started: LogRecord = {
@@ -52,7 +53,7 @@ const started: LogRecord = {
 
 const PLAIN_STEP =
   '2026-11-11T09:30:12.418Z DEBUG app    The step completed ' +
-  '(component=greet session.id=s1 workflow.id=greet workflow.stepId=text) ' +
+  '(component=greet session.id=s1 workflow.id=greet workflow.stepId=text workflow.index=2) ' +
   '{"name":"step.completed","type":"Workflow"}';
 
 // Makes `stream` a terminal or not, for one test.
@@ -169,7 +170,7 @@ describe('ConsoleSink', () => {
       const text = await written(new ConsoleSink(undefined, true, 'stdout', 'pretty'), [step]);
       expect(text).toBe(
         `${chalk.dim('2026-11-11T09:30:12.418Z')} ${chalk.blue('DEBUG')} ${chalk.dim('app   ')} The step completed ` +
-          chalk.cyan('(component=greet session.id=s1 workflow.id=greet workflow.stepId=text)') +
+          chalk.cyan('(component=greet session.id=s1 workflow.id=greet workflow.stepId=text workflow.index=2)') +
           ` ${chalk.dim('{"name":"step.completed","type":"Workflow"}')}\n`,
       );
       expect(stripVTControlCharacters(text)).toBe(`${PLAIN_STEP}\n`);

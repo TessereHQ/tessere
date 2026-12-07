@@ -27,7 +27,7 @@ Every record is one JSON object: `timestamp`, `level`, `stream`, `message` and `
 }
 ```
 
-`component` names the block that reported the record. `session` ties it to the request it belongs to, by its `id`, and `workflow` to the workflow (`id`) and the step (`stepId`) that was running. A field is left out where it doesn't apply: this record has no `workflow`, because the listener reports a request after its workflow has finished.
+`component` names the block that reported the record. `session` ties it to the request it belongs to, by its `id`, and `workflow` to the workflow (`id`) and the step (`stepId`) that was running, and in a collection step's run for an item, to the item's position (`index`). A field is left out where it doesn't apply: this record has no `workflow`, because the listener reports a request after its workflow has finished.
 
 Tessere gives a session only its `id`. To find a request's records by values of your own, such as the id the request came in with, give the listener a `Session` block. What it takes from the request is in every record of that request, beside the session's `id`, and nothing else of the request reaches the log:
 

@@ -12,11 +12,17 @@ import type {
   SourceLocation,
   TelemetryAttributes,
 } from '@tessere/core';
-import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
+import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY, ScopeKey } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
-import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome, StepStart } from './Context';
+import type { IStep, IStepRunner, StepContext, StepItem, StepOutcome, StepsOutcome, StepStart } from './Context';
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
+
+// The item of the collection step's run that the code running now is in, as
+// its points show it: masked by the collection's `Item`, so that the points
+// of the steps the run runs, at any depth, show it as the run's own do. Set
+// only while the workflow is debugged.
+const SHOWN_ITEM = new ScopeKey<{ item: unknown; index: number }>('workflow.item');
 
 /** The events a workflow emits, for itself and for each of its steps (WF-041). */
 export type WorkflowEvent =
@@ -136,11 +142,15 @@ export class StepFailure extends Error {
   /**
    * @param values The values of the steps that ran before it, in the list of
    *   steps that held it, outermost last. Undefined until that list knows.
+   * @param item The collection step whose run for an item it failed in, the
+   *   innermost, and the item's index, which that step's `step.failed`
+   *   gives. Undefined outside such a run.
    */
   constructor(
     readonly step: string,
     readonly error: unknown,
     readonly values?: Readonly<Record<string, unknown>>,
+    readonly item?: { readonly step: string; readonly index: number },
   ) {
     super(`The step '${step}' failed`, { cause: error });
   }
@@ -222,9 +232,11 @@ export class StepRunner implements IStepRunner {
           await this.debug.point({ name: 'failure', source: step.getSource?.(), values: this.shown(context), error });
         }
         const duration = since(start);
+        // A collection step's failure says which item's run failed.
+        const item = thrown instanceof StepFailure && thrown.item?.step === id ? { index: thrown.item.index } : {};
         span.fail(error);
         span.run(() => {
-          this.events.emit('step.failed', () => ({ error: errorData(error), duration }));
+          this.events.emit('step.failed', () => ({ error: errorData(error), duration, ...item }));
         });
         span.end();
         throw thrown instanceof StepFailure ? thrown : new StepFailure(id, thrown);
@@ -286,10 +298,60 @@ export class StepRunner implements IStepRunner {
     });
   }
 
+  runItem(step: IStep, context: StepContext, owner: string, item: StepItem): Promise<StepOutcome> {
+    return inScope(this.context, { stepId: owner, index: item.index }, undefined, () =>
+      this.showing(item, async (): Promise<StepOutcome> => {
+        // While telemetry is off, nothing is built for it (OBS-006).
+        const span = this.telemetry.enabled
+          ? this.telemetry.startSpan(`step ${owner} item`, {
+              attributes: {
+                'tessere.step.id': owner,
+                'tessere.step.index': item.index,
+                'tessere.workflow.id': this.context.scope().workflowId,
+                ...sourceAttributes(step.getSource?.()),
+              },
+            })
+          : NOOP_SPAN;
+        let outcome: StepOutcome;
+        try {
+          outcome = await span.run(() => this.runPart(step, context, owner));
+        } catch (thrown) {
+          // runPart gives every failure as the owner's.
+          const failure = thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
+          span.fail(failure.error);
+          span.end();
+          throw new StepFailure(failure.step, failure.error, failure.values, { step: owner, index: item.index });
+        }
+        span.end();
+        return outcome;
+      }),
+    );
+  }
+
+  /**
+   * Runs `fn` with the item of a collection step's run as the points of the
+   * steps it runs show it, masked by `item.schema`. While the workflow is not
+   * debugged, nothing is built for it.
+   */
+  showing<T>(item: StepItem, fn: () => T): T {
+    if (!this.debug.enabled) {
+      return fn();
+    }
+    return this.context.withValue(
+      SHOWN_ITEM,
+      { item: this.values.item(item.schema, item.item), index: item.index },
+      fn,
+    );
+  }
+
   // What a step's points expose: the parameters, and the state as the step's
-  // expressions read it, masked where the schemas say (WF-024).
+  // expressions read it, masked where the schemas say (WF-024), and in a run
+  // of a collection step, the item and its index.
   private shown(context: StepContext): Record<string, unknown> {
-    return { params: this.values.params(context.params), state: this.values.state(context.state) };
+    const shown = { params: this.values.params(context.params), state: this.values.state(context.state) };
+    // Only as `showing` masked it: a workflow that a run runs reads no item.
+    const item = Object.hasOwn(context, 'item') ? this.context.get(SHOWN_ITEM) : undefined;
+    return item === undefined ? shown : { ...shown, item: item.item, index: item.index };
   }
 
   // What a step's span says about it: its id and type, what it chose before

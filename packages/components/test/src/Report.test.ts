@@ -47,6 +47,10 @@ describe('summarize and passed', () => {
 describe('logLine', () => {
   it('gives the level, the event, the message, the workflow and step, and the data', () => {
     expect(logLine(record)).toBe('debug step.completed       The step completed [cost.price] {"output":6.5}');
+    // In the run of a collection step for an item.
+    expect(logLine({ ...record, workflow: { id: 'cost', stepId: 'prices', index: 2 } })).toBe(
+      'debug step.completed       The step completed [cost.prices[2]] {"output":6.5}',
+    );
     const { event: _event, workflow: _workflow, ...bare } = record;
     expect(logLine(bare)).toBe('debug                      The step completed');
   });

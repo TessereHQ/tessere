@@ -292,6 +292,7 @@ This section defines how expressions are delimited, where they may appear and ho
   | A listener's handlers, calls and responders         | For each request                | `config`, `request`, `session`, `workflow`, `agent`, `vars` |
   | An agent's `prompt`, `messages` and tools' `params` | For each run                    | `config`, `params`                                          |
   | A workflow's `Steps` and `Result`                   | For each step, and at the end   | `config`, `params`, `state`                                 |
+  | The step of a `CollectionStep`, at any depth        | For each item                   | `config`, `params`, `state`, `item`, `index`                |
   | The `Logger`'s `layout`                             | For each record                 | `config`, `log`, `session`, `workflow`, `vars`              |
 
   `workflow` is the result of the workflow a handler called, `agent` of the agent, and `vars` what handlers stored.

@@ -35,8 +35,18 @@ import { assertSchema, ParamsChecker } from './Params';
 import type { WorkflowParams } from './Params';
 import { errorData, inScope, since, sourceAttributes, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
+import { CollectionStep } from './Step/CollectionStep';
 
-export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome, StepStart } from './Context';
+export type {
+  IStep,
+  IStepRunner,
+  StepContext,
+  StepItem,
+  StepOutcome,
+  StepResultSpec,
+  StepsOutcome,
+  StepStart,
+} from './Context';
 export { DebugValues } from './Debug';
 export { sourceAttributes, StepConditionError, StepResultError, StepRunner } from './Runner';
 export type { WorkflowEvent } from './Runner';
@@ -48,6 +58,8 @@ export type { AssertStepEvent, AssertStepOptions } from './Step/AssertStep';
 export type { StepOptions } from './Step/AbstractStep';
 export { BundleStep } from './Step/BundleStep';
 export type { BundleStepOptions } from './Step/BundleStep';
+export { CollectionStep, CollectionStepError } from './Step/CollectionStep';
+export type { CollectionStepOptions } from './Step/CollectionStep';
 export { ConnectorStep } from './Step/ConnectorStep';
 export type { ConnectorStepOptions } from './Step/ConnectorStep';
 export { DataStep } from './Step/DataStep';
@@ -251,12 +263,13 @@ export class Workflow implements IWorkflow {
     }
 
     // A workflow that a step runs has steps of its own: the caller's step is
-    // not one of them, so its records name none until one of its own runs.
+    // not one of them, so its records name none until one of its own runs,
+    // nor the item of a collection step's run that calls it.
     // The run has a span, in which its events are emitted and its steps run
     // (OBS-003), and a debug frame, in which its steps report their points
     // (DBG-011).
     const frame = { name: debugName('Workflow', this.id), source: this.source };
-    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, () =>
+    return inScope(this.context, { workflowId: this.id, stepId: undefined, index: undefined }, this.logLevel, () =>
       this.debug.frame(frame, () => this.runChecked(params, config)),
     );
   }
@@ -346,7 +359,13 @@ export class Workflow implements IWorkflow {
    * condition, its events and the check of its `Result`, in the workflow's
    * scope. Its parameters are checked as the workflow's are. A test reads it.
    *
+   * A step inside a collection step reads the item of a run, which `item`
+   * gives, checked against the collection's `Item`, else `null`, and its
+   * index, else 0, as the run does.
+   *
    * @param state The values of the steps before it, by their ids.
+   * @param item The item and its index, for a step inside a collection step.
+   *   Undefined, or either left out, for none.
    * @throws Error if the workflow has no step with that id.
    */
   async runStep(
@@ -354,23 +373,33 @@ export class Workflow implements IWorkflow {
     request: WorkflowRequest | undefined,
     state: Readonly<Record<string, unknown>>,
     config: Config,
+    item: { item?: unknown; index?: number | undefined } = {},
   ): Promise<StepRun> {
     // A step without an id, such as the step of a switch's case, is run by
     // running the step that holds it.
-    const step = id === '' ? undefined : [...allSteps(this.steps)].find((each) => each.getId() === id);
-    if (step === undefined) {
+    const found = id === '' ? undefined : findStep(this.steps, id);
+    if (found === undefined) {
       throw new Error(`The workflow '${this.id}' has no step '${id}'`);
     }
+    const { step, collection } = found;
     let params: WorkflowRequest;
+    let run: { item: unknown; index: number } | undefined;
     try {
       params = await this.params.check(request, config);
+      run = this.itemFor(id, collection, item);
     } catch (error) {
       return error instanceof WorkflowParamsError ? { kind: 'rejected', error } : { kind: 'failed', error };
     }
-    return inScope(this.context, { workflowId: this.id, stepId: undefined }, this.logLevel, async () => {
+    const scope = { workflowId: this.id, stepId: undefined, index: run?.index };
+    return inScope(this.context, scope, this.logLevel, async () => {
       let outcome: StepOutcome;
       try {
-        outcome = await this.runner.runStep(step, { config, params, state });
+        outcome =
+          run === undefined
+            ? await this.runner.runStep(step, { config, params, state })
+            : await this.runner.showing({ ...run, schema: collection?.getItem() }, () =>
+                this.runner.runStep(step, { config, params, state, ...run }),
+              );
       } catch (thrown) {
         return { kind: 'failed', error: thrown instanceof StepFailure ? thrown.error : thrown };
       }
@@ -391,6 +420,25 @@ export class Workflow implements IWorkflow {
         }
       }
     });
+  }
+
+  // The item and the index that a step of the workflow reads: those given,
+  // the item checked against Item, for a step inside a collection step, and
+  // none for a step outside one.
+  private itemFor(
+    id: string,
+    collection: CollectionStep | undefined,
+    given: { item?: unknown; index?: number | undefined },
+  ): { item: unknown; index: number } | undefined {
+    if (collection === undefined) {
+      if (given.item !== undefined || given.index !== undefined) {
+        throw new Error(
+          `The step '${id}' of workflow '${this.id}' is not inside a CollectionStep, so it reads no item or index`,
+        );
+      }
+      return undefined;
+    }
+    return { item: given.item === undefined ? null : collection.checkItem(given.item), index: given.index ?? 0 };
   }
 
   // Runs the steps in order, through the runner, which stores each step's
@@ -456,4 +504,24 @@ function* allSteps(steps: readonly IStep[]): Generator<IStep> {
     yield step;
     yield* allSteps(step.getSteps?.() ?? []);
   }
+}
+
+// A step by its id, at any depth, with the innermost collection step it is
+// inside, if any, whose item it reads.
+function findStep(
+  steps: readonly IStep[],
+  id: string,
+  collection?: CollectionStep,
+): { step: IStep; collection: CollectionStep | undefined } | undefined {
+  for (const step of steps) {
+    if (step.getId() === id) {
+      return { step, collection };
+    }
+    const inside = step instanceof CollectionStep ? step : collection;
+    const found = findStep(step.getSteps?.() ?? [], id, inside);
+    if (found !== undefined) {
+      return found;
+    }
+  }
+  return undefined;
 }

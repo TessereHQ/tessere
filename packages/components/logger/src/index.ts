@@ -135,9 +135,14 @@ function contextFields(context: IExecutionContext): ContextFields {
   if (session !== undefined) {
     fields.session = session;
   }
-  const { workflowId, stepId } = context.scope();
+  const { workflowId, stepId, index } = context.scope();
   if (workflowId !== undefined) {
-    fields.workflow = stepId === undefined ? { id: workflowId } : { id: workflowId, stepId };
+    // What does not apply is left out, rather than written as undefined.
+    fields.workflow = {
+      id: workflowId,
+      ...(stepId === undefined ? {} : { stepId }),
+      ...(index === undefined ? {} : { index }),
+    };
   }
   const trace = context.trace();
   if (trace !== undefined) {

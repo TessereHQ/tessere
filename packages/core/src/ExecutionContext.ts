@@ -17,6 +17,13 @@ export type ExecutionScope = {
    * one of its own steps runs.
    */
   stepId?: string | undefined;
+  /**
+   * The position, from 0, of the item that a collection step's run is for,
+   * in the code that run runs; with `stepId`, the collection's. Undefined
+   * outside such a run, and in a workflow that it runs, which has a scope of
+   * its own.
+   */
+  index?: number | undefined;
 };
 
 /**

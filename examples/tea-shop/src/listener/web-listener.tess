@@ -64,3 +64,19 @@ HttpListener(shop)
             Responder(placed)
               statusCode = 201
               body = {{ workflow }}
+
+    // Orders stock of several products from the supplier, two at a time.
+    Route(restock)
+      method = "POST"
+      path = "/restock"
+
+      Handlers
+        Handler
+          Workflow(@restock)
+            params
+              items = {{ request.body?.items }}
+
+          Responders
+            Responder(ordered)
+              statusCode = 201
+              body = {{ workflow }}

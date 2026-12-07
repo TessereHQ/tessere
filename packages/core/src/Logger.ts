@@ -84,8 +84,11 @@ export type LogRecord = {
    * attributes its listener's session mapping gave, if any.
    */
   session?: Session;
-  /** The workflow the record belongs to, and the step that was running. */
-  workflow?: { id: string; stepId?: string };
+  /**
+   * The workflow the record belongs to, the step that was running, and the
+   * position of the item a collection step's run was for, if it was in one.
+   */
+  workflow?: { id: string; stepId?: string; index?: number };
   /**
    * The trace of the code that wrote the record, and the span that was
    * current in it, if one was (LOG-034).

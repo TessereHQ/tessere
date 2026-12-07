@@ -214,6 +214,10 @@ describe('Logger', () => {
         sessions.within({ stepId: 'a' }, () => {
           logger.info('in a step');
         });
+        // The run of a collection step for an item.
+        sessions.within({ stepId: 'b', index: 0 }, () => {
+          logger.info('in a run');
+        });
       });
     });
     sessions.start('s2', {}, () => {
@@ -228,13 +232,17 @@ describe('Logger', () => {
         { id: 's1', tenant: 'acme' },
         { id: 'w', stepId: 'a' },
       ],
+      [
+        { id: 's1', tenant: 'acme' },
+        { id: 'w', stepId: 'b', index: 0 },
+      ],
       [{ id: 's2' }, undefined],
       [undefined, undefined],
     ]);
     // What does not apply is left out, rather than written as undefined.
     expect(Object.keys(records[0]?.workflow ?? {})).toEqual(['id']);
-    expect(Object.keys(records[2]?.session ?? {})).toEqual(['id']);
-    expect(Object.keys(records[3] ?? {})).toEqual(['timestamp', 'level', 'stream', 'message']);
+    expect(Object.keys(records[3]?.session ?? {})).toEqual(['id']);
+    expect(Object.keys(records[4] ?? {})).toEqual(['timestamp', 'level', 'stream', 'message']);
   });
 
   it('records the trace and span of the code that logged, if one is current (LOG-034)', async () => {

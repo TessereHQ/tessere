@@ -15,6 +15,30 @@ export type StepContext = ExpressionContext & {
   params: WorkflowRequest;
   /** The values of the steps that have run so far, by step id. */
   state: Readonly<Record<string, unknown>>;
+  /**
+   * In a run of a collection step, at any depth, the item it is for. Not
+   * given outside one.
+   */
+  item?: unknown;
+  /** In a run of a collection step, the item's position in the list, from 0. */
+  index?: number;
+};
+
+/**
+ * The item that a run of a collection step is for (`IStepRunner.runItem`):
+ * its position, which the run's scope and span carry, and what its debug
+ * points show of it.
+ */
+export type StepItem = {
+  /** Its position in the list, from 0. */
+  index: number;
+  /** The item, as the run's context gives it. */
+  item: unknown;
+  /**
+   * The collection's `Item`, by which the points mask what it marks
+   * `sensitive` (WF-024). Undefined to show the item as it is.
+   */
+  schema?: Schema | undefined;
 };
 
 /**
@@ -117,6 +141,18 @@ export interface IStepRunner {
    * @throws The step's error, wrapped as the failure of `owner`.
    */
   runPart(step: IStep, context: StepContext, owner: string): Promise<StepOutcome>;
+  /**
+   * Runs a step for one item of the step that holds it, as a collection step
+   * does, which gives `context` the item and its index: as `runPart` does,
+   * and besides, in the scope of `owner` with the item's index (EXC-005), in
+   * a span of its own beneath `owner`'s, with the item shown at the points
+   * of every step the run runs (DBG-011).
+   *
+   * @param owner The id of the step that holds it, which its errors name.
+   * @throws The step's error, wrapped as the failure of `owner` for the
+   *   item, whose index `owner`'s `step.failed` gives.
+   */
+  runItem(step: IStep, context: StepContext, owner: string, item: StepItem): Promise<StepOutcome>;
 }
 
 /**

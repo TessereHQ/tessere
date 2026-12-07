@@ -92,7 +92,7 @@ describe('toTelemetry', () => {
         },
         component: 'api',
         session: { id: '7f3c', tenant: 'acme' },
-        workflow: { id: 'orders', stepId: 'lookup' },
+        workflow: { id: 'orders', stepId: 'lookup', index: 2 },
         trace: { id: '4bf92f3577b34da6a3ce929d0e0e4736', spanId: '00f067aa0ba902b7', sampled: true },
       }),
     ).toEqual({
@@ -108,6 +108,7 @@ describe('toTelemetry', () => {
         'tessere.session.id': '7f3c',
         'tessere.workflow.id': 'orders',
         'tessere.step.id': 'lookup',
+        'tessere.step.index': 2,
         // As JSON writes it, which the other sinks show.
         'tessere.event.data': { route: 'get-order', at: '2026-11-29T09:30:12.000Z' },
       },

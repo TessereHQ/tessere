@@ -1,6 +1,6 @@
 # Tea shop example
 
-A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`, a `condition` that skips a step, and a step's `Result`, which checks what it stores. The [Reference](../../docs/reference.md#bundlestep) describes each step.
+A small tea shop that shows how workflow steps fit together: `BundleStep`, run one after another and all at once, `CollectionStep`, which runs a step for each item of a list, `WorkflowStep`, `DelayStep`, `HaltStep` and `DataStep`, a `condition` that skips a step, and a step's `Result`, which checks what it stores. The [Reference](../../docs/reference.md#bundlestep) describes each step.
 
 The service needs nothing else to run, because it brings its own other systems. Its script is split into files, laid out as a project:
 
@@ -21,7 +21,7 @@ tea-shop/
 The script runs two HTTP listeners:
 
 - **`shop`**, on `PORT` (8080), is what clients call.
-- **`systems`**, on `PORT` + 1 (8081), stands in for the shop's other systems: a customer database, an order history, a loyalty programme and a payment provider.
+- **`systems`**, on `PORT` + 1 (8081), stands in for the shop's other systems: a customer database, an order history, a loyalty programme, a payment provider and a supplier.
 
 The shop's workflows reach the stand-ins only through the `backend` connector, over HTTP, as they would reach real ones: pointing its `baseUrl` at the real systems would change nothing else. Each stand-in waits before it answers, as long as [src/data/shop.yaml](src/data/shop.yaml) says, with a `DelayStep`, so that running calls at once makes a difference you can time. You can call them directly too:
 
@@ -129,6 +129,31 @@ curl -X POST localhost:8080/checkout -H 'content-type: application/json' \
 # 422 {"error":"unknown-item","skus":["mug"]}
 ```
 
+## 4. Restock
+
+```bash
+curl -w ' %{time_total}s\n' -X POST localhost:8080/restock -H 'content-type: application/json' \
+  -d '{"items":[{"sku":"tea","quantity":12},{"sku":"mug","quantity":4},{"sku":"pot","quantity":2},{"sku":"cups","quantity":6}]}'
+# 201 {"orders":[{"sku":"tea","quantity":12,"orderId":"po-tea-12"},{"sku":"pot","quantity":2,"orderId":"po-pot-2"},
+#      {"sku":"cups","quantity":6,"orderId":"po-cups-6"}],"unknown":["mug"]} 0.41s
+```
+
+The `restock` workflow orders stock from the supplier, which takes an order for one product at a time. Its `CollectionStep(orders)` runs one step for each item of `params.items`, and stores the list of what the runs gave as `state.orders`, in the order of the items, whichever run ended first:
+
+- **`concurrency = 2`** lets two orders be in flight at once. The supplier takes 200 ms to answer, so the three orders take about 400 ms: the third starts as soon as one of the first two is answered. One at a time, the default, they take about 600 ms, and three at a time about 200 ms. A limit keeps a long list from sending the supplier every order at once.
+- **The step it runs** has no id, since its values are the collection's. Here it is a `BundleStep`, which runs two steps for each item, `order` and `ordered`, and whose `resolver` gives the item's value. Each run reads the item as `item`, and its position in the list, from 0, as `index`. Only the step inside the collection reads them.
+- **`Item: @restock-item`** is the schema of each item, which the workflow's `Params` shares. The list is checked against it before any order is placed, and `tessere validate` checks what the steps read of `item`.
+- **A skipped item gives `null`.** The bundle's `condition` skips an item the shop doesn't sell, such as `mug`, and `null` takes its place in `state.orders`. The positions in `state.orders` are those of `params.items`, so the result's `resolver` finds the skipped items by their position.
+
+The records of each run have its position as `workflow.index`, beside the step that wrote them. The runs overlap, so their records can come in any order:
+
+```text
+… INFO  app    Ordered 12 of Earl Grey, item 1 of 4 (component=ordered session.id=cbff… workflow.id=restock workflow.stepId=ordered workflow.index=0) {"name":"outcome.logged","type":"LogStep"}
+… INFO  app    Ordered 2 of Teapot, item 3 of 4 (component=ordered session.id=cbff… workflow.id=restock workflow.stepId=ordered workflow.index=2) {"name":"outcome.logged","type":"LogStep"}
+```
+
+[restock.test.tess](src/workflow/web/restock.test.tess) tests the workflow with a mock in place of the supplier, and the step `order` on its own, with the `item` and the `index` that a run would give it.
+
 ## Things to try
 
 - Give a step inside `basket` the id of a step outside it, such as `total`. `tessere validate` reports `DSL_DUPLICATE_ID`: the steps of a workflow share one `state`, so their ids must differ at any depth.
@@ -136,3 +161,5 @@ curl -X POST localhost:8080/checkout -H 'content-type: application/json' \
 - Make `backend-pay`, in [src/workflow/backend/backend-pay.tess](src/workflow/backend/backend-pay.tess), answer `status: "failed"`. The checkout fails at `payment`, whose `Result` doesn't allow that status, with `WORKFLOW_STEP_INVALID_RESULT` in the app log, and the shop answers 500.
 - Give `backoff`'s condition `{{ state.payment.data }}` in place of the comparison. The checkout then fails with `WORKFLOW_INVALID_CONDITION`: a condition must give `true` or `false`.
 - Set `LOG_LEVEL=debug` to see each step start and end, or be skipped, in the app log, with the steps inside the bundles named by their own ids.
+- Change `restock`'s `concurrency` to `1` or `3`, and time `/restock` again.
+- Write `item.skuu` in place of `item.sku` in `restock`. `tessere validate` reports `DSL_UNKNOWN_PROPERTY`, since `Item` says what an item holds. Give the `CollectionStep` itself a `condition` that reads `index`, and it reports `DSL_UNKNOWN_NAME`: only the step inside the collection reads `item` and `index`.

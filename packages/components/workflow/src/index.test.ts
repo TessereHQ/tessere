@@ -19,14 +19,25 @@ import {
   PROGRESS,
   RecordingDebugger,
   RecordingTelemetry,
+  SENSITIVE_MASK,
   WorkflowParamsError,
 } from '@tessere/core';
 import type { Schema } from '@tessere/core';
-import type { IStep, IStepRunner, ParamsRule, StepContext, StepOutcome, WorkflowResultSpec } from '.';
+import type {
+  CollectionStepOptions,
+  IStep,
+  IStepRunner,
+  ParamsRule,
+  StepContext,
+  StepOutcome,
+  WorkflowResultSpec,
+} from '.';
 import {
   AssertStep,
   AssertStepError,
   BundleStep,
+  CollectionStep,
+  CollectionStepError,
   ConnectorStep,
   DataStep,
   DelayStep,
@@ -97,6 +108,7 @@ type Context = {
   sessionId?: string | undefined;
   workflowId?: string;
   stepId?: string | undefined;
+  index?: number | undefined;
   logLevel?: LogLevel | undefined;
 };
 
@@ -2853,5 +2865,524 @@ describe('SwitchStep', () => {
     const step = gives(1);
     expect(new SwitchCase('a', step).getStep()).toBe(step);
     expect(step.getId()).toBe('');
+  });
+});
+
+describe('CollectionStep', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  // The id of a step written without one: its values are the collection's.
+  const none = undefined as unknown as string;
+  // The step a collection runs for each item, which gives what `read` gives.
+  const each = (
+    read: (context: ExpressionContext) => unknown,
+    options: { condition?: IResolver; result?: Schema; source?: ReturnType<typeof at> } = {},
+  ) =>
+    new DataStep(
+      none,
+      { resolve: (context) => Promise.resolve(read(context)) },
+      {
+        condition: options.condition,
+        result: options.result === undefined ? undefined : { schema: options.result },
+        source: options.source,
+      },
+    );
+  const users = (list: unknown, step: IStep, options: CollectionStepOptions = {}) =>
+    new CollectionStep(
+      'users',
+      resolver(() => list),
+      [step],
+      options,
+    );
+  const all = new DataStep(
+    'after',
+    resolver(({ state }) => ({ ...(state as object) })),
+  );
+  // A promise that a test resolves when it chooses.
+  const gate = () => {
+    let open = (): void => undefined;
+    const promise = new Promise<void>((resolve) => {
+      open = resolve;
+    });
+    return { promise, open };
+  };
+  // Lets every run go as far as it can without a gate.
+  const settle = () => new Promise<void>((resolve) => setImmediate(resolve));
+
+  it('stores the values of its runs in the order of the list, each reading its item, its index and the state before it', async () => {
+    const ids = new DataStep(
+      'ids',
+      resolver(() => [7, 8, 9]),
+    );
+    const step = new CollectionStep(
+      'users',
+      resolver(({ state }) => (state as { ids: unknown }).ids),
+      [each(({ item, index, state }) => `${String(index)}:${String(item)}:${Object.keys(state as object).join()}`)],
+    );
+    await expect(workflow([ids, step, all]).run({}, {})).resolves.toEqual({
+      ids: [7, 8, 9],
+      users: ['0:7:ids', '1:8:ids', '2:9:ids'],
+    });
+    // An empty list runs nothing, and is the workflow's result.
+    const ran = jest.fn(() => 1);
+    await expect(workflow([users([], each(ran))]).run({}, {})).resolves.toEqual([]);
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it('runs at most concurrency items at once, each next one starting as a run ends, in the order of the list', async () => {
+    const started: number[] = [];
+    const gates = [0, 1, 2, 3, 4].map(gate);
+    const step = (concurrency: number) =>
+      users(
+        [10, 11, 12, 13, 14],
+        each(async ({ item, index }) => {
+          started.push(index as number);
+          await gates[index as number]?.promise;
+          return item;
+        }),
+        { concurrency },
+      );
+    const run = workflow([step(2)]).run({}, {});
+    await settle();
+    expect(started).toEqual([0, 1]);
+    gates[1]?.open();
+    await settle();
+    expect(started).toEqual([0, 1, 2]);
+    gates[2]?.open();
+    await settle();
+    expect(started).toEqual([0, 1, 2, 3]);
+    for (const each of gates) {
+      each.open();
+    }
+    // In the order of the list, whichever ended first.
+    await expect(run).resolves.toEqual([10, 11, 12, 13, 14]);
+
+    // One at a time by default.
+    started.length = 0;
+    const one = workflow([
+      users(
+        [1, 2],
+        each(({ index }) => started.push(index as number)),
+      ),
+    ]).run({}, {});
+    await expect(one).resolves.toEqual([1, 2]);
+    expect(started).toEqual([0, 1]);
+  });
+
+  it('gives null for a run whose step is skipped, and stores nothing when its step never stores a value', async () => {
+    const odd = each(({ item }) => item, { condition: resolver(({ item }) => (item as number) % 2 === 1) });
+    await expect(workflow([users([1, 2, 3], odd), all]).run({}, {})).resolves.toEqual({ users: [1, null, 3] });
+
+    const events = new Events(store);
+    const log = new LogStep(
+      none,
+      resolver(({ item }) => `User ${String(item)}`),
+      events,
+    );
+    const before = new DataStep(
+      'before',
+      resolver(() => 'kept'),
+    );
+    await expect(workflow([before, users([1, 2], log)], { events }).run({}, {})).resolves.toBe('kept');
+    expect(events.emitted.filter(({ name }) => name === 'outcome.logged').map(({ message }) => message)).toEqual([
+      'User 1',
+      'User 2',
+    ]);
+    // Skipped, it stores nothing either, else null.
+    const skipped = (step: IStep) => users([1], step, { condition: resolver(() => false) });
+    await expect(workflow([skipped(log), all]).run({}, {})).resolves.toEqual({});
+    await expect(workflow([skipped(each(() => 1)), all]).run({}, {})).resolves.toEqual({ users: null });
+  });
+
+  it('checks every item against Item, with its defaults applied, before any of them runs', async () => {
+    const ran = jest.fn(({ item }: ExpressionContext) => item);
+    const item = object({ id: { type: 'integer' }, name: { type: 'string', default: 'anon' } }, ['name']);
+    const step = (list: unknown) => users(list, each(ran), { item: { schema: item } });
+    await expect(workflow([step([{ id: 1 }, { id: 2, name: 'Bo' }])]).run({}, {})).resolves.toEqual([
+      { id: 1, name: 'anon' },
+      { id: 2, name: 'Bo' },
+    ]);
+    ran.mockClear();
+    const events = new Events(store);
+    const bad = workflow([step([{ id: 1 }, { id: 'two' }, 3])], { events }).run({}, {});
+    await expect(bad).rejects.toBeInstanceOf(CollectionStepError);
+    await expect(bad).rejects.toMatchObject({
+      code: 'WORKFLOW_INVALID_COLLECTION',
+      stepId: 'users',
+      problems: [{ path: '[1].id' }, { path: '[2]' }],
+    });
+    expect(ran).not.toHaveBeenCalled();
+    // No item's run failed it.
+    expect(events.emitted.find(({ name }) => name === 'step.failed')?.data).not.toHaveProperty('index');
+
+    for (const list of [{ id: 1 }, 'text', null]) {
+      await expect(workflow([users(list, each(ran))]).run({}, {})).rejects.toThrow(
+        "The collection of step 'users' is not valid: The collection must be a list",
+      );
+    }
+  });
+
+  it("checks each run's value against its step's Result, and the list against its own", async () => {
+    const step = (result: Schema, list: Schema) =>
+      users(
+        [1, 2],
+        each(({ item }) => item, { result }),
+        { result: { schema: list } },
+      );
+    await expect(
+      workflow([step({ type: 'integer' }, { type: 'array', items: { type: 'integer' } })]).run({}, {}),
+    ).resolves.toEqual([1, 2]);
+    const integers: Schema = { type: 'array', items: { type: 'integer' } };
+    for (const failing of [
+      step({ type: 'string' }, integers),
+      step({ type: 'integer' }, { ...integers, maxItems: 1 }),
+    ]) {
+      await expect(workflow([failing]).run({}, {})).rejects.toMatchObject({
+        code: 'WORKFLOW_STEP_INVALID_RESULT',
+        stepId: 'users',
+      });
+    }
+    // The workflow refuses its step's schema that is not valid when it is built.
+    expect(() =>
+      workflow([
+        users(
+          [],
+          each(() => 1, { result: { type: 'nope' } as unknown as Schema }),
+        ),
+      ]),
+    ).toThrow('The Result schema of a DataStep');
+  });
+
+  it('fails at once when a run fails, starts no item after it, and says which item in its step.failed', async () => {
+    const failure = new Error('no such user');
+    const started: number[] = [];
+    const first = gate();
+    const step = users(
+      [0, 1, 2, 3],
+      each(async ({ index }) => {
+        started.push(index as number);
+        if (index === 1) {
+          throw failure;
+        }
+        await first.promise;
+        return index;
+      }),
+      { concurrency: 2 },
+    );
+    const events = new Events(store);
+    await expect(workflow([step], { events }).run({}, {})).rejects.toBe(failure);
+    // The first item is still running, and no item starts after it ends.
+    expect(started).toEqual([0, 1]);
+    first.open();
+    await settle();
+    expect(started).toEqual([0, 1]);
+    expect(events.names()).toEqual(['workflow.started', 'step.started', 'step.failed', 'workflow.failed']);
+    const failed = events.emitted.find(({ name }) => name === 'step.failed');
+    expect(failed).toMatchObject({
+      data: { index: 1, error: { message: 'no such user' } },
+      context: { stepId: 'users' },
+    });
+    expect(failed?.context.index).toBeUndefined();
+    expect(events.emitted.at(-1)).toMatchObject({ data: { step: 'users' } });
+  });
+
+  it('ends the workflow with the first halt in the order of the list, once the runs in flight end, starting no item after it', async () => {
+    const started: number[] = [];
+    const gates = [0, 1, 2].map(gate);
+    const halt = new HaltStep(none, {
+      resolver: resolver(({ item }) => `stopped at ${String(item)}`),
+      condition: {
+        resolve: async ({ index }) => {
+          started.push(index as number);
+          await gates[index as number]?.promise;
+          return index === 1 || index === 2;
+        },
+      },
+    });
+    const later = jest.fn(() => 'later');
+    let ended = false;
+    const run = workflow([users([0, 1, 2, 3, 4], halt, { concurrency: 3 }), new DataStep('later', resolver(later))])
+      .run({}, {})
+      .finally(() => {
+        ended = true;
+      });
+    await settle();
+    expect(started).toEqual([0, 1, 2]);
+    gates[2]?.open();
+    await settle();
+    gates[1]?.open();
+    await settle();
+    // The first item is still running.
+    expect(ended).toBe(false);
+    gates[0]?.open();
+    await expect(run).resolves.toBe('stopped at 1');
+    expect(started).toEqual([0, 1, 2]);
+    expect(later).not.toHaveBeenCalled();
+  });
+
+  it('runs each item in the scope of the collection with its index, which what the run runs carries, and a workflow it runs does not', async () => {
+    const events = new Events(store);
+    const bundle = new BundleStep(
+      none,
+      [
+        new LogStep(
+          'note',
+          resolver(({ item }) => `User ${String(item)}`),
+          events,
+        ),
+      ],
+      resolver(({ item }) => item),
+    );
+    const inner = new Workflow('inner', store, events, {
+      steps: [new LogStep('inside', noted, events)],
+    });
+    const call = new WorkflowStep('call', inner);
+    await expect(
+      workflow(
+        [
+          users(['a', 'b'], bundle),
+          new CollectionStep(
+            'calls',
+            resolver(() => ['c']),
+            [
+              new BundleStep(
+                none,
+                [call],
+                resolver(() => 'called'),
+              ),
+            ],
+          ),
+        ],
+        { events },
+      ).run({}, {}),
+    ).resolves.toEqual(['called']);
+    const where = (name: string) =>
+      events.emitted
+        .filter((event) => event.name === name)
+        .map(({ context }) => [context.workflowId, context.stepId, context.index]);
+    expect(where('outcome.logged')).toEqual([
+      ['greet', 'note', 0],
+      ['greet', 'note', 1],
+      ['inner', 'inside', undefined],
+    ]);
+    expect(where('step.started')).toEqual([
+      ['greet', 'users', undefined],
+      ['greet', 'note', 0],
+      ['greet', 'note', 1],
+      ['greet', 'calls', undefined],
+      ['greet', 'call', 0],
+      ['inner', 'inside', undefined],
+    ]);
+  });
+
+  it("runs each item in a span of its own, beneath the collection's, with its index", async () => {
+    const telemetry = new RecordingTelemetry();
+    const failure = new Error('no such user');
+    const order = (step: IStep) =>
+      new Workflow('order', store, new Events(store), {
+        steps: [step],
+        telemetry: telemetry.handle('Workflow', 'order'),
+      });
+    await order(
+      users(
+        ['a', 'b'],
+        each(({ item }) => item, { source: at(14) }),
+      ),
+    ).run({}, {});
+    const [collection] = telemetry.named('step users');
+    if (collection === undefined) {
+      throw new Error('The collection has no span');
+    }
+    expect(
+      telemetry.childrenOf(collection).map(({ name, attributes }) => [name, attributes['tessere.step.index']]),
+    ).toEqual([
+      ['step users item', 0],
+      ['step users item', 1],
+    ]);
+    expect(telemetry.named('step users item')[0]?.attributes).toMatchObject({
+      'tessere.step.id': 'users',
+      'tessere.workflow.id': 'order',
+      'code.line.number': 14,
+    });
+
+    telemetry.spans.length = 0;
+    await expect(
+      order(
+        users(
+          ['a'],
+          each(() => {
+            throw failure;
+          }),
+        ),
+      ).run({}, {}),
+    ).rejects.toBe(failure);
+    expect(telemetry.named('step users item')[0]?.failure).toMatchObject({ message: 'no such user' });
+    expect(telemetry.named('step users')[0]?.failure).toMatchObject({ message: 'no such user' });
+  });
+
+  it('runs each item in a frame of its own, whose points show the item, masked by Item, and its index', async () => {
+    const recording = new RecordingDebugger();
+    const card = object({ card: { type: 'string', sensitive: true }, amount: { type: 'number' } });
+    const bundle = new BundleStep(
+      none,
+      [
+        new DataStep(
+          'charge',
+          resolver(({ item }) => (item as { amount: number }).amount),
+          { source: at(18) },
+        ),
+      ],
+      resolver(({ state }) => (state as { charge: number }).charge),
+      { source: at(16) },
+    );
+    const order = new Workflow('order', store, new Events(store), {
+      steps: [
+        new CollectionStep(
+          'charges',
+          resolver(() => [
+            { card: '4111', amount: 5 },
+            { card: '5500', amount: 7 },
+          ]),
+          [bundle],
+          { item: { schema: card }, source: at(12) },
+        ),
+      ],
+      debug: recording.handle('Workflow', 'order'),
+      source: at(10),
+    });
+    expect(await order.run({}, {})).toEqual([5, 7]);
+    expect(
+      recording.frames.map(({ name, source, parent, concurrent }) => [name, source, parent?.name, concurrent]),
+    ).toEqual([
+      ['Workflow(order)', at(10), undefined, false],
+      ['CollectionStep(charges) › Item 0', at(16), 'Workflow(order)', false],
+      ['BundleStep', at(16), 'CollectionStep(charges) › Item 0', false],
+      ['CollectionStep(charges) › Item 1', at(16), 'Workflow(order)', false],
+      ['BundleStep', at(16), 'CollectionStep(charges) › Item 1', false],
+    ]);
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'step CollectionStep(charges) › Item 0',
+      'step BundleStep',
+      'step CollectionStep(charges) › Item 1',
+      'step BundleStep',
+      'end Workflow(order)',
+    ]);
+    const [collection, first, charge] = recording.named('step');
+    expect(collection).toMatchObject({ source: at(12) });
+    expect(collection?.values).not.toHaveProperty('item');
+    expect(first).toMatchObject({ source: at(16), values: { item: { card: SENSITIVE_MASK, amount: 5 }, index: 0 } });
+    expect(charge).toMatchObject({ source: at(18), values: { item: { card: SENSITIVE_MASK, amount: 5 }, index: 0 } });
+
+    // Runs that overlap run on threads of their own.
+    const concurrent = new RecordingDebugger();
+    await new Workflow('order', store, new Events(store), {
+      steps: [
+        users(
+          [1, 2],
+          each(({ item }) => item),
+          { concurrency: 2 },
+        ),
+      ],
+      debug: concurrent.handle('Workflow', 'order'),
+    }).run({}, {});
+    const items = concurrent.frames.filter(({ name }) => name.startsWith('CollectionStep(users)'));
+    expect(items.map(({ name, concurrent }) => [name, concurrent])).toEqual([
+      ['CollectionStep(users) › Item 0', true],
+      ['CollectionStep(users) › Item 1', true],
+    ]);
+    expect(new Set(items.map(({ threadId }) => threadId)).size).toBe(2);
+    expect(concurrent.named('step').map(({ values }) => values.item)).toEqual([undefined, 1, 2]);
+  });
+
+  it('runs a step inside it alone with the item and index a test gives, the item checked against Item', async () => {
+    const label = new DataStep(
+      'label',
+      resolver(({ item, index }) => `${String(index)}:${JSON.stringify(item)}`),
+    );
+    const item = object({ id: { type: 'integer' }, role: { type: 'string', default: 'user' } }, ['role']);
+    const flow = workflow([
+      users(
+        [],
+        new BundleStep(
+          none,
+          [label],
+          resolver(() => null),
+        ),
+        { item: { schema: item } },
+      ),
+      new DataStep(
+        'after',
+        resolver(() => 1),
+      ),
+    ]);
+    await expect(flow.runStep('label', {}, {}, {}, { item: { id: 7 }, index: 3 })).resolves.toEqual({
+      kind: 'completed',
+      value: '3:{"id":7,"role":"user"}',
+    });
+    await expect(flow.runStep('label', {}, {}, {})).resolves.toEqual({ kind: 'completed', value: '0:null' });
+    await expect(flow.runStep('label', {}, {}, {}, { item: { id: 'x' } })).resolves.toMatchObject({
+      kind: 'failed',
+      error: {
+        code: 'WORKFLOW_INVALID_COLLECTION',
+        message: "The collection of step 'users' is not valid: id must be an integer",
+      },
+    });
+    await expect(flow.runStep('after', {}, {}, {}, { index: 1 })).resolves.toMatchObject({
+      kind: 'failed',
+      error: {
+        message: "The step 'after' of workflow 'greet' is not inside a CollectionStep, so it reads no item or index",
+      },
+    });
+  });
+
+  it('takes exactly one step, and a whole number of at least 1 as its concurrency', () => {
+    const list = resolver(() => []);
+    expect(() => new CollectionStep('users', list, [])).toThrow('A collection step runs exactly one step, not 0');
+    expect(() => new CollectionStep('users', list, [each(() => 1), each(() => 2)])).toThrow('exactly one step, not 2');
+    for (const concurrency of [0, 1.5, -1]) {
+      expect(
+        () =>
+          new CollectionStep(
+            'users',
+            list,
+            each(() => 1),
+            { concurrency },
+          ),
+      ).toThrow(`The concurrency of step 'users' must be a whole number of at least 1, not ${String(concurrency)}`);
+    }
+    const step = each(() => 1, { result: { type: 'integer' } });
+    const collection = new CollectionStep('users', list, step, { concurrency: 4 });
+    expect(collection.getSteps()).toEqual([step]);
+    expect(collection.getStep()).toBe(step);
+    expect(collection.getConcurrency()).toBe(4);
+    expect(collection.getItem()).toBeUndefined();
+    expect(collection.storesValue()).toBe(true);
+    expect(collection.getCalledResult()).toEqual({ type: 'array', items: { type: 'integer' } });
+    expect(
+      new CollectionStep(
+        'users',
+        list,
+        each(() => 1),
+      ).getCalledResult(),
+    ).toBeUndefined();
+    expect(step.getId()).toBe('');
+  });
+
+  it("leaves what its step's Result marks sensitive out of its step.completed", async () => {
+    const events = new Events(store);
+    await workflow(
+      [
+        users(
+          ['secret'],
+          each(({ item }) => item, { result: { type: 'string', sensitive: true } }),
+        ),
+      ],
+      {
+        events,
+      },
+    ).run({}, {});
+    const completed = events.emitted.find(({ name }) => name === 'step.completed');
+    expect(JSON.stringify(completed?.data)).not.toContain('secret');
   });
 });

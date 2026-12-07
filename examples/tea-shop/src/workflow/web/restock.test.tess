@@ -1,0 +1,57 @@
+// Tests of restock.tess. A mock answers in place of the supplier, from what
+// each order sends it.
+TestSuite
+  description = "Restocking"
+
+  Mocks
+    Connector(@backend)
+      Call
+        request
+          method = "POST"
+          path = "supplier/orders"
+        response = {{ ({ status: 201, data: { id: `po-${request.body.sku}-${request.body.quantity}`, sku: request.body.sku, quantity: request.body.quantity } }) }}
+
+  // The orders are in the order of the items. The shop doesn't sell mugs,
+  // so that item is skipped, and not ordered.
+  Test(orders-each-item)
+    Workflow(@restock)
+      params
+        items
+          - sku = "tea"
+            quantity = 12
+          - sku = "mug"
+            quantity = 4
+          - sku = "pot"
+            quantity = 2
+
+    Expect
+      result
+        orders
+          - sku = "tea"
+            quantity = 12
+            orderId = "po-tea-12"
+          - sku = "pot"
+            quantity = 2
+            orderId = "po-pot-2"
+        unknown
+          - "mug"
+
+  // One step inside the collection, on its own, given the item and the
+  // position that a run would give it.
+  Test(orders-one-item)
+    Workflow(@restock)
+      step = "order"
+      params
+        items
+          - sku = "cups"
+            quantity = 6
+      item
+        sku = "cups"
+        quantity = 6
+      index = 0
+
+    Expect
+      value
+        status = 201
+        data
+          id = "po-cups-6"

@@ -64,6 +64,7 @@ function pretty(
     ...Object.fromEntries(attributes),
     'workflow.id': workflow?.id,
     'workflow.stepId': workflow?.stepId,
+    'workflow.index': workflow?.index,
   })
     .flatMap(([name, value]) =>
       value === undefined ? [] : [`${name}=${typeof value === 'string' ? value : JSON.stringify(value)}`],

@@ -1,0 +1,69 @@
+// Scenario 4: the same step for each item of a list, a few at once.
+
+// An item to restock, which the parameters and the collection share.
+Schema(restock-item)
+  sku: string
+  quantity: integer
+    minimum = 1
+
+Workflow(restock)
+  description = "Orders stock from the supplier: one order for each product, two at a time."
+
+  Params
+    items: [@restock-item]
+      minItems = 1
+
+  Result
+    orders:
+      - sku: string
+        quantity: integer
+        orderId: string
+    // The items the shop doesn't sell, which it didn't order.
+    unknown: [string]
+
+    // A run that was skipped gives null in its place, so the positions in
+    // state.orders are those of params.items.
+    resolver = {{
+      return {
+        orders: state.orders.filter((order) => order !== null),
+        unknown: params.items.filter((_, position) => state.orders[position] === null).map(({ sku }) => sku)
+      }
+    }}
+
+  Steps
+    // Runs its step once for each item, and stores the list of what the
+    // runs gave as state.orders, in the order of the items, whichever run
+    // ended first.
+    CollectionStep(orders)
+      collection = {{ params.items }}
+      // At most two orders at once: the third starts as soon as one of the
+      // first two is answered. Without it, one at a time.
+      concurrency = 2
+      // What each item holds, so that `tessere validate` checks what the
+      // steps read of `item`.
+      Item: @restock-item
+
+      // The step it runs has no id: its values are the collection's. A
+      // bundle runs several steps for each item, and its resolver gives the
+      // item's value. Each run reads the item as `item`, and its position in
+      // the list, from 0, as `index`.
+      BundleStep
+        // An item the shop doesn't sell is skipped, and gives null.
+        condition = {{ config.shop.catalog[item.sku] !== undefined }}
+
+        Steps
+          ConnectorStep(order)
+            connector = @backend
+            options
+              method = "POST"
+              path = "supplier/orders"
+              body
+                sku = {{ item.sku }}
+                quantity = {{ item.quantity }}
+
+          // Its record has the item's position as workflow.index.
+          LogStep(ordered)
+            level = "info"
+            message = {{ `Ordered ${item.quantity} of ${config.shop.catalog[item.sku].name}, item ${index + 1} of ${params.items.length}` }}
+
+        resolver = {{ ({ sku: item.sku, quantity: item.quantity, orderId: state.order.data.id }) }}

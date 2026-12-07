@@ -155,6 +155,12 @@ types:
                 code: { type: string, x-tessere: { public: true } }
                 message: { type: string }
             duration: { type: number, description: Milliseconds, x-tessere: { public: true } }
+            index:
+              type: integer
+              description: >-
+                For a CollectionStep, the position in its list, from 0, of the item whose run failed. Absent when its
+                list or its items failed it.
+              x-tessere: { public: true }
     construct:
       args:
         [
@@ -452,6 +458,79 @@ types:
           additionalProperties: false
         construct:
           args: [$id, Step, { description, source: $source }]
+
+  # The For each of WF-010.
+  CollectionStep:
+    kind: step
+    export: CollectionStep
+    description: >-
+      Runs its step once for each item of a list, one at a time or several at once, and stores the list of the values
+      its runs gave, in the order of the list.
+    id: optional
+    schema:
+      type: object
+      # Inside the step, item has the shape its Item gives (DSL-122).
+      x-tessere: { schemas: { item: { child: Item } } }
+      properties:
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        condition: { $ref: '#/$defs/condition' }
+        Result:
+          description: >-
+            A schema of the list the step stores, checked once every item has run, with its defaults applied. The step's
+            own `Result` checks each value of the list.
+          x-tessere: { schema: true }
+        collection:
+          description: >-
+            The items to run the step for, a list, evaluated once the step's condition holds. Anything else fails the
+            step. An empty list runs nothing, and the step stores `[]`.
+          x-tessere: { expression: runtime }
+        # Fixed when the service starts, so that a reviewer sees it, and an
+        # environment can set the limit its systems take.
+        concurrency:
+          type: integer
+          minimum: 1
+          default: 1
+          description: >-
+            How many runs may be in flight at once: the first items start together, and each time a run ends, the next
+            item starts. 1, the default, runs the items one after another. It limits this step alone, not the calls a
+            target system gets from elsewhere.
+          x-tessere: { expression: instantiation }
+        Item:
+          description: >-
+            A schema of each item. The whole list is checked against it, with its defaults applied, before any item
+            runs, and what it marks `sensitive` is masked where an item is shown. Without it, `item` is read unchecked.
+          x-tessere: { schema: true }
+        # Written directly in the collection, without an id: its values are
+        # the collection's. It alone reads the item and its index.
+        Step:
+          type: array
+          minItems: 1
+          maxItems: 1
+          description: >-
+            The one step to run for each item, which reads it as `item`, and its position in the list, from 0, as
+            `index`. Several steps for each item go in a BundleStep.
+          items: { x-tessere: { component: { kind: step }, noId: true } }
+          x-tessere: { inline: true, scope: [item, index] }
+      required: [collection, Step]
+      additionalProperties: false
+    construct:
+      args:
+        [
+          $id,
+          collection,
+          Step,
+          {
+            description,
+            concurrency,
+            item: Item,
+            formats: $formats,
+            result: Result,
+            condition,
+            logLevel,
+            source: $source,
+          },
+        ]
 
   # Long waits that do not hold resources are for durable workflows (DUR-007).
   DelayStep:
