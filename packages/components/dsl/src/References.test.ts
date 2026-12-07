@@ -939,3 +939,103 @@ ${indent(blocks.join('\n'), 2)}`;
     ]);
   });
 });
+
+describe('blocks that match by values, and blocks that take no id', () => {
+  // Shaped as a switch: cases tried in order, each matching the values of
+  // its equals or its oneOf, and running one step, written without an id.
+  const switching: Manifest = {
+    types: {
+      Project: {
+        kind: 'project',
+        id: 'none',
+        schema: { type: 'object', properties: { Switches: list(ofType('Switch')) } },
+      },
+      Switch: {
+        kind: 'step',
+        id: 'required',
+        schema: {
+          type: 'object',
+          additionalProperties: false,
+          properties: {
+            value: { 'x-tessere': { expression: 'runtime' } },
+            Cases: { ...list(ofType('Case')), 'x-tessere': { matchesValues: ['equals', 'oneOf'] } },
+          },
+        },
+        types: {
+          Case: {
+            kind: 'case',
+            id: 'optional',
+            schema: {
+              type: 'object',
+              additionalProperties: false,
+              properties: {
+                // An expression here can't be judged.
+                equals: { 'x-tessere': { expression: 'runtime' } },
+                oneOf: { type: 'array' },
+                Step: {
+                  type: 'array',
+                  maxItems: 1,
+                  items: { 'x-tessere': { component: { kind: 'step' }, noId: true } },
+                  'x-tessere': { inline: true },
+                },
+              },
+            },
+          },
+        },
+      },
+      // A step type that needs an id wherever a collection doesn't refuse one.
+      Data: {
+        kind: 'step',
+        id: 'required',
+        schema: { type: 'object', additionalProperties: false, properties: { resolver: {} } },
+      },
+    },
+  };
+  const validator = new Validator([switching], engines, 'Project');
+  const run = (cases: string) =>
+    validator
+      .validate(
+        parse(`Project
+  Switches
+    Switch(pick)
+      value = {{ 1 }}
+      Cases
+${indent(cases, 8)}`),
+      )
+      .map(({ severity, code, message }) => `${severity} ${code}: ${message}`);
+
+  it('takes a block without an id where the collection refuses one, whatever its type says, and refuses one with an id', () => {
+    expect(run('Case(a)\n  equals = 1\n  Data\n    resolver = 1')).toEqual([]);
+    expect(run('Case(a)\n  equals = 1\n  Data(one)\n    resolver = 1')).toEqual([
+      "error DSL_ID_REQUIRED: Data takes no id in Case: its value isn't stored under an id of its own",
+    ]);
+  });
+
+  it('warns about a value that a block above takes first, about a block that is never reached, and about a value given twice', () => {
+    expect(
+      run(
+        [
+          'Case(premium)',
+          '  oneOf = ["gold", "platinum"]',
+          'Case',
+          '  oneOf = ["silver", "gold"]',
+          'Case(again)',
+          '  oneOf = ["silver", "platinum"]',
+          'Case(twice)',
+          '  oneOf = ["bronze", "bronze"]',
+        ].join('\n'),
+      ),
+    ).toEqual([
+      'warning DSL_NO_EFFECT: "gold" never matches this Case: Case(premium) above it takes it first',
+      'warning DSL_NO_EFFECT: Case(again) is never reached: Case(premium) and a Case above it between them take every value that Case(again) matches',
+      'warning DSL_NO_EFFECT: Case(twice) gives "bronze" twice',
+    ]);
+  });
+
+  it('tells values apart as === does, and judges no block whose values are not all literals', () => {
+    expect(run('Case(one)\n  equals = 1\nCase(text)\n  equals = "1"\nCase(none)\n  equals = null')).toEqual([]);
+    expect(run('Case(any)\n  equals = {{ 1 }}\nCase(one)\n  equals = 1\nCase(again)\n  equals = 1')).toEqual([
+      'warning DSL_NO_EFFECT: Case(again) is never reached: Case(one) above it takes every value that Case(again) matches',
+    ]);
+  });
+});

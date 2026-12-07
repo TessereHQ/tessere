@@ -27,7 +27,38 @@ export type StepContext = ExpressionContext & {
  * only what JSON can.
  */
 export type StepOutcome =
-  { kind: 'value'; value: unknown } | { kind: 'halt'; result: unknown } | { kind: 'none' } | { kind: 'skipped' };
+  | {
+      kind: 'value';
+      value: unknown;
+      /**
+       * `false` for the `null` of a step that ran nothing that gave a value,
+       * such as a switch whose case's step was skipped, or that no case
+       * matched: its `Result` does not check it, as it does not check a
+       * skipped step's.
+       */
+      checked?: false;
+    }
+  | { kind: 'halt'; result: unknown }
+  | { kind: 'none' }
+  | { kind: 'skipped' };
+
+/**
+ * What a step chose before it starts (`IStep.start`), once its condition
+ * holds, such as the case of a switch: what its `run` is given, and what the
+ * runner tells of it.
+ */
+export type StepStart = {
+  /** What the step chose, which its `run` is given back. */
+  choice?: unknown;
+  /**
+   * Public fields that the runner adds to the step's `step.started`, and to
+   * its span as `tessere.step.<name>`, such as the `case` a switch takes.
+   * Each is declared among the fields of the workflow's `step.started`.
+   */
+  fields?: Readonly<Record<string, string>>;
+  /** What the step's point exposes besides `params` and `state` (DBG-011). */
+  values?: Readonly<Record<string, unknown>>;
+};
 
 /**
  * What a list of steps did, run in order: one of them ended the workflow with
@@ -75,6 +106,17 @@ export interface IStepRunner {
    * @throws StateDuplicateError if a step's id is already in the state.
    */
   runSteps(steps: readonly IStep[], context: StepContext): Promise<StepsOutcome>;
+  /**
+   * Runs a step as a part of the step that holds it, such as the step of a
+   * switch's case, whose value is the switch's: with its condition, its log
+   * level, its points and the check of its `Result`, but in the scope of the
+   * step that holds it, without events or a span of its own, and without
+   * storing its value. A step whose condition does not hold gives `skipped`.
+   *
+   * @param owner The id of the step that holds it, which its errors name.
+   * @throws The step's error, wrapped as the failure of `owner`.
+   */
+  runPart(step: IStep, context: StepContext, owner: string): Promise<StepOutcome>;
 }
 
 /**
@@ -82,6 +124,11 @@ export interface IStepRunner {
  * one the standard workflow runs.
  */
 export interface IStep {
+  /**
+   * The step's id, under which its value is stored. Empty for a step written
+   * without one, such as the step of a switch's case, whose value is the
+   * switch's.
+   */
   getId(): string;
   getType(): string;
   /**
@@ -129,8 +176,16 @@ export interface IStep {
    */
   getSteps?(): readonly IStep[];
   /**
+   * Chooses what the step runs, once its condition holds and before it
+   * starts, so that its `step.started`, its span and its point can tell, as a
+   * switch chooses its case. Not implemented for a step that chooses nothing.
+   */
+  start?(context: StepContext): Promise<StepStart>;
+  /**
    * @param runner Runs the steps this step holds, if any. It is not part of
    *   `context`, which is what expressions read (DSL-092).
+   * @param start What `start` gave, for a step that implements it. Undefined
+   *   when the step is run without its runner.
    */
-  run(context: StepContext, runner: IStepRunner): Promise<StepOutcome>;
+  run(context: StepContext, runner: IStepRunner, start?: StepStart): Promise<StepOutcome>;
 }

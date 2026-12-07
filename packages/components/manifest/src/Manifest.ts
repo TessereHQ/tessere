@@ -133,6 +133,21 @@ export type SchemaOptions = {
    */
   id?: 'required';
   /**
+   * On a collection's `items`: no block written in the collection has an id,
+   * whatever its type's id rule, such as the step of a switch's case, whose
+   * value is the switch's and is stored under no id of its own.
+   */
+  noId?: boolean;
+  /**
+   * On a collection whose blocks are tried in order, the first that matches
+   * being used: the attributes of its blocks that say which values each
+   * matches, such as the `equals` and `oneOf` of a switch's cases. An
+   * attribute whose value is a list matches each of its items. The DSL warns
+   * about a value that a block above already takes, about a block all of
+   * whose values blocks above take, and about a value a block gives twice.
+   */
+  matchesValues?: string[];
+  /**
    * On a collection: the ids of the blocks it accepts must differ wherever
    * those blocks are inside it, in nested blocks and collections too, such as
    * the steps of a workflow, which share its state (WF-022). Blocks of other

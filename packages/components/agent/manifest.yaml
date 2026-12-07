@@ -293,7 +293,7 @@ types:
     kind: step
     export: AgentStep
     description: Runs an agent and stores its result.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -321,7 +321,7 @@ types:
     description: >-
       Asks a model once and stores its answer. Inside an agent's run, such as in a workflow that is one of its tools,
       it spends from the run's `tokenBudget`, and stops when the run does.
-    id: required
+    id: optional
     schema:
       type: object
       properties:

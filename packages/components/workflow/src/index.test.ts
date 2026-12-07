@@ -38,6 +38,8 @@ import {
   StateDuplicateError,
   StepConditionError,
   StepResultError,
+  SwitchCase,
+  SwitchStep,
   Workflow,
   WorkflowResultError,
   WorkflowStep,
@@ -2607,5 +2609,249 @@ describe('debug points (DBG-011)', () => {
     );
     await expect(order.run({}, {})).rejects.toThrow('no');
     expect(recording.points).toEqual([]);
+  });
+});
+
+describe('SwitchStep', () => {
+  const at = (line: number) => ({ file: 'index.tess', importChain: [], line, column: 3 });
+  // A case's step, which has no id: its value is the switch's.
+  const gives = (value: unknown, options: { condition?: IResolver; result?: Schema } = {}) =>
+    new DataStep(
+      undefined as unknown as string,
+      resolver(() => value),
+      {
+        condition: options.condition,
+        result: options.result === undefined ? undefined : { schema: options.result },
+      },
+    );
+  const all = new DataStep(
+    'after',
+    resolver(({ state }) => ({ ...(state as object) })),
+  );
+  // A switch on `params.tier`: premium for gold or platinum, silver by its
+  // position, and a default unless `fallback` is null.
+  const pricing = (fallback: SwitchCase | null = new SwitchCase(undefined, gives(10)), result?: Schema) =>
+    new SwitchStep(
+      'price',
+      resolver(({ config }) => (config as { tier?: unknown }).tier),
+      [
+        new SwitchCase('premium', [gives(30)], { oneOf: ['gold', 'platinum'] }),
+        new SwitchCase(undefined, [gives(20)], { equals: 'silver' }),
+      ],
+      { default: fallback ?? undefined, result: result === undefined ? undefined : { schema: result } },
+    );
+
+  it("stores the value of the first case that matches under its own id, and nothing of the case's step", async () => {
+    const run = (tier: unknown) => workflow([pricing(), all]).run({}, { tier });
+    await expect(run('platinum')).resolves.toEqual({ price: 30 });
+    await expect(run('silver')).resolves.toEqual({ price: 20 });
+    await expect(run('bronze')).resolves.toEqual({ price: 10 });
+  });
+
+  it('matches as === does, and undefined as null', async () => {
+    const step = new SwitchStep(
+      'kind',
+      resolver(({ config }) => (config as { value?: unknown }).value),
+      [
+        new SwitchCase('one', [gives('number')], { equals: 1 }),
+        new SwitchCase('text', [gives('text')], { equals: '1' }),
+        new SwitchCase('none', [gives('null')], { equals: null }),
+      ],
+      { default: new SwitchCase(undefined, [gives('other')]) },
+    );
+    const run = (value: unknown) => workflow([step]).run({}, value === undefined ? {} : { value });
+    await expect(run(1)).resolves.toBe('number');
+    await expect(run('1')).resolves.toBe('text');
+    await expect(run(null)).resolves.toBe('null');
+    await expect(run(undefined)).resolves.toBe('null');
+    await expect(run(true)).resolves.toBe('other');
+  });
+
+  it("stores null, unchecked by its Result, when nothing matches and it has no Default, and that is the workflow's result", async () => {
+    await expect(workflow([pricing(null, { type: 'integer' }), all]).run({}, { tier: 'none' })).resolves.toEqual({
+      price: null,
+    });
+    await expect(workflow([pricing(null, { type: 'integer' })]).run({}, { tier: 'none' })).resolves.toBeNull();
+    // A value a case's step gives is checked.
+    await expect(workflow([pricing(null, { type: 'string' })]).run({}, { tier: 'gold' })).rejects.toMatchObject({
+      code: 'WORKFLOW_STEP_INVALID_RESULT',
+      stepId: 'price',
+    });
+  });
+
+  it("stores null when the case's step is skipped or stores nothing", async () => {
+    const step = (inner: IStep) =>
+      new SwitchStep(
+        'pick',
+        resolver(() => 'a'),
+        [new SwitchCase(undefined, [inner], { equals: 'a' })],
+        { result: { schema: { type: 'integer' } } },
+      );
+    await expect(workflow([step(gives(1, { condition: resolver(() => false) })), all]).run({}, {})).resolves.toEqual({
+      pick: null,
+    });
+    const log = new LogStep(undefined as unknown as string, noted, new Events(store));
+    await expect(workflow([step(log), all]).run({}, {})).resolves.toEqual({ pick: null });
+  });
+
+  it("ends the workflow when the case's step halts", async () => {
+    const ran = jest.fn(() => 'ran');
+    const step = new SwitchStep(
+      'gate',
+      resolver(() => 'closed'),
+      [
+        new SwitchCase('closed', [new HaltStep(undefined as unknown as string, { resolver: resolver(() => 'shut') })], {
+          equals: 'closed',
+        }),
+      ],
+    );
+    await expect(workflow([step, new DataStep('later', resolver(ran))]).run({}, {})).resolves.toBe('shut');
+    expect(ran).not.toHaveBeenCalled();
+  });
+
+  it("fails as the switch when the case's step fails, or its value or its step's condition can't be told", async () => {
+    const failure = new Error('no such field');
+    const failing = new DataStep(
+      undefined as unknown as string,
+      resolver(() => {
+        throw failure;
+      }),
+    );
+    const events = new Events(store);
+    const run = workflow(
+      [
+        new SwitchStep(
+          'pick',
+          resolver(() => 'a'),
+          [new SwitchCase(undefined, [failing], { equals: 'a' })],
+        ),
+      ],
+      { events },
+    ).run({}, {});
+    await expect(run).rejects.toBe(failure);
+    expect(events.names()).toEqual(['workflow.started', 'step.started', 'step.failed', 'workflow.failed']);
+    expect(events.emitted.at(-1)).toMatchObject({ data: { step: 'pick' } });
+
+    // The value is evaluated before the switch starts, as a condition is.
+    const unknown = new Events(store);
+    const before = workflow(
+      [
+        new SwitchStep('pick', { resolve: () => Promise.reject(failure) }, [
+          new SwitchCase('a', [gives(1)], { equals: 1 }),
+        ]),
+      ],
+      { events: unknown },
+    ).run({}, {});
+    await expect(before).rejects.toBe(failure);
+    expect(unknown.names()).toEqual(['workflow.started', 'step.failed', 'workflow.failed']);
+
+    const condition = workflow([
+      new SwitchStep(
+        'pick',
+        resolver(() => 'a'),
+        [new SwitchCase(undefined, [gives(1, { condition: resolver(() => 'yes') })], { equals: 'a' })],
+      ),
+    ]).run({}, {});
+    await expect(condition).rejects.toThrow("The condition of step 'pick' must give true or false, not 'yes'");
+  });
+
+  it("says which case runs in its step.started, and runs the case's step in its own scope, without events of its own", async () => {
+    const events = new Events(store);
+    const log = new LogStep(undefined as unknown as string, noted, events, { logLevel: 'trace' });
+    const step = (value: unknown) =>
+      new SwitchStep(
+        'pick',
+        resolver(() => value),
+        [new SwitchCase('logged', [log], { equals: 'log' }), new SwitchCase(undefined, [gives(1)], { equals: 'one' })],
+        value === 'none' ? {} : { default: new SwitchCase(undefined, [gives(0)]) },
+      );
+    for (const value of ['log', 'one', 'other', 'none']) {
+      await workflow([step(value)], { events }).run({}, {});
+    }
+    const started = events.emitted.filter(({ name }) => name === 'step.started').map(({ data }) => data);
+    expect(started).toEqual([
+      { type: 'SwitchStep', case: 'logged' },
+      { type: 'SwitchStep', case: '1' },
+      { type: 'SwitchStep', case: 'default' },
+      { type: 'SwitchStep' },
+    ]);
+    // The log step's record has the switch's id, and its own log level.
+    expect(events.emitted.find(({ name }) => name === 'outcome.logged')?.context).toMatchObject({
+      stepId: 'pick',
+      logLevel: LogLevel.TRACE,
+    });
+    expect(
+      events.emitted.filter(({ name }) => name.startsWith('step.')).every(({ context }) => context.stepId === 'pick'),
+    ).toBe(true);
+  });
+
+  it("names the case in its span, and gives the case's steps as its own, whose schemas the workflow checks", async () => {
+    const telemetry = new RecordingTelemetry();
+    const order = new Workflow('order', store, new Events(store), {
+      steps: [pricing()],
+      telemetry: telemetry.handle('Workflow', 'order'),
+    });
+    await order.run({}, { tier: 'gold' });
+    expect(telemetry.named('step price')[0]?.attributes).toMatchObject({
+      'tessere.step.id': 'price',
+      'tessere.step.case': 'premium',
+    });
+    expect(telemetry.spans.map(({ name }) => name)).toEqual(['workflow order', 'step price']);
+
+    expect(pricing().getSteps()).toHaveLength(3);
+    expect(() =>
+      workflow([pricing(new SwitchCase(undefined, gives(0, { result: { type: 'nope' } as unknown as Schema })))]),
+    ).toThrow('The Result schema of a DataStep');
+  });
+
+  it('runs the step of the case it chose in a frame of its own, and shows the case at its point', async () => {
+    const recording = new RecordingDebugger();
+    const order = new Workflow('order', store, new Events(store), {
+      steps: [
+        new SwitchStep(
+          'price',
+          resolver(() => 'silver'),
+          [
+            new SwitchCase('premium', [gives(30)], { equals: 'gold', source: at(14) }),
+            new SwitchCase(
+              undefined,
+              [
+                new DataStep(
+                  undefined as unknown as string,
+                  resolver(() => 20),
+                  { source: at(18) },
+                ),
+              ],
+              { equals: 'silver', source: at(16) },
+            ),
+          ],
+          { source: at(12) },
+        ),
+      ],
+      debug: recording.handle('Workflow', 'order'),
+      source: at(10),
+    });
+    expect(await order.run({}, {})).toBe(20);
+    expect(recording.frames.map(({ name, source, parent }) => [name, source, parent?.name])).toEqual([
+      ['Workflow(order)', at(10), undefined],
+      ['SwitchStep(price) › Case 1', at(16), 'Workflow(order)'],
+    ]);
+    expect(recording.trace()).toEqual([
+      'start Workflow(order)',
+      'step Workflow(order)',
+      'step SwitchStep(price) › Case 1',
+      'end Workflow(order)',
+    ]);
+    expect(recording.named('step')[0]).toMatchObject({ source: at(12), values: { case: '1' } });
+    expect(recording.named('step')[1]).toMatchObject({ source: at(18) });
+  });
+
+  it('takes exactly one step, and equals or oneOf, not both', () => {
+    expect(() => new SwitchCase(undefined, [])).toThrow('A case of a switch runs exactly one step, not 0');
+    expect(() => new SwitchCase(undefined, [gives(1), gives(2)])).toThrow('exactly one step, not 2');
+    expect(() => new SwitchCase(undefined, [gives(1)], { equals: 1, oneOf: [2] })).toThrow('either equals or oneOf');
+    const step = gives(1);
+    expect(new SwitchCase('a', step).getStep()).toBe(step);
+    expect(step.getId()).toBe('');
   });
 });

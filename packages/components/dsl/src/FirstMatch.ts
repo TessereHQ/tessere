@@ -1,4 +1,5 @@
 import { type Node, NodeKind } from './Node';
+import type { SourceLocation } from './Node';
 import { plainValue } from './Values';
 
 /**
@@ -163,4 +164,91 @@ function messageOf(contender: Contender, blockers: readonly Blocker[], { attribu
     why = `and ${one ? 'has' : 'between them have'} every ${per} that ${label ?? 'this one'} has`;
   }
   return `${label ?? `This ${contender.block.name}`} is never reached: ${names} above it ${lacks}, ${why}`;
+}
+
+/** A value, or a block, that never decides which block matches, and why. */
+export type Shadowed = { location: SourceLocation | null; message: string };
+
+// A value a block matches, as its attribute gives it.
+type Matched = { key: string; shown: string; location: SourceLocation | null };
+
+/**
+ * What never decides anything among the blocks of a collection whose blocks
+ * are tried in order, each matching the values its attributes give
+ * (`x-tessere.matchesValues`), such as a switch's cases: a value a block gives
+ * twice; a value that a block above it already takes; and a block all of
+ * whose values blocks above it take, which is never reached. Values are told
+ * apart as JavaScript's `===` does, so `1` and `"1"` are two. A block whose
+ * values are not all written as literals may match anything, so it is not
+ * judged, and takes nothing from the blocks after it.
+ *
+ * @param attributes The attributes that say which values a block matches: a
+ *   value that is a list matches each of its items.
+ */
+export function shadowedValues(blocks: readonly Node[], attributes: readonly string[]): Shadowed[] {
+  const taken = new Map<string, Node>();
+  const shadowed: Shadowed[] = [];
+  for (const block of blocks) {
+    const given = block.kind === NodeKind.Instance ? matchedBy(block, attributes) : undefined;
+    if (given === undefined) {
+      continue;
+    }
+    const own = new Map<string, Matched>();
+    const hidden: (Matched & { by: Node })[] = [];
+    for (const value of given) {
+      if (own.has(value.key)) {
+        shadowed.push({ location: value.location, message: `${blockLabel(block)} gives ${value.shown} twice` });
+        continue;
+      }
+      own.set(value.key, value);
+      const by = taken.get(value.key);
+      if (by !== undefined) {
+        hidden.push({ ...value, by });
+      }
+    }
+    if (own.size > 0 && hidden.length === own.size) {
+      const blockers = [...new Set(hidden.map(({ by }) => by))].sort((a, b) => blocks.indexOf(a) - blocks.indexOf(b));
+      const names = joined(blockers.map((by) => labelOf(by) ?? `a ${by.name}`));
+      const label = labelOf(block);
+      const takes = blockers.length === 1 ? 'takes' : 'between them take';
+      shadowed.push({
+        location: block.location,
+        message: `${label ?? `This ${block.name}`} is never reached: ${names} above it ${takes} every value that ${label ?? 'it'} matches`,
+      });
+    } else {
+      for (const { shown, location, by } of hidden) {
+        shadowed.push({
+          location,
+          message: `${shown} never matches ${blockLabel(block)}: ${labelOf(by) ?? `a ${by.name}`} above it takes it first`,
+        });
+      }
+    }
+    for (const key of own.keys()) {
+      if (!taken.has(key)) {
+        taken.set(key, block);
+      }
+    }
+  }
+  return shadowed;
+}
+
+// The values a block matches, or undefined if one of them is not a literal.
+function matchedBy(block: Node, attributes: readonly string[]): Matched[] | undefined {
+  const matched: Matched[] = [];
+  for (const attribute of block.attributes.filter(({ name }) => attributes.includes(name))) {
+    const value = plainValue(attribute.value);
+    if (value === undefined) {
+      return undefined;
+    }
+    const location = attribute.valueLocation ?? attribute.location;
+    for (const each of Array.isArray(value) ? value : [value]) {
+      const key = JSON.stringify(each);
+      matched.push({ key, shown: key, location });
+    }
+  }
+  return matched;
+}
+
+function blockLabel(block: Node): string {
+  return labelOf(block) ?? `this ${block.name}`;
 }

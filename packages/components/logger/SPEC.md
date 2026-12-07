@@ -240,14 +240,14 @@ The reasons a request fails: `mapping`, a handler's `params` could not be evalua
 
 **`Workflow`** (`@tessere/workflow`). The workflow emits the events of its steps, so step types need not repeat them.
 
-| Event                | Level | When                                                       | Data                                                                |
-| -------------------- | ----- | ---------------------------------------------------------- | ------------------------------------------------------------------- |
-| `workflow.started`   | debug | An execution started                                       | `params`                                                            |
-| `workflow.completed` | debug | An execution ended                                         | `result`, `duration`                                                |
-| `workflow.failed`    | error | An execution failed                                        | `step`, `error` (code and message), `location` (WF-031), `duration` |
-| `step.started`       | debug | A step started                                             | `type`, the step's type                                             |
-| `step.completed`     | debug | A step ended                                               | `output`, `duration`; `halted` if it ended the workflow             |
-| `step.failed`        | warn  | A step failed. A warning, since the workflow may handle it | `error`, `duration`                                                 |
+| Event                | Level | When                                                       | Data                                                                 |
+| -------------------- | ----- | ---------------------------------------------------------- | -------------------------------------------------------------------- |
+| `workflow.started`   | debug | An execution started                                       | `params`                                                             |
+| `workflow.completed` | debug | An execution ended                                         | `result`, `duration`                                                 |
+| `workflow.failed`    | error | An execution failed                                        | `step`, `error` (code and message), `location` (WF-031), `duration`  |
+| `step.started`       | debug | A step started                                             | `type`, the step's type; for a switch step, `case`, the case it runs |
+| `step.completed`     | debug | A step ended                                               | `output`, `duration`; `halted` if it ended the workflow              |
+| `step.failed`        | warn  | A step failed. A warning, since the workflow may handle it | `error`, `duration`                                                  |
 
 **`LogStep`** (`@tessere/workflow`).
 

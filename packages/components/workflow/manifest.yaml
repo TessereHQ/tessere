@@ -70,7 +70,8 @@ types:
             The steps the workflow runs, in order. A step's value is `state.<id>` for the steps after it, so step ids
             must differ across the whole workflow, inside bundles too. Without steps, the workflow goes straight to its
             `Result`.
-          items: { x-tessere: { component: { kind: step } } }
+          # Each step's value is stored under its id (DSL-109).
+          items: { x-tessere: { component: { kind: step }, id: required } }
           # Names in scope for run-time expressions anywhere inside the steps,
           # which must give the same value on every run (DSL-102). Steps
           # share the workflow's state, so their ids must differ at any
@@ -118,6 +119,11 @@ types:
           x-tessere: { public: true }
           properties:
             type: { type: string, description: The step's type }
+            case:
+              type: string
+              description: >-
+                For a SwitchStep, the case it runs: the case's id, else its position among the cases, from 0, as text,
+                or `default`. Absent when no case matches and there is no Default.
       step.completed:
         level: debug
         message: The step completed
@@ -172,7 +178,7 @@ types:
     kind: step
     export: ConnectorStep
     description: Calls a connector and stores its response.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -199,7 +205,7 @@ types:
     kind: step
     export: WorkflowStep
     description: Runs another workflow and stores its result.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -228,7 +234,7 @@ types:
     kind: step
     export: HaltStep
     description: Ends the workflow early, when its condition holds.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -251,7 +257,7 @@ types:
       Fails the workflow as an internal error when its condition does not hold. It checks something the workflow relies
       on, such as a value another system must give, and produces no value. Unlike a `HaltStep`, it is no way to end a
       workflow on purpose.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -301,7 +307,7 @@ types:
     kind: step
     export: DataStep
     description: Computes a value and stores it under the step's id.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -320,7 +326,7 @@ types:
     kind: step
     export: BundleStep
     description: Runs steps one after another or all at once, and builds one value from theirs.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -344,7 +350,8 @@ types:
             The steps the bundle runs, bundles too. Each reads the state before the bundle and, unless the bundle is
             `concurrent`, the values of the steps before it in the bundle. The steps after the bundle read only its
             value.
-          items: { x-tessere: { component: { kind: step } } }
+          # Each step's value is stored under its id (DSL-109).
+          items: { x-tessere: { component: { kind: step }, id: required } }
         resolver:
           description: >-
             Builds the bundle's value, once all its steps have finished, from the state before the bundle and the
@@ -355,12 +362,103 @@ types:
     construct:
       args: [$id, Steps, resolver, { description, concurrent, result: Result, condition, logLevel, source: $source }]
 
+  # The Condition / Branch of WF-010, with the condition every step takes.
+  SwitchStep:
+    kind: step
+    export: SwitchStep
+    description: >-
+      Runs the step of the first case that matches its value, else its Default, and stores that step's value under its
+      own id.
+    id: optional
+    schema:
+      type: object
+      properties:
+        description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+        logLevel: { $ref: '#/$defs/logLevel' }
+        condition: { $ref: '#/$defs/condition' }
+        Result: { $ref: '#/$defs/result' }
+        value:
+          description: >-
+            What the cases are matched against, evaluated once the step's condition holds. `undefined` is matched as
+            `null`.
+          x-tessere: { expression: runtime }
+        Cases:
+          type: array
+          minItems: 1
+          description: >-
+            The cases, tried in order: the first whose `equals` or `oneOf` matches the value runs its step, whose value
+            the switch stores.
+          items: { x-tessere: { component: { type: Case } } }
+          x-tessere: { matchesValues: [equals, oneOf] }
+        Default:
+          description: >-
+            The step that runs when no case matches. Without it, the switch then stores `null`.
+          x-tessere: { component: { type: Default } }
+      required: [value, Cases]
+      additionalProperties: false
+    construct:
+      args: [$id, value, Cases, { description, default: Default, result: Result, condition, logLevel, source: $source }]
+    types:
+      Case:
+        kind: case
+        export: SwitchCase
+        description: >-
+          A case of a switch: the values it matches, and the one step it runs, written without an id, whose value the
+          switch stores. Its id, if it has one, names it in the switch's events and in the debugger.
+        id: optional
+        schema:
+          type: object
+          x-tessere: { exactlyOne: [equals, oneOf], reservedIds: [default] }
+          properties:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            equals:
+              type: [string, number, boolean, 'null']
+              description: The value the case matches, compared as `===` does, so `1` doesn't match `"1"`.
+            oneOf:
+              type: array
+              minItems: 1
+              items: { type: [string, number, boolean, 'null'] }
+              description: The values the case matches, any of them, each compared as `===` does.
+            # Written directly in the case, without an id: its value is the
+            # switch's.
+            Step:
+              type: array
+              minItems: 1
+              maxItems: 1
+              description: The one step the case runs. A case that needs several runs a BundleStep.
+              items: { x-tessere: { component: { kind: step }, noId: true } }
+              x-tessere: { inline: true }
+          required: [Step]
+          additionalProperties: false
+        construct:
+          args: [$id, Step, { equals, oneOf, description, source: $source }]
+      Default:
+        kind: case
+        export: SwitchCase
+        description: The step a switch runs when none of its cases matches, written without an id.
+        id: none
+        schema:
+          type: object
+          properties:
+            description: { type: string, description: 'A note on what it is for, for those who read the script.' }
+            Step:
+              type: array
+              minItems: 1
+              maxItems: 1
+              description: The one step the switch runs when no case matches. Several steps go in a BundleStep.
+              items: { x-tessere: { component: { kind: step }, noId: true } }
+              x-tessere: { inline: true }
+          required: [Step]
+          additionalProperties: false
+        construct:
+          args: [$id, Step, { description, source: $source }]
+
   # Long waits that do not hold resources are for durable workflows (DUR-007).
   DelayStep:
     kind: step
     export: DelayStep
     description: Waits a number of milliseconds and stores that number.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
@@ -389,7 +487,7 @@ types:
     description: >-
       Writes an app record with a level, a message and data of the author's choosing. It produces no value, so it
       leaves the state and the workflow's result as they were, whether it runs or not.
-    id: required
+    id: optional
     schema:
       type: object
       properties:
