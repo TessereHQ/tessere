@@ -1181,10 +1181,11 @@ describe('GrpcListener', () => {
 
     const slow = listenerOf({ drainTimeout: 50 });
     const slowClient = await startOf(slow, contextOf(resolverOf(() => new Promise(() => undefined)).resolve));
-    const abandoned = call(slowClient, 'shop.v1.Orders/PlaceOrder', ORDER);
+    // The stop ends once the connections are closed, which the call learns first.
+    const abandoned = call(slowClient, 'shop.v1.Orders/PlaceOrder', ORDER).catch((error: unknown) => error);
     await new Promise((resolve_) => setTimeout(resolve_, 50));
     await slow.stop();
-    await expect(abandoned).rejects.toMatchObject({ status: expect.stringMatching(/CANCELLED|UNAVAILABLE/) });
+    expect(await abandoned).toMatchObject({ status: expect.stringMatching(/CANCELLED|UNAVAILABLE/) });
     expect(records.filter(([level]) => level === 'warn')).toEqual([
       [
         'warn',

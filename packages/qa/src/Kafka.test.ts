@@ -3,9 +3,12 @@ import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { createServer } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from '@jest/globals';
+import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // The Kafka listener and connector end to end (NFR-019), on a Kafka that runs
 // in the test: librdkafka's mock cluster, whose brokers listen on local ports

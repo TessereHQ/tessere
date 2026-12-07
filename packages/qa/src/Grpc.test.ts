@@ -3,10 +3,13 @@ import { createServer, type Server } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
+import { afterEach, beforeEach, describe, expect, it, jest } from '@jest/globals';
 import { GrpcClient, loadProtos } from '@tessere/grpc';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
+
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
 
 // The gRPC listener and connector end to end (NFR-019). A script of the
 // test's own serves a catalogue over gRPC, with its GrpcListener, whose

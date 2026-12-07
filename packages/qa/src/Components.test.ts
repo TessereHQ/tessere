@@ -8,6 +8,9 @@ import { afterEach, describe, expect, it, jest } from '@jest/globals';
 import { Runtime } from '@tessere/runtime';
 import { distribution } from './index';
 
+// The file's first test loads the whole distribution, which takes seconds, and longer on a busy machine.
+jest.setTimeout(30_000);
+
 // The components end to end, on the distribution of the end-to-end tests
 // (NFR-019): an agent, MCP, the filesystem, and the system log the
 // distribution configures, as the Standard Distribution does (RT-016). How

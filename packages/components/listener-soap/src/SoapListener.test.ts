@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, it } from '@jest/globals';
 import { request as httpRequest } from 'node:http';
+import { connect as netConnect } from 'node:net';
+import { connect as tlsConnect } from 'node:tls';
 import type {
   ExecutionStarter,
   ExecutionValues,
@@ -1186,6 +1188,35 @@ describe('SoapListener', () => {
       'Calls still in progress were cut off after the drain timeout',
       { listener: 'orders', drainTimeout: 50, connections: 1 },
     ]);
+  });
+
+  it.each<[string, Partial<SoapListenerConfig>]>([
+    ['HTTP', {}],
+    ['TLS', { tlsCert: SERVER_CERT, tlsKey: SERVER_KEY }],
+  ])('closes a connection that has carried no call when it stops, over %s, rather than wait for it', async (_, tls) => {
+    const listener = listenerOf({ ...tls, drainTimeout: 2_000 });
+    const port = await startOf(listener, answering({}));
+    const spare =
+      tls.tlsCert === undefined
+        ? netConnect(port, '127.0.0.1')
+        : tlsConnect({ host: '127.0.0.1', port, ca: CA, servername: 'localhost' });
+    const closed = new Promise<void>((resolve) => {
+      spare.on('error', () => undefined);
+      spare.on('close', () => {
+        resolve();
+      });
+    });
+    await new Promise<void>((resolve) => {
+      spare.once(tls.tlsCert === undefined ? 'connect' : 'secureConnect', () => {
+        resolve();
+      });
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    const started = Date.now();
+    await listener.stop();
+    await closed;
+    expect(records.filter(([level]) => level === 'warn')).toEqual([]);
+    expect(Date.now() - started).toBeLessThan(1_000);
   });
 
   describe('inject', () => {
