@@ -36,7 +36,7 @@ import type { WorkflowParams } from './Params';
 import { errorData, inScope, since, sourceAttributes, StepFailure, StepRunner, storedValue } from './Runner';
 import type { WorkflowEvent } from './Runner';
 
-export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome } from './Context';
+export type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepsOutcome, StepStart } from './Context';
 export { DebugValues } from './Debug';
 export { sourceAttributes, StepConditionError, StepResultError, StepRunner } from './Runner';
 export type { WorkflowEvent } from './Runner';
@@ -57,6 +57,8 @@ export { HaltStep } from './Step/HaltStep';
 export type { HaltStepOptions } from './Step/HaltStep';
 export { LogStep, LogStepError } from './Step/LogStep';
 export type { LogStepEvent, LogStepOptions } from './Step/LogStep';
+export { SwitchCase, SwitchStep } from './Step/SwitchStep';
+export type { SwitchCaseOptions, SwitchStepOptions } from './Step/SwitchStep';
 export { WorkflowStep, WorkflowStepParamsError } from './Step/WorkflowStep';
 export type { WorkflowStepOptions } from './Step/WorkflowStep';
 export { assertSchema, ParamsChecker } from './Params';
@@ -184,7 +186,12 @@ export class Workflow implements IWorkflow {
     for (const step of allSteps(this.steps)) {
       const schema = step.getResult?.();
       if (schema !== undefined) {
-        assertSchema(schema, `The Result schema of step '${step.getId()}'`, formats);
+        const id = step.getId();
+        assertSchema(
+          schema,
+          id === '' ? `The Result schema of a ${step.getType()}` : `The Result schema of step '${id}'`,
+          formats,
+        );
       }
     }
     this.logLevel = logLevel === undefined ? undefined : parseLogLevel(logLevel);
@@ -348,7 +355,9 @@ export class Workflow implements IWorkflow {
     state: Readonly<Record<string, unknown>>,
     config: Config,
   ): Promise<StepRun> {
-    const step = [...allSteps(this.steps)].find((each) => each.getId() === id);
+    // A step without an id, such as the step of a switch's case, is run by
+    // running the step that holds it.
+    const step = id === '' ? undefined : [...allSteps(this.steps)].find((each) => each.getId() === id);
     if (step === undefined) {
       throw new Error(`The workflow '${this.id}' has no step '${id}'`);
     }

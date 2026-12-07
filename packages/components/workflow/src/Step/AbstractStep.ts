@@ -1,6 +1,6 @@
 import type { IResolver, LogLevel, LogLevelName, Schema, SourceLocation } from '@tessere/core';
 import { parseLogLevel } from '@tessere/core';
-import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec } from '../Context';
+import type { IStep, IStepRunner, StepContext, StepOutcome, StepResultSpec, StepStart } from '../Context';
 
 /** What every step type may take, besides its own attributes. */
 export type StepOptions = {
@@ -22,18 +22,24 @@ export type StepOptions = {
 };
 
 export abstract class AbstractStep implements IStep {
+  protected readonly id: string;
   protected readonly description: string | undefined;
   private readonly result: Schema | undefined;
   private readonly condition: IResolver | undefined;
   private readonly logLevel: LogLevel | undefined;
   private readonly source: SourceLocation | undefined;
 
-  /** @throws Error if `options.logLevel` is not a level. */
+  /**
+   * @param id Undefined, or empty, for a step written without an id, such as
+   *   the step of a switch's case, whose value is the switch's.
+   * @throws Error if `options.logLevel` is not a level.
+   */
   constructor(
-    protected readonly id: string,
+    id: string | undefined,
     protected readonly type: string,
     options: StepOptions = {},
   ) {
+    this.id = id ?? '';
     this.description = options.description;
     this.result = options.result?.schema;
     this.condition = options.condition;
@@ -73,6 +79,9 @@ export abstract class AbstractStep implements IStep {
     return true;
   }
 
-  /** @param runner Runs the steps this step holds, if any; most steps leave it out. */
-  abstract run(context: StepContext, runner: IStepRunner): Promise<StepOutcome>;
+  /**
+   * @param runner Runs the steps this step holds, if any; most steps leave it out.
+   * @param start What the step chose before it started, for a step that implements `start`.
+   */
+  abstract run(context: StepContext, runner: IStepRunner, start?: StepStart): Promise<StepOutcome>;
 }

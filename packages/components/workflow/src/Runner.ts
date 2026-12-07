@@ -14,7 +14,7 @@ import type {
 } from '@tessere/core';
 import { APP_LOG_LEVEL, DomainError, NOOP_DEBUGGER, NOOP_SPAN, NOOP_TELEMETRY } from '@tessere/core';
 import { checkValue, redact } from '@tessere/schema';
-import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome } from './Context';
+import type { IStep, IStepRunner, StepContext, StepOutcome, StepsOutcome, StepStart } from './Context';
 import { DebugValues } from './Debug';
 import { State, StateDuplicateError } from './State';
 
@@ -125,7 +125,7 @@ export function storedValue(step: IStep, outcome: StepOutcome): { value: unknown
 // to a `State`, which builds one from its child states instead, and does not
 // survive JSON, so a step that gives it stores `null`.
 function storable(outcome: StepOutcome): StepOutcome {
-  return outcome.kind === 'value' && outcome.value === undefined ? { kind: 'value', value: null } : outcome;
+  return outcome.kind === 'value' && outcome.value === undefined ? { ...outcome, value: null } : outcome;
 }
 
 /**
@@ -186,12 +186,15 @@ export class StepRunner implements IStepRunner {
         // The step's point comes once its condition is known: a step that
         // is skipped has one too, so that stepping shows why it didn't run
         // (DBG-011).
-        const runs = await holds(step, context);
+        const runs = await holds(step, context, id);
+        // What the step chooses comes before its point, which shows it, and
+        // its step.started, which tells it.
+        const begun: StepStart = runs ? ((await step.start?.(context)) ?? {}) : {};
         if (this.debug.enabled) {
           await this.debug.point({
             name: 'step',
             source: step.getSource?.(),
-            values: this.shown(context),
+            values: { ...this.shown(context), ...begun.values },
             ...(runs ? {} : { note: 'skipped: its condition is false' }),
           });
         }
@@ -203,13 +206,13 @@ export class StepRunner implements IStepRunner {
         }
         // While telemetry is off, nothing is built for it (OBS-006).
         if (this.telemetry.enabled) {
-          span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step) });
+          span = this.telemetry.startSpan(`step ${id}`, { attributes: this.attributesOf(step, begun) });
         }
         const current = span;
         current.run(() => {
-          this.events.emit('step.started', { type: step.getType() });
+          this.events.emit('step.started', { type: step.getType(), ...begun.fields });
         });
-        outcome = this.checked(step, storable(await current.run(() => step.run(context, this))));
+        outcome = this.checked(step, storable(await current.run(() => step.run(context, this, begun))), id);
       } catch (thrown) {
         // A step inside this one failed: this one fails too, but the failure
         // names the inner step, which is where the error is, and only that
@@ -250,18 +253,56 @@ export class StepRunner implements IStepRunner {
     });
   }
 
+  runPart(step: IStep, context: StepContext, owner: string): Promise<StepOutcome> {
+    return inScope(this.context, { stepId: owner }, step.getLogLevel?.(), async (): Promise<StepOutcome> => {
+      try {
+        const runs = await holds(step, context, owner);
+        const begun: StepStart = runs ? ((await step.start?.(context)) ?? {}) : {};
+        if (this.debug.enabled) {
+          await this.debug.point({
+            name: 'step',
+            source: step.getSource?.(),
+            values: { ...this.shown(context), ...begun.values },
+            ...(runs ? {} : { note: 'skipped: its condition is false' }),
+          });
+        }
+        if (!runs) {
+          return { kind: 'skipped' };
+        }
+        return this.checked(step, storable(await step.run(context, this, begun)), owner);
+      } catch (thrown) {
+        // The step's failure is reported where the step is, once, and goes on
+        // as the failure of the step that holds it, which has the id.
+        if (!(thrown instanceof StepFailure) && this.debug.enabled) {
+          await this.debug.point({
+            name: 'failure',
+            source: step.getSource?.(),
+            values: this.shown(context),
+            error: thrown,
+          });
+        }
+        throw thrown instanceof StepFailure ? thrown : new StepFailure(owner, thrown);
+      }
+    });
+  }
+
   // What a step's points expose: the parameters, and the state as the step's
   // expressions read it, masked where the schemas say (WF-024).
   private shown(context: StepContext): Record<string, unknown> {
     return { params: this.values.params(context.params), state: this.values.state(context.state) };
   }
 
-  // What a step's span says about it: its id and type, the workflow it runs
-  // in, and where it is written.
-  private attributesOf(step: IStep): TelemetryAttributes {
+  // What a step's span says about it: its id and type, what it chose before
+  // it started, the workflow it runs in, and where it is written.
+  private attributesOf(step: IStep, begun: StepStart): TelemetryAttributes {
+    const chosen = Object.entries(begun.fields ?? {}).map(([name, value]): [string, string] => [
+      `tessere.step.${name}`,
+      value,
+    ]);
     return {
       'tessere.step.id': step.getId(),
       'tessere.step.type': step.getType(),
+      ...Object.fromEntries(chosen),
       'tessere.workflow.id': this.context.scope().workflowId,
       ...sourceAttributes(step.getSource?.()),
     };
@@ -269,15 +310,16 @@ export class StepRunner implements IStepRunner {
 
   // A step's value, checked against its Result, if it has one, with the
   // schema's defaults applied. A halt's result is the workflow's, which the
-  // workflow checks; a skipped step's null is not checked.
-  private checked(step: IStep, outcome: StepOutcome): StepOutcome {
+  // workflow checks; a skipped step's null is not checked, nor the null of a
+  // step that ran nothing that gave a value. `id` names the step in the error.
+  private checked(step: IStep, outcome: StepOutcome, id: string): StepOutcome {
     const schema = step.getResult?.();
-    if (schema === undefined || outcome.kind !== 'value') {
+    if (schema === undefined || outcome.kind !== 'value' || outcome.checked === false) {
       return outcome;
     }
     const checked = checkValue(schema, outcome.value, { formats: this.formats, what: 'The value' });
     if (!checked.ok) {
-      throw new StepResultError(step.getId(), checked.problems);
+      throw new StepResultError(id, checked.problems);
     }
     return { kind: 'value', value: checked.value };
   }
@@ -326,17 +368,18 @@ export class StepRunner implements IStepRunner {
 
 /**
  * Whether a step is to run: it has no condition, or its condition gives `true`.
+ * `id` names the step in the error.
  *
  * @throws StepConditionError if the condition gives anything but a boolean.
  */
-async function holds(step: IStep, context: StepContext): Promise<boolean> {
+async function holds(step: IStep, context: StepContext, id: string): Promise<boolean> {
   const condition = step.getCondition?.();
   if (condition === undefined) {
     return true;
   }
   const value = await condition.resolve(context);
   if (typeof value !== 'boolean') {
-    throw new StepConditionError(step.getId(), value);
+    throw new StepConditionError(id, value);
   }
   return value;
 }

@@ -1355,6 +1355,186 @@ describe('the steps of a workflow', () => {
   });
 });
 
+// A switch that chooses a price by a customer's tier: a case of several
+// values, with a bundle as its step; one of one value, without an id; one
+// that halts and one that fails; and its Default. A second switch has no
+// Default, so that a value no case matches gives null.
+const PRICES = `Project
+  title = "Prices"
+
+  Config
+    port = %env(PORT, "8080")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(price)
+        method = "GET"
+        path = "/price"
+
+        Handlers
+          Handler
+            Workflow(@pricing)
+              params
+                tier = {{ request.query.tier }}
+
+            Responders
+              Responder(price)
+                body = {{ workflow }}
+
+  Workflow(pricing)
+    Params
+      tier?: string
+
+    Result: any
+      resolver = {{ ({ price: state.price, note: state.note, seen: Object.keys(state) }) }}
+
+    Steps
+      SwitchStep(price)
+        value = {{ params.tier }}
+        Result: number
+
+        Cases
+          Case(premium)
+            oneOf = ["gold", "platinum"]
+            BundleStep
+              Steps
+                DataStep(base)
+                  resolver = 100
+
+                DataStep(discount)
+                  resolver = {{ state.base * 0.3 }}
+
+              resolver = {{ state.base - state.discount }}
+
+          Case
+            equals = "silver"
+            DataStep
+              resolver = 80
+
+          Case(closed)
+            equals = "closed"
+            HaltStep
+              resolver = {{ ({ closed: true }) }}
+
+          Case(broken)
+            equals = "broken"
+            DataStep
+              resolver = {{ params.tier.missing.deeper }}
+
+        Default
+          DataStep
+            resolver = 90
+
+      SwitchStep(note)
+        value = {{ state.price }}
+
+        Cases
+          Case
+            equals = 80
+            DataStep
+              resolver = "The silver price"
+`;
+
+describe('a switch step', () => {
+  it('validates, and reports what it can tell never decides anything', async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    try {
+      expect((await runtime.validate(await writeScript(PRICES))).diagnostics).toEqual([]);
+      const wrong = PRICES.replace(
+        '          Case\n            equals = "silver"\n            DataStep\n',
+        ['          Case\n            equals = "silver"\n            DataStep(silver)\n'].join(''),
+      )
+        .replace('Case(closed)', 'Case(default)')
+        .replace('            equals = "broken"\n', '            equals = "broken"\n            oneOf = ["gold"]\n')
+        .replace(
+          '        Default\n',
+          '          Case(again)\n            oneOf = ["silver", "silver"]\n            DataStep\n              resolver = 1\n\n        Default\n',
+        );
+      const { diagnostics } = await runtime.validate(await writeScript(wrong));
+      expect(diagnostics.map(({ code, severity, message }) => [code, severity, message])).toEqual(
+        expect.arrayContaining([
+          ['DSL_ID_REQUIRED', 'error', "DataStep takes no id in Case: its value isn't stored under an id of its own"],
+          ['DSL_INVALID_VALUE', 'error', "Case cannot have the id 'default', which is reserved: default"],
+          ['DSL_EXCLUSIVE', 'error', expect.stringContaining('equals') as unknown],
+          ['DSL_NO_EFFECT', 'warning', 'Case(again) gives "silver" twice'],
+          [
+            'DSL_NO_EFFECT',
+            'warning',
+            'Case(again) is never reached: a Case above it takes every value that Case(again) matches',
+          ],
+        ]),
+      );
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it("stores the value of the case's step under its own id, and says which case ran", async () => {
+    const file = await writeScript(PRICES);
+    const answers: Record<string, [number, unknown]> = {};
+    const [, lines] = await onFreePort(async (port) => {
+      const runtime = await Runtime.create(distribution, {
+        env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port) },
+      });
+      return linesOn(process.stdout, async () => {
+        try {
+          const { diagnostics } = await runtime.start(file);
+          expect(diagnostics).toEqual([]);
+          for (const tier of ['gold', 'silver', 'bronze', 'closed', 'broken', '']) {
+            const response = await fetch(`http://127.0.0.1:${port}/price${tier === '' ? '' : `?tier=${tier}`}`);
+            answers[tier] = [response.status, await response.json()];
+          }
+        } finally {
+          await runtime.close();
+        }
+      });
+    });
+    const seen = ['price', 'note'];
+    expect(answers).toEqual({
+      // The bundle's steps are its own, and the case's step stores nothing
+      // under an id of its own: the state holds the two switches alone.
+      gold: [200, { price: 70, note: null, seen }],
+      silver: [200, { price: 80, note: 'The silver price', seen }],
+      bronze: [200, { price: 90, note: null, seen }],
+      closed: [200, { closed: true }],
+      broken: [500, { message: 'Internal Server Error' }],
+      // No tier is undefined, which no case matches: the Default runs.
+      '': [200, { price: 90, note: null, seen }],
+    });
+
+    const records = lines.map(
+      (line) => JSON.parse(line) as LogLine & { workflow?: { stepId?: string }; trace?: unknown },
+    );
+    const started = records
+      .filter(({ event }) => event?.name === 'step.started')
+      .map(({ workflow, event }) => [workflow?.stepId, event?.data]);
+    // The switch says which case it runs: the case's id, else its position,
+    // or default; one that matches nothing says none. The step of a case has
+    // no events of its own, while the steps of a bundle in a case have theirs.
+    expect(started).toEqual([
+      ['price', { type: 'SwitchStep', case: 'premium' }],
+      ['base', { type: 'DataStep' }],
+      ['discount', { type: 'DataStep' }],
+      ['note', { type: 'SwitchStep' }],
+      ['price', { type: 'SwitchStep', case: '1' }],
+      ['note', { type: 'SwitchStep', case: '0' }],
+      ['price', { type: 'SwitchStep', case: 'default' }],
+      ['note', { type: 'SwitchStep' }],
+      ['price', { type: 'SwitchStep', case: 'closed' }],
+      ['price', { type: 'SwitchStep', case: 'broken' }],
+      ['price', { type: 'SwitchStep', case: 'default' }],
+      ['note', { type: 'SwitchStep' }],
+    ]);
+    // A failure in a case is the switch's.
+    expect(records.find(({ event }) => event?.name === 'workflow.failed')?.event?.data).toMatchObject({
+      step: 'price',
+    });
+  });
+});
+
 // Log steps whose messages say which product a record is about, evaluated
 // each time they run (LOG-015): one expression, a template, and one that
 // gives no text, which fails its step.

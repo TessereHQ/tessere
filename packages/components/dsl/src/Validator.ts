@@ -36,7 +36,7 @@ import {
   scriptDefinitionOf,
 } from './Definitions';
 import type { Definition, ScriptDefinition } from './Definitions';
-import { unreachedBlocks } from './FirstMatch';
+import { shadowedValues, unreachedBlocks } from './FirstMatch';
 import type { Contender, FirstMatchOptions } from './FirstMatch';
 import { groupInline, inlineCollections, isInline } from './Inline';
 import { manifestFormats, readSchema } from './Schemas';
@@ -70,8 +70,10 @@ const CONFIG = 'config';
 // (CORE-045): an object without properties.
 const NO_PROCESS: Schema = { type: 'object', properties: [] };
 
-// What a collection says about each block it holds.
-type Member = { idRequired: boolean };
+// What a collection says about each block it holds: that it needs an id
+// (DSL-109), or that it takes none, and the block that holds the collection,
+// which a block that gives one is told about.
+type Member = { idRequired: boolean; idRefused?: string | undefined };
 
 // A collection whose manifest says `uniqueIds` (CORE-018): the types its
 // items accept, and the ids of the blocks of those types found inside it.
@@ -486,8 +488,10 @@ class Validation {
     if (!inner.unresolved) {
       this.checkItemCount(child, property, parent, inner);
       this.checkFirstMatch(child, property, memberPlace);
+      this.checkMatchedValues(child, property);
     }
     const idRequired = items?.['x-tessere']?.id === 'required';
+    const idRefused = items?.['x-tessere']?.noId === true ? parent.name : undefined;
     if (!child.inline) {
       const container: Container = {
         node: child,
@@ -504,7 +508,7 @@ class Validation {
     try {
       for (const member of child.children) {
         if (!this.rejectNotation(member, child, items)) {
-          this.visitChild(member, items, memberPlace, { idRequired });
+          this.visitChild(member, items, memberPlace, { idRequired, idRefused });
         }
       }
     } finally {
@@ -812,6 +816,18 @@ class Validation {
   // (DSL-040, DSL-107, DSL-109). A block that lost an entry may have lost its
   // id too (DSL-101).
   private checkId(node: Node, type: ManifestType, member?: Member): void {
+    // A block of a collection whose blocks take no id, such as the step of a
+    // switch's case, whose value is the switch's.
+    if (member?.idRefused !== undefined && !isReferenceRule(type.id)) {
+      if (node.id !== null) {
+        this.report(
+          'DSL_ID_REQUIRED',
+          `${node.name} takes no id in ${member.idRefused}: its value isn't stored under an id of its own`,
+          node.location,
+        );
+      }
+      return;
+    }
     const taken = idTakenBy(type, member?.idRequired === true);
     switch (taken.kind) {
       case 'reference':
@@ -896,10 +912,14 @@ class Validation {
     const ancestors = this.ancestors.map((ancestor) => ancestor.node);
     const shadowed = findAliasTarget(ancestors, node, node);
     const owner = shadowed === undefined ? undefined : this.ancestors[shadowed.owner];
+    const collection = owner === undefined ? undefined : propertyOf(owner.schema, shadowed?.collection.name ?? '');
+    // In a collection whose ids are unique at any depth, such as a workflow's
+    // steps, the same id inside it is an error already (DSL_DUPLICATE_ID).
     if (
       shadowed === undefined ||
       owner === undefined ||
-      propertyOf(owner.schema, shadowed.collection.name)?.items?.['x-tessere']?.id !== 'required' ||
+      collection?.items?.['x-tessere']?.id !== 'required' ||
+      collection['x-tessere']?.uniqueIds === true ||
       findType(owner.types, shadowed.node.name) !== type ||
       ancestors.includes(shadowed.node)
     ) {
@@ -1162,6 +1182,19 @@ class Validation {
     });
     for (const { block, message } of unreachedBlocks(contenders, options)) {
       this.report('DSL_NO_EFFECT', message, block.location, 'warning');
+    }
+  }
+
+  // The values of the blocks of a collection whose blocks match by the values
+  // their attributes give (`x-tessere.matchesValues`), such as a switch's
+  // cases, that never decide which block matches.
+  private checkMatchedValues(collection: Node, property: ManifestSchema | undefined): void {
+    const attributes = property?.['x-tessere']?.matchesValues;
+    if (attributes === undefined) {
+      return;
+    }
+    for (const { location, message } of shadowedValues(collection.children, attributes)) {
+      this.report('DSL_NO_EFFECT', message, location, 'warning');
     }
   }
 

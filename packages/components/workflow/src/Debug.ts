@@ -22,8 +22,12 @@ export class DebugValues {
     private readonly resultSchema?: Schema,
     steps: Iterable<IStep> = [],
   ) {
+    // A step without an id, such as the step of a switch's case, stores no
+    // value of its own.
     for (const step of steps) {
-      this.steps.set(step.getId(), step);
+      if (step.getId() !== '') {
+        this.steps.set(step.getId(), step);
+      }
     }
   }
 
