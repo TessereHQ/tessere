@@ -54,6 +54,8 @@ Tests that run scripts across components, end to end, live in `packages/qa`, on 
 
 A pre-commit hook (`.githooks/pre-commit`) runs `npm run lint`, `npm run test:cov` and `npm run test:packages`. The packaging check exercises the root packaging command and verifies stale-output cleanup, tarball contents, runtime imports and consumer types. Fix failures rather than committing with `--no-verify`. CI (`.github/workflows/ci.yml`) runs the same commands; keep the two in sync when changing either. CI also runs three checks the hook leaves out: `./tessere test --path examples/tea-shop`, `npm run vsix`, whose `.vsix` it keeps with the run, and `npm run test:image` in a job of its own, since it needs Docker. On a push to `main` whose checks pass, its `publish-image` job publishes the Standard Distribution's image to `ghcr.io/tesserehq/tessere`.
 
+The repository is private, so CI's `ubuntu-latest` runner has two cores, and Jest gets one worker, which runs every test file with Node's default heap of about 2 GB, while a workstation spreads them over many. A test run can then fail on CI and pass locally. The memory of the test files piles up in the worker that runs them, so `jest.config.mjs` sets `workerIdleMemoryLimit`, which restarts a worker that a file leaves above 1 GB; raising the heap would only postpone the failure. To reproduce such a failure, run Jest as CI does, with `--maxWorkers=1` (not `--runInBand`, which bypasses the worker limit) and a 2 GB heap: `NODE_OPTIONS=--max-old-space-size=2048 npm test -- --maxWorkers=1 --logHeapUsage`, where `--logHeapUsage` gives the heap after each file.
+
 ## Monorepo structure
 
 See `CONTRIBUTING.md` for the full layout. The rules that matter when changing code:
@@ -67,6 +69,24 @@ See `CONTRIBUTING.md` for the full layout. The rules that matter when changing c
 - Packages import each other through `dist/`, so rebuild before checking a change across packages. Never edit `dist/` by hand.
 - `tsc -b` emits output even when there are type errors and doesn't remove output from deleted source files. After removing or renaming files, or after a failed build, run `npm run clean` before `npm run build`.
 - `node_modules/@tessere/*` are symlinks to the workspace folders, not installed copies.
+
+## Where things are recorded
+
+- Tessere's design, its goals, principles, decisions and requirements, goes in the SPEC files: `SPEC.md` and each package's `SPEC.md`. A design goal that comes up and that no SPEC records is added to the right one.
+- How the project works, its process and conventions, goes in this file.
+- An agent's own memory holds only what is personal to its user or to its environment, never the project's design or process.
+
+Before adding a requirement, look for one that already says it, and give it an ID that nothing cites yet. A proposal reserves IDs before `SPEC.md` lists them: CONN-008 was cited across the code and the manifests while `SPEC.md` listed only CONN-001 to CONN-007. So search the whole repository, not only `SPEC.md`, as `grep -rn "CONN-0" --include=*.md --include=*.ts --include=*.yaml --exclude-dir=node_modules .`, and take the first number nothing cites.
+
+## Tickets
+
+Work is tracked in the GitHub issues of TessereHQ/tessere.
+
+- **One ticket, one pull request.** A ticket is one piece of work that can be closed on its own: a pull request does what it describes, and merging closes it. That is one phase of a proposal, and one concern. Ask of each box of a checklist whether it could ship in a pull request without the others: if so, it is usually a ticket of its own. What can't ship without the ticket's work stays with it, such as a step type's debugging (DBG-011), its docs and its tests. A proposal with phases gets a ticket for each phase, titled with its phase, each with its own scope, checklist and sources; the proposal itself may list them all. A box doesn't repeat a question that has an issue of its own.
+- **No forward links.** A ticket never points to work after it: no checklist of later phases, no list of follow-up tickets. A later ticket may point back, as `Blocked by: #275` or `Related: #264`.
+- **Checklists.** A ticket's tasks are a checklist (`- [ ]`). When work on a ticket completes one of its tasks, tick that task's box on the issue (`- [x]`) without waiting to be asked: once the task is done and its checks pass, not only once it is merged. Change only the boxes and keep the rest of the issue as it is. Leave a task that is only partly done unticked. Then say which boxes you ticked, and what a task you left unticked still needs. A client that can't edit issues, such as one without network access, says which boxes to tick instead.
+- **Milestones and `defer`.** An issue is planned for a release by its milestone: `v1.0`, which is milestone number 1, or `v1.1`, number 2, the work right after the first release. The label `defer`, in lower case, marks an issue that still needs a milestone, and never one that has one: remove it when you set a milestone. A note in an issue's text, such as "Proposed milestone: after 1.0", is no substitute, since it can't be filtered. An update that replaces an issue's whole list of labels passes its existing labels along.
+- **Open questions.** Each open question of `SPEC.md` gets an issue of type Task, titled `OQ-NN: <its title in lower case>`. Its body is the question, with a line on how things stand today when that helps; then `## Sources`, the question's anchor in `SPEC.md` and the open questions of the proposal it comes from; a `Related:` line; and an italic footer, as `_Proposed milestone: after 1.0. Created from the … proposal's open questions on <date>, when it was accepted._`. Its labels are `question`, its `area:` label and its components' labels, and `defer` when it is proposed for after 1.0, without a milestone; one proposed for 1.0 gets milestone `v1.0` instead. `SPEC.md`'s open questions don't link their issues: the issues link `SPEC.md`. #214 and #236 to #247 are models.
 
 ## Codex setup
 

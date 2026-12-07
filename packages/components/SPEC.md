@@ -57,6 +57,14 @@ A component that reports no points says why, such as a sink, which takes no part
 
 The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified", unless the check lists the component among its exemptions, which hold only placeholders, whose components aren't built yet. A component that is built is never added to them.
 
+## Defaults
+
+A manifest's `default` is more than documentation: the builder passes it to the component in place of a property the script leaves out (CORE-020), and a ConnectorStep's `options` get the defaults of its connector's `request` in the same way (CONN-008). The component can't tell a default from a value the script gave. For components this means:
+
+- A property has a `default` only when the code treats a property that isn't given as it treats that value given, as a `timeout` does.
+- A property that isn't given, where the code reads that otherwise, has no `default`, and its `description` says what applies instead, which the code applies. Such a property is one that some uses refuse, or one that may be given in another way, which the code checks isn't given twice. connector-redis does so: a default `offset` in its request would reach every command, and `HINCRBY`, which takes none, would refuse it; and a default `database` would clash with a `url` that names its database, as `/2`. Both say what applies in their description, and neither declares a default.
+- A unit test that constructs the class gives only what it gives, and never sees the manifest's defaults. Only a script run end to end shows what reaches the component, so a component whose manifest declares defaults has a test in `packages/qa` that runs a script on it, as `packages/qa/src/Redis.test.ts` does (NFR-019).
+
 ## Constructors
 
 A script never calls a constructor: the service locator does, with the arguments `construct.args` lists (CORE-020). Code that creates components with `new` calls it directly, such as with `@tessere/framework` (FW-009), so a constructor is written to be read at its call site, where its types are checked (FW-010):
