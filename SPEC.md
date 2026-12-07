@@ -1219,11 +1219,19 @@ The debugger shows the project's config beside every point. Secrets are masked b
 
 ### OQ-71. Frames of For each and Branch
 
-Which frames do the step types of [#145](https://github.com/TessereHQ/tessere/issues/145) open: one for each item of a For each, named after its index, and one for the steps a Branch chooses?
+_Resolved for Branch:_ a switch step (WF-049) runs the step of the case it chose in a frame of its own, named after the switch and the case ([section 6 of the workflow SPEC](packages/components/workflow/SPEC.md#6-debugging)). Which frames does a For each ([#275](https://github.com/TessereHQ/tessere/issues/275)) open: one for each item, named after its index?
 
 ### OQ-72. Failures that a Catch handles
 
 Should **Failures** pause at a failure that a Try/Catch ([#143](https://github.com/TessereHQ/tessere/issues/143)) handles, or only at one that reaches the listener, as a debugger's filters for caught and uncaught exceptions do? It pauses at every failure, at its first point, before a Catch could handle it.
+
+### OQ-73. A case that stores nothing
+
+A `LogStep` or an `AssertStep` as the only step of a switch's case makes the switch store `null` (WF-049), which is unlikely to be meant: a log in a branch belongs before or after the step that gives the value, in a bundle. Should `tessere validate` warn about a case whose step stores nothing? A case allows one, as a bundle does.
+
+### OQ-74. Cases that match a computed value
+
+A case's `equals` and `oneOf` are literals (WF-049), so that `tessere validate` can check the cases against each other (DSL-137), and a case can't depend on the state. Should they take an expression, for a value known only when the service runs, such as one from `config`? Until then, the switch's `value` can be computed against it, as `{{ state.tier === config.vipTier ? "vip" : state.tier }}`.
 
 ## Appendix A. Glossary
 
