@@ -1535,6 +1535,211 @@ describe('a switch step', () => {
   });
 });
 
+// A collection step that fetches users from a system of the test's own, at
+// most two at once, with a bundle for each user that halts for user 0 and
+// fails for a user the system doesn't know, and a second collection that
+// logs each name and so stores nothing.
+const USERS = `Project
+  title = "Users"
+
+  Config
+    port = %env(PORT, "8080")%
+    users = %env(USERS, "http://127.0.0.1:9")%
+
+  HttpListener(api)
+    Config
+      port = {{ config.port }}
+
+    Routes
+      Route(names)
+        method = "GET"
+        path = "/names"
+
+        Handlers
+          Handler
+            Workflow(@names)
+              params
+                ids = {{ request.query.ids.split(",").map(Number) }}
+
+            Responders
+              Responder(names)
+                body = {{ workflow }}
+
+  HttpConnector(users)
+    Config
+      baseUrl = {{ config.users }}
+
+  Workflow(names)
+    Params
+      ids: [integer]
+
+    Result: any
+      resolver = {{ ({ names: state.users, seen: Object.keys(state) }) }}
+
+    Steps
+      CollectionStep(users)
+        collection = {{ params.ids }}
+        concurrency = 2
+        Item: integer
+        Result: [string]
+
+        BundleStep
+          Steps
+            HaltStep(stop)
+              condition = {{ item === 0 }}
+              resolver = {{ ({ stopped: index }) }}
+
+            ConnectorStep(user)
+              connector = @users
+              options
+                method = "GET"
+                path = {{ \`/users/\${item}\` }}
+
+            AssertStep(known)
+              condition = {{ state.user.status === 200 }}
+              message = "The users system knows every user"
+
+            LogStep(fetched)
+              level = "info"
+              message = {{ \`Fetched user \${item}\` }}
+
+          resolver = {{ state.user.data.name }}
+
+      CollectionStep(logged)
+        collection = {{ state.users }}
+        LogStep
+          level = "info"
+          message = {{ \`Name \${index}: \${item}\` }}
+`;
+
+describe('a collection step', () => {
+  it('validates, and reports item and index where they are not in scope, and an id on its step', async () => {
+    const runtime = await Runtime.create(distribution, { env });
+    try {
+      expect((await runtime.validate(await writeScript(USERS))).diagnostics).toEqual([]);
+      const wrong = USERS.replace('resolver = {{ ({ names: state.users', 'resolver = {{ ({ names: item')
+        .replace('        concurrency = 2\n', '        concurrency = 0\n        condition = {{ index > 0 }}\n')
+        .replace('        LogStep\n', '        LogStep(each)\n')
+        .replace('        Item: integer\n', '        Item\n          id: integer\n')
+        .replace('condition = {{ item === 0 }}', 'condition = {{ item.ids === 0 }}');
+      const { diagnostics } = await runtime.validate(await writeScript(wrong));
+      expect(diagnostics.map(({ code, message }) => [code, message])).toEqual(
+        expect.arrayContaining([
+          ['DSL_INVALID_VALUE', "'concurrency' must be at least 1"],
+          ['DSL_UNKNOWN_NAME', "The name 'index' is not available here. Available: config, params, state"],
+          ['DSL_UNKNOWN_NAME', "The name 'item' is not available here. Available: config, params, state"],
+          ['DSL_ID_REQUIRED', "LogStep takes no id in CollectionStep: its value isn't stored under an id of its own"],
+          ['DSL_UNKNOWN_PROPERTY', "'item.ids' reads 'ids', which item doesn't have. Available: id"],
+        ]),
+      );
+    } finally {
+      await runtime.close();
+    }
+  });
+
+  it('runs its step for each item, at most concurrency at once, and stores their values in the order of the list', async () => {
+    // A users system whose later users answer sooner, so that runs end out
+    // of order, and which doesn't know user 404, who it answers last, so
+    // that no run is in flight when the workflow fails. It counts the
+    // requests it has at once.
+    const asked: string[] = [];
+    let inFlight = 0;
+    let most = 0;
+    const system = createHttpServer((request, response) => {
+      const id = Number((request.url ?? '').split('/').at(-1));
+      asked.push(request.url ?? '');
+      inFlight += 1;
+      most = Math.max(most, inFlight);
+      setTimeout(
+        () => {
+          inFlight -= 1;
+          response.writeHead(id === 404 ? 404 : 200, { 'content-type': 'application/json' });
+          response.end(JSON.stringify(id === 404 ? { error: 'unknown' } : { name: `User ${String(id)}` }));
+        },
+        id === 404 ? 30 : Math.max(1, 50 - id * 10),
+      );
+    });
+    await new Promise<void>((resolve) => system.listen(0, '127.0.0.1', resolve));
+    const address = system.address();
+    const users = `http://127.0.0.1:${String(typeof address === 'object' && address !== null ? address.port : 0)}`;
+    const file = await writeScript(USERS);
+    const answers: Record<string, [number, unknown]> = {};
+    const requests: Record<string, string[]> = {};
+    try {
+      const [, lines] = await onFreePort(async (port) => {
+        const runtime = await Runtime.create(distribution, {
+          env: { LOG_LEVEL: 'debug', LOG_FORMAT: 'json', PORT: String(port), USERS: users },
+        });
+        return linesOn(process.stdout, async () => {
+          try {
+            const { diagnostics } = await runtime.start(file);
+            expect(diagnostics).toEqual([]);
+            for (const ids of ['1,2,3,4,5', '3,0,4', '5,404']) {
+              asked.length = 0;
+              const response = await fetch(`http://127.0.0.1:${port}/names?ids=${ids}`);
+              answers[ids] = [response.status, await response.json()];
+              requests[ids] = [...asked];
+            }
+          } finally {
+            await runtime.close();
+          }
+        });
+      });
+      expect(answers).toEqual({
+        // In the order of the list, though later users answered first; the
+        // logging collection stores nothing, and the bundles' steps are
+        // their own.
+        '1,2,3,4,5': [200, { names: ['User 1', 'User 2', 'User 3', 'User 4', 'User 5'], seen: ['users'] }],
+        // User 0 halts the workflow once user 3 has been fetched, and user 4
+        // never starts.
+        '3,0,4': [200, { stopped: 1 }],
+        '5,404': [500, { message: 'Internal Server Error' }],
+      });
+      expect(most).toBe(2);
+      expect(requests['3,0,4']).toEqual(['/users/3']);
+
+      type Record = LogLine & { workflow?: { stepId?: string; index?: number } };
+      const records = lines.map((line) => JSON.parse(line) as Record);
+      // What each run does says which item it is for, by its index.
+      const fetched = records
+        .filter(({ message }) => message.startsWith('Fetched user'))
+        .map(({ message, workflow }) => [message, workflow?.stepId, workflow?.index]);
+      expect(fetched).toEqual(
+        expect.arrayContaining([
+          ['Fetched user 1', 'fetched', 0],
+          ['Fetched user 5', 'fetched', 4],
+          ['Fetched user 3', 'fetched', 0],
+          ['Fetched user 5', 'fetched', 0],
+        ]),
+      );
+      expect(
+        records
+          .filter(({ message }) => message.startsWith('Name'))
+          .map(({ message, workflow }) => [message, workflow?.stepId, workflow?.index]),
+      ).toEqual([
+        ['Name 0: User 1', 'logged', 0],
+        ['Name 1: User 2', 'logged', 1],
+        ['Name 2: User 3', 'logged', 2],
+        ['Name 3: User 4', 'logged', 3],
+        ['Name 4: User 5', 'logged', 4],
+      ]);
+      // The collection's failure says which item's run failed, and is the
+      // assertion's.
+      const failed = records.filter(({ event }) => event?.name === 'step.failed');
+      expect(failed.map(({ workflow, event }) => [workflow?.stepId, workflow?.index, event?.data?.index])).toEqual([
+        ['known', 1, undefined],
+        ['users', undefined, 1],
+      ]);
+      expect(records.find(({ event }) => event?.name === 'workflow.failed')?.event?.data).toMatchObject({
+        step: 'known',
+        error: { code: 'WORKFLOW_ASSERTION_FAILED' },
+      });
+    } finally {
+      await new Promise((resolve) => system.close(resolve));
+    }
+  });
+});
+
 // Log steps whose messages say which product a record is about, evaluated
 // each time they run (LOG-015): one expression, a template, and one that
 // gives no text, which fails its step.

@@ -87,33 +87,33 @@ Here `...` stands for content that the example leaves out. Each block has a **ty
 
 Under the hood, most of the things you use in Tessere are implemented as **components**: the HTTP listener, workflows, connectors and the logger are all components, and every type of block in a script comes from one. That is all you need to know about components to write scripts. The ones that come with Tessere are npm packages. The table shows the blocks each one provides, and where this guide describes them:
 
-| Component                       | Blocks                                                                                                                                | Described in                                                                                           |
-| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
-| `@tessere/project`              | `Project`, `Schema`                                                                                                                   | [Writing scripts](#writing-scripts), [Parameters and result](#parameters-and-result)                   |
-| `@tessere/config`               | `Config`                                                                                                                              | [Configuration](#configuration)                                                                        |
-| `@tessere/workflow`             | `Workflow`, `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep`, `SwitchStep` | [Workflows](#workflows)                                                                                |
-| `@tessere/listener-http`        | `HttpListener`, `Route`, `Handler`, `Validator`, `Responder`, `Stream`, `Event`                                                       | [Receiving requests](#receiving-requests), [Streaming a run to a client](#streaming-a-run-to-a-client) |
-| `@tessere/listener-openapi`     | `OpenApiListener`                                                                                                                     | [Serving an OpenAPI document](#serving-an-openapi-document)                                            |
-| `@tessere/listener-schedule`    | `ScheduleListener`, `Schedule`                                                                                                        | [Running workflows on a schedule](#running-workflows-on-a-schedule)                                    |
-| `@tessere/listener-filesystem`  | `FilesystemListener`, `Watcher`                                                                                                       | [Working with files](#working-with-files)                                                              |
-| `@tessere/listener-mcp`         | `McpListener`, `Progress`, `Event`                                                                                                    | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp)                      |
-| `@tessere/connector-http`       | `HttpConnector`                                                                                                                       | [Calling other systems](#calling-other-systems)                                                        |
-| `@tessere/connector-openapi`    | `OpenApiConnector`                                                                                                                    | [Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)                      |
-| `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                                                 | [Working with files](#working-with-files)                                                              |
-| `@tessere/connector-mcp`        | `McpConnector`                                                                                                                        | [Using tools from MCP servers](#using-tools-from-mcp-servers)                                          |
-| `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                                          | [Working with a database](#working-with-a-database)                                                    |
-| `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                                             | [Working with a database](#working-with-a-database)                                                    |
-| `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                                                           | [MongoDB](#mongodb)                                                                                    |
-| `@tessere/connector-neo4j`      | `Neo4jConnector`, `Query`                                                                                                             | [Working with a graph](#working-with-a-graph)                                                          |
-| `@tessere/connector-redis`      | `RedisConnector`                                                                                                                      | [Working with Redis](#working-with-redis)                                                              |
-| `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                                                    | [Agents](#agents)                                                                                      |
-| `@tessere/model-anthropic`      | `AnthropicModel`                                                                                                                      | [LLM Models](#llm-models)                                                                              |
-| `@tessere/model-openai`         | `OpenAIModel`                                                                                                                         | [LLM Models](#llm-models)                                                                              |
-| `@tessere/model-bedrock`        | `BedrockModel`                                                                                                                        | [LLM Models](#llm-models)                                                                              |
-| `@tessere/logger`               | `Logger`                                                                                                                              | [Logging](#logging)                                                                                    |
-| `@tessere/sink-console`         | `ConsoleSink`                                                                                                                         | [Logging](#logging)                                                                                    |
-| `@tessere/sink-otel`            | `OpenTelemetrySink`                                                                                                                   | [Traces and metrics](#traces-and-metrics)                                                              |
-| `@tessere/test`                 | `TestSuite`, `Test`, `Expect`, `Check`, `Mocks`                                                                                       | [Testing scripts](#testing-scripts)                                                                    |
+| Component                       | Blocks                                                                                                                                                  | Described in                                                                                           |
+| ------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------ |
+| `@tessere/project`              | `Project`, `Schema`                                                                                                                                     | [Writing scripts](#writing-scripts), [Parameters and result](#parameters-and-result)                   |
+| `@tessere/config`               | `Config`                                                                                                                                                | [Configuration](#configuration)                                                                        |
+| `@tessere/workflow`             | `Workflow`, `DataStep`, `HaltStep`, `AssertStep`, `DelayStep`, `ConnectorStep`, `LogStep`, `WorkflowStep`, `BundleStep`, `SwitchStep`, `CollectionStep` | [Workflows](#workflows)                                                                                |
+| `@tessere/listener-http`        | `HttpListener`, `Route`, `Handler`, `Validator`, `Responder`, `Stream`, `Event`                                                                         | [Receiving requests](#receiving-requests), [Streaming a run to a client](#streaming-a-run-to-a-client) |
+| `@tessere/listener-openapi`     | `OpenApiListener`                                                                                                                                       | [Serving an OpenAPI document](#serving-an-openapi-document)                                            |
+| `@tessere/listener-schedule`    | `ScheduleListener`, `Schedule`                                                                                                                          | [Running workflows on a schedule](#running-workflows-on-a-schedule)                                    |
+| `@tessere/listener-filesystem`  | `FilesystemListener`, `Watcher`                                                                                                                         | [Working with files](#working-with-files)                                                              |
+| `@tessere/listener-mcp`         | `McpListener`, `Progress`, `Event`                                                                                                                      | [Offering workflows and agents over MCP](#offering-workflows-and-agents-over-mcp)                      |
+| `@tessere/connector-http`       | `HttpConnector`                                                                                                                                         | [Calling other systems](#calling-other-systems)                                                        |
+| `@tessere/connector-openapi`    | `OpenApiConnector`                                                                                                                                      | [Calling an API by its OpenAPI document](#calling-an-api-by-its-openapi-document)                      |
+| `@tessere/connector-filesystem` | `FilesystemConnector`                                                                                                                                   | [Working with files](#working-with-files)                                                              |
+| `@tessere/connector-mcp`        | `McpConnector`                                                                                                                                          | [Using tools from MCP servers](#using-tools-from-mcp-servers)                                          |
+| `@tessere/connector-postgres`   | `PostgresConnector`, `Query`                                                                                                                            | [Working with a database](#working-with-a-database)                                                    |
+| `@tessere/connector-mysql`      | `MysqlConnector`, `Query`                                                                                                                               | [Working with a database](#working-with-a-database)                                                    |
+| `@tessere/connector-mongodb`    | `MongodbConnector`, `Query`                                                                                                                             | [MongoDB](#mongodb)                                                                                    |
+| `@tessere/connector-neo4j`      | `Neo4jConnector`, `Query`                                                                                                                               | [Working with a graph](#working-with-a-graph)                                                          |
+| `@tessere/connector-redis`      | `RedisConnector`                                                                                                                                        | [Working with Redis](#working-with-redis)                                                              |
+| `@tessere/agent`                | `Agent`, `AgentStep`, `PromptStep`                                                                                                                      | [Agents](#agents)                                                                                      |
+| `@tessere/model-anthropic`      | `AnthropicModel`                                                                                                                                        | [LLM Models](#llm-models)                                                                              |
+| `@tessere/model-openai`         | `OpenAIModel`                                                                                                                                           | [LLM Models](#llm-models)                                                                              |
+| `@tessere/model-bedrock`        | `BedrockModel`                                                                                                                                          | [LLM Models](#llm-models)                                                                              |
+| `@tessere/logger`               | `Logger`                                                                                                                                                | [Logging](#logging)                                                                                    |
+| `@tessere/sink-console`         | `ConsoleSink`                                                                                                                                           | [Logging](#logging)                                                                                    |
+| `@tessere/sink-otel`            | `OpenTelemetrySink`                                                                                                                                     | [Traces and metrics](#traces-and-metrics)                                                              |
+| `@tessere/test`                 | `TestSuite`, `Test`, `Expect`, `Check`, `Mocks`                                                                                                         | [Testing scripts](#testing-scripts)                                                                    |
 
 ## Installing Tessere
 
@@ -260,7 +260,7 @@ index.tess:42:15: error DSL_UNKNOWN_ATTRIBUTE: Responder has no 'statuscode'. Av
 
 ### Ids
 
-An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. The ids of the blocks written directly in `Project` are unique across the project, whatever their kind, so a connector, a workflow and a named schema can't all be `orders`. Elsewhere an id is unique within its collection, whatever the types of the blocks in it: among the routes of a listener, the responders of a handler, the queries of a connector. The steps of a workflow are unique across the whole workflow, including the steps inside a `BundleStep`, because they share its state. The step of a `SwitchStep`'s case takes no id at all: its value is the switch's. An alias such as `Handler(@check)` counts as a block with that id, so it can stand once in a collection. Some blocks reserve ids, which their section of the Reference lists.
+An id names a block, such as `greet` in `Workflow(greet)`. It starts with a letter or `_`, followed by letters, digits, `_` or `-`. The ids of the blocks written directly in `Project` are unique across the project, whatever their kind, so a connector, a workflow and a named schema can't all be `orders`. Elsewhere an id is unique within its collection, whatever the types of the blocks in it: among the routes of a listener, the responders of a handler, the queries of a connector. The steps of a workflow are unique across the whole workflow, including the steps inside a `BundleStep`, because they share its state. The step of a `SwitchStep`'s case takes no id at all: its value is the switch's; nor does the step of a `CollectionStep`, whose values are the collection's. An alias such as `Handler(@check)` counts as a block with that id, so it can stand once in a collection. Some blocks reserve ids, which their section of the Reference lists.
 
 Expressions read a step's value by its id, as `state.<id>`, so use `_` rather than `-` in step ids: `state.order_total` works, while `state.order-total` would be read as a subtraction. A step id with `-` is read as `state["order-total"]`.
 
@@ -696,17 +696,18 @@ Every rule runs, in the order written, and all that don't hold are reported toge
 
 The steps run one after another. A step that produces a value stores it in the state under the step's id, so the steps after it can read it as `state.<id>`, and so can the `Result`'s `resolver`.
 
-| Step            | What it does                                                                                                                               |
-| --------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
-| `DataStep`      | Computes a value with its `resolver`                                                                                                       |
-| `HaltStep`      | Ends the workflow, with what its `resolver` gives as the result. With a `condition`, only when it holds                                    |
-| `AssertStep`    | Fails the workflow as an internal error when its `condition` doesn't hold ([Assertions](#assertions))                                      |
-| `DelayStep`     | Waits its `duration`, in milliseconds, and stores it                                                                                       |
-| `ConnectorStep` | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))                        |
-| `LogStep`       | Writes a record to the app log, and produces no value ([Records of your own](#records-of-your-own))                                        |
-| `WorkflowStep`  | Runs another workflow of the project with the `params` it maps, and stores its result                                                      |
-| `BundleStep`    | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                                       |
-| `SwitchStep`    | Runs the step of the first case that matches its `value`, and stores that step's value ([Choosing between steps](#choosing-between-steps)) |
+| Step             | What it does                                                                                                                               |
+| ---------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| `DataStep`       | Computes a value with its `resolver`                                                                                                       |
+| `HaltStep`       | Ends the workflow, with what its `resolver` gives as the result. With a `condition`, only when it holds                                    |
+| `AssertStep`     | Fails the workflow as an internal error when its `condition` doesn't hold ([Assertions](#assertions))                                      |
+| `DelayStep`      | Waits its `duration`, in milliseconds, and stores it                                                                                       |
+| `ConnectorStep`  | Calls another system through a connector, and stores the response ([Calling other systems](#calling-other-systems))                        |
+| `LogStep`        | Writes a record to the app log, and produces no value ([Records of your own](#records-of-your-own))                                        |
+| `WorkflowStep`   | Runs another workflow of the project with the `params` it maps, and stores its result                                                      |
+| `BundleStep`     | Runs its `Steps` one after another or all at once, and stores what its `resolver` builds from theirs                                       |
+| `SwitchStep`     | Runs the step of the first case that matches its `value`, and stores that step's value ([Choosing between steps](#choosing-between-steps)) |
+| `CollectionStep` | Runs its step for each item of a list, and stores the list of their values ([Running a step for each item](#running-a-step-for-each-item)) |
 
 Agents add two more steps, `AgentStep` and `PromptStep` ([Calling an agent](#calling-an-agent)). A short example:
 
@@ -891,13 +892,41 @@ Steps
 - To branch on something other than one value, compute the value to match: `value = {{ state.order.total >= 100 ? "large" : "small" }}`.
 - Give the cases ids: the switch's `step.started` names the case it runs by its id, else by its position, which changes when you add a case above it. `tessere validate` warns about a case that a case above it always takes first.
 
+### Running a step for each item
+
+A `CollectionStep` runs one step for each item of a list, and stores the list of the values its runs gave, in the order of the list. The step reads the item as `item`, and its position, from 0, as `index`. Here, one call for each user, at most eight at once:
+
+```text
+Steps
+  CollectionStep(users)
+    collection = {{ params.userIds }}
+    concurrency = 8
+    Item: integer
+    ConnectorStep
+      connector = @api
+      options
+        method = "GET"
+        path = {{ `/users/${item}` }}
+
+  DataStep(names)
+    resolver = {{ state.users.map((user) => user.data.name) }}
+```
+
+- `concurrency` is how many runs may be in flight at once, so that a long list doesn't send the other system a hundred calls together: each time one ends, the next item starts. Without it, the items run one after another. To space the calls out in time too, run a `BundleStep` for each item, with a `DelayStep` after the call.
+- The step has no id: its values are the collection's. For several steps for each item, the collection runs a `BundleStep`, whose `resolver` gives the item's value. Each run reads the state as it was before the collection, never another run's values.
+- `Item`, optional, is the schema of each item. The whole list is checked against it before any item runs, and `tessere validate` checks what the step reads of `item`, as it checks `params`.
+- A run whose step is skipped gives `null` in its place. A collection of `LogStep`s or `AssertStep`s, which store nothing, stores nothing itself, so that logging or checking each item leaves the state as it was.
+- If a run fails, the collection fails, and so does the workflow, and no item starts after it; the runs in flight still finish. The log records of each run, those of its calls too, have its position as `workflow.index`, and the collection's `step.failed` names the item that failed by its `index`.
+
+The `restock` workflow of [examples/tea-shop](../examples/tea-shop#4-restock) orders stock from a supplier this way, and shows what `concurrency` changes in the time it takes.
+
 ### When a step fails
 
 If a step fails, for example because its expression throws or its connector can't reach the other system, the workflow stops and fails. The HTTP listener answers 500, without details, and the app log records which step failed, and why, with an error code where there is one ([Errors of a workflow](reference.md#errors-of-a-workflow)).
 
 A workflow can't catch a failure or try a step again, and has no time limit of its own. Retries belong to the connector ([Retrying calls](#retrying-calls)). For a failure you expect, have the step give it as a value, as a connector gives the status of a response, such as an HTTP status of 404 or a gRPC status of `NOT_FOUND`, and act on it with a `condition` or a `HaltStep`. A `DelayStep` holds its run, and the caller, for as long as it waits, also while the service is stopping, so keep delays short. To find a mistake before a request does, test the workflow, or one step of it ([Testing a workflow](testing.md#testing-a-workflow)).
 
-> **Not available yet.** Choosing one of several steps, loops, handling errors within a workflow, and durable workflows that survive a restart are planned.
+> **Not available yet.** Handling errors within a workflow, and durable workflows that survive a restart, are planned.
 
 ## Receiving requests
 

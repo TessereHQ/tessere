@@ -564,7 +564,7 @@ An execution holds the **values** expressions read by name: `config`, the projec
 - **EXC-002** (MUST) The runtime MUST keep the executions of a service in one store, with Node.js `AsyncLocalStorage`, and MUST give it to every component and shared service that names `$context` among its arguments (CORE-020, CORE-024), as `IExecutionContext`. Through it, code reads its session (`session`), the execution's values (`values`), where in the execution it runs (`scope`), and the values set for it under a key (`get`, EXC-006). It MUST NOT be able to start an execution, or set a value of one, through it. Every execution MUST have `config`, `session`, `workflow`, `agent` and `vars`, and outside an execution `values` MUST give `config`. A value set during an execution MUST apply to everything that runs in it afterwards, while values read earlier MUST NOT change.
 - **EXC-003** (MUST) Only the runtime MUST start executions. The `Processor` MUST give each listener it starts a starter, `execute` in its `ListenerContext` (LSN-001), which runs a function in a new execution, with a new session id, `config`, the event's values the listener gives, no `workflow` or `agent`, and empty `vars`. The event's values MUST NOT be named as the values every execution has. The function MUST receive the execution, through which the listener that started it, and only that listener, sets values such as `workflow`; `config` and `session` MUST be set only by the runtime. An execution started inside another MUST start outside any workflow, without the other's values, and without the values kept under keys (EXC-006), but for those of the keys that are carried. A workflow that a listener runs outside an execution MUST run in an execution of its own, so that its records still name a session (OBS-002).
 - **EXC-004** (MUST) A listener type MUST let a script give a session mapping: a block `Session`, whose attributes are evaluated as one run-time expression, with `config` and the event's values in scope, such as `request`. The runtime MUST evaluate it once for each event, inside the event's execution, and give the session what it gives beside its id. An attribute whose value is undefined MUST be left out, and an attribute named `id` MUST be left out and reported, since the id is the runtime's. A mapping that fails, or does not give an object, MUST NOT fail the event: the session then has only its id. The listener MUST report a mapping that failed, or gave `id`, as an event in that execution, before anything else. The session MUST NOT be in scope for workflow or step expressions, since data reaches a workflow only through its parameters (WF-002, LSN-008).
-- **EXC-005** (MUST) The workflow component MUST add its workflow's id to the scope of the code the workflow runs, and each step's id while the step runs. A workflow that a step runs MUST replace the workflow id, and MUST name no step until one of its own steps runs. A scope MUST apply only to the code run in it, and MUST NOT change the execution's values.
+- **EXC-005** (MUST) The workflow component MUST add its workflow's id to the scope of the code the workflow runs, and each step's id while the step runs, and, while a collection step runs its step for an item (WF-050), the item's position in the list, its `index`. A workflow that a step runs MUST replace the workflow id, and MUST name no step and no index until one of its own steps runs. A scope MUST apply only to the code run in it, and MUST NOT change the execution's values.
 - **EXC-006** (MUST) A component MUST be able to keep a value for the code it runs, under a key (`ScopeKey`), which applies to everything that code calls, directly or asynchronously, unless the code sets another value under the same key. A key MAY be carried, so that its value also reaches the executions that code starts (EXC-003), as the debug session's current frame is, so that what a test's call runs is shown in the test's frame (DBG-013). Core MUST define the keys that components share, such as the app log's level (`APP_LOG_LEVEL`, LOG-014) and a run's progress channel (`PROGRESS`, RSP-004), so that the component that sets a value and the one that reads it need not depend on each other.
 
 ### 4.5 Configuration and secrets
@@ -1219,7 +1219,7 @@ The debugger shows the project's config beside every point. Secrets are masked b
 
 ### OQ-71. Frames of For each and Branch
 
-_Resolved for Branch:_ a switch step (WF-049) runs the step of the case it chose in a frame of its own, named after the switch and the case ([section 6 of the workflow SPEC](packages/components/workflow/SPEC.md#6-debugging)). Which frames does a For each ([#275](https://github.com/TessereHQ/tessere/issues/275)) open: one for each item, named after its index?
+_Resolved._ A switch step (WF-049) runs the step of the case it chose in a frame of its own, named after the switch and the case, and a collection step (WF-050) runs each item in a frame of its own, named after the collection and the item's index, as `CollectionStep(users) › Item 3`, on a thread of its own when runs overlap ([section 6 of the workflow SPEC](packages/components/workflow/SPEC.md#6-debugging), [the CollectionStep proposal](docs/proposals/collection-step.md)).
 
 ### OQ-72. Failures that a Catch handles
 
@@ -1232,6 +1232,22 @@ A `LogStep` or an `AssertStep` as the only step of a switch's case makes the swi
 ### OQ-74. Cases that match a computed value
 
 A case's `equals` and `oneOf` are literals (WF-049), so that `tessere validate` can check the cases against each other (DSL-137), and a case can't depend on the state. Should they take an expression, for a value known only when the service runs, such as one from `config`? Until then, the switch's `value` can be computed against it, as `{{ state.tier === config.vipTier ? "vip" : state.tier }}`.
+
+### OQ-75. A limit for a target system
+
+A collection step's `concurrency` (WF-050) limits the runs of one step. Several collection steps, the collections of the workflows they run, and other executions of the same workflow can still send a target system more calls at once than it takes. Should a connector take a limit of its own, on the calls it has in flight, across everything that calls it? From [the CollectionStep proposal](docs/proposals/collection-step.md), section 15.
+
+### OQ-76. Several items for each run
+
+A bulk API takes many items in one call. Should a collection step (WF-050) give each run a group of items, as `chunk = 100`, with `item` a list? Until then, its `collection` can group its list itself.
+
+### OQ-77. A snapshot for each item
+
+A durable workflow persists its state after each step (DUR-002), and a collection step (WF-050) is one step, so a workflow resumed after a crash runs every item again (DUR-004). Should it persist a snapshot after each item, so that it resumes where the collection was? To be decided with durability.
+
+### OQ-78. The index in a stream's events
+
+A client following a run gets the events it names, with `workflow` and `step` (RSP-004), and the events of what a collection step's runs do repeat for each item. Should their default form give the item's `index` too? To be decided with [OQ-35](#oq-35-the-volume-of-a-stream).
 
 ## Appendix A. Glossary
 

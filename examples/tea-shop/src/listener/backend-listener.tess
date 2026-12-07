@@ -77,3 +77,19 @@ HttpListener(systems)
           Responders
             Responder(payment)
               body = {{ workflow }}
+
+    Route(backend-supplier)
+      method = "POST"
+      path = "/supplier/orders"
+
+      Handlers
+        Handler
+          Workflow(@backend-supplier)
+            params
+              sku = {{ request.body?.sku }}
+              quantity = {{ request.body?.quantity }}
+
+          Responders
+            Responder(ordered)
+              statusCode = 201
+              body = {{ workflow }}

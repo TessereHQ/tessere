@@ -1,0 +1,15 @@
+// The supplier the shop restocks from, which takes an order for one
+// product at a time.
+Workflow(backend-supplier)
+  Params
+    sku: string
+    quantity: integer
+  Result
+    id: string
+    sku: string
+    quantity: integer
+  Steps
+    DelayStep(supplier-latency)
+      duration = {{ config.shop.latency.supplier }}
+    DataStep(order)
+      resolver = {{ ({ id: `po-${params.sku}-${params.quantity}`, sku: params.sku, quantity: params.quantity }) }}

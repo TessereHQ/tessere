@@ -179,19 +179,27 @@ function stepIds(node: ServiceModelNode, ids: string[] = []): string[] {
   return ids;
 }
 
-// What a test's step and state give that its workflow doesn't have.
+// What a test's step, state, item and index give that its workflow doesn't
+// have.
 function stepProblems(call: ServiceModelNode): string[] {
   const step = textOf(call.attributes.step);
   const state = call.attributes.state;
   const workflow = call.target?.target;
-  if (workflow === undefined || (step === undefined && state === undefined)) {
+  const given = (['state', 'item', 'index'] as const).filter((name) => call.attributes[name] !== undefined);
+  if (workflow === undefined || (step === undefined && given.length === 0)) {
     return [];
   }
   const ids = stepIds(workflow);
   const available = ids.length === 0 ? 'none' : ids.join(', ');
   const problems: string[] = [];
   if (step === undefined) {
-    problems.push(`state is the state before a step, so it needs step: one of ${available}`);
+    for (const name of given) {
+      problems.push(
+        name === 'state'
+          ? `state is the state before a step, so it needs step: one of ${available}`
+          : `${name} is what a step inside a CollectionStep reads, so it needs step: one of ${available}`,
+      );
+    }
   } else if (!ids.includes(step)) {
     problems.push(`@${call.id ?? ''} has no step '${step}'. Its steps: ${available}`);
   }

@@ -49,5 +49,18 @@ Content-Type: application/json
   "items": [{ "sku": "tea", "quantity": 1 }]
 }
 
+### Restock three products, two orders at a time; the shop doesn't sell mugs, so they aren't ordered
+POST http://localhost:8080/restock
+Content-Type: application/json
+
+{
+  "items": [
+    { "sku": "tea", "quantity": 12 },
+    { "sku": "mug", "quantity": 4 },
+    { "sku": "pot", "quantity": 2 },
+    { "sku": "cups", "quantity": 6 }
+  ]
+}
+
 ### Ask a stand-in system directly, on the next port
 GET http://localhost:8081/customers/grace

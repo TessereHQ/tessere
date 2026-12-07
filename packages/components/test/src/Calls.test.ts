@@ -41,11 +41,17 @@ function steppedOf(run: WorkflowRun, step?: StepRun | Error): IWorkflow {
   return {
     ...workflowOf(() => Promise.resolve(null)),
     runWithState: () => Promise.resolve(run),
-    runStep: (id: string, params: WorkflowRequest, state: Readonly<Record<string, unknown>>) => {
+    runStep: (
+      id: string,
+      params: WorkflowRequest,
+      state: Readonly<Record<string, unknown>>,
+      _config: Config,
+      item: unknown,
+    ) => {
       if (step instanceof Error) {
         return Promise.reject(step);
       }
-      return Promise.resolve(step ?? { kind: 'completed', value: { id, params, state } });
+      return Promise.resolve(step ?? { kind: 'completed', value: { id, params, state, item } });
     },
   } as IWorkflow;
 }
@@ -109,10 +115,37 @@ describe('WorkflowCall', () => {
     expect(call.getStep()).toBe('check');
     expect(await call.run(context)).toEqual({
       outcome: 'completed',
-      value: { id: 'check', params: { a: 1 }, state: { fetch: 200 } },
+      value: { id: 'check', params: { a: 1 }, state: { fetch: 200 }, item: {} },
     });
     const empty = new WorkflowCall('w', steppedOf({ kind: 'completed', result: null, state: {} }), {}, 'check');
     expect(await empty.run(context)).toMatchObject({ value: { state: {} } });
+  });
+
+  it('gives a step inside a collection step the item and index it is given, and only those', async () => {
+    const { context } = contextOf();
+    const call = (item: { item?: unknown; index?: number | undefined }) =>
+      new WorkflowCall(
+        'w',
+        steppedOf({ kind: 'completed', result: null, state: {} }),
+        {},
+        'label',
+        {},
+        undefined,
+        item,
+      );
+    expect(await call({ item: { id: 7 }, index: 3 }).run(context)).toMatchObject({
+      value: { item: { item: { id: 7 }, index: 3 } },
+    });
+    expect(await call({ item: null, index: undefined }).run(context)).toMatchObject({
+      value: { item: { item: null } },
+    });
+    expect(call({ item: { id: 7 }, index: 3 }).debugValues()).toEqual({
+      params: {},
+      step: 'label',
+      state: {},
+      item: { id: 7 },
+      index: 3,
+    });
   });
 
   it('gives each way a step can end', async () => {

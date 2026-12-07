@@ -156,7 +156,7 @@ describe('planTests', () => {
     ]);
   });
 
-  it('finds steps its workflow does not have, at any depth, and a state without a step', () => {
+  it('finds steps its workflow does not have, at any depth, and a state, an item or an index without a step', () => {
     const step = (attributes: Record<string, ServiceModelValue>) =>
       planTests(
         modelWith(
@@ -187,6 +187,11 @@ describe('planTests', () => {
     ]);
     expect(step({ state: {} })).toEqual([
       'state is the state before a step, so it needs step: one of price, bundle, inner',
+    ]);
+    expect(step({ step: 'inner', item: { id: 1 }, index: 2 })).toEqual([]);
+    expect(step({ item: null, index: 2 })).toEqual([
+      'item is what a step inside a CollectionStep reads, so it needs step: one of price, bundle, inner',
+      'index is what a step inside a CollectionStep reads, so it needs step: one of price, bundle, inner',
     ]);
   });
 

@@ -243,9 +243,20 @@ types:
                     are needed, and `step` must be given too.
                   additionalProperties: true
                   x-tessere: { expression: instantiation }
+                item:
+                  description: >-
+                    For a `step` inside a CollectionStep, the item of the run it reads as `item`, checked against the
+                    collection's `Item`. Without it, the step reads `null`. `step` must be given too.
+                  x-tessere: { expression: instantiation }
+                index:
+                  type: integer
+                  minimum: 0
+                  description: >-
+                    For a `step` inside a CollectionStep, the position of the run's item, from 0, which it reads as
+                    `index`. Without it, the step reads 0. `step` must be given too.
               additionalProperties: false
             construct:
-              args: [$id, $target, params, step, state, $source]
+              args: [$id, $target, params, step, state, $source, { item, index }]
 
           Agent:
             kind: call

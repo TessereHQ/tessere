@@ -42,3 +42,4 @@ latency:
   orders: 300
   loyalty: 300
   payments: 100
+  supplier: 200

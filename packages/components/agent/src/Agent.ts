@@ -246,7 +246,7 @@ export class Agent implements IWorkflow {
     // The run has a debug frame, in which its turns and tools report their
     // points (DBG-011).
     const scoped = () =>
-      this.context.within({ workflowId: this.id, stepId: undefined }, () =>
+      this.context.within({ workflowId: this.id, stepId: undefined, index: undefined }, () =>
         this.debug.frame(this.frame, () => this.runChecked(params, config)),
       );
     return this.logLevel === undefined ? scoped() : this.context.withValue(APP_LOG_LEVEL, this.logLevel, scoped);

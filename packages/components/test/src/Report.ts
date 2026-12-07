@@ -99,7 +99,8 @@ export function logLine(record: LogRecord): string {
   const event = (record.event ?? {}) as { name?: unknown; data?: unknown };
   const name = typeof event.name === 'string' ? event.name : '';
   const { workflow } = record;
-  const step = workflow?.stepId === undefined ? '' : `.${workflow.stepId}`;
+  const item = workflow?.index === undefined ? '' : `[${String(workflow.index)}]`;
+  const step = workflow?.stepId === undefined ? '' : `.${workflow.stepId}${item}`;
   const where = workflow === undefined ? '' : ` [${workflow.id}${step}]`;
   const data = event.data === undefined ? '' : ` ${show(event.data)}`;
   return `${record.level.toLowerCase().padEnd(5)} ${name.padEnd(20)} ${record.message}${where}${data}`;

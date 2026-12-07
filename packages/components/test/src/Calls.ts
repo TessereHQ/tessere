@@ -44,15 +44,23 @@ type StatefulWorkflow = IWorkflow & {
   runWithState(request: WorkflowRequest | undefined, config: Config): Promise<WorkflowRun>;
 };
 
-// A workflow that can run one of its steps.
+// A workflow that can run one of its steps, and give one inside a collection
+// step the item of a run.
 type SteppedWorkflow = IWorkflow & {
   runStep(
     id: string,
     request: WorkflowRequest | undefined,
     state: Readonly<Record<string, unknown>>,
     config: Config,
+    item?: StepItem,
   ): Promise<StepRun>;
 };
+
+/**
+ * The item and its index that a step inside a collection step reads, which a
+ * test gives with its step. Either is undefined when the test doesn't give it.
+ */
+export type StepItem = { item?: unknown; index?: number | undefined };
 
 function isStateful(workflow: IWorkflow): workflow is StatefulWorkflow {
   return typeof (workflow as Partial<StatefulWorkflow>).runWithState === 'function';
@@ -91,14 +99,18 @@ async function runOf(workflow: IWorkflow, params: WorkflowRequest | undefined, c
 
 /**
  * Runs a workflow of the script with params, as a handler calls it, or, with
- * a step, one of its steps, given the state the steps before it would leave:
- * the script type `TestSuite/Test/Workflow`. It runs in an execution of its
- * own (EXC-003).
+ * a step, one of its steps, given the state the steps before it would leave,
+ * and for a step inside a collection step, the item of a run: the script type
+ * `TestSuite/Test/Workflow`. It runs in an execution of its own (EXC-003).
  */
 export class WorkflowCall implements ITestCall {
+  private readonly item: StepItem;
+
   /**
    * @param target The workflow, or the mock that replaces it.
    * @param state The values of the steps before `step`, by their ids.
+   * @param item The item and index that `step` reads, inside a collection
+   *   step. Undefined, or either left out, for none.
    */
   constructor(
     private readonly id: string,
@@ -107,7 +119,11 @@ export class WorkflowCall implements ITestCall {
     private readonly step?: string,
     private readonly state?: Readonly<Record<string, unknown>>,
     private readonly source?: SourceLocation,
-  ) {}
+    item: StepItem = {},
+  ) {
+    // Only what the test gives, so that a run tells a given null from none.
+    this.item = Object.fromEntries(Object.entries(item).filter(([, value]) => value !== undefined));
+  }
 
   getId(): string {
     return this.id;
@@ -123,7 +139,7 @@ export class WorkflowCall implements ITestCall {
 
   debugValues(): Readonly<Record<string, unknown>> {
     const params = maskedParams(this.target, this.params);
-    return this.step === undefined ? { params } : { params, step: this.step, state: this.state ?? {} };
+    return this.step === undefined ? { params } : { params, step: this.step, state: this.state ?? {}, ...this.item };
   }
 
   // A step's value has no schema of the workflow's to mask it by.
@@ -149,7 +165,7 @@ export class WorkflowCall implements ITestCall {
     }
     let run: StepRun;
     try {
-      run = await this.target.runStep(step, this.params, this.state ?? {}, config);
+      run = await this.target.runStep(step, this.params, this.state ?? {}, config, this.item);
     } catch (error) {
       return { outcome: 'failed', error: errorValue(error) };
     }

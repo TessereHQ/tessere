@@ -382,6 +382,58 @@ A skipped step gives `value = null`, as it stores, or no value if it never store
 
 A step test is refused before it runs, and reported as failed, when its `step` is not a step of the workflow (`@steps has no step 'nosuch'. Its steps: …`), when a key of its `state` is not the id of one of its steps (`state gives 'anything', which is not a step of @steps`), or when it gives `state` without `step`. A step also can't run in a test that [mocks its workflow](#mocking-a-workflow-or-an-agent).
 
+A step inside a `CollectionStep` reads the item its run is for, and the item's position, as `item` and `index`. Such a step has an id when it is a step of a bundle that the collection runs for each item, as `line` is here:
+
+```text
+  Schema(line)
+    sku: string
+    quantity: integer
+
+  Workflow(price-order)
+    Params
+      lines: [@line]
+    Result: any
+    Steps
+      CollectionStep(lines)
+        collection = {{ params.lines }}
+        Item: @line
+        BundleStep
+          Steps
+            ConnectorStep(price)
+              connector = @catalog
+              options
+                method = "GET"
+                path = {{ `/prices/${item.sku}` }}
+            DataStep(line)
+              resolver = {{ ({ position: index + 1, total: state.price.data.amount * item.quantity }) }}
+          resolver = {{ state.line }}
+```
+
+A test of the step gives them as `item`, which is checked against the collection's `Item`, and `index`. Without them, the step reads `null` and `0`:
+
+```text
+  Test(prices-a-line)
+    Workflow(@price-order)
+      step = "line"
+      params
+        lines = []
+      item
+        sku = "tea"
+        quantity = 3
+      index = 2
+      state
+        price
+          data
+            amount = 4.5
+
+    Expect
+      value
+        position = 3
+        total = 13.5
+```
+
+An item that doesn't match `Item` fails the test's run with `WORKFLOW_INVALID_COLLECTION`. A test that gives `item` or `index` without `step` is refused before it runs, as one that gives `state` without it is; one that gives them for a step outside a collection fails.
+
 `customer-overview` ends with a `HaltStep`, `missing`, for a customer that the shop doesn't know: its condition holds when the bundle before it, `sources`, gave `null`. These two tests show it both ways:
 
 ```text
