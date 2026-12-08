@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { parse } from 'yaml';
-import { check, init, ownVersion, update } from './Distro';
+import { check, init, majorRange, ownVersion, update } from './Distro';
 import { DOCKERFILE, SERVICES } from './Templates';
 
 // Each test builds a distribution of its own, in a folder of this package,
@@ -14,7 +14,8 @@ import { DOCKERFILE, SERVICES } from './Templates';
 // component, are installed in the distribution's own node_modules.
 
 const here = fileURLToPath(new URL('..', import.meta.url));
-const range = `^${ownVersion()}`;
+// The range of this tool's major, such as ^0, which init gives the packages it adds.
+const range = `^${ownVersion().split('.')[0]}`;
 const dirs: string[] = [];
 
 afterEach(async () => {
@@ -93,6 +94,14 @@ const MAINFRAME = [
   '    schema: { type: object }',
 ].join('\n');
 
+describe('majorRange', () => {
+  it('is the range of the major, which admits every release within it', () => {
+    expect(majorRange('0.3.1')).toBe('^0');
+    expect(majorRange('1.4.0')).toBe('^1');
+    expect(majorRange('12.0.0-rc.1')).toBe('^12');
+  });
+});
+
 describe('init', () => {
   it("adds the bare minimum to a package's dependencies, and writes its bin, services.yaml and Dockerfile", async () => {
     const dir = await folder();
@@ -108,6 +117,9 @@ describe('init', () => {
       engines: { node: '>=24' },
     });
     expect(metadata.devDependencies).toBeUndefined();
+    // The range of the major, rather than of this tool's version, which another
+    // package may never have released.
+    expect(range).toMatch(/^\^\d+$/);
     expect(metadata.dependencies).toEqual({
       '@tessere/config': range,
       '@tessere/distro': range,

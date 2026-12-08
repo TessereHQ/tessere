@@ -61,12 +61,23 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
-/** The version of this package, which the dependencies `init` writes target (VER-004, VER-008). */
+/** The version of this package, which `tessere-distro --version` shows. */
 export function ownVersion(): string {
   const { version } = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')) as {
     version: string;
   };
   return version;
+}
+
+/**
+ * The range of a version's major, such as `^0` for `0.3.1`, which admits every
+ * release within that major (VER-004). It is the range `init` gives the
+ * packages it adds. Each package has a version of its own, so a range of this
+ * tool's version, such as `^0.3.1`, could name a version that another package
+ * never released.
+ */
+export function majorRange(version: string): string {
+  return `^${version.split('.')[0]}`;
 }
 
 async function readPackageJson(directory: string): Promise<PackageJson> {
@@ -92,8 +103,8 @@ function sorted(record: Record<string, string>): Record<string, string> {
 
 /**
  * Sets up a distribution in a folder that holds a package.json (DIST-008): it
- * adds the bare minimum of Tessere packages to its dependencies, at the
- * version of this tool, a bin named `tessere`, and writes `bin/tessere.js`,
+ * adds the bare minimum of Tessere packages to its dependencies, at the range
+ * of this tool's major, a bin named `tessere`, and writes `bin/tessere.js`,
  * a `services.yaml` that wires the bare minimum, and a `Dockerfile` that
  * builds the distribution's image from its package. It never changes what is
  * there: a dependency, a field or a file that exists is kept. The one
@@ -118,7 +129,7 @@ export async function init(directory = '.'): Promise<InitResult> {
   }
 
   const before = JSON.stringify(metadata);
-  const range = `^${ownVersion()}`;
+  const range = majorRange(ownVersion());
   metadata.type ??= 'module';
   metadata.bin = { tessere: './bin/tessere.js', ...metadata.bin };
   metadata.files = [...new Set([...(metadata.files ?? []), 'bin', SERVICES_FILE])];
