@@ -47,6 +47,6 @@
   },
   "dependencies": {
     "@tessere/core": "^0",
-    "mysql2": "^3.26.0"
+    "mysql2": "^3.26.1"
   }
 }

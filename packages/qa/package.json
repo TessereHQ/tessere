@@ -70,7 +70,7 @@
     "@tessere/workflow": "^0"
   },
   "devDependencies": {
-    "@confluentinc/kafka-javascript": "^1.11.0",
+    "@confluentinc/kafka-javascript": "^1.11.1",
     "@tessere/core": "^0",
     "@tessere/dsl": "^0",
     "@tessere/grpc": "^0",
