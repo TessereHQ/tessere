@@ -36,6 +36,9 @@
     "format": "prettier --write .",
     "pack": "node scripts/package.mjs pack",
     "publish:packages": "node scripts/package.mjs publish",
+    "changeset": "changeset",
+    "changeset:check": "node scripts/check-changesets.mjs --branch",
+    "version:packages": "node scripts/version.mjs",
     "image": "node scripts/image.mjs",
     "test": "node scripts/test.mjs",
     "test:cov": "node scripts/test.mjs --coverage",
@@ -45,6 +48,8 @@
     "prepare": "node scripts/install-hooks.mjs && node scripts/install-kafka-client.mjs"
   },
   "devDependencies": {
+    "@changesets/changelog-github": "^2.0.1",
+    "@changesets/cli": "^3.1.0",
     "@eslint/js": "^10.0.1",
     "@jest/globals": "^30.5.2",
     "@types/jest": "^30.0.0",

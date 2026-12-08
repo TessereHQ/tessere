@@ -3,7 +3,7 @@
  * for the executable scripts in this directory.
  *
  * Usage:
- *   import { build, clean, packages, parseArgs, publishable, run, runNpm, spawn } from './workspace.mjs';
+ *   import { build, changesets, clean, packages, parseArgs, publishable, run, runNpm, spawn } from './workspace.mjs';
  *
  * This is an imported helper module, not a command-line entry point, and accepts no CLI arguments
  * itself. It discovers packages from the root `tsconfig.json` references, and `publishable` holds
@@ -15,6 +15,7 @@
  * returns its exit status, `runNpm` reuses the npm binary that invoked the root script, `build` runs
  * `tsc -b`, reports which packages it rebuilds, removes stale test output, and adds `.js` extensions
  * to relative imports in `dist/`, and `clean` removes `dist/` and incremental build state.
+ * `changesets` lists the pending changesets of `.changeset/`.
  * Child tools always run from the repository root so root configuration and ignore files apply.
  */
 import { spawnSync } from 'node:child_process';
@@ -38,6 +39,24 @@ export const packages = JSON.parse(readFileSync(join(root, 'tsconfig.json'), 'ut
 
 // The packages that are packed and published to npm.
 export const publishable = packages.filter((pkg) => !pkg.private);
+
+// The pending changesets: the Markdown files of `.changeset/`, as paths from the root, without the
+// ones that Changesets leaves out too, its README and the instructions of agents.
+export function changesets() {
+  const folder = join(root, '.changeset');
+  if (!existsSync(folder)) {
+    return [];
+  }
+  return readdirSync(folder)
+    .filter(
+      (file) =>
+        file.endsWith('.md') &&
+        !file.startsWith('.') &&
+        !/^readme\.md$/i.test(file) &&
+        !['AGENTS.md', 'CLAUDE.md', 'GEMINI.md'].includes(file),
+    )
+    .map((file) => `.changeset/${file}`);
+}
 
 function findPackage(arg) {
   const path = arg.replace(/\/+$/, '');

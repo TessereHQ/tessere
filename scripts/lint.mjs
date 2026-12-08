@@ -2,7 +2,7 @@
  * Runs repository lint checks for all packages or selected packages.
  *
  * Usage:
- *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions ...]
+ *   npm run lint [<package> ...] [eslint|prettier|circular|specs|examples|distributions|changesets ...]
  *
  * Package selectors may be folder names, npm names, or repository-relative paths. With no package
  * selectors, checks cover the whole repository. With no step names, every step runs: `eslint`
@@ -11,8 +11,9 @@
  * debugging (see `check-specs.mjs`), `examples` validates the scripts of `examples/` and `docs/`
  * against their distributions (see `check-examples.mjs`), and `distributions` checks that the
  * services.yaml of each distribution in the repository is in step with its package.json (see
- * `check-distributions.mjs`). `examples` and `distributions` check no package, so package
- * selectors skip them unless they are named. Unknown arguments fail the command.
+ * `check-distributions.mjs`), and `changesets` checks the pending changesets of `.changeset/` (see
+ * `check-changesets.mjs`). `examples`, `distributions` and `changesets` check no package, so
+ * package selectors skip them unless they are named. Unknown arguments fail the command.
  *
  * Examples:
  *   npm run lint
@@ -23,7 +24,7 @@
  *
  * The script builds before ESLint and the repository's checks, because type-aware rules need
  * current declarations from package dependencies, and the checks run the built packages. Selecting only
- * `prettier`, `circular` or `specs` skips the build.
+ * `prettier`, `circular`, `specs` or `changesets` skips the build.
  */
 import { spawnSync } from 'node:child_process';
 import { join } from 'node:path';
@@ -55,10 +56,14 @@ const steps = {
   // keep lint running.
   examples: () => script('scripts/check-examples.mjs'),
   distributions: () => script('scripts/check-distributions.mjs'),
+  changesets: () => script('scripts/check-changesets.mjs'),
 };
 
 // The steps that check no package, which naming packages leaves out.
-const repositorySteps = ['examples', 'distributions'];
+const repositorySteps = ['examples', 'distributions', 'changesets'];
+
+// The repository's steps that run the built packages.
+const builtSteps = ['examples', 'distributions'];
 
 // Runs one of the repository's check scripts, with the arguments given, and exits if it fails.
 function script(path, args = []) {
@@ -82,7 +87,7 @@ for (const name of rest) {
 
 // The examples run on the built runtime and the components their distributions list, and the
 // distributions are loaded, so they need every package built, whichever packages are named.
-if (selectedSteps.some((name) => repositorySteps.includes(name))) {
+if (selectedSteps.some((name) => builtSteps.includes(name))) {
   build([]);
 } else if (selectedSteps.includes('eslint')) {
   build(selected);

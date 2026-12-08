@@ -1,8 +1,9 @@
 # Runs the same checks as the pre-commit hook (.githooks/pre-commit), and
-# three that only CI runs: the tea shop's tests through the tessere command,
-# the VS Code extension's .vsix, and the Standard Distribution's Docker image,
-# which needs a Docker daemon. On main, it then publishes the image to
-# GitHub's container registry.
+# four that only CI runs: on a pull request, a changeset for each package it
+# changes; the tea shop's tests through the tessere command; the VS Code
+# extension's .vsix; and the Standard Distribution's Docker image, which needs
+# a Docker daemon. On main, it then publishes the image to GitHub's container
+# registry.
 name: CI
 
 on:
@@ -22,7 +23,11 @@ jobs:
   check:
     runs-on: ubuntu-latest
     steps:
+      # The whole history, so that the changeset check finds where a pull
+      # request left its base.
       - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
 
       - uses: actions/setup-node@v7
         with:
@@ -33,6 +38,13 @@ jobs:
       # Use the npm version from package.json's packageManager field, as developers should.
       - run: npm install -g "$(node -p "require('./package.json').packageManager")"
       - run: npm ci
+
+      # A changeset for each package whose published files the pull request
+      # changes (CONTRIBUTING.md, "Changesets"). The pre-commit hook leaves it
+      # out, so that the first commits of a piece of work aren't held up.
+      - if: github.event_name == 'pull_request'
+        run: npm run changeset:check -- --base "origin/$GITHUB_BASE_REF"
+
       - run: npm run lint
         env:
           NODE_OPTIONS: --max-old-space-size=4096
