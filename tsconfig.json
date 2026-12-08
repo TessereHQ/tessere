@@ -107,13 +107,7 @@
       "path": "packages/components/listener-mcp"
     },
     {
-      "path": "packages/components/listener-mongodb"
-    },
-    {
       "path": "packages/components/listener-openapi"
-    },
-    {
-      "path": "packages/components/listener-postgres"
     },
     {
       "path": "packages/components/listener-schedule"
@@ -153,9 +147,6 @@
     },
     {
       "path": "packages/components/sink-otel"
-    },
-    {
-      "path": "packages/components/sink-splunk"
     },
     {
       "path": "packages/components/test"

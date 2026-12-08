@@ -7,8 +7,9 @@
 # how it is constructed, is declared in the manifest.yaml of the component's own
 # package, such as packages/components/listener-http/manifest.yaml.
 #
-# This distribution adds the Splunk sink to the components of the Standard
-# Distribution (packages/tessere/services.yaml).
+# This distribution includes most of the components of the Standard
+# Distribution (packages/tessere/services.yaml), and gives its logger a layout
+# for each stream.
 
 # The type of a script's root block.
 root: Project
@@ -51,7 +52,6 @@ components:
   - '@tessere/logger'
   - '@tessere/sink-console'
   - '@tessere/sink-otel'
-  - '@tessere/sink-splunk'
   - '@tessere/test'
 
 # Shared services: created once and injected wherever a manifest names them,

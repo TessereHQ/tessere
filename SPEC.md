@@ -104,7 +104,7 @@ There are three ways to use Tessere:
 | `@tessere/tessere` installed with npm    | DSL authors with Node.js installed | `npm install -g @tessere/tessere`, then `tessere run --script <script>` ([5.1](#51-the-standard-distribution)). A custom distribution's package works the same way.                 |
 | `@tessere/framework` as a library        | Software engineers                 | `@tessere/framework` and the components they need as dependencies of their own project, with everything wired up in TypeScript instead of the DSL, on the runtime (FW-009, FW-013). |
 
-The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see [CONTRIBUTING.md](CONTRIBUTING.md)). The list below is a starting point, not final. Each package is scaffolded with placeholder exports, and each component that provides types to scripts has a draft `manifest.yaml`:
+The repository is a TypeScript monorepo of separately published npm packages under the `@tessere` scope (see [CONTRIBUTING.md](CONTRIBUTING.md)). The list below is a starting point, not final. Each component that provides types to scripts has a `manifest.yaml`:
 
 | Package                            | Path                                          | Layer             |
 | ---------------------------------- | --------------------------------------------- | ----------------- |
@@ -116,7 +116,6 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/sink-otel`               | `packages/components/sink-otel`               | Components        |
 | `@tessere/telemetry-otel`          | `packages/components/telemetry-otel`          | Components        |
 | `@tessere/debugger-dap`            | `packages/components/debugger-dap`            | Components        |
-| `@tessere/sink-splunk`             | `packages/components/sink-splunk`             | Components        |
 | `@tessere/config`                  | `packages/components/config`                  | Components        |
 | `@tessere/listener-http`           | `packages/components/listener-http`           | Components        |
 | `@tessere/openapi`                 | `packages/components/openapi`                 | Components        |
@@ -131,9 +130,7 @@ The repository is a TypeScript monorepo of separately published npm packages und
 | `@tessere/listener-kafka`          | `packages/components/listener-kafka`          | Components        |
 | `@tessere/amqp`                    | `packages/components/amqp`                    | Components        |
 | `@tessere/listener-amqp`           | `packages/components/listener-amqp`           | Components        |
-| `@tessere/listener-postgres`       | `packages/components/listener-postgres`       | Components        |
 | `@tessere/listener-mcp`            | `packages/components/listener-mcp`            | Components        |
-| `@tessere/listener-mongodb`        | `packages/components/listener-mongodb`        | Components        |
 | `@tessere/listener-schedule`       | `packages/components/listener-schedule`       | Components        |
 | `@tessere/listener-filesystem`     | `packages/components/listener-filesystem`     | Components        |
 | `@tessere/connector-http`          | `packages/components/connector-http`          | Components        |
@@ -345,7 +342,7 @@ Requirements for every component:
 
 - **NFR-011** (MUST) Each component MUST have a `SPEC.md` in its package folder, holding its detailed specification, including how it implements the requirements of the Core interfaces, and its status.
 - **NFR-009** (MUST) Each component MUST document its configuration and behavior in a form that `tessere components` (CLI-003) and editor tooling can show. The project MUST also have author-facing documentation written for the BA, EA and SME personas.
-- **DBG-011** (MUST) Each component MUST implement the debugging requirements of the Core interfaces it implements (CORE-011), and its `SPEC.md` MUST describe how: the debug points it reports and what each exposes, or why it has none. A component's debugging MUST be specified with the rest of its design, in its proposal when it has one and in its `SPEC.md`, before the component is implemented. Only the `SPEC.md` of a placeholder MAY leave it to be specified ([packages/components/SPEC.md](packages/components/SPEC.md#debugging)).
+- **DBG-011** (MUST) Each component MUST implement the debugging requirements of the Core interfaces it implements (CORE-011), and its `SPEC.md` MUST describe how: the debug points it reports and what each exposes, or why it has none. A component's debugging MUST be specified with the rest of its design, in its proposal when it has one and in its `SPEC.md`, before the component is implemented ([packages/components/SPEC.md](packages/components/SPEC.md#debugging)).
 - **OBS-003** (SHOULD) Components SHOULD have OpenTelemetry tracing built in where it applies: a span per workflow execution and per step, and spans for connector calls. Listeners SHOULD extract, and connectors inject, trace context where the protocol supports it ([Appendix B](#appendix-b-opentelemetry)).
 - **OBS-004** (SHOULD) Components SHOULD record OpenTelemetry metrics where they apply: execution counts, durations and outcomes per workflow, and calls, latency and errors per connector.
 - **OBS-006** (MUST) When telemetry is turned off (OBS-005), instrumentation in components MUST add no significant overhead. While a component's telemetry handle is not `enabled`, the component MUST NOT start spans or record measurements, and MUST NOT build anything for them, such as their names and attributes: what remains is a read of `enabled` where it would record. It is a rule rather than a number, since a service's speed depends on what its script does, which no benchmark of Tessere's can bound, and each component's tests check it ([packages/components/SPEC.md](packages/components/SPEC.md#telemetry)).
@@ -489,7 +486,7 @@ Neither is a type that scripts use, so a distribution doesn't list them in its s
 
 ### 3.6 Standard components
 
-The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), `listener-filesystem` and `connector-filesystem`, drafts in [the filesystem proposal](docs/proposals/filesystem.md), and the log sink `sink-file`; `sink-otel` (LOG-018) is a draft in [the OpenTelemetry proposal](docs/proposals/opentelemetry.md). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
+The component packages listed in [1.4](#14-architecture-at-a-glance) are the starting list. Also proposed are `workflow-temporal` (DUR-011), `listener-schedule` (LSN-006), now a draft in [the proposal](docs/proposals/schedule-listener.md), `listener-filesystem` and `connector-filesystem`, drafts in [the filesystem proposal](docs/proposals/filesystem.md), the listeners `listener-postgres`, on Postgres's notifications (`LISTEN` and `NOTIFY`), and `listener-mongodb`, on a collection's change streams, and the log sinks `sink-file` and `sink-splunk`, to a Splunk HTTP Event Collector; `sink-otel` (LOG-018) is a draft in [the OpenTelemetry proposal](docs/proposals/opentelemetry.md). Which components go into the Standard Distribution and which are commercial is open ([OQ-6](#oq-6-licensing-model)); the minimum for the Standard Distribution is set by DIST-003.
 
 ### 3.7 Status
 
