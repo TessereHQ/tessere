@@ -20,7 +20,6 @@ TestSuite
     MODE = "TEST"
     SECRET = "FOO"
     APP_LOG_LEVEL = "info"
-    SPLUNK_TOKEN = "unused"
     ANTHROPIC_API_KEY = "unused"
     OPENAI_API_KEY = "unused"
     PG_PASS = "unused"

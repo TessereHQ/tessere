@@ -6308,16 +6308,6 @@ A `Call` takes an optional id. Calls are tried in order, and the first that matc
 
 Every expression of a mock, at start or per call, also reads `fixtures`. A connector that no mock names refuses every call, and so does a model. A mock's failures, a request nothing answers, a call made fewer or more times than `times`, a reply left unused, fail the test.
 
-### Blocks not in the Standard Distribution yet
-
-These packages declare blocks, but don't work yet, and the Standard Distribution doesn't include them:
-
-| Package                      | Blocks             |
-| ---------------------------- | ------------------ |
-| `@tessere/listener-postgres` | `PostgresListener` |
-| `@tessere/listener-mongodb`  | `MongodbListener`  |
-| `@tessere/sink-splunk`       | `SplunkSink`       |
-
 ## Log records
 
 A record, as the `json` format of a [ConsoleSink](#consolesink) writes it:

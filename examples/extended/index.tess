@@ -44,7 +44,6 @@ Project
     watch_files = %env(WATCH_FILES, "true")%
     // Read by the distribution's log layouts (services.yaml).
     service_name = "my-service"
-    splunk_token = %secret(SPLUNK_TOKEN)%
     anthropic_api_key = %secret(ANTHROPIC_API_KEY)%
     openai_api_key = %secret(OPENAI_API_KEY)%
     openai_model = %env(OPENAI_MODEL, "gpt-5")%
@@ -147,12 +146,6 @@ Project
     Sinks
       ConsoleSink
         enabled = {{ config.env !== 'PROD' }}
-
-      SplunkSink
-        enabled = {{ config.env == 'PROD' }}
-        Config
-          baseUrl = "https://location.of.my.splunk.hec:8181"
-          token = {{ config.splunk_token }}
 
       // Exports the app log over OTLP, as OpenTelemetry log records, through
       // the distribution's OpenTelemetry engine, while its telemetry is on.

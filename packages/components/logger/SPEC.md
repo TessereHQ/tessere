@@ -700,7 +700,7 @@ A layout cannot read the request, but it can read what a session, a workflow's r
 
 ## 9. Sinks
 
-A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-splunk`](../sink-splunk/SPEC.md) is a stub that refuses every batch. [`sink-otel`](../sink-otel/SPEC.md) exports records over OTLP, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. A proposed sink is `sink-file`.
+A sink delivers records to one destination. Sinks are components named `sink-<type>`, such as [`sink-console`](../sink-console/SPEC.md). [`sink-otel`](../sink-otel/SPEC.md) exports records over OTLP, as [the draft proposal for OpenTelemetry](../../../docs/proposals/opentelemetry.md) describes. Proposed sinks are `sink-file` and `sink-splunk`.
 
 - **LOG-017** (MUST) Sinks MUST implement `ILogSink` (CORE-034) and MUST be components of kind `sink` (CORE-019).
 - **LOG-018** (MUST) Tessere's logging contracts MUST NOT depend on OpenTelemetry. Tessere MUST support OpenTelemetry logs through a sink, `sink-otel`, which maps records to the OpenTelemetry logs data model: levels to severity numbers, and the session context to trace and span ids.

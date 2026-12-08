@@ -53,9 +53,9 @@ A component's debugging is specified with the rest of its design, never added af
 - What it masks in what it exposes: the values of secrets (NFR-002), and those a schema marks `sensitive` (WF-024).
 - What keeps running while an execution is paused at one of its points, such as a broker's session timeout or a client waiting for a reply.
 
-A component that reports no points says why, such as a sink, which takes no part in an execution. Only the `SPEC.md` of a placeholder, whose component isn't built yet, may leave its debugging to be specified.
+A component that reports no points says why, such as a sink, which takes no part in an execution.
 
-The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified", unless the check lists the component among its exemptions, which hold only placeholders, whose components aren't built yet. A component that is built is never added to them.
+The `specs` step of `npm run lint` (`scripts/check-specs.mjs`) fails for a component with a manifest whose `SPEC.md` has no Debugging section, or one whose text starts with "To be specified".
 
 ## Defaults
 
