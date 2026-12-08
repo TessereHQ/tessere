@@ -48,6 +48,6 @@
     "@tessere/core": "^0"
   },
   "optionalDependencies": {
-    "@confluentinc/kafka-javascript": "^1.11.0"
+    "@confluentinc/kafka-javascript": "^1.11.1"
   }
 }
