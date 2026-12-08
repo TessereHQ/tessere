@@ -47,7 +47,7 @@ npm install
 
 `init` adds to the package:
 
-- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at a range of the tool's own version: before 1.0, the Tessere packages of one minor version are the ones that work together (VER-002, VER-008).
+- **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the tool's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
 - **The fields of a distribution:** `"type": "module"`, a `bin` named `tessere`, `files` and `engines`.
 - **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and a `Dockerfile`.
 
@@ -99,20 +99,28 @@ For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's
   "engines": { "node": ">=24" },
   "dependencies": {
     "@acme/connector-mainframe": "^2.0.0",
-    "@tessere/config": "^0.1.0",
+    "@tessere/config": "^0",
     "@tessere/connector-http": "^0.1.0",
     "@tessere/connector-postgres": "^0.1.0",
-    "@tessere/distro": "^0.1.0",
-    "@tessere/expression-javascript": "^0.1.0",
+    "@tessere/distro": "^0",
+    "@tessere/expression-javascript": "^0",
     "@tessere/listener-http": "^0.1.0",
-    "@tessere/logger": "^0.1.0",
-    "@tessere/project": "^0.1.0",
-    "@tessere/sink-console": "^0.1.0",
-    "@tessere/test": "^0.1.0",
-    "@tessere/workflow": "^0.1.0"
+    "@tessere/logger": "^0",
+    "@tessere/project": "^0",
+    "@tessere/sink-console": "^0",
+    "@tessere/test": "^0",
+    "@tessere/workflow": "^0"
   }
 }
 ```
+
+The packages `init` added are at `^0`. Those that `npm install` added are at npm's own range, such as `^0.1.0`, even when the command names `@tessere/listener-http@0`. Before 1.0, npm reads that range as `0.1.x` only, so such a package stays on its minor until you raise its range. To have it follow the major, as `init`'s packages do, set its range:
+
+```bash
+npm pkg set "dependencies.@tessere/listener-http=^0"
+```
+
+Before 1.0, a new minor release of a package may break something, so read its changelog before `npm update` takes it.
 
 And its `services.yaml`, without the comments `init` writes in it:
 
