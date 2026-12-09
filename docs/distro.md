@@ -48,10 +48,11 @@ npm install
 `init` adds to the package:
 
 - **The bare minimum, as dependencies:** `@tessere/distro`, and the components every script needs: `project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`. Each is at the range of the tool's major, `^0` before 1.0. Each Tessere package has a version of its own, and the range admits every release of the major, so npm installs the latest of each. The lockfile then keeps the versions installed, until `npm update` moves them.
+- **Ranges that admit the major.** Within major 0, `npm install @tessere/distro` saves the range `^0.1.0`, which npm reads as 0.1.x only, so the distribution would never get `0.2.0`. `init` widens it to `>=0.1.0 <1.0.0`, as it does any such range of a Tessere package.
 - **The fields of a distribution:** `"type": "module"`, a `bin` named `tessere`, `files` and `engines`.
 - **The files:** `bin/tessere.js`, a `services.yaml` that wires the bare minimum, with comments that say what each part is for, and a `Dockerfile`.
 
-It never changes what is there already: a dependency, a field or a file that exists is kept. The one exception is `@tessere/distro` as a devDependency, which it moves to the dependencies. Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version. Run `npx tessere-distro check` to see that `services.yaml` loads.
+It never changes what is there already: a dependency, a field or a file that exists is kept. The exceptions are `@tessere/distro` as a devDependency, which it moves to the dependencies, and the ranges it widens. Once `npm install` has installed the packages, `node bin/tessere.js --version` runs the distribution's command, and prints its name and version. Run `npx tessere-distro check` to see that `services.yaml` loads.
 
 The bare minimum runs no script yet, because a script's `Project` needs at least one listener, which is the first component to choose.
 
@@ -64,7 +65,7 @@ npm install @tessere/listener-http @tessere/connector-http @tessere/connector-po
 npx tessere-distro update
 ```
 
-`update` prints each change it made, such as `+ component @tessere/connector-postgres`, or that `services.yaml` was up to date. It changes only the parts of the file that follow from the dependencies:
+`update` prints each change it made, such as `+ component @tessere/connector-postgres`, or that `services.yaml` was up to date. It also widens, in `package.json`, the range `npm install` gives a Tessere package within major 0, such as `^0.3.1`, which admits 0.3.x only, to `>=0.3.1 <1.0.0`, which admits every later release of the major, and says to run `npm install` again, so that `package-lock.json` has the new range. In `services.yaml`, it changes only the parts that follow from the dependencies:
 
 - **Components.** `components` lists every Tessere package among the dependencies whose manifest declares types. An entry that is there keeps its place and form, a new one is appended, and one whose package is no longer a dependency is removed.
 - **Root types.** `root` and `testRoot` follow the types the components provide: without `@tessere/test`, there is no `testRoot`, and no `tessere test`.
@@ -85,7 +86,7 @@ Commit `services.yaml`: it is part of the distribution's source, and a change to
 npx tessere-distro check
 ```
 
-It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load. Both commands also warn about a component whose manifest leaves a type or an entry without a `description`, naming the first few: editors show what a manifest describes, in hovers and completion, and so does `tessere components --type`. The warning doesn't change the exit code.
+It exits with 1, listing what `update` would change, if they aren't, or if the definition doesn't load. It does the same for a range that `update` would widen. Both commands also warn about a component whose manifest leaves a type or an entry without a `description`, naming the first few: editors show what a manifest describes, in hovers and completion, and so does `tessere components --type`. The warning doesn't change the exit code.
 
 For example, `@acme/tessere` offers HTTP services that use PostgreSQL and Acme's mainframe, and nothing else: no agents, no MCP, no filesystem. After the commands above, its `package.json`, without the fields `npm init` writes, is:
 

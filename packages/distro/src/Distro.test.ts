@@ -4,7 +4,7 @@ import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { afterEach, describe, expect, it } from '@jest/globals';
 import { parse } from 'yaml';
-import { check, init, majorRange, ownVersion, update } from './Distro';
+import { check, init, majorRange, ownVersion, update, widenedRange } from './Distro';
 import { DOCKERFILE, SERVICES } from './Templates';
 
 // Each test builds a distribution of its own, in a folder of this package,
@@ -102,6 +102,19 @@ describe('majorRange', () => {
   });
 });
 
+describe('widenedRange', () => {
+  it('widens the range npm install writes within major 0 to every later release of the major', () => {
+    expect(widenedRange('^0.4.2')).toBe('>=0.4.2 <1.0.0');
+    expect(widenedRange('^0.0.3')).toBe('>=0.0.3 <1.0.0');
+  });
+
+  it('leaves every other range, such as those of the major and those from 1.0', () => {
+    for (const range of ['^0', '>=0.4.2 <1.0.0', '^1.2.3', '~0.4.2', '0.4.2', 'latest']) {
+      expect(widenedRange(range)).toBeUndefined();
+    }
+  });
+});
+
 describe('init', () => {
   it("adds the bare minimum to a package's dependencies, and writes its bin, services.yaml and Dockerfile", async () => {
     const dir = await folder();
@@ -157,7 +170,8 @@ describe('init', () => {
     expect(metadata.bin).toEqual({ tessere: './bin/tessere.js', audit: './bin/audit.js' });
     expect(metadata.files).toEqual(['lib', 'bin', 'services.yaml']);
     expect(metadata.engines).toEqual({ node: '>=26' });
-    expect(metadata.dependencies['@tessere/project']).toBe('^0.1.5');
+    // Except the range npm install writes within major 0, which admits only one minor.
+    expect(metadata.dependencies['@tessere/project']).toBe('>=0.1.5 <1.0.0');
     expect(metadata.devDependencies).toEqual({ typescript: '^5.0.0' });
     expect(await readFile(join(dir, 'Dockerfile'), 'utf8')).toBe('FROM scratch\n');
 
@@ -165,11 +179,11 @@ describe('init', () => {
     expect(await init(dir)).toEqual({ written: [], kept: ['bin/tessere.js', 'services.yaml', 'Dockerfile'] });
   });
 
-  it('moves @tessere/distro from the devDependencies to the dependencies, with its range', async () => {
+  it('moves @tessere/distro from the devDependencies to the dependencies, with its range widened', async () => {
     const alone = await folder({ name: 'a', version: '1.0.0', devDependencies: { '@tessere/distro': '^0.1.5' } });
     await init(alone);
     const metadata = await packageJson(alone);
-    expect(metadata.dependencies['@tessere/distro']).toBe('^0.1.5');
+    expect(metadata.dependencies['@tessere/distro']).toBe('>=0.1.5 <1.0.0');
     expect(metadata.devDependencies).toBeUndefined();
 
     const among = await folder({
@@ -204,8 +218,8 @@ describe('init', () => {
 describe('update and check', () => {
   it('find nothing to change in what init wrote, which loads', async () => {
     const dir = await distribution();
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
-    expect(await update(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
+    expect(await update(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
     expect(await services(dir)).toBe(SERVICES);
   });
 
@@ -220,10 +234,10 @@ describe('update and check', () => {
       '+ service MustacheExpressions (@tessere/expression-mustache#ExpressionEngine)',
       '+ expression engine mus',
     ];
-    expect(await check(dir)).toEqual({ changes, warnings: [] });
+    expect(await check(dir)).toEqual({ changes, ranges: [], warnings: [] });
     expect(await services(dir)).toBe(SERVICES);
 
-    expect(await update(dir)).toEqual({ changes, warnings: [] });
+    expect(await update(dir)).toEqual({ changes, ranges: [], warnings: [] });
     const written = await services(dir);
     expect(parse(written)).toMatchObject({
       components: expect.arrayContaining(['@tessere/project', '@tessere/listener-http']) as unknown,
@@ -235,7 +249,27 @@ describe('update and check', () => {
     expect(written).toContain("    args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]\n");
     // No temporary file is left behind.
     expect((await readdir(dir)).filter((name) => name.startsWith('.services-'))).toEqual([]);
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
+  });
+
+  it("widen the ranges of Tessere packages that admit only one minor of major 0, and no other package's", async () => {
+    const dir = await distribution();
+    await dependencies(dir, (all) => {
+      all['@tessere/listener-http'] = '^0.3.1';
+      all['@tessere/logger'] = '>=0.2.0 <1.0.0';
+      all.yaml = '^0.9.0';
+    });
+    const ranges = ['@tessere/listener-http: ^0.3.1 → >=0.3.1 <1.0.0'];
+    expect(await check(dir)).toEqual({ changes: ['+ component @tessere/listener-http'], ranges, warnings: [] });
+    expect((await packageJson(dir)).dependencies['@tessere/listener-http']).toBe('^0.3.1');
+
+    expect(await update(dir)).toEqual({ changes: ['+ component @tessere/listener-http'], ranges, warnings: [] });
+    expect((await packageJson(dir)).dependencies).toMatchObject({
+      '@tessere/listener-http': '>=0.3.1 <1.0.0',
+      '@tessere/logger': '>=0.2.0 <1.0.0',
+      yaml: '^0.9.0',
+    });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
   });
 
   it('remove what depends on a package that is no longer a dependency', async () => {
@@ -267,7 +301,7 @@ describe('update and check', () => {
       "  - package: '@tessere/workflow'\n    exclude: [DelayStep]\n",
     );
     await writeFile(join(dir, 'services.yaml'), source);
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
     await dependencies(dir, (all) => {
       all['@tessere/listener-http'] = range;
     });
@@ -352,6 +386,7 @@ describe('update and check', () => {
     });
     expect(await update(dir)).toEqual({
       changes: ['+ service AcmeProcess (@acme/process#AcmeProcess)'],
+      ranges: [],
       warnings: [
         "process is @Process already, so the shared service AcmeProcess doesn't give it: name one of them in process",
       ],
@@ -359,7 +394,7 @@ describe('update and check', () => {
 
     // The maintainer chooses it, and later drops its package.
     await writeFile(join(dir, 'services.yaml'), (await services(dir)).replace("'@Process'", "'@AcmeProcess'"));
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
     await dependencies(dir, (all) => {
       delete all['@acme/process'];
     });
@@ -389,13 +424,14 @@ describe('update and check', () => {
     });
     expect(await update(dir)).toEqual({
       changes: ['+ service AcmeTelemetry (@acme/telemetry#Telemetry)', '+ telemetry @AcmeTelemetry'],
+      ranges: [],
       warnings: [],
     });
     expect(parse(await services(dir))).toMatchObject({
       services: { AcmeTelemetry: { class: '@acme/telemetry#Telemetry', args: ['%env(ACME_TELEMETRY)%'] } },
       telemetry: '@AcmeTelemetry',
     });
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
 
     // A second provider leaves the first one named.
     await install(
@@ -439,13 +475,14 @@ describe('update and check', () => {
     });
     expect(await update(dir)).toEqual({
       changes: ['+ service AcmeDebugger (@acme/debugger#DebugAdapter)', '+ debugger @AcmeDebugger'],
+      ranges: [],
       warnings: [],
     });
     expect(parse(await services(dir))).toMatchObject({
       services: { AcmeDebugger: { class: '@acme/debugger#DebugAdapter', args: ['$context'] } },
       debugger: '@AcmeDebugger',
     });
-    expect(await check(dir)).toEqual({ changes: [], warnings: [] });
+    expect(await check(dir)).toEqual({ changes: [], ranges: [], warnings: [] });
 
     // A second session leaves the first one named.
     await install(
@@ -501,6 +538,7 @@ describe('update and check', () => {
     await writeFile(join(dir, 'package.json'), JSON.stringify(metadata, null, 2));
     expect(await check(dir)).toEqual({
       changes: [],
+      ranges: [],
       warnings: [
         "@tessere/distro is a devDependency, but the distribution's tessere command comes from it, and a distribution's image installs no devDependencies. Make it a dependency.",
       ],
@@ -594,8 +632,8 @@ describe('update and check', () => {
     const cwd = process.cwd();
     process.chdir(dir);
     try {
-      expect(await check()).toEqual({ changes: [], warnings: [] });
-      expect(await update()).toEqual({ changes: [], warnings: [] });
+      expect(await check()).toEqual({ changes: [], ranges: [], warnings: [] });
+      expect(await update()).toEqual({ changes: [], ranges: [], warnings: [] });
     } finally {
       process.chdir(cwd);
     }

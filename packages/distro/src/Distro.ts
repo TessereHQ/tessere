@@ -17,13 +17,19 @@ export type InitResult = {
   kept: string[];
 };
 
-/** What `update` changed in a distribution's service definition, or `check` found it would change. */
+/** What `update` changed in a distribution's service definition and package.json, or `check` found it would change. */
 export type UpdateResult = {
   /**
    * Each change, such as `+ component @tessere/connector-postgres` or
    * `- service MustacheExpressions`. Empty if the definition was up to date.
    */
   changes: string[];
+  /**
+   * Each range of the package.json widened to admit every later release of
+   * its major, such as `@tessere/listener-http: ^0.1.0 → >=0.1.0 <1.0.0`.
+   * Empty if there was none to widen.
+   */
+  ranges: string[];
   /** What the distribution's package.json gets wrong without it being an error, such as a component that is a devDependency. */
   warnings: string[];
 };
@@ -80,6 +86,35 @@ export function majorRange(version: string): string {
   return `^${version.split('.')[0]}`;
 }
 
+/**
+ * The range that admits every release of major 0 from the minimum of the
+ * range `npm install` writes within it, `^0.y.z`, which npm reads as `0.y.x`
+ * only: `>=0.y.z <1.0.0` (VER-004). Undefined for any other range: from 1.0,
+ * `^x.y.z` admits the major already.
+ */
+export function widenedRange(range: string): string | undefined {
+  const match = /^\^0\.(\d+)\.(\d+)$/.exec(range.trim());
+  return match === null ? undefined : `>=0.${match[1]}.${match[2]} <1.0.0`;
+}
+
+// Widens, in the package.json, the ranges of the Tessere packages that admit
+// only one minor of major 0, as `npm install @tessere/<package>` writes them,
+// and says which.
+function widenRanges(metadata: PackageJson): string[] {
+  const widened: string[] = [];
+  for (const field of ['dependencies', 'devDependencies'] as const) {
+    const ranges = metadata[field];
+    for (const [name, range] of Object.entries(ranges ?? {})) {
+      const wider = name.startsWith('@tessere/') ? widenedRange(range) : undefined;
+      if (ranges !== undefined && wider !== undefined) {
+        ranges[name] = wider;
+        widened.push(`${name}: ${range} → ${wider}`);
+      }
+    }
+  }
+  return widened;
+}
+
 async function readPackageJson(directory: string): Promise<PackageJson> {
   const file = join(directory, 'package.json');
   let source: string;
@@ -107,9 +142,11 @@ function sorted(record: Record<string, string>): Record<string, string> {
  * of this tool's major, a bin named `tessere`, and writes `bin/tessere.js`,
  * a `services.yaml` that wires the bare minimum, and a `Dockerfile` that
  * builds the distribution's image from its package. It never changes what is
- * there: a dependency, a field or a file that exists is kept. The one
- * exception is `@tessere/distro` as a devDependency, which it moves to the
- * dependencies, with its range, since the bin runs the tessere command from it.
+ * there: a dependency, a field or a file that exists is kept. There are two
+ * exceptions: `@tessere/distro` as a devDependency, which it moves to the
+ * dependencies, since the bin runs the tessere command from it; and the range
+ * `npm install` gives a Tessere package within major 0, `^0.y.z`, which admits
+ * only one minor, and which it widens to `>=0.y.z <1.0.0`.
  *
  * @throws Error if the folder has no package.json, or its package is of
  *   type commonjs.
@@ -150,6 +187,7 @@ export async function init(directory = '.'): Promise<InitResult> {
     dependencies[name] ??= range;
   }
   metadata.dependencies = sorted(dependencies);
+  widenRanges(metadata);
 
   const written: string[] = [];
   const kept: string[] = [];
@@ -523,7 +561,9 @@ function addNamed(
 
 // What update would make of a distribution's service definition, and the
 // changes it would make.
-async function plan(directory: string): Promise<{ document: Document; file: string } & UpdateResult> {
+async function plan(
+  directory: string,
+): Promise<{ document: Document; file: string; folder: string; metadata: PackageJson } & UpdateResult> {
   const folder = resolve(directory);
   const metadata = await readPackageJson(folder);
   const from = join(folder, 'package.json');
@@ -550,7 +590,8 @@ async function plan(directory: string): Promise<{ document: Document; file: stri
   updateComponents(document, found, changes);
   updateRoots(document, found, changes);
   updateServices(document, found, new Set(dependencies), changes, warnings);
-  return { document, file, changes, warnings };
+  const ranges = widenRanges(metadata);
+  return { document, file, folder, metadata, changes, ranges, warnings };
 }
 
 // Loads a service definition as a distribution's command does, and closes it
@@ -573,44 +614,49 @@ async function load(file: string): Promise<void> {
  * added, while those whose package is no longer a dependency are removed.
  * Everything else is kept as it is written, comments included. The new
  * definition is loaded before it replaces the old one, which is not
- * rewritten if nothing changed.
+ * rewritten if nothing changed. It also widens the ranges of Tessere packages
+ * in package.json that admit only one minor of major 0, as `npm install`
+ * writes them, `^0.y.z`, to `>=0.y.z <1.0.0`.
  *
  * @throws Error if a dependency isn't installed, a removal would leave a
  *   reference or the default expression engine without its service, there
  *   would be no `Logger`, or the definition doesn't load.
  */
 export async function update(directory = '.'): Promise<UpdateResult> {
-  const { document, file, changes, warnings } = await plan(directory);
+  const { document, file, folder, metadata, changes, ranges, warnings } = await plan(directory);
   if (changes.length === 0) {
     await load(file);
-    return { changes, warnings };
+  } else {
+    // In the definition's own folder, so that its packages are found from
+    // there too.
+    const temporary = join(dirname(file), `.services-${randomUUID()}.yaml`);
+    await writeFile(temporary, document.toString(RENDER));
+    try {
+      await load(temporary);
+    } catch (error) {
+      await rm(temporary, { force: true });
+      throw error;
+    }
+    await rename(temporary, file);
   }
-  // In the definition's own folder, so that its packages are found from
-  // there too.
-  const temporary = join(dirname(file), `.services-${randomUUID()}.yaml`);
-  await writeFile(temporary, document.toString(RENDER));
-  try {
-    await load(temporary);
-  } catch (error) {
-    await rm(temporary, { force: true });
-    throw error;
+  if (ranges.length > 0) {
+    await writeFile(join(folder, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
   }
-  await rename(temporary, file);
-  return { changes, warnings };
+  return { changes, ranges, warnings };
 }
 
 /**
- * Finds what `update` would change in a distribution's `services.yaml`,
- * without changing it (DIST-010), and, if nothing, that it loads. It is
- * meant for CI: the definition is in step with the package.json if the
- * changes are empty.
+ * Finds what `update` would change in a distribution's `services.yaml`, and
+ * the ranges it would widen in its package.json, without changing either
+ * (DIST-010), and, if nothing in the definition, that it loads. It is meant
+ * for CI: the distribution is in step if the changes and the ranges are empty.
  *
  * @throws Error as `update` does.
  */
 export async function check(directory = '.'): Promise<UpdateResult> {
-  const { file, changes, warnings } = await plan(directory);
+  const { file, changes, ranges, warnings } = await plan(directory);
   if (changes.length === 0) {
     await load(file);
   }
-  return { changes, warnings };
+  return { changes, ranges, warnings };
 }

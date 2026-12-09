@@ -89,6 +89,6 @@
     "@tessere/runtime": "^0"
   },
   "bin": {
-    "tessere": "./dist/bin.js"
+    "tessere": "dist/bin.js"
   }
 }

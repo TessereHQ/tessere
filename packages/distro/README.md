@@ -26,7 +26,7 @@ npx tessere-distro init
 npm install
 ```
 
-`init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, except that it moves `@tessere/distro` to the dependencies if you installed it as a devDependency.
+`init` adds the bare minimum to the package's dependencies, `@tessere/distro` and the components every script needs (`project`, `config`, `workflow`, `logger`, `sink-console`, `expression-javascript` and `test`), a bin named `tessere`, and writes `bin/tessere.js`, a `services.yaml` that wires them, and a `Dockerfile` that builds the distribution's image from its package. It never changes what is there already, except that it moves `@tessere/distro` to the dependencies if you installed it as a devDependency, and widens the range `npm install` saves within major 0, `^0.1.0`, which admits 0.1.x only, to `>=0.1.0 <1.0.0`.
 
 Then choose the components: install the ones the distribution offers, uninstall the ones it doesn't, and bring `services.yaml` in step:
 
@@ -35,7 +35,7 @@ npm install @tessere/listener-http @tessere/connector-postgres @acme/connector-m
 npx tessere-distro update
 ```
 
-`update` changes only what follows from the dependencies: the `components` it lists, `root` and `testRoot`, and the shared services that packages declare, such as an expression engine, which it adds with the package and removes without it. Everything else in `services.yaml`, such as where the system log goes, is yours to change, and `update` keeps it as you write it, comments included. It refuses a change that would leave the definition broken, such as removing the package of the default expression engine, and checks that the new definition loads before it writes it. Commit `services.yaml`: it is part of the distribution's source.
+`update` changes only what follows from the dependencies: the `components` it lists, `root` and `testRoot`, and the shared services that packages declare, such as an expression engine, which it adds with the package and removes without it. Everything else in `services.yaml`, such as where the system log goes, is yours to change, and `update` keeps it as you write it, comments included. It refuses a change that would leave the definition broken, such as removing the package of the default expression engine, and checks that the new definition loads before it writes it. In `package.json`, it widens the range `npm install` saves for a Tessere package within major 0, such as `^0.3.1`, to `>=0.3.1 <1.0.0`, so that the distribution gets every later release of the major; run `npm install` again afterwards, for `package-lock.json`. Commit `services.yaml`: it is part of the distribution's source.
 
 In CI, check that the two are in step:
 

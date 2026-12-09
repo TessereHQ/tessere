@@ -356,27 +356,18 @@ An owner of the organization sets up what CI needs to release. npm sets up a pac
 1. **The release bot,** which opens the Version Packages pull request (see [The release bot](#the-release-bot)).
 2. **The environment `npm`,** in the repository's settings, under **Environments**. Its protection rules can say who may run a release.
 3. **The first version of each package, published by hand.** A maintainer with two-factor authentication, logged in to npm with access to the `tessere` organization, runs `npm run release -- --dry-run`, then `npm run release -- --publish-only`, from a clean checkout of `main`, with the npm of `packageManager`. It publishes as CI would, the Standard Distribution's shrinkwrap included, and leaves the tags and the GitHub release to CI. A failure stops it, and running it again goes on where it stopped. npm asks for two-factor authentication as it publishes; the page it opens in the browser can skip it for 5 minutes.
-4. **Two-factor authentication for publishing,** and no tokens, for each package, with the same npm and login:
+4. **Two-factor authentication for publishing,** and no tokens, for each package: `npm run release -- --protect`, with the same npm and login. CI's trusted publishing isn't affected.
+5. **Turn publishing on:** in the repository's settings, under **Secrets and variables → Actions → Variables** (not Secrets), a repository variable `NPM_PUBLISH`, set to `true`. Then CI's `release` job tags what was published by hand, creates its GitHub release, and tags the image with its version: on the next push to `main`, or when the run of the commit it was published from is run again.
 
-   ```bash
-   for name in $(node --input-type=module -e "import { publishable } from './scripts/workspace.mjs'; console.log(publishable.map(({ name }) => name).join(' '))"); do
-     npm access set mfa=publish "$name"
-     sleep 2
-   done
-   ```
-
-5. **Turn publishing on:** the repository variable `NPM_PUBLISH`, set to `true`, under **Secrets and variables → Actions → Variables**. On the next push to `main`, CI tags what was published by hand, creates its GitHub release, and tags the image with its version.
-
-From then on, before merging a Version Packages pull request, a maintainer gives each package that it releases for the first time from CI a trusted publisher: the repository `TessereHQ/tessere`, the workflow `ci.yml` and the environment `npm`, allowed to publish directly, since a new one only allows staged publishing. Then merge within 2 days. On npmjs.com, it is in the package's settings; with the npm of `packageManager`, logged in, for the packages the pull request names:
+From then on, before merging a Version Packages pull request, a maintainer gives each package that it releases for the first time from CI a trusted publisher: the repository's `ci.yml`, in the environment `npm`, allowed to publish directly, since a new one only allows staged publishing. On the pull request's branch, with the npm of `packageManager`, logged in:
 
 ```bash
-for name in @tessere/core @tessere/dsl; do
-  npm trust github "$name" --file ci.yml --repository TessereHQ/tessere --environment npm --allow-publish --yes
-  sleep 2
-done
+git fetch origin && git checkout <the pull request's branch>
+npm run release -- --trust --dry-run   # the packages whose versions aren't published yet
+npm run release -- --trust
 ```
 
-`npm trust list <package>` shows a package's. A release that fails for a package without one is finished by adding it and running the `release` job again. npm adds provenance only to what a public repository publishes, so releases have none while this one is private.
+Then merge within 2 days. `npm run release -- --trust <package> ...` names the packages instead, and npmjs.com has the same setting in each package's settings. npm refuses a package that has a trusted publisher already, which `npm trust list <package>` shows: the script names those, and goes on with the rest. A release that fails for a package without one is finished by adding it and running the `release` job again. npm adds provenance only to what a public repository publishes, so releases have none while this one is private.
 
 ### The release bot
 
