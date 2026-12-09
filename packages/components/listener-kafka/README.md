@@ -123,6 +123,8 @@ None holds a key, a value or a header. The [Reference](../../../docs/reference.m
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/listener-kafka
 ```
@@ -131,4 +133,4 @@ Requires Node.js 24 or later, and Kafka's client, which [@tessere/kafka](../kafk
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

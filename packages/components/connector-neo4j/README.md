@@ -121,6 +121,8 @@ The tests need no Neo4j. They run the connector with the real driver, `neo4j-dri
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/connector-neo4j
 ```
@@ -129,4 +131,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

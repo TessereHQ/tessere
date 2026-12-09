@@ -97,10 +97,11 @@ Commands for the CLI's other tasks (EXT-002), such as validating, running or bun
 ## 3. Packaging and dependencies
 
 - **EXT-016** (MUST) The extension MUST be packaged as a `.vsix` with the id `tessere.tessere` (`publisher.name`), built with `@vscode/vsce` from `packages/vscode`. It is not an npm package: its `package.json` is `private`, and `.vscodeignore` leaves its tests and this document out of the package.
+- **EXT-017** (MUST) The `.vsix` MUST carry the licence and notice files of every third-party package its bundles hold (NFR-023), since the bundles copy those packages' code without their `node_modules`. A bundled package without such a file fails the build.
 
 `packages/vscode` is a private npm workspace, as `packages/qa` is, and is among the references of the root `tsconfig.json`, so the build type-checks it, Jest runs its tests, and `npm run test:cov` measures them, with a floor in `EXEMPTIONS` for its entry points, which run only in VS Code. The packaging check and publishing leave it out, since it is private. It depends on `@tessere/core`, `@tessere/dsl` and the standard expression engines, and on `vscode-languageclient` and `vscode-languageserver`, and never on the runtime, `@tessere/distro` or a distribution: it reads a distribution only through its export.
 
-`npm run vsix` (`scripts/vscode.mjs`) bundles the client with esbuild into one CommonJS file, `out/extension.js`, which VS Code loads, and the server into one ES module, `out/server.mjs`, writes the Standard Distribution's export beside them as `out/standard.json`, and packages the folder with `@vscode/vsce`, without `node_modules`. CI keeps the `.vsix` with each run. The extension needs VS Code 1.105 or later, for a Node.js that the JavaScript engine's Babel 8 runs on. It is not yet published to the Marketplace.
+`npm run vsix` (`scripts/vscode.mjs`) bundles the client with esbuild into one CommonJS file, `out/extension.js`, which VS Code loads, and the server into one ES module, `out/server.mjs`, writes the Standard Distribution's export beside them as `out/standard.json`, and the licences of the third-party packages they hold as `out/ThirdPartyNotices.txt` (EXT-017), and packages the folder with `@vscode/vsce`, without `node_modules`. CI keeps the `.vsix` with each run. The extension needs VS Code 1.105 or later, for a Node.js that the JavaScript engine's Babel 8 runs on. It is not yet published to the Marketplace.
 
 ## Status
 

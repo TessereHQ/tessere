@@ -6,6 +6,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/expression-mustache
 ```
@@ -28,4 +30,4 @@ A tag inside a section may read the section's value rather than the context, so 
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

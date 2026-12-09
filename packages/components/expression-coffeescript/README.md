@@ -6,6 +6,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/expression-coffeescript
 ```
@@ -44,4 +46,4 @@ The end of an expression is its first `}}`, wherever it is, so write nested brac
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

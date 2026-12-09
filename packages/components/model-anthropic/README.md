@@ -2,6 +2,8 @@
 
 Claude models, through the Anthropic API, for Tessere's agents and prompt steps.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```text
 AnthropicModel(claude)
   Config
@@ -22,3 +24,7 @@ AnthropicModel(claude)
 | `structuredOutput` | `true`    | Whether the final answer is asked for as structured output                                  |
 
 Each call is reported as `call.completed` (debug), with the tokens it used, or `call.failed` (warn).
+
+## License
+
+[Apache-2.0](LICENSE)

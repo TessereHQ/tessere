@@ -2,6 +2,8 @@
 
 Models on Amazon Bedrock, such as Claude, Amazon Nova or Llama, through the Converse API, for Tessere's agents and prompt steps.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```text
 BedrockModel(claude)
   Config
@@ -27,3 +29,7 @@ Without `apiKey` or `accessKeyId`, the calls are signed with the default AWS cre
 | `promptCaching`    | `true`    | Whether the instructions and the conversation are marked for caching                                             |
 
 Turn `structuredOutput` or `promptCaching` off for a model that does not support it. Each call is reported as `call.completed` (debug), with the tokens it used, or `call.failed` (warn).
+
+## License
+
+[Apache-2.0](LICENSE)

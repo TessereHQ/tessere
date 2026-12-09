@@ -2,6 +2,8 @@
 
 Lets agents elsewhere, such as Claude, ChatGPT or an organization's own, use a project's workflows and agents as tools, over the [Model Context Protocol](https://modelcontextprotocol.io).
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```text
 McpListener(shipping-tools)
   Config
@@ -49,3 +51,7 @@ Agent(@packaging-advisor)
 A web page in a browser on the listener's machine, or its network, could reach it under a name of its own, through DNS rebinding, and call its tools. So the listener refuses, with a 403, a request from a web page whose host `allowedOrigins` doesn't name, and one for a host that `allowedHosts` doesn't name. Without `allowedHosts`, a listener on a loopback address, such as `host = "127.0.0.1"`, allows `localhost`, `127.0.0.1` and `[::1]`, and one on another address, such as `0.0.0.0`, every host, since DNS or a gateway gives it names it can't know. Name a host without its scheme or port, as `mcp.example.com`; `moz-extension://*` allows every extension of Firefox. A client that is not a web page, such as Claude Code, sends no `Origin` header, and isn't refused for it.
 
 These checks keep web pages out, not other clients. The listener does not authorize clients yet: put it behind a gateway that does, or bind it to a private address.
+
+## License
+
+[Apache-2.0](LICENSE)

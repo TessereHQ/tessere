@@ -8,6 +8,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/listener-graphql
 ```
@@ -62,4 +64,4 @@ With `graphiql`, a browser that opens the listener's path, as `http://localhost:
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

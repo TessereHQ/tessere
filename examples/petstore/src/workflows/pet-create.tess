@@ -1,4 +1,4 @@
-Workflow(add-pet)
+Workflow(pet-create)
   description = "Adds a pet to the store. Duplicates are allowed"
 
   Params

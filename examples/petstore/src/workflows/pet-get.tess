@@ -1,4 +1,4 @@
-Workflow(get-pet)
+Workflow(pet-get)
   description = "One pet, by its id"
 
   Params

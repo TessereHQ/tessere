@@ -36,6 +36,8 @@ The workflow checks its parameters against `Params` before any step runs, applyi
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/workflow
 ```
@@ -44,4 +46,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

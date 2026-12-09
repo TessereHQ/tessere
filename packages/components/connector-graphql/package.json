@@ -17,7 +17,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/components/connector-graphql"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "type": "module",
   "engines": {
@@ -38,6 +38,7 @@
     "dist",
     "src",
     "manifest.yaml",
+    "NOTICE",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],

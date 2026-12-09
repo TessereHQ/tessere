@@ -1,4 +1,4 @@
-Workflow(delete-pet)
+Workflow(pet-delete)
   description = "Deletes a pet, if it exists"
 
   Params

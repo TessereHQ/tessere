@@ -264,6 +264,7 @@ connector-sms/
 ├── README.md        How to use it, for script authors
 ├── SPEC.md          What it must do, and its status
 ├── LICENSE          A copy of the root LICENSE
+├── NOTICE           A copy of the root NOTICE
 └── src/
     ├── index.ts
     └── index.test.ts
@@ -271,7 +272,7 @@ connector-sms/
 
 To add it:
 
-1. Copy `package.json`, `tsconfig.json`, `README.md` and `LICENSE` from an existing component, and update `name`, `description`, `keywords`, `homepage` and `repository.directory`. Keep `manifest.yaml` in `files`, and test files out of it.
+1. Copy `package.json`, `tsconfig.json`, `README.md`, `LICENSE` and `NOTICE` from an existing component, and update `name`, `description`, `keywords`, `homepage` and `repository.directory`. Keep `manifest.yaml` and `NOTICE` in `files`, and test files out of it.
 2. Add the package to the `references` of the root `tsconfig.json`, then run `npm install` to link it.
 3. For each package it imports, such as `@tessere/core`, add a dependency with `npm install @tessere/core -w @tessere/connector-sms`, and a `references` entry in its `tsconfig.json`. Use `dependencies`, not `devDependencies`, even for type-only imports, since the published declarations import them.
 

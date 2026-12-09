@@ -1,0 +1,17 @@
+Route(deletePet)
+  Handlers
+    Handler
+      Workflow(@pet-delete)
+        params
+          id = {{ request.params.id }}
+
+      Responders
+        // No body, as the document's 204 has none.
+        Responder(deleted)
+          condition = {{ workflow.deleted }}
+          statusCode = 204
+        Responder(missing)
+          statusCode = 404
+          body
+            code = "NOT_FOUND"
+            message = "No such pet"

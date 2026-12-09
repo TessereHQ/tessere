@@ -4,6 +4,8 @@ The OpenTelemetry log sink for Tessere: it exports log records as OpenTelemetry 
 
 It exports through the distribution's OpenTelemetry engine, [`@tessere/telemetry-otel`](../telemetry-otel/README.md), which the distribution names `Telemetry`, and which sends the records where `OTEL_EXPORTER_OTLP_ENDPOINT` and the other variables of OpenTelemetry say, with the resource of the service. While telemetry is off, or `OTEL_LOGS_EXPORTER` is `none`, it drops every record.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 In a script, as a sink of the app log, beside the console:
 
 ```
@@ -18,4 +20,4 @@ The behavior is specified in [SPEC.md](SPEC.md).
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

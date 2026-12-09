@@ -4,6 +4,8 @@ Tests of Tessere scripts: the types you write test files in, the mocks that stan
 
 Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microservices. You normally use it through `@tessere/tessere` or a distribution that includes it, by writing test files and running `tessere test`.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ## Usage
 
 A test file lives beside the script it tests, named `<name>.test.tess`, such as `index.test.tess` beside `index.tess`. Its root block is `TestSuite`, which holds `Test` blocks, and suites of its own, `TestSuite(my-suite)`, as Jest's `describe` nests tests:
@@ -79,3 +81,7 @@ A suite's `env` and `Mocks` hold for every test in it, on top of those of the su
 `Expect` gives the `outcome`, `completed` if not given, and examples of the `result`, a step's `value`, the `state`, a listener's `reply` and the `error`: an object checks only the keys it gives. A `Check` compares one value with matchers, as Jest's `expect` does: `equals`, `like`, `oneOf`, `greaterThan`, `lessThan`, `closeTo`, `length`, `contains`, `matches`, `startsWith`, `endsWith`, `type`, `defined` and `not`. `that` is an expression that must give true.
 
 [Testing Tessere scripts](../../../docs/testing.md) explains each in full.
+
+## License
+
+[Apache-2.0](LICENSE)

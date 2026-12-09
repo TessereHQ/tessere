@@ -12,7 +12,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/qa"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "type": "module",
   "engines": {

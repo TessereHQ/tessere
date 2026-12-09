@@ -16,7 +16,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/tessere"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "type": "module",
   "engines": {
@@ -36,6 +36,7 @@
     "src",
     "services.yaml",
     "npm-shrinkwrap.json",
+    "NOTICE",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],

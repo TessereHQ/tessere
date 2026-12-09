@@ -86,7 +86,7 @@ try {
     assert(manifest, `Missing tarball for ${pkg.name}`);
     const files = new Set(manifest.files.map(({ path }) => path));
     const metadata = JSON.parse(readFileSync(join(root, pkg.path, 'package.json')));
-    const requiredFiles = ['package.json', 'README.md', 'LICENSE'];
+    const requiredFiles = ['package.json', 'README.md', 'LICENSE', 'NOTICE'];
     if (metadata.tessere?.manifest) {
       requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
     }
@@ -100,7 +100,7 @@ try {
     for (const path of files) {
       assert(!/\.test\./.test(path), `${pkg.name} packed a test file: ${path}`);
       assert(
-        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|manifest\.yaml$|services\.yaml$)/.test(path),
+        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|NOTICE$|manifest\.yaml$|services\.yaml$)/.test(path),
         `${pkg.name} packed an unexpected file: ${path}`,
       );
     }

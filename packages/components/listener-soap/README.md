@@ -119,6 +119,8 @@ None holds a message, a header, a password or a fault's detail.
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/listener-soap
 ```
@@ -127,4 +129,4 @@ Requires Node.js 24 or later. It serves HTTP with Node.js's own `node:http` and 
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

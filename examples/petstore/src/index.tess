@@ -66,7 +66,7 @@ Project
   // Import the workflows here
   import "workflows/security.tess"
 
-  import "workflows/find-pets.tess"
-  import "workflows/add-pet.tess"
-  import "workflows/get-pet.tess"
-  import "workflows/delete-pet.tess"
+  import "workflows/pet-find.tess"
+  import "workflows/pet-create.tess"
+  import "workflows/pet-get.tess"
+  import "workflows/pet-delete.tess"

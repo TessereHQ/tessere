@@ -11,7 +11,7 @@
     "type": "git",
     "url": "git+https://github.com/TessereHQ/tessere.git"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "engines": {
     "node": ">=24"

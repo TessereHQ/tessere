@@ -16,7 +16,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/components/kafka"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "type": "module",
   "engines": {
@@ -33,6 +33,7 @@
   "files": [
     "dist",
     "src",
+    "NOTICE",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],

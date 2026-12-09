@@ -2,6 +2,8 @@
 
 OpenAI models, through the OpenAI Responses API, for Tessere's agents and prompt steps.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```text
 OpenAIModel(gpt)
   Config
@@ -22,3 +24,7 @@ OpenAIModel(gpt)
 | `structuredOutput` | `true`    | Whether the final answer is asked for as structured output                                               |
 
 Each call is reported as `call.completed` (debug), with the tokens it used, or `call.failed` (warn). Nothing is stored at OpenAI: the conversation stays with Tessere, and is sent on every turn.
+
+## License
+
+[Apache-2.0](LICENSE)

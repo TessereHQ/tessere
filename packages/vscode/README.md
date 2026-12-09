@@ -136,6 +136,8 @@ The [User Guide](../../docs/user-guide.md#debugging) has the details.
 
 ## Installing
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 The extension isn't on the Marketplace yet. Build it from a checkout of the repository, and install the package:
 
 ```bash
@@ -162,4 +164,6 @@ Until the DSL can read a script that is still being written, a syntax error, or 
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)
+
+The extension bundles third-party packages. Their licences are in `out/ThirdPartyNotices.txt`, in the folder where VS Code installs the extension.

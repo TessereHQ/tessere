@@ -188,9 +188,13 @@ How this applies to each capability:
 
 ### 1.6 Licensing
 
-The licensing model is not decided yet ([OQ-6](#oq-6-licensing-model)). The current plan is that the base of Tessere is open source, probably GPL-3.0, and that some parts are commercial; the `TemporalWorkflow` component is one candidate.
+The base of Tessere, every package of this repository, is open source under the Apache License 2.0 (`Apache-2.0`). Whether some parts are commercial, and which, is not decided yet ([OQ-6](#oq-6-licensing-model)); the `TemporalWorkflow` component is one candidate.
 
 - **NFR-001** (MUST) The licensing model MUST be decided and documented before 1.0: which parts are open source and under which license, which parts are commercial, and what this means for organizations building their own components and distributions.
+- **NFR-020** (MUST) Every package of the repository MUST be under Apache-2.0: its `package.json` gives `"license": "Apache-2.0"`, and it holds copies of the root `LICENSE` and `NOTICE`, the same as them, which it publishes with it.
+- **NFR-021** (MUST) What a published package installs, its dependencies and theirs, MUST be under licenses that let it be used, changed and distributed on the terms of Apache-2.0, in proprietary software too: permissive licenses, such as MIT, ISC, the BSD licenses, Apache-2.0, BlueOak-1.0.0 and 0BSD, and CC-BY-4.0 for data. A strong copyleft license, such as the GPL or the AGPL, MUST NOT be among them, nor a license that isn't open source, such as the SSPL, the Business Source License or one that forbids commercial use. A weak copyleft license, such as the LGPL, MPL-2.0 or EPL-2.0, needs a decision, recorded in the `SPEC.md` of the package that depends on it.
+- **NFR-022** (MUST) Code or content of another project that a package copies into its own files, as it is or changed, MUST keep that project's copyright notice and carry its license's text beside the copy: in the source file, and in whatever the package serves or writes from it. The package's `SPEC.md` names where the copy comes from and its license. GraphiQL's page, which the GraphQL listener serves, is one.
+- **NFR-023** (MUST) A distributed artifact that holds third-party packages MUST carry their license and notice files: the VS Code extension's `.vsix`, which bundles them into its own files, in one file of their notices (EXT-017), and a distribution's image, which installs them, where it installs them ([packages/tessere/SPEC.md](packages/tessere/SPEC.md#4-docker-image)).
 
 ### 1.7 Versioning
 
@@ -837,7 +841,9 @@ Still open: whether a distribution can build on another's wiring, for example by
 
 ### OQ-6. Licensing model
 
-The current plan is that the base of Tessere is open source, probably GPL-3.0, and that some parts are commercial. Which parts, under which licenses, and how they fit together is not decided (NFR-001). The ideas below are a starting point for that discussion, not recommendations, and any choice needs legal review.
+_Resolved in part._ The base of Tessere, every package of this repository, is open source under Apache-2.0: the permissive option in the table below ([1.6](#16-licensing)).
+
+Still open: whether some parts are commercial, which, under which licenses, and how they fit with the base (NFR-001). The ideas below were the starting point for that discussion, not recommendations, and any choice needs legal review.
 
 **Facts that shape the choice:**
 
@@ -864,7 +870,6 @@ The current plan is that the base of Tessere is open source, probably GPL-3.0, a
 
 **Questions to answer:**
 
-- Which license does the base use, and does it need an exception for components?
 - Which components and tools are commercial?
 - How are commercial components licensed, distributed and enforced?
 - What do the license terms mean for an organization's own components, distributions and scripts?
