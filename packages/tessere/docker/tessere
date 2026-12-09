@@ -19,9 +19,10 @@
 #
 # Environment:
 #   TESSERE_IMAGE        The image to run. ghcr.io/tesserehq/tessere:latest by
-#                        default, which every change to Tessere's main branch
-#                        publishes. A custom distribution's image works the
-#                        same way.
+#                        default, the latest release; :main is the latest
+#                        build of Tessere's main branch, and a version, such
+#                        as :0.4.2, pins a release. A custom distribution's
+#                        image works the same way.
 #   TESSERE_NETWORK      The container's network. host by default, so that a
 #                        service's ports are the host's, and it reaches the
 #                        host's databases on localhost. Where host networking

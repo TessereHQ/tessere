@@ -8,6 +8,8 @@ reports/
 *.vsix
 .vscode-test/
 packages/vscode/out/
+# The Standard Distribution's shrinkwrap, which `npm run release` writes for publishing only.
+packages/tessere/npm-shrinkwrap.json
 .claude/worktrees/
 
 # Local environment variables, which `tessere` loads for development.

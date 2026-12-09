@@ -35,6 +35,7 @@
     "dist",
     "src",
     "services.yaml",
+    "npm-shrinkwrap.json",
     "!dist/**/*.test.*",
     "!src/**/*.test.ts"
   ],
@@ -53,7 +54,7 @@
     "@tessere/connector-mcp": "^0",
     "@tessere/connector-mongodb": "^0",
     "@tessere/connector-mysql": "^0",
-    "@tessere/connector-neo4j": "^0.1.0",
+    "@tessere/connector-neo4j": "^0",
     "@tessere/connector-openapi": "^0",
     "@tessere/connector-postgres": "^0",
     "@tessere/connector-redis": "^0",
