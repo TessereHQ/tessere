@@ -11,7 +11,9 @@
  * names only packages that are released, the public ones and the VS Code extension, `tessere`; that
  * it gives each a level of `patch` or `minor`, since a major moves every package at once and none
  * is being prepared; and that a changeset that names packages has a text, their changelogs' line.
- * An empty changeset names no package.
+ * An empty changeset names no package. It also checks that each range on another package of the
+ * repository admits every release of its major from a minimum (VER-004): within major 0, `^0` or
+ * `>=0.y.z <1.0.0`, since npm reads `^0.y.z` as `0.y.x` only, as `npm install` writes it.
  *
  * With `--branch`, as `npm run changeset:check`, it then compares the working tree, committed or
  * not, with the commit where the branch left `<base>`: by default `origin/main`, or `main` where
@@ -115,6 +117,39 @@ if (invalid.length > 0) {
       console.error(`  ${file} ${problem}`);
     }
   }
+  process.exit(1);
+}
+
+// The ranges between packages, which admit every release of the major from a minimum (VER-004):
+// `^0`, or `>=0.y.z <1.0.0`, within major 0, where npm reads `^0.y.z` as `0.y.x` only; `^x` or
+// `^x.y.z` from 1.0.
+const versions = new Map(
+  packages.map(({ name, path }) => [name, JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8')).version]),
+);
+const narrow = [];
+for (const { name, path } of packages) {
+  const metadata = JSON.parse(readFileSync(join(root, path, 'package.json'), 'utf8'));
+  for (const field of ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']) {
+    for (const [dependency, range] of Object.entries(metadata[field] ?? {})) {
+      if (!versions.has(dependency)) {
+        continue;
+      }
+      const major = Number(versions.get(dependency).split('.')[0]);
+      const admitted =
+        major === 0
+          ? range === '^0' || /^>=0\.\d+\.\d+ <1\.0\.0$/.test(range)
+          : new RegExp(`^\\^${major}(?:\\.\\d+\\.\\d+)?$`).test(range);
+      if (!admitted) {
+        narrow.push(`  ${name} ${field} ${dependency}: ${range}`);
+      }
+    }
+  }
+}
+if (narrow.length > 0) {
+  console.error(
+    'These ranges between packages don\'t admit every release of the major: within major 0, give ^0, or >=0.y.z <1.0.0 for a minimum, since npm reads ^0.y.z as 0.y.x only (see "Versioning" in CONTRIBUTING.md):',
+  );
+  console.error(narrow.join('\n'));
   process.exit(1);
 }
 

@@ -170,32 +170,32 @@ npm run clean
 npm run build
 ```
 
-`npm run pack` and `npm run publish:packages` clean the selected packages automatically, so they do not require a separate clean command.
+`npm run pack` and `npm run release` clean the packages they pack or publish automatically, so they do not require a separate clean command.
 
 ### Command reference
 
-| Command                    | When to use it                      | Purpose                                                                                                                                                                                                                                                                                   |
-| -------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                                                                                                                        |
-| `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                                                                                                                            |
-| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, validates the example scripts, checks the distributions' `services.yaml`, and checks the pending changesets.                                                                                                  |
-| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                                                                                                                 |
-| `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016).                                                                                              |
-| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all published packages.                                                                                                                                                     |
-| `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                                                                                                                                                                                |
-| `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                                                                                                                                                                 |
-| `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                                                                                                                                                                          |
-| `npm run changeset`        | When a change needs a release       | Writes a changeset: the packages a change releases, their levels, and the line for their changelogs. `-- --empty` writes one that releases nothing (see [Changesets](#changesets)).                                                                                                       |
-| `npm run changeset:check`  | Before opening a pull request       | Fails if the branch changes a package's published files and no changeset of the branch names it. CI runs it on pull requests.                                                                                                                                                             |
-| `npm run version:packages` | When releasing                      | Versions the packages from the pending changesets, writes their changelogs and updates the lockfile (see [Versioning](#versioning)).                                                                                                                                                      |
-| `npm run publish:packages` | Only when releasing to npm          | Cleans and builds, then publishes workspaces to the npm registry. This is the only command in the table that changes an external system.                                                                                                                                                  |
-| `npm run image`            | To build a distribution's image     | Packs a distribution, by default `@tessere/tessere`, and the workspace packages it depends on, and builds its Docker image from them, as `ghcr.io/<owner>/<name>:<version>` and `:latest`, the name the image is published under. Options for `docker build` go after `--`. Needs Docker. |
-| `npm run test:image`       | After changing the image; in CI     | Builds the Standard Distribution's image and checks it: `--version`, commands on mounted files, its user, and a service image that starts and stops. Needs Docker.                                                                                                                        |
-| `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`, and downloads the native binary of Kafka's client if it is missing; it rarely needs to be invoked directly.                                                                                                                                           |
+| Command                    | When to use it                      | Purpose                                                                                                                                                                                                                                                                                                     |
+| -------------------------- | ----------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `npm run build`            | During implementation               | Type-checks and builds packages in dependency order with `tsc -b`; unchanged packages are skipped.                                                                                                                                                                                                          |
+| `npm run format`           | After editing, before lint          | Rewrites repository files into the configured Prettier format.                                                                                                                                                                                                                                              |
+| `npm run lint`             | Before tests and commits            | Builds, runs type-aware ESLint, checks formatting, checks circular imports, validates the example scripts, checks the distributions' `services.yaml`, and checks the pending changesets.                                                                                                                    |
+| `npm test`                 | After static checks                 | Builds packages, type-checks tests without emitting them, then runs Jest.                                                                                                                                                                                                                                   |
+| `npm run test:cov`         | After static checks; before commits | Runs `npm test` with code coverage of every source file, writes HTML, LCOV and JSON reports to `reports/coverage/`, also per package, and fails below the 80% minimum per package (NFR-016).                                                                                                                |
+| `npm run test:packages`    | After tests; before a release       | Exercises clean packaging and validates archive contents, runtime imports, and consumer type declarations for all published packages.                                                                                                                                                                       |
+| `npm run clean`            | When generated output may be stale  | Deletes `dist/` and `tsconfig.tsbuildinfo` so the next build starts clean.                                                                                                                                                                                                                                  |
+| `npm run circular`         | When investigating import structure | Runs only the madge circular-import check; type-only imports are ignored.                                                                                                                                                                                                                                   |
+| `npm run pack`             | To inspect release artifacts        | Cleans and builds, then creates package tarballs. Pass `--dry-run` to inspect contents without writing tarballs.                                                                                                                                                                                            |
+| `npm run changeset`        | When a change needs a release       | Writes a changeset: the packages a change releases, their levels, and the line for their changelogs. `-- --empty` writes one that releases nothing (see [Changesets](#changesets)).                                                                                                                         |
+| `npm run changeset:check`  | Before opening a pull request       | Fails if the branch changes a package's published files and no changeset of the branch names it. CI runs it on pull requests.                                                                                                                                                                               |
+| `npm run version:packages` | Only in a release                   | Versions the packages from the pending changesets, writes their changelogs and updates the lockfile (see [Versioning](#versioning)). CI runs it for the Version Packages pull request.                                                                                                                      |
+| `npm run release`          | Only in a release                   | Publishes to npm the versions that aren't published yet, tags them and creates the GitHub release (see [Releasing](#releasing)). CI runs it; `-- --dry-run` says what it would do, and `-- --deprecate` deprecates a faulty release. This is the only command in the table that changes an external system. |
+| `npm run image`            | To build a distribution's image     | Packs a distribution, by default `@tessere/tessere`, and the workspace packages it depends on, and builds its Docker image from them, as `ghcr.io/<owner>/<name>:<version>` and `:latest`, the name the image is published under. Options for `docker build` go after `--`. Needs Docker.                   |
+| `npm run test:image`       | After changing the image; in CI     | Builds the Standard Distribution's image and checks it: `--version`, commands on mounted files, its user, and a service image that starts and stops. Needs Docker.                                                                                                                                          |
+| `npm run prepare`          | Normally run by `npm install`       | Configures Git to use `.githooks/`, and downloads the native binary of Kafka's client if it is missing; it rarely needs to be invoked directly.                                                                                                                                                             |
 
 ### Selecting packages and passing options
 
-The build, clean, lint, circular, test, test:cov, pack, and publish commands accept package selectors. Name a package by its folder (`core`), npm name (`@tessere/core`), or repository-relative path:
+The build, clean, lint, circular, test, test:cov and pack commands accept package selectors. Name a package by its folder (`core`), npm name (`@tessere/core`), or repository-relative path:
 
 ```bash
 npm run lint core
@@ -207,7 +207,7 @@ npm run lint core eslint       # only the named lint steps: eslint, prettier, ci
 npm run test:cov dsl           # coverage of one package
 ```
 
-Options for TypeScript, Jest, npm pack, or npm publish go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, `specs`, `examples`, `distributions`, and `changesets`; with no step names it runs all seven, except that naming packages skips `examples`, `distributions`, and `changesets`, which check no package. `npm run format`, `npm run test:packages`, `npm run changeset`, `npm run changeset:check`, `npm run version:packages`, and `npm run prepare` always operate at repository level and do not accept package selectors.
+Options for TypeScript, Jest or npm pack go after `--`, as shown above. `npm run lint` instead accepts the step names `eslint`, `prettier`, `circular`, `specs`, `examples`, `distributions`, and `changesets`; with no step names it runs all seven, except that naming packages skips `examples`, `distributions`, and `changesets`, which check no package. `npm run format`, `npm run test:packages`, `npm run changeset`, `npm run changeset:check`, `npm run version:packages`, `npm run release`, and `npm run prepare` always operate at repository level and do not accept package selectors.
 
 The scripts live in [scripts/](scripts) and find the packages through the `references` in the root `tsconfig.json`, so package manifests need no scripts of their own.
 
@@ -287,7 +287,7 @@ A response can be streamed, with `stream`.
 
 Two checks keep them right:
 
-- **The `changesets` step of `npm run lint`,** and so the pre-commit hook and CI, refuses a changeset that names an unknown or private package, other than the extension, a level other than `patch` or `minor`, or no text for the packages it names.
+- **The `changesets` step of `npm run lint`,** and so the pre-commit hook and CI, refuses a changeset that names an unknown or private package, other than the extension, a level other than `patch` or `minor`, or no text for the packages it names. It also refuses a range between packages that doesn't admit every release of the major (see [Versioning](#versioning)).
 - **`npm run changeset:check`** compares the branch, uncommitted changes included, with the commit where it left `main`, and refuses one that changes a package's published files without a changeset that names it, unless the branch adds an empty changeset. CI runs it on pull requests. The pre-commit hook doesn't, so that the first commits of a piece of work aren't held up.
 
 ### Versioning
@@ -300,34 +300,87 @@ Two checks keep them right:
 
 The changelog lines link the pull request, its commit and its author when `GITHUB_TOKEN` is set, as in CI, and are the changesets' text otherwise, which is enough to preview a release. Changelogs stay in the repository: `files` doesn't include them.
 
-**Ranges between packages** admit every release of the major: `^0` within major 0, or `>=0.y.z <1.0.0` when a package needs `0.y.z` at least, since npm reads `^0.y.z` as `0.y.x` only; from 1.0, `^x.y.z`. Versioning never changes them, and fails if `changeset version` would. Raise a minimum only when a package needs something a newer release added: that is a change of its own (VER-002), with its changeset.
+**Ranges between packages** admit every release of the major: `^0` within major 0, or `>=0.y.z <1.0.0` when a package needs `0.y.z` at least, since npm reads `^0.y.z` as `0.y.x` only; from 1.0, `^x.y.z`. `npm install <package> -w <workspace>` writes `^0.y.z`, so give the range by hand; the `changesets` lint step refuses any other form. Versioning never changes them, and fails if `changeset version` would. Raise a minimum only when a package needs something a newer release added: that is a change of its own (VER-002), with its changeset.
 
 ## Publishing
 
-Every package is published to npm separately. Installing `@tessere/tessere` installs `@tessere/distro`, the runtime and the standard components. The Standard Distribution's Docker image is built from its package with `npm run image`.
+Every package is published to the public npm registry, under the `@tessere` scope, and only by CI, through npm's trusted publishing: no npm token is stored anywhere, and each version carries a provenance attestation that ties it to the commit and the workflow run that built it. Installing `@tessere/tessere` installs `@tessere/distro`, the runtime and the standard components. The Standard Distribution's Docker image is published to GitHub's container registry. The VS Code extension, a `.vsix`, isn't published to npm: `npm run version:packages` versions it with the packages, but it isn't released, or tagged, until CI publishes it to the Visual Studio Marketplace (see [Planned setup work](#planned-setup-work)). See [the release proposal](docs/proposals/release.md).
 
-The `publish-image` job of the [CI workflow](.github/workflows/ci.yml) publishes the image to GitHub's container registry from each push to `main` whose checks pass, for `linux/amd64` and `linux/arm64`, as `ghcr.io/tesserehq/tessere:latest`, which [docker/tessere](packages/tessere/docker/tessere) runs, and as `ghcr.io/tesserehq/tessere:sha-<commit>`. It logs in with the workflow's own `GITHUB_TOKEN`, so it needs no secret. The registry creates the package on the first push, linked to this repository through the image's `org.opencontainers.image.source` label, and private: an owner of the organization makes it public once, in the package's settings, so that it can be pulled without logging in. Images of released versions aren't published yet.
+### Releasing
 
-Publishing is the final step, after the normal development workflow has passed. For a manual release, use this order:
+1. **The Version Packages pull request.** On each push to `main` whose checks pass and that leaves changesets pending, CI's `versions` job opens a pull request titled "chore(release): version packages", or updates the one that is open, with the release bot's token, so that CI checks it. It runs `npm run version:packages` (see [Versioning](#versioning)), so its diff is the whole release: the new versions, the changelogs and the lockfile.
+2. **Merging it releases.** A maintainer chooses when to release by choosing when to merge it. CI's checks run on the merge, and then its `release` job runs `npm run release`, in the environment `npm`, which the packages' trusted publishers name, and only while the repository variable `NPM_PUBLISH` is `true`.
+3. **The image.** The `publish-image` job then publishes the Standard Distribution's image with the release's tags.
 
-1. Run `npm run version:packages` to version the packages from the pending changesets (see [Versioning](#versioning)).
-2. Run `npm run format`, `npm run lint`, `npm run test:cov`, and `npm run test:packages`.
-3. Run `npm run pack -- --dry-run` to review exactly what npm would include.
-4. Run `npm run publish:packages` to cleanly rebuild and publish the packages. This command changes the npm registry and requires access to the `tessere` organization.
+`npm run release` ([scripts/release.mjs](scripts/release.mjs)) releases each version of a public package that isn't tagged yet:
 
-Releasing from CI, through a Version Packages pull request whose merge publishes what it versions, isn't set up yet ([the release proposal](docs/proposals/release.md)). Until then, `publish:packages` is the manual root command that guarantees publication uses clean output.
+- it publishes those that aren't on the registry, cleanly built, with lifecycle scripts off, those a package depends on first. The Standard Distribution goes last, with an `npm-shrinkwrap.json` that it writes from the registry once the others are published, so that installing a release of it installs exactly the versions it was released with, the packages it gets through its dependencies included;
+- once every one is published, it tags them on the commit, as `@tessere/<name>@<version>`;
+- it creates one GitHub release, "Tessere `<version>`", on the Standard Distribution's tag, whose notes gather the new section of the changelog of each package tagged with it. A release without the Standard Distribution, which only a package it doesn't ship can bring about, gets a GitHub release on each package's tag instead.
 
-- **What's published:** `dist/`, `src/` (so source and declaration maps resolve for users), `README.md`, `LICENSE` and `package.json`, set by the `"files"` field. Test files are left out. Check a package with `npm run pack <name> -- --dry-run`.
+A release that fails partway is finished by running the job again, or by the next push to `main`: the script skips what is published, and tags only once everything is. So CI never cancels a run on `main`. `npm run release -- --dry-run` says what it would publish, tag and release, and packs what it would publish, changing nothing.
+
+| Build                                     | Image tags                                                     |
+| ----------------------------------------- | -------------------------------------------------------------- |
+| Each push to `main`                       | `:main`, `:sha-<commit>`                                       |
+| Each release of the Standard Distribution | also `:<x.y.z>`, `:<x.y>`, from 1.0 also `:<x>`, and `:latest` |
+
+The image of a release is installed from the registry, as npm installs the release, from its shrinkwrap; other builds of `main` are installed from the packages of the commit, as `npm run image` installs them. Both are built for `linux/amd64` and `linux/arm64`. `:latest`, which [docker/tessere](packages/tessere/docker/tessere) runs, is the latest release, and `:main` the latest build of `main`. A version's tag never moves; the tags of a line, such as `:0.4`, and `:latest` move to each release. The job logs in with the workflow's own `GITHUB_TOKEN`, so it needs no secret. The registry creates the image's package on the first push, linked to this repository through the image's `org.opencontainers.image.source` label, and private: an owner of the organization makes it public once, in the package's settings, so that it can be pulled without logging in.
+
+### Fixing a release
+
+A published version can never be changed, and its number never reused; Tessere never unpublishes one, since users' lockfiles, caches, images and other packages may depend on it. A faulty release is fixed forward:
+
+1. **The fix** goes out in the next release of the package, usually a patch, through a changeset and the Version Packages pull request, as any change does. npm's `latest` dist-tag and the image's `:latest` move to it.
+2. **Deprecate the faulty version** of each package concerned, and of the Standard Distribution that shipped it, with a message that names the version to use instead, which npm shows to anyone who installs it. A maintainer with two-factor authentication, logged in to npm, runs:
+
+   ```bash
+   npm run release -- --deprecate @tessere/connector-http@0.4.0 @tessere/tessere@0.6.0 "Fixed in @tessere/connector-http 0.4.1 and @tessere/tessere 0.6.1."
+   ```
+
+   `-- --dry-run` after the message says what it would deprecate.
+
+### What's published
+
+- **What's published:** `dist/`, `src/` (so source and declaration maps resolve for users), `README.md`, `LICENSE` and `package.json`, set by the `"files"` field, and the Standard Distribution's `npm-shrinkwrap.json`, which only a release writes, and which Git ignores. Test files are left out. Check a package with `npm run pack <name> -- --dry-run`.
 - **License text:** each package has its own copy of the root `LICENSE`, because npm doesn't include the root file in workspace packages. Keep the copies identical.
-- **Clean build before publishing:** the root `npm run pack` and `npm run publish:packages` commands delete the selected packages' `dist/` and incremental build state, then run `tsc -b`. This removes output left behind by deleted or renamed source files. Package manifests remain declarative and contain no lifecycle scripts.
+- **Clean build before publishing:** `npm run pack` and `npm run release` delete the packages' `dist/` and incremental build state, then run `tsc -b`. This removes output left behind by deleted or renamed source files. Package manifests remain declarative and contain no lifecycle scripts.
 - **Validate packages:** `npm run test:packages` checks the real tarballs before release, including stale-file removal, required files, test exclusions, runtime imports and consumer type checking. CI and the pre-commit hook run this check too.
-- **Publish dependencies first:** a package's dependencies must already be on the registry. `npm run publish:packages` publishes in workspace order, which puts components before the runtime, and the runtime before `distro` and the Standard Distribution.
 - **Version ranges:** a package depends on another `@tessere` package at `^0`, every release of major 0. When it needs something a newer release added, it raises the minimum, to `>=0.y.z <1.0.0`, since npm reads `^0.y.z` as `0.y.x` only; from 1.0, to `^x.y.z` (see [Versioning](#versioning)).
-- **Access:** scoped packages are private by default. Each package sets `"publishConfig": { "access": "public" }`, and publishing requires access to the `tessere` npm organization.
+- **Access:** scoped packages are private by default. Each package sets `"publishConfig": { "access": "public" }`.
+
+### Setting up releases
+
+An owner of the organization sets up what CI needs to release. npm sets up a package's trusted publisher only once the package exists, and a new trusted publisher expires unless it publishes within 2 days. So the first version of each package is published by hand, and each package gets its trusted publisher just before the first release that CI publishes of it.
+
+1. **The release bot,** which opens the Version Packages pull request (see [The release bot](#the-release-bot)).
+2. **The environment `npm`,** in the repository's settings, under **Environments**. Its protection rules can say who may run a release.
+3. **The first version of each package, published by hand.** A maintainer with two-factor authentication, logged in to npm with access to the `tessere` organization, runs `npm run release -- --dry-run`, then `npm run release -- --publish-only`, from a clean checkout of `main`, with the npm of `packageManager`. It publishes as CI would, the Standard Distribution's shrinkwrap included, and leaves the tags and the GitHub release to CI. A failure stops it, and running it again goes on where it stopped. npm asks for two-factor authentication as it publishes; the page it opens in the browser can skip it for 5 minutes.
+4. **Two-factor authentication for publishing,** and no tokens, for each package, with the same npm and login:
+
+   ```bash
+   for name in $(node --input-type=module -e "import { publishable } from './scripts/workspace.mjs'; console.log(publishable.map(({ name }) => name).join(' '))"); do
+     npm access set mfa=publish "$name"
+     sleep 2
+   done
+   ```
+
+5. **Turn publishing on:** the repository variable `NPM_PUBLISH`, set to `true`, under **Secrets and variables → Actions → Variables**. On the next push to `main`, CI tags what was published by hand, creates its GitHub release, and tags the image with its version.
+
+From then on, before merging a Version Packages pull request, a maintainer gives each package that it releases for the first time from CI a trusted publisher: the repository `TessereHQ/tessere`, the workflow `ci.yml` and the environment `npm`, allowed to publish directly, since a new one only allows staged publishing. Then merge within 2 days. On npmjs.com, it is in the package's settings; with the npm of `packageManager`, logged in, for the packages the pull request names:
+
+```bash
+for name in @tessere/core @tessere/dsl; do
+  npm trust github "$name" --file ci.yml --repository TessereHQ/tessere --environment npm --allow-publish --yes
+  sleep 2
+done
+```
+
+`npm trust list <package>` shows a package's. A release that fails for a package without one is finished by adding it and running the `release` job again. npm adds provenance only to what a public repository publishes, so releases have none while this one is private.
 
 ### The release bot
 
-The release bot is a GitHub App of the TessereHQ organization, named **Tessere Release**, whose commits show as `tessere-release[bot]`. The [Dependabot changesets workflow](.github/workflows/dependabot-changesets.yml) pushes with its token, because a push with a workflow's own `GITHUB_TOKEN` starts no workflow, so CI wouldn't check the changesets it adds; a push with an App's token does. The release job will use it too, for the Version Packages pull request.
+The release bot is a GitHub App of the TessereHQ organization, named **Tessere Release**, whose commits show as `tessere-release[bot]`. The [Dependabot changesets workflow](.github/workflows/dependabot-changesets.yml) pushes with its token, because a push with a workflow's own `GITHUB_TOKEN` starts no workflow, so CI wouldn't check the changesets it adds; a push with an App's token does. CI's `versions` job opens the Version Packages pull request with it too, so that CI checks that pull request as well.
 
 An owner of the organization sets it up once:
 
@@ -359,7 +412,7 @@ To replace the key, generate a new one, update both `RELEASE_BOT_PRIVATE_KEY` se
 
 Not needed yet, but worth doing as the project grows:
 
-- **Release workflow:** [Changesets](https://github.com/changesets/changesets) versions the packages and writes their changelogs (see [Changesets](#changesets)). Publishing from CI, through a Version Packages pull request, and the Marketplace release of the VS Code extension, follow [the release proposal](docs/proposals/release.md).
+- **The extension on the Marketplace:** CI releases the npm packages and the image (see [Releasing](#releasing)). Publishing the VS Code extension to the Visual Studio Marketplace follows [the release proposal](docs/proposals/release.md).
 - **A `check` script:** one command that runs lint and tests, used by both the pre-commit hook and CI so they can't drift apart. A single command script (`scripts/tessere.mjs <command>`) could replace the per-command scripts at the same time.
 - **Editor setup:** commit `.vscode/extensions.json` recommending the ESLint and Prettier extensions, and `.vscode/settings.json` turning on format-on-save.
 - **Dependency advisories:** `npm audit` reports moderate advisories in Jest's coverage tooling (dev-only). Recheck occasionally for an upstream fix.

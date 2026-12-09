@@ -56,7 +56,7 @@ sudo chmod +x /usr/local/bin/tessere
 tessere
 ```
 
-Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is built from each change to the `main` branch, and published to GitHub's container registry. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
+Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `~/.local/bin`, or in a project's folder, and run it there as `./tessere`. It runs on Linux, macOS, and WSL on Windows. The image it runs, `ghcr.io/tesserehq/tessere:latest`, is Tessere's latest release, published to GitHub's container registry; `:main` is the latest build of the `main` branch. The [User Guide](docs/user-guide.md#with-docker) says what the script passes on to the container, and how to change it.
 
 ### With npm
 

@@ -2,8 +2,10 @@
 # four that only CI runs: on a pull request, a changeset for each package it
 # changes; the tea shop's tests through the tessere command; the VS Code
 # extension's .vsix; and the Standard Distribution's Docker image, which needs
-# a Docker daemon. On main, it then publishes the image to GitHub's container
-# registry.
+# a Docker daemon. On main, once they pass, it opens or updates the Version
+# Packages pull request, releases what that pull request versioned when it is
+# merged, and publishes the image to GitHub's container registry
+# (CONTRIBUTING.md, "Releasing").
 name: CI
 
 on:
@@ -14,10 +16,13 @@ on:
 permissions:
   contents: read
 
-# Cancel superseded runs for the same branch or pull request.
+# Cancel superseded runs for the same branch or pull request, but not on main,
+# where a run may be releasing. Runs on main wait for the one before them; of
+# those waiting, only the latest runs, and it releases what an earlier one
+# would have, since the release goes by what isn't tagged yet.
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   check:
@@ -79,13 +84,99 @@ jobs:
       - run: npm ci
       - run: npm run test:image
 
-  # Publishes the Standard Distribution's image from each push to main whose
-  # checks pass, to GitHub's container registry, for amd64 and arm64 (RT-005):
-  # as ghcr.io/<owner>/tessere:latest, the image docker/tessere runs, and as
-  # :sha-<commit>, to pin. The name is the one npm run image gives it.
-  publish-image:
+  # On main: opens the Version Packages pull request, or updates it, when
+  # changesets that release something are pending, and not empty ones alone, with the token of the release bot, so that CI runs
+  # on it (CONTRIBUTING.md, "The release bot"); and says whether a version
+  # isn't released yet, which the release job then releases.
+  versions:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     needs: [check, image]
+    runs-on: ubuntu-latest
+    outputs:
+      release: ${{ steps.pending.outputs.release }}
+    steps:
+      # The whole history, with its tags, which say what is released.
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+
+      - id: pending
+        run: npm run release -- --pending
+
+      - if: steps.pending.outputs.changesets != '0'
+        uses: actions/create-github-app-token@v3
+        id: token
+        with:
+          client-id: ${{ secrets.RELEASE_BOT_CLIENT_ID }}
+          private-key: ${{ secrets.RELEASE_BOT_PRIVATE_KEY }}
+
+      # Its changelogs link the pull requests, through GITHUB_TOKEN.
+      - if: steps.pending.outputs.changesets != '0'
+        uses: changesets/action/version@v2
+        with:
+          github-token: ${{ steps.token.outputs.token }}
+          script: npm run version:packages
+          commit-message: 'chore(release): version packages'
+          pr-title: 'chore(release): version packages'
+        env:
+          GITHUB_TOKEN: ${{ steps.token.outputs.token }}
+
+  # Releases what the Version Packages pull request versioned, once it is
+  # merged: publishes to npm, through trusted publishing, with provenance, what
+  # isn't published yet, tags it, and creates the GitHub release (npm run
+  # release). Only while the repository variable NPM_PUBLISH is true, and in
+  # the environment npm, which the packages' trusted publishers name.
+  release:
+    if: needs.versions.outputs.release == 'true' && vars.NPM_PUBLISH == 'true'
+    needs: versions
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: write
+      id-token: write
+    outputs:
+      distribution: ${{ steps.release.outputs.distribution }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+
+      # Trusted publishing needs npm 11.5.1 at least.
+      - run: npm install -g "$(node -p "require('./package.json').packageManager")"
+      - run: npm ci
+
+      - id: release
+        run: npm run release
+        env:
+          GH_TOKEN: ${{ github.token }}
+
+  # Publishes the Standard Distribution's image from each push to main whose
+  # checks pass, to GitHub's container registry, for amd64 and arm64 (RT-005),
+  # as ghcr.io/<owner>/tessere:main and :sha-<commit>, to pin. When the push
+  # releases the Standard Distribution, its image is installed from the
+  # registry, as npm installs the release, from its shrinkwrap, and also tagged
+  # with its version, its line, and :latest, the image docker/tessere runs; from
+  # 1.0, with its major too. The name is the one npm run image gives it. A
+  # failed release publishes no image, until it is run again.
+  publish-image:
+    if: >-
+      !cancelled() && github.event_name == 'push' && github.ref == 'refs/heads/main' &&
+      needs.check.result == 'success' && needs.image.result == 'success' &&
+      needs.release.result != 'failure'
+    needs: [check, image, release]
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -111,8 +202,19 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - run: |
+      - env:
+          VERSION: ${{ needs.release.outputs.distribution }}
+        run: |
           image="ghcr.io/${GITHUB_REPOSITORY_OWNER,,}/tessere"
+          tags=(--tag "$image:main" --tag "$image:sha-${GITHUB_SHA::7}")
+          install=()
+          if [ -n "$VERSION" ]; then
+            tags+=(--tag "$image:$VERSION" --tag "$image:${VERSION%.*}" --tag "$image:latest")
+            if [ "${VERSION%%.*}" -ge 1 ]; then
+              tags+=(--tag "$image:${VERSION%%.*}")
+            fi
+            install=(--build-arg "DISTRIBUTION=@tessere/tessere@$VERSION")
+          fi
           npm run image -- --platform linux/amd64,linux/arm64 --push \
-            --tag "$image:latest" --tag "$image:sha-${GITHUB_SHA::7}" \
+            "${tags[@]}" "${install[@]}" \
             --label "org.opencontainers.image.revision=$GITHUB_SHA"
