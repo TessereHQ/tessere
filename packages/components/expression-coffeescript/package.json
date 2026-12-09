@@ -1,6 +1,6 @@
 {
   "name": "@tessere/expression-coffeescript",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "CoffeeScript expression engine for Tessere.",
   "keywords": [
     "tessere",

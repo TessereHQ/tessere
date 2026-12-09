@@ -1,6 +1,6 @@
 {
   "name": "@tessere/manifest",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reads Tessere component manifests and checks values against the types they declare.",
   "keywords": [
     "tessere",

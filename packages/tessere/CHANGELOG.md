@@ -1,5 +1,73 @@
 # @tessere/tessere
 
+## 0.3.0
+
+### Minor Changes
+
+- [#303](https://github.com/TessereHQ/tessere/pull/303) [`623c1d8`](https://github.com/TessereHQ/tessere/commit/623c1d87f0c8efd8afd041d249ebc3af27a48a21) Thanks [@northern](https://github.com/northern)! - Tessere is now under the Apache License 2.0 (`Apache-2.0`), in place of GPL-3.0-only, and each package includes its `NOTICE`.
+
+- Released with:
+  - `@tessere/agent` 0.2.0
+  - `@tessere/amqp` 0.2.0
+  - `@tessere/cli` 0.2.0
+  - `@tessere/config` 0.2.0
+  - `@tessere/connector-amqp` 0.2.0
+  - `@tessere/connector-filesystem` 0.2.0
+  - `@tessere/connector-graphql` 0.2.0
+  - `@tessere/connector-grpc` 0.2.0
+  - `@tessere/connector-http` 0.2.0
+  - `@tessere/connector-kafka` 0.2.0
+  - `@tessere/connector-mcp` 0.2.0
+  - `@tessere/connector-mongodb` 0.2.0
+  - `@tessere/connector-mysql` 0.2.0
+  - `@tessere/connector-neo4j` 0.2.0
+  - `@tessere/connector-openapi` 0.2.0
+  - `@tessere/connector-postgres` 0.2.0
+  - `@tessere/connector-redis` 0.2.0
+  - `@tessere/connector-soap` 0.2.0
+  - `@tessere/console` 0.2.0
+  - `@tessere/core` 0.2.0
+  - `@tessere/debugger-dap` 0.2.0
+  - `@tessere/distro` 0.3.0
+  - `@tessere/dsl` 0.2.0
+  - `@tessere/expression-coffeescript` 0.2.0
+  - `@tessere/expression-javascript` 0.2.0
+  - `@tessere/expression-mustache` 0.2.0
+  - `@tessere/graphql` 0.2.0
+  - `@tessere/grpc` 0.2.0
+  - `@tessere/kafka` 0.2.0
+  - `@tessere/listener-amqp` 0.2.0
+  - `@tessere/listener-filesystem` 0.2.0
+  - `@tessere/listener-graphql` 0.2.0
+  - `@tessere/listener-grpc` 0.2.0
+  - `@tessere/listener-http` 0.2.0
+  - `@tessere/listener-kafka` 0.2.0
+  - `@tessere/listener-mcp` 0.2.0
+  - `@tessere/listener-openapi` 0.2.0
+  - `@tessere/listener-schedule` 0.2.0
+  - `@tessere/listener-soap` 0.2.0
+  - `@tessere/logger` 0.2.0
+  - `@tessere/manifest` 0.2.0
+  - `@tessere/model-anthropic` 0.2.0
+  - `@tessere/model-bedrock` 0.2.0
+  - `@tessere/model-openai` 0.2.0
+  - `@tessere/openapi` 0.2.0
+  - `@tessere/project` 0.2.0
+  - `@tessere/runtime` 0.2.0
+  - `@tessere/schema` 0.2.0
+  - `@tessere/sink-console` 0.2.0
+  - `@tessere/sink-otel` 0.2.0
+  - `@tessere/soap` 0.2.0
+  - `@tessere/telemetry-otel` 0.2.0
+  - `@tessere/test` 0.2.0
+  - `@tessere/workflow` 0.2.0
+
+### Patch Changes
+
+- [#303](https://github.com/TessereHQ/tessere/pull/303) [`623c1d8`](https://github.com/TessereHQ/tessere/commit/623c1d87f0c8efd8afd041d249ebc3af27a48a21) Thanks [@northern](https://github.com/northern)! - The README says that Tessere is in beta, and that any release may include breaking changes.
+
+- [#303](https://github.com/TessereHQ/tessere/pull/303) [`623c1d8`](https://github.com/TessereHQ/tessere/commit/623c1d87f0c8efd8afd041d249ebc3af27a48a21) Thanks [@northern](https://github.com/northern)! - The package publishes only its JavaScript and type declarations, without its TypeScript sources and source maps, so it installs smaller.
+
 ## 0.2.0
 
 ### Minor Changes

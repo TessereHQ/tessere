@@ -1,6 +1,6 @@
 {
   "name": "@tessere/telemetry-otel",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "OpenTelemetry for Tessere: records and exports the traces and metrics of a service's components.",
   "keywords": [
     "tessere",

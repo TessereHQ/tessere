@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-amqp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AMQP listener component for Tessere: consumes the messages of queues on brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ, and runs a workflow or agent for each.",
   "keywords": [
     "tessere",

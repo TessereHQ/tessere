@@ -1,6 +1,6 @@
 {
   "name": "@tessere/kafka",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Kafka for Tessere's Kafka listener and connector: the connection, the client, formats and failures.",
   "keywords": [
     "tessere",

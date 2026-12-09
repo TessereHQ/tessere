@@ -1,6 +1,6 @@
 {
   "name": "@tessere/runtime",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Tessere runtime: the service locator, the builder and the runtime engine that run Tessere services, for every distribution and for use as a library.",
   "keywords": [
     "tessere",

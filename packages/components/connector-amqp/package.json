@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-amqp",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "AMQP connector component for Tessere: sends messages to brokers that speak AMQP 1.0, such as RabbitMQ and ActiveMQ.",
   "keywords": [
     "tessere",

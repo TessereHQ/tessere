@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-graphql",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "GraphQL connector component for Tessere: sends queries and mutations to GraphQL APIs, checked against their schema, over HTTP.",
   "keywords": [
     "tessere",

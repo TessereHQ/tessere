@@ -1,6 +1,6 @@
 {
   "name": "@tessere/connector-mongodb",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "MongoDB connector for Tessere: documents fixed in the script, and values that are never operators.",
   "keywords": [
     "tessere",

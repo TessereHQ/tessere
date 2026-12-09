@@ -1,6 +1,6 @@
 {
   "name": "@tessere/listener-schedule",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Schedule listener for Tessere: starts workflows and agents on a timetable of cron expressions.",
   "keywords": [
     "tessere",
