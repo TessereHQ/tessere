@@ -379,7 +379,7 @@ npm run release -- --trust --dry-run   # the packages whose versions aren't publ
 npm run release -- --trust
 ```
 
-Then merge within 2 days. `npm run release -- --trust <package> ...` names the packages instead, and npmjs.com has the same setting in each package's settings. npm refuses a package that has a trusted publisher already, which `npm trust list <package>` shows: the script names those, and goes on with the rest. A release that fails for a package without one is finished by adding it and running the `release` job again. npm adds provenance only to what a public repository publishes, so releases have none while this one is private.
+Then merge within 2 days. `npm run release -- --trust <package> ...` names the packages instead, and npmjs.com has the same setting in each package's settings. npm refuses a package that has a trusted publisher already, which `npm trust list <package>` shows: the script names those, and goes on with the rest. A release that fails for a package without one is finished by adding it and running the `release` job again. npm adds provenance only to what a public repository publishes, so the versions released before this one went public have none: 0.1.0 of every package, and 0.2.0 of `@tessere/distro` and `@tessere/tessere`.
 
 ### The release bot
 
