@@ -37,11 +37,10 @@
   },
   "files": [
     "dist",
-    "src",
     "manifest.yaml",
     "NOTICE",
-    "!dist/**/*.test.*",
-    "!src/**/*.test.ts"
+    "!dist/**/*.map",
+    "!dist/**/*.test.*"
   ],
   "publishConfig": {
     "access": "public"
