@@ -1,6 +1,6 @@
 {
   "name": "@tessere/project",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "The Tessere project: the root of a script, which instantiates and starts its components.",
   "keywords": [
     "tessere",

@@ -1,6 +1,6 @@
 {
   "name": "@tessere/openapi",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reads OpenAPI documents for Tessere: their operations, and what is wrong with a request.",
   "keywords": [
     "tessere",

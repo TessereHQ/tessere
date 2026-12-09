@@ -1,6 +1,6 @@
 {
   "name": "@tessere/graphql",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "What Tessere's GraphQL listener and connector share: schemas, documents and their checks, values, and GraphQL over HTTP.",
   "keywords": [
     "tessere",
