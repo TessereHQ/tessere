@@ -30,11 +30,11 @@ const distributions = packages.filter(({ path }) => {
 let failed = 0;
 for (const { name, path } of distributions) {
   try {
-    const { changes, warnings } = await check(join(root, path));
-    if (changes.length > 0 || warnings.length > 0) {
+    const { changes, ranges, warnings } = await check(join(root, path));
+    if (changes.length > 0 || ranges.length > 0 || warnings.length > 0) {
       failed += 1;
       console.error(`${path}/services.yaml is not in step with its package.json:`);
-      for (const line of [...changes, ...warnings]) {
+      for (const line of [...changes, ...ranges, ...warnings]) {
         console.error(`  ${line}`);
       }
       console.error(`  Run npx tessere-distro update --dir ${path} to bring it in step.`);

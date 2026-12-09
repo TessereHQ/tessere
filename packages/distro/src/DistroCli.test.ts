@@ -53,7 +53,7 @@ async function addDependency(dir: string, name: string): Promise<void> {
     dependencies: Record<string, string>;
     devDependencies: Record<string, string>;
   };
-  metadata.dependencies[name] = `^${ownVersion()}`;
+  metadata.dependencies[name] = `^${ownVersion().split('.')[0]}`;
   await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
 }
 
@@ -118,11 +118,37 @@ describe('the tessere-distro command', () => {
     expect(output.results).toEqual([]);
   });
 
+  it('widens the ranges npm install writes within major 0, and says to run npm install; check fails on them', async () => {
+    const dir = await folder();
+    await main(['init', '--dir', dir]);
+    const metadata = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as {
+      dependencies: Record<string, string>;
+    };
+    metadata.dependencies['@tessere/project'] = '^0.4.2';
+    await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
+    expect(await main(['check', '--dir', dir])).toBe(1);
+    expect(output.errors).toEqual([
+      'These ranges of package.json admit only one minor of major 0, as npm install writes them. tessere-distro update would widen them:',
+      '  @tessere/project: ^0.4.2 → >=0.4.2 <1.0.0',
+    ]);
+    output.results = [];
+    expect(await main(['update', '--dir', dir])).toBe(0);
+    expect(output.results).toEqual([
+      'services.yaml is up to date',
+      'Widened the ranges of package.json to every later release of major 0:',
+      '  @tessere/project: ^0.4.2 → >=0.4.2 <1.0.0',
+      'Run npm install to bring package-lock.json in step.',
+    ]);
+    output.results = [];
+    expect(await main(['check', '--dir', dir])).toBe(0);
+    expect(output.results).toEqual(['services.yaml is up to date']);
+  });
+
   it('writes warnings to stderr, and fails with the reason when it cannot go on', async () => {
     const dir = await folder();
     await main(['init', '--dir', dir]);
     const metadata = JSON.parse(await readFile(join(dir, 'package.json'), 'utf8')) as Record<string, unknown>;
-    metadata.devDependencies = { '@tessere/listener-http': `^${ownVersion()}` };
+    metadata.devDependencies = { '@tessere/listener-http': `^${ownVersion().split('.')[0]}` };
     await writeFile(join(dir, 'package.json'), JSON.stringify(metadata));
     expect(await main(['check', '--dir', dir])).toBe(0);
     expect(output.logs.join('')).toContain("Warning @tessere/listener-http is a devDependency, so it isn't wired");

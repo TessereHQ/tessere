@@ -8,6 +8,8 @@
  *   npm run release -- --publish-only [<npm-publish-option> ...]
  *   npm run release -- --pending
  *   npm run release -- --deprecate <package>@<version> ... "<message>" [--dry-run]
+ *   npm run release -- --protect [--dry-run]
+ *   npm run release -- --trust [<package> ...] [--dry-run]
  *
  * It releases the public packages. A package's version is released once it is tagged, as
  * `<name>@<version>`. It does nothing for those, and for the others:
@@ -41,7 +43,17 @@
  * `--deprecate` deprecates each version it names on npm with the message, as a faulty release is
  * (no version is ever unpublished). Other options are passed to `npm publish`, such as `--otp`.
  *
- * Except for `--dry-run`, `--pending` and `--deprecate`, it needs a working tree without changes, and
+ * Two options set up npm for CI's releases, with a maintainer's login (CONTRIBUTING.md, "Setting up
+ * releases"). `--protect` makes publishing each public package require two-factor authentication,
+ * and refuse tokens: CI publishes through trusted publishing, which this doesn't affect.
+ * `--trust` gives each package it names, or by default each public package whose version isn't
+ * published yet, as on the branch of a Version Packages pull request, a trusted publisher: this
+ * repository's `ci.yml`, in the environment `npm`, allowed to publish directly. npm sets one up only
+ * for a package that exists, and it expires unless it publishes within 2 days, so it is set up
+ * just before the first release that CI publishes of the package. Both go on past a package npm
+ * refuses, such as one that has a trusted publisher already, and name those at the end.
+ *
+ * Except for `--dry-run`, `--pending`, `--deprecate`, `--protect` and `--trust`, it needs a working tree without changes, and
  * it publishes with the credentials npm has: CI's trusted publishing, or a maintainer's login. Run
  * it through npm, whose npm it uses.
  */
@@ -59,12 +71,19 @@ const EXTENSION = 'tessere';
 const TAGGED_EXTENSION = false;
 const SHRINKWRAP = 'npm-shrinkwrap.json';
 const INSTALLED = ['dependencies', 'optionalDependencies', 'peerDependencies'];
+// The trusted publisher of every package: the workflow that publishes, and its environment.
+const WORKFLOW = 'ci.yml';
+const ENVIRONMENT = 'npm';
+// npm's advice, between calls that change a package's settings, against its rate limit.
+const SETTINGS_PAUSE = 2_000;
 
 const USAGE = `Usage:
   npm run release [-- --dry-run] [-- <npm-publish-option> ...]
   npm run release -- --publish-only [<npm-publish-option> ...]
   npm run release -- --pending
-  npm run release -- --deprecate <package>@<version> ... "<message>" [--dry-run]`;
+  npm run release -- --deprecate <package>@<version> ... "<message>" [--dry-run]
+  npm run release -- --protect [--dry-run]
+  npm run release -- --trust [<package> ...] [--dry-run]`;
 
 function fail(message) {
   console.error(message);
@@ -119,7 +138,12 @@ const dryRun = args.includes('--dry-run');
 const publishOnly = args.includes('--publish-only');
 const pending = args.includes('--pending');
 const deprecateIndex = args.indexOf('--deprecate');
-if ([publishOnly, pending, deprecateIndex !== -1].filter(Boolean).length > 1 || (pending && dryRun)) {
+const protect = args.includes('--protect');
+const trustIndex = args.indexOf('--trust');
+if (
+  [publishOnly, pending, deprecateIndex !== -1, protect, trustIndex !== -1].filter(Boolean).length > 1 ||
+  (pending && dryRun)
+) {
   fail(USAGE);
 }
 
@@ -154,6 +178,87 @@ if (deprecateIndex !== -1) {
     }
   }
   process.exit(0);
+}
+
+// Runs an npm command that changes a package's settings for each package, pausing between them, and
+// names those npm refused.
+async function settings(list, describe, npmArgs) {
+  const refused = [];
+  for (const [index, pkg] of list.entries()) {
+    if (dryRun) {
+      say(`Would ${describe(pkg)}.`);
+      continue;
+    }
+    if (index > 0) {
+      await sleep(SETTINGS_PAUSE);
+    }
+    if (npm(npmArgs(pkg)).status !== 0) {
+      refused.push(pkg.name);
+    }
+  }
+  if (refused.length > 0) {
+    fail(`npm refused it for ${refused.join(', ')}: see its errors above. The others are done.`);
+  }
+  say(dryRun ? `${list.length} packages.` : `Done for ${list.length} packages.`);
+  process.exit(0);
+}
+
+// --protect: two-factor authentication, and no tokens, to publish each public package.
+if (protect) {
+  if (args.some((arg) => arg !== '--protect' && arg !== '--dry-run')) {
+    fail(USAGE);
+  }
+  await settings(
+    released.filter((pkg) => !pkg.private),
+    (pkg) => `make publishing ${pkg.name} require two-factor authentication, and refuse tokens`,
+    (pkg) => ['access', 'set', 'mfa=publish', pkg.name],
+  );
+}
+
+// --trust: a trusted publisher for each package it names, or for each whose version isn't published.
+if (trustIndex !== -1) {
+  const names = args.filter((arg) => !arg.startsWith('-'));
+  if (args.some((arg) => arg.startsWith('-') && arg !== '--trust' && arg !== '--dry-run')) {
+    fail(USAGE);
+  }
+  for (const name of names) {
+    if (!byName.has(name) || byName.get(name).private) {
+      fail(`${name} isn't a package this repository publishes.`);
+    }
+  }
+  const repository = /github\.com[/:]([^/]+\/[^/#]+?)(?:\.git)?(?:[/#]|$)/i.exec(
+    (({ repository: value }) => (typeof value === 'string' ? value : value?.url))(
+      readJson(join(root, 'packages/distro/package.json')),
+    ) ?? '',
+  )?.[1];
+  if (repository === undefined) {
+    fail("The packages' repository isn't on GitHub, so there is no workflow to trust.");
+  }
+  const list =
+    names.length > 0
+      ? names.map((name) => byName.get(name))
+      : await unpublished(released.filter((pkg) => !pkg.private));
+  if (list.length === 0) {
+    say('Every version is published, so no package needs a trusted publisher for its next release.');
+    process.exit(0);
+  }
+  await settings(
+    list,
+    (pkg) => `trust ${repository}'s ${WORKFLOW}, in the environment ${ENVIRONMENT}, to publish ${pkg.name}`,
+    (pkg) => [
+      'trust',
+      'github',
+      pkg.name,
+      '--file',
+      WORKFLOW,
+      '--repository',
+      repository,
+      '--environment',
+      ENVIRONMENT,
+      '--allow-publish',
+      '--yes',
+    ],
+  );
 }
 
 const known = new Set(['--dry-run', '--publish-only', '--pending']);
@@ -265,8 +370,14 @@ if (!publishOnly) {
   say(toTag.length === 0 ? 'Every version is tagged.' : `To tag: ${toTag.map(({ tag }) => tag).join(', ')}.`);
 }
 
+// How long the shrinkwrap waits for the registry to give the versions just published: npm processes
+// a new version for minutes before it serves it, and a new package for longer.
+const REGISTRY_WAIT = 30 * 60_000;
+const REGISTRY_RETRY = 20_000;
+
 // The Standard Distribution's shrinkwrap: the lockfile of a project that is the distribution, as the
-// registry resolves it. Until the registry gives the versions just published, it tries again.
+// registry resolves it. Until the registry gives the versions just published, it tries again, with
+// npm's output shown only if it gives up.
 async function writeShrinkwrap(pkg) {
   // What it installs: the package.json without what installs nothing for its users.
   const metadata = Object.fromEntries(
@@ -275,8 +386,9 @@ async function writeShrinkwrap(pkg) {
   const directory = mkdtempSync(join(tmpdir(), 'tessere-shrinkwrap-'));
   try {
     writeFileSync(join(directory, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
-    for (let attempt = 1; ; attempt += 1) {
-      const { status } = npm(
+    const deadline = Date.now() + REGISTRY_WAIT;
+    for (;;) {
+      const { status, stdout, stderr } = npm(
         [
           'install',
           '--package-lock-only',
@@ -287,7 +399,7 @@ async function writeShrinkwrap(pkg) {
           '--prefix',
           directory,
         ],
-        { cwd: directory },
+        { cwd: directory, stdio: 'pipe', encoding: 'utf8' },
       );
       const lock = status === 0 ? readJson(join(directory, 'package-lock.json')) : undefined;
       const stale = lock
@@ -300,17 +412,19 @@ async function writeShrinkwrap(pkg) {
         writeFileSync(join(root, pkg.path, SHRINKWRAP), `${JSON.stringify(lock, null, 2)}\n`);
         return;
       }
-      if (attempt === 20) {
+      // npm names the first package it can't resolve.
+      const waiting =
+        stale.length > 0
+          ? stale.join(', ')
+          : (/(?:No matching version found for|resource ')(@?[^@\s']+)/.exec(stderr)?.[1] ?? 'some of them');
+      if (Date.now() > deadline) {
+        process.stderr.write(`${stdout}${stderr}`);
         fail(
-          lock
-            ? `The registry still resolves older versions for the shrinkwrap: ${stale.join(', ')}.`
-            : 'The shrinkwrap could not be resolved.',
+          `The registry still doesn't give every version just published (${waiting}), so the shrinkwrap can't be written. Once npm serves them, run it again: it publishes only what isn't published yet.`,
         );
       }
-      say(
-        `The registry doesn't give every version just published yet${stale.length > 0 ? ` (${stale.join(', ')})` : ''}: trying again in 15 seconds.`,
-      );
-      await sleep(15_000);
+      say(`Waiting for the registry to give the versions just published (${waiting})...`);
+      await sleep(REGISTRY_RETRY);
     }
   } finally {
     rmSync(directory, { recursive: true, force: true });
@@ -344,7 +458,9 @@ if (toPublish.length > 0) {
       rmSync(shrinkwrap, { force: true });
     }
     if (status !== 0) {
-      fail(`Publishing ${pkg.name}@${pkg.version} failed. Those before it are published; run it again for the rest.`);
+      fail(
+        `Publishing ${pkg.name}@${pkg.version} failed. Those before it are published; run it again for the rest. If npm refused it as published already, the registry is still processing it, as it does a new version for some minutes: run it again once \`npm view ${pkg.name}@${pkg.version}\` shows it.`,
+      );
     }
   }
 }

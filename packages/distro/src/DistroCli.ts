@@ -65,11 +65,12 @@ function programOf(version: string): Program {
       {
         name: 'update',
         description:
-          "Brings services.yaml in step with package.json's dependencies: its components, and the shared services its packages declare",
+          "Brings services.yaml in step with package.json's dependencies: its components, and the shared services its packages declare; and widens the ranges of Tessere packages that admit only one minor of major 0",
       },
       {
         name: 'check',
-        description: "Fails if services.yaml isn't in step with package.json, or doesn't load",
+        description:
+          "Fails if services.yaml isn't in step with package.json, or doesn't load, or a range of a Tessere package admits only one minor of major 0",
       },
     ],
   };
@@ -143,22 +144,43 @@ export async function main(args: readonly string[] = process.argv.slice(2)): Pro
     for (const warning of result.warnings) {
       output.writeLog(`<warning>Warning</warning> ${warning}`);
     }
-    if (result.changes.length === 0) {
-      output.write('services.yaml is up to date');
-      return 0;
-    }
     if (command.name === 'update') {
-      output.write('Updated services.yaml:');
-      for (const change of result.changes) {
-        output.write(`  ${change}`);
+      if (result.changes.length === 0) {
+        output.write('services.yaml is up to date');
+      } else {
+        output.write('Updated services.yaml:');
+        for (const change of result.changes) {
+          output.write(`  ${change}`);
+        }
+      }
+      if (result.ranges.length > 0) {
+        output.write('Widened the ranges of package.json to every later release of major 0:');
+        for (const range of result.ranges) {
+          output.write(`  ${range}`);
+        }
+        output.write('Run npm install to bring package-lock.json in step.');
       }
       return 0;
     }
-    output.writeError(
-      'services.yaml is not in step with package.json. tessere-distro update would make these changes:',
-    );
-    for (const change of result.changes) {
-      output.writeError(`  ${change}`);
+    if (result.changes.length === 0 && result.ranges.length === 0) {
+      output.write('services.yaml is up to date');
+      return 0;
+    }
+    if (result.changes.length > 0) {
+      output.writeError(
+        'services.yaml is not in step with package.json. tessere-distro update would make these changes:',
+      );
+      for (const change of result.changes) {
+        output.writeError(`  ${change}`);
+      }
+    }
+    if (result.ranges.length > 0) {
+      output.writeError(
+        'These ranges of package.json admit only one minor of major 0, as npm install writes them. tessere-distro update would widen them:',
+      );
+      for (const range of result.ranges) {
+        output.writeError(`  ${range}`);
+      }
     }
     return 1;
   } catch (error) {

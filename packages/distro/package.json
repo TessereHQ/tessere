@@ -61,6 +61,6 @@
     "@tessere/workflow": "^0"
   },
   "bin": {
-    "tessere-distro": "./dist/bin.js"
+    "tessere-distro": "dist/bin.js"
   }
 }
