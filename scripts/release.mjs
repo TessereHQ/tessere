@@ -509,13 +509,23 @@ function section({ path, version }) {
     .trim();
 }
 
+// A section for each package whose changelog has one for its version, then a list of the others, such
+// as each package of the first release, which has no changelog yet.
 function notes(list) {
-  return list
-    .map((pkg) => {
-      const body = section(pkg);
-      return `## \`${pkg.name}\` ${pkg.version}${body === '' ? '' : `\n\n${body}`}`;
-    })
-    .join('\n\n');
+  const sections = [];
+  const others = [];
+  for (const pkg of list) {
+    const body = section(pkg);
+    if (body === '') {
+      others.push(`- \`${pkg.name}\` ${pkg.version}`);
+    } else {
+      sections.push(`## \`${pkg.name}\` ${pkg.version}\n\n${body}`);
+    }
+  }
+  if (others.length > 0) {
+    sections.push(`${sections.length > 0 ? '## Also released\n\n' : ''}${others.join('\n')}`);
+  }
+  return sections.join('\n\n');
 }
 
 function createRelease(tag, title, body, latest) {
