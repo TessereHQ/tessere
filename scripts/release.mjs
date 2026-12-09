@@ -199,7 +199,8 @@ async function settings(list, describe, npmArgs) {
   if (refused.length > 0) {
     fail(`npm refused it for ${refused.join(', ')}: see its errors above. The others are done.`);
   }
-  say(dryRun ? `${list.length} packages.` : `Done for ${list.length} packages.`);
+  const count = `${list.length} package${list.length === 1 ? '' : 's'}`;
+  say(dryRun ? `${count}.` : `Done for ${count}.`);
   process.exit(0);
 }
 
@@ -239,8 +240,9 @@ if (trustIndex !== -1) {
       ? names.map((name) => byName.get(name))
       : await unpublished(released.filter((pkg) => !pkg.private));
   if (list.length === 0) {
-    say('Every version is published, so no package needs a trusted publisher for its next release.');
-    process.exit(0);
+    fail(
+      "Every version here is published, so it can't tell which packages to trust. Run it on the branch of the Version Packages pull request, whose versions aren't published yet, or name the packages: npm run release -- --trust <package> ...",
+    );
   }
   await settings(
     list,
@@ -375,19 +377,18 @@ if (!publishOnly) {
 const REGISTRY_WAIT = 30 * 60_000;
 const REGISTRY_RETRY = 20_000;
 
-// The Standard Distribution's shrinkwrap: the lockfile of a project that is the distribution, as the
-// registry resolves it. Until the registry gives the versions just published, it tries again, with
-// npm's output shown only if it gives up.
-async function writeShrinkwrap(pkg) {
-  // What it installs: the package.json without what installs nothing for its users.
-  const metadata = Object.fromEntries(
-    Object.entries(pkg.metadata).filter(([field]) => field !== 'devDependencies' && field !== 'scripts'),
-  );
-  const directory = mkdtempSync(join(tmpdir(), 'tessere-shrinkwrap-'));
+// Resolves a project's dependencies as the registry gives them, as `npm install` does, and returns
+// the lockfile once `stale` finds nothing in it to wait for. Until then, it tries again, with npm's
+// output shown only if it gives up; `why` says what can't be done without them.
+async function resolveFromRegistry(metadata, stale, why) {
+  const directory = mkdtempSync(join(tmpdir(), 'tessere-registry-'));
   try {
     writeFileSync(join(directory, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
     const deadline = Date.now() + REGISTRY_WAIT;
     for (;;) {
+      // Each attempt resolves afresh: npm keeps a lockfile whose versions are in range, so one an
+      // earlier attempt wrote, with a version from before the release, would never move.
+      rmSync(join(directory, 'package-lock.json'), { force: true });
       const { status, stdout, stderr } = npm(
         [
           'install',
@@ -402,25 +403,19 @@ async function writeShrinkwrap(pkg) {
         { cwd: directory, stdio: 'pipe', encoding: 'utf8' },
       );
       const lock = status === 0 ? readJson(join(directory, 'package-lock.json')) : undefined;
-      const stale = lock
-        ? Object.entries(lock.packages)
-            .map(([path, entry]) => [/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path)?.[1], entry.version])
-            .filter(([name, version]) => byName.has(name) && byName.get(name).version !== version)
-            .map(([name, version]) => `${name}@${version}`)
-        : [];
-      if (lock && stale.length === 0) {
-        writeFileSync(join(root, pkg.path, SHRINKWRAP), `${JSON.stringify(lock, null, 2)}\n`);
-        return;
+      const waitingFor = lock ? stale(lock) : [];
+      if (lock && waitingFor.length === 0) {
+        return lock;
       }
       // npm names the first package it can't resolve.
       const waiting =
-        stale.length > 0
-          ? stale.join(', ')
-          : (/(?:No matching version found for|resource ')(@?[^@\s']+)/.exec(stderr)?.[1] ?? 'some of them');
+        waitingFor.length > 0
+          ? waitingFor.join(', ')
+          : (/(?:No matching version found for |resource ')(@?[^@\s']+)/.exec(stderr)?.[1] ?? 'some of them');
       if (Date.now() > deadline) {
         process.stderr.write(`${stdout}${stderr}`);
         fail(
-          `The registry still doesn't give every version just published (${waiting}), so the shrinkwrap can't be written. Once npm serves them, run it again: it publishes only what isn't published yet.`,
+          `The registry still doesn't give every version just published (${waiting}), so ${why}. Once npm serves them, run it again: it publishes only what isn't published yet.`,
         );
       }
       say(`Waiting for the registry to give the versions just published (${waiting})...`);
@@ -429,6 +424,25 @@ async function writeShrinkwrap(pkg) {
   } finally {
     rmSync(directory, { recursive: true, force: true });
   }
+}
+
+// The Standard Distribution's shrinkwrap: the lockfile of a project that is the distribution, as the
+// registry resolves it once it gives the versions just published.
+async function writeShrinkwrap(pkg) {
+  // What it installs: the package.json without what installs nothing for its users.
+  const metadata = Object.fromEntries(
+    Object.entries(pkg.metadata).filter(([field]) => field !== 'devDependencies' && field !== 'scripts'),
+  );
+  const lock = await resolveFromRegistry(
+    metadata,
+    (resolved) =>
+      Object.entries(resolved.packages)
+        .map(([path, entry]) => [/(?:^|\/)node_modules\/((?:@[^/]+\/)?[^/]+)$/.exec(path)?.[1], entry.version])
+        .filter(([name, version]) => byName.has(name) && byName.get(name).version !== version)
+        .map(([name, version]) => `${name}@${version}`),
+    "the shrinkwrap can't be written",
+  );
+  writeFileSync(join(root, pkg.path, SHRINKWRAP), `${JSON.stringify(lock, null, 2)}\n`);
 }
 
 // 1. Publishing.
@@ -463,6 +477,18 @@ if (toPublish.length > 0) {
       );
     }
   }
+}
+
+// Once npm serves the Standard Distribution that is about to be tagged, with what it installs: CI
+// builds its image from the registry right after, and npm serves a new version only some minutes
+// after it is published.
+const toServe = toTag.find(({ name }) => name === DISTRIBUTION);
+if (toServe && !dryRun) {
+  await resolveFromRegistry(
+    { private: true, dependencies: { [toServe.name]: toServe.version } },
+    () => [],
+    "its image can't be built",
+  );
 }
 
 if (publishOnly) {
