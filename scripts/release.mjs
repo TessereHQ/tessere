@@ -388,6 +388,9 @@ async function writeShrinkwrap(pkg) {
     writeFileSync(join(directory, 'package.json'), `${JSON.stringify(metadata, null, 2)}\n`);
     const deadline = Date.now() + REGISTRY_WAIT;
     for (;;) {
+      // Each attempt resolves afresh: npm keeps a lockfile whose versions are in range, so one an
+      // earlier attempt wrote, with a version from before the release, would never move.
+      rmSync(join(directory, 'package-lock.json'), { force: true });
       const { status, stdout, stderr } = npm(
         [
           'install',
