@@ -1,0 +1,18 @@
+Route(findPets)
+  Handlers
+    // Answers the requests whose token it refuses, and lets the next
+    // handler answer the others.
+    Handler(@authorization)
+    Handler
+      Workflow(@pet-find)
+        params
+          // Already a list of strings and an integer, or undefined:
+          // the listener decoded the query as the document says.
+          tags = {{ request.query.tags }}
+          limit = {{ request.query.limit }}
+
+      Responders
+        Responder
+          headers
+            x-request-id = {{ request.headers["x-request-id"] }}
+          body = {{ workflow.pets }}

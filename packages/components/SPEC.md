@@ -82,6 +82,13 @@ So that a call site never passes `undefined` for a value it doesn't give, and ar
 
 A component's dependencies are installed without running their install scripts where a distribution's image installs them, as its Dockerfile does ([packages/tessere/SPEC.md](../tessere/SPEC.md#4-docker-image)), and wherever npm 12 or later hasn't been told to allow them. A component that needs a dependency's install script, such as one that downloads a native binary, names the dependency in its `package.json`, as `"tessere": { "installScripts": ["<package>"] }`, so that the image runs that script, and no other. It makes the dependency optional (`optionalDependencies`), so that a platform where the script fails still installs the distribution, and loads it when it is first used, never when the component is imported, so that a script that doesn't use the component runs without it. When it can't be loaded, the component fails with an error that says how to run the script. `@tessere/kafka` does so for Kafka's client.
 
+## Licenses
+
+A component is under Apache-2.0, as every package of the repository is (NFR-020): its `package.json` gives `"license": "Apache-2.0"`, and it holds copies of the root `LICENSE` and `NOTICE`, with `NOTICE` in its `files`, since npm publishes a `LICENSE` of its own accord but not a `NOTICE`.
+
+- **Its dependencies.** A dependency, and what it installs, is under a permissive license (NFR-021), checked before the component takes it. The component's `SPEC.md` names the libraries it is built on, and their licenses, where it describes them, as the [gRPC SPEC](grpc/SPEC.md) does.
+- **What it copies.** Code or content that a component copies from another project keeps that project's copyright notice and carries its license's text, in the file that holds the copy and in what the component serves or writes from it (NFR-022), as GraphiQL's page does in [the GraphQL listener](listener-graphql/SPEC.md).
+
 ## Unit tests
 
 Each module of a component has its own unit tests, beside it in `src/` (NFR-015). For components this means:

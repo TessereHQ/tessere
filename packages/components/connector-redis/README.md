@@ -78,6 +78,8 @@ None holds a key, a field or a value. The [Reference](../../../docs/reference.md
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/connector-redis
 ```
@@ -86,4 +88,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

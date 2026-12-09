@@ -2,6 +2,8 @@
 
 OpenTelemetry for Tessere: the engine that records the traces and metrics of a service's components, and exports them over OTLP to a collector or a backend.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 A distribution wires it as its telemetry provider, which the Standard Distribution does:
 
 ```yaml
@@ -38,4 +40,4 @@ Log records go over OTLP through a sink, [`@tessere/sink-otel`](../sink-otel/REA
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

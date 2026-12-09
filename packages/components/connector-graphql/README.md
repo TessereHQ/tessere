@@ -8,6 +8,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/connector-graphql
 ```
@@ -56,4 +58,4 @@ A document is never an expression, so that data can't change what a call asks fo
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

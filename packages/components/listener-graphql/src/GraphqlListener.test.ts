@@ -1233,6 +1233,17 @@ describe('GraphqlListener', () => {
     it('escapes the title of its page', () => {
       expect(graphiqlPage('<a & "b">')).toContain('<title>GraphiQL: &#60;a &#38; &#34;b&#34;&#62;</title>');
     });
+
+    it("carries the example's copyright notice and GraphiQL's licence, in a comment before its markup", () => {
+      const page = graphiqlPage('api');
+      const comment = /^<!doctype html>\n<!--([\s\S]*?)-->\n<html lang="en">/.exec(page)?.[1] ?? '';
+      expect(comment).toContain('Copyright (c) 2025 GraphQL Contributors');
+      expect(comment).toContain('MIT License');
+      expect(comment).toContain('The above copyright notice and this permission notice shall be included in all');
+      expect(comment).toContain('OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE');
+      // A comment ends at its first --, which would show the rest as text.
+      expect(comment).not.toContain('--');
+    });
   });
 
   describe('a request it rejects', () => {

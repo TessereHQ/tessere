@@ -19,8 +19,9 @@
  * not, with the commit where the branch left `<base>`: by default `origin/main`, or `main` where
  * there is no `origin`. Each released package whose published files changed must be named by a
  * changeset that the branch adds or changes, unless the branch adds an empty changeset. A package's
- * published files are those its `files` field gives, with its package.json, README and LICENSE;
- * the extension's are those its .vsix holds, or bundles, as it bundles `src/`. A package.json in
+ * published files are those its `files` field gives, with its package.json, README and LICENSE,
+ * and the `src/` that its `dist/` is built from, tests aside; the extension's are those its .vsix
+ * holds, or bundles, as it bundles `src/`. A package.json in
  * which only `version` changed, as the Version Packages pull request changes it, isn't a change.
  * CI runs it on pull requests; the pre-commit hook doesn't, so that the first commits of a piece of
  * work aren't held up.
@@ -36,6 +37,10 @@ const EXTENSION = 'tessere';
 
 // What the extension's .vsix holds, as its .vscodeignore says, and src/, which it bundles.
 const EXTENSION_FILES = ['src', 'syntaxes', 'images', 'language-configuration.json', '!src/**/*.test.ts'];
+
+// The sources a package's dist/ is built from, which it doesn't publish, but which change what it
+// publishes.
+const SOURCES = ['src', '!src/**/*.test.ts'];
 
 const LEVELS = ['patch', 'minor'];
 
@@ -208,7 +213,7 @@ function published(relative, files) {
 const touched = [];
 for (const pkg of released.values()) {
   const metadata = JSON.parse(readFileSync(join(root, pkg.path, 'package.json'), 'utf8'));
-  const files = pkg.name === EXTENSION ? EXTENSION_FILES : (metadata.files ?? []);
+  const files = pkg.name === EXTENSION ? EXTENSION_FILES : [...(metadata.files ?? []), ...SOURCES];
   const prefix = `${pkg.path}/`;
   const changes = [...changed].filter((file) => file.startsWith(prefix));
   if (

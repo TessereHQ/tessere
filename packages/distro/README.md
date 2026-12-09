@@ -6,6 +6,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 Install it as a dependency of the distribution, not as a devDependency: the distribution's bin runs its `tessere` command, and the distribution's image installs no devDependencies.
 
 ```bash
@@ -73,4 +75,4 @@ process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', impor
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

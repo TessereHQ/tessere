@@ -1,0 +1,24 @@
+// The operationId in the OpenAPI document is "find pet by id", which is valid
+// from an OpenAPI spec point of view but we can't be used as a reference or ID
+// in Tessere. When this happens, this is how we work around that scenario.
+Route(find-pet-by-id)
+  operation = "find pet by id"
+
+  Handlers
+    Handler
+      Workflow(@pet-get)
+        params
+          // Already an integer: the listener checked it.
+          id = {{ request.params.id }}
+
+      // A status the document doesn't list falls under default, so
+      // 404 is an Error.
+      Responders
+        Responder(found)
+          condition = {{ workflow.found }}
+          body = {{ workflow.pet }}
+        Responder(missing)
+          statusCode = 404
+          body
+            code = "NOT_FOUND"
+            message = "No such pet"

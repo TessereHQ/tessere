@@ -8,6 +8,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/kafka
 ```
@@ -38,4 +40,4 @@ Where the script didn't run, as after an install with `--ignore-scripts`, run it
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

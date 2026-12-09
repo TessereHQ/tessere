@@ -2,6 +2,8 @@
 
 The debug session of Tessere: it pauses the executions of a service run in debug mode, at the breakpoints a debugger sets on a script's definitions, and speaks the [Debug Adapter Protocol](https://microsoft.github.io/debug-adapter-protocol/) over TCP to a debugger, such as VS Code's.
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 A distribution wires it as its debugger, which the Standard Distribution does:
 
 ```yaml
@@ -40,3 +42,7 @@ Debug mode runs only with `tessere debug`. The session listens on the loopback i
 The values of the script's secrets are shown as `‹secret›`, and those a schema marks `sensitive` as `‹sensitive›`. A value derived from a secret, such as a part of it, isn't caught.
 
 Its specification is in [SPEC.md](SPEC.md).
+
+## License
+
+[Apache-2.0](LICENSE)

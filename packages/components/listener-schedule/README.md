@@ -149,6 +149,8 @@ Each time a schedule is due ends in exactly one of `run.completed`, `run.skipped
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/listener-schedule
 ```
@@ -157,4 +159,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

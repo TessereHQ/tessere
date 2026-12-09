@@ -4,6 +4,8 @@ Agents for Tessere: workflows whose steps a model chooses at run time. An agent 
 
 The package also provides `PromptStep`, which asks a model once inside a workflow, and `AgentStep`, which runs an agent as a step. The models themselves come from their own packages, such as [@tessere/model-anthropic](../model-anthropic), [@tessere/model-openai](../model-openai) and [@tessere/model-bedrock](../model-bedrock).
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ## An agent
 
 ```text
@@ -92,3 +94,7 @@ A client can follow a run as it happens, where a listener's `Stream` or `Progres
 ## For developers
 
 A model type implements `IModel`, usually by extending `AbstractModel`, which reports each call as `call.completed` or `call.failed`. See [SPEC.md](SPEC.md).
+
+## License
+
+[Apache-2.0](LICENSE)

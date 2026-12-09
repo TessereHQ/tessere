@@ -17,7 +17,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/components/listener-kafka"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "type": "module",
   "engines": {
@@ -36,10 +36,10 @@
   },
   "files": [
     "dist",
-    "src",
     "manifest.yaml",
-    "!dist/**/*.test.*",
-    "!src/**/*.test.ts"
+    "NOTICE",
+    "!dist/**/*.map",
+    "!dist/**/*.test.*"
   ],
   "publishConfig": {
     "access": "public"

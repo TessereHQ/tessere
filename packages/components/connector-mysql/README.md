@@ -108,6 +108,8 @@ None holds the value of a parameter or a row.
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/connector-mysql
 ```
@@ -116,4 +118,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)

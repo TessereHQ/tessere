@@ -6,8 +6,48 @@
  * and hashes it pins, so that the browser runs only the files they name
  * (Subresource Integrity), and the listener's own path for GraphiQL to send
  * requests to. Nothing of GraphiQL's is installed: the browser loads it
- * from esm.sh.
+ * from esm.sh. The page keeps the example's copyright notice and carries
+ * GraphiQL's licence, as the licence asks of a copy, so that this file, and
+ * every page it serves, holds them.
  */
+
+/**
+ * The example's own copyright notice, and the licence it refers to, the
+ * LICENSE of GraphiQL's repository.
+ */
+const GRAPHIQL_NOTICE = `GraphiQL's example for a CDN, examples/graphiql-cdn/index.html of
+  https://github.com/graphql/graphiql, with the versions and hashes it pins,
+  and the listener's own path. The example's copyright notice:
+
+  Copyright (c) 2025 GraphQL Contributors
+  All rights reserved.
+
+  This source code is licensed under the license found in the
+  LICENSE file in the root directory of this source tree.
+
+  The LICENSE file in the root directory of https://github.com/graphql/graphiql:
+
+  MIT License
+
+  Copyright (c) GraphQL Contributors
+
+  Permission is hereby granted, free of charge, to any person obtaining a copy
+  of this software and associated documentation files (the "Software"), to deal
+  in the Software without restriction, including without limitation the rights
+  to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+  copies of the Software, and to permit persons to whom the Software is
+  furnished to do so, subject to the following conditions:
+
+  The above copyright notice and this permission notice shall be included in all
+  copies or substantial portions of the Software.
+
+  THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+  IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+  FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+  AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+  LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+  OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+  SOFTWARE.`;
 
 /** The headers of GraphiQL's page. No other page may frame it, and it is never cached. */
 export const GRAPHIQL_HEADERS: Readonly<Record<string, string>> = {
@@ -45,9 +85,7 @@ export function graphiqlPage(title: string): string {
   const escaped = title.replace(/[&<>"']/g, (character) => `&#${String(character.charCodeAt(0))};`);
   return `<!doctype html>
 <!--
-  GraphiQL's example for a CDN, examples/graphiql-cdn/index.html of
-  https://github.com/graphql/graphiql, Copyright (c) 2025 GraphQL
-  Contributors, under the MIT license.
+  ${GRAPHIQL_NOTICE}
 -->
 <html lang="en">
   <head>

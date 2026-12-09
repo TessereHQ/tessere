@@ -3,42 +3,36 @@
 </p>
 <h1 align="center">Tessere</h1>
 <p align="center">A runtime for microservices</p>
-<p align="center">Business-driven API development for analysts and domain experts.</p>
+<p align="center">Business-driven service development for analysts and domain experts.</p>
 
-Most enterprise software is delivered through a chain of handoffs. Business analysts, enterprise architects and subject matter experts articulate what is needed through designs, documents and conversations. Software engineers then translate that intent into code. Every handoff introduces opportunities for misinterpretation, friction, delays and defects, distancing the eventual solution from the people who understand the business best.
+## What is Tessere?
 
-At the same time, a significant portion of enterprise software is not inherently complex. APIs, backend services, scheduled jobs, integrations, business rules and operational workflows are often straightforward expressions of how a business needs to operate. Yet enterprises continue to treat much of this work as a traditional software engineering problem, consuming scarce engineering capacity in the process.
-
-Tessere challenges this model by making business intent executable.
-
-Rather than producing documents that describe what software should do, Tessere enables business and technology specialists to express how a solution should work in a structured, human-readable and directly executable form. The specification becomes the implementation, rather than an intermediary artefact that requires translation.
-
-Software engineers remain an integral part of the equation, providing the technical foundations, reusable capabilities, guardrails and specialist expertise that enable others to build reliable, enterprise-grade solutions.
-
-The result is a more direct relationship between business, engineering and operational teams with fewer handoffs, faster delivery and better utilisation of an organisation's collective expertise.
+Tessere is a server-side application framework with its own DSL. A service is a script: one or more `.tess` files. The DSL is an indentation-based configuration language that declares what the service listens for, such as HTTP requests that map to routes, Kafka topics or a cron schedule. These listeners trigger workflows composed of steps that can call other systems, run other workflows, connect to a database, etc. The `tessere` command checks a script and runs it as a service.
 
 ## What it offers
 
-Out of the box Tessere comes as the **Standard Distribution**, which includes:
+Out of the box, Tessere comes as the **Standard Distribution**, which includes:
 
-- **Listeners**, Listeners wait for incoming requests, whether this is an HTTP request, a GraphQL query, a gRPC call, a SOAP call, a Kafka message posted on a topic, a message on a RabbitMQ or ActiveMQ queue, or a scheduled cron or even files arriving in a folder. Listeners react to outside signals.
-- **Workflows** The heart of Tessere are the workflows with steps that compute data, use connectors to call external systems, call other workflows, run one after another or a few at once.
-- **Connectors**, Connect to HTTP APIs, GraphQL APIs, gRPC services, SOAP services, PostgreSQL, MySQL and MongoDB databases, Neo4j graphs or Redis, or post a message on a Kafka topic or to a RabbitMQ or ActiveMQ broker. Connectors allow for powerful integrations with external systems.
-- **Agents**, With models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agents allows you build sophisticated agentic workflows.
-- **Expressions** Write bespoke business logic with out of the box support for JavaScript, CoffeeScript and Mustache templates.
-- **Tests** Tessere has full support to test your workflows and their individual steps with a build-in mocking capability to avoid reliance on external systems.
-- **Open Telemetery** Satisfy operational requirements with full Open Telemetery integration, all you have to do is turn it on!
-- **VSCode Extension** Full syntax highlighting, code completion and debugging supported.
+- **Listeners:** wait for incoming requests, whether this is an HTTP request, a GraphQL query, a gRPC call, a SOAP call, a Kafka message posted on a topic, a message on a RabbitMQ or ActiveMQ queue, a cron schedule, or even files arriving in a folder. Listeners react to outside signals.
+- **Workflows:** the heart of Tessere is its workflows, with steps that compute data, use connectors to call external systems, call other workflows, and run one after another or a few at once.
+- **Connectors:** connect to HTTP APIs, GraphQL APIs, gRPC services, SOAP services, PostgreSQL, MySQL and MongoDB databases, Neo4j graphs or Redis, or post a message on a Kafka topic or to a RabbitMQ or ActiveMQ broker. Connectors allow for powerful integrations with external systems.
+- **Agents:** with models from Anthropic, OpenAI or Amazon Bedrock, combined with MCP servers, agents let you build sophisticated agentic workflows.
+- **Expressions:** write bespoke business logic, with out-of-the-box support for JavaScript, CoffeeScript and Mustache templates.
+- **Tests:** Tessere has full support for testing your workflows and their individual steps, with a built-in mocking capability to avoid reliance on external systems.
+- **OpenTelemetry:** satisfy operational requirements with full OpenTelemetry integration; all you have to do is turn it on!
+- **VS Code extension:** full syntax highlighting, code completion and debugging.
 
-Tessere doesn't have a plugin system but works on a model of distributions instead. An organization that needs components other then the ones in the Standard Distribution, such as integrations to a system unique to their environment, or, fewer components, is when you build a distribution of your own: see [Building a distribution](docs/distro.md).
+Tessere doesn't have a plugin system but works on a model of distributions instead. When an organization needs components other than those in the Standard Distribution, such as an integration with a system unique to its environment, or fewer of them, it builds a distribution of its own: see [Building a distribution](docs/distro.md).
 
 ## Installing
+
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
 
 The preferred way of running Tessere is with Docker, but you can also install it with npm, or clone the repository and run it from source.
 
 ### With Docker
 
-The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project directory or a folder on your `PATH`, such as `/usr/local/bin`, and the `tessere` command pulls the image before its first run:
+The [`tessere`](packages/tessere/docker/tessere) script runs the Standard Distribution's image as the `tessere` command, with no Node.js to install. Download it into your project directory or a folder on your `PATH`, such as `/usr/local/bin`, and the `tessere` command pulls the image before its first run.
 
 Install in your project directory:
 
@@ -60,7 +54,18 @@ Without `sudo`, put it in a folder of your own that is on your `PATH`, such as `
 
 ### With npm
 
-Check the required Node.js version in [.nvmrc](.nvmrc)
+Requires Node.js 24 or later.
+
+Install in your project directory:
+
+```bash
+npm install @tessere/tessere --save
+npm exec tessere -- --version
+```
+
+Note the usage of `--`. This is to pass the parameters following it to the `tessere` command instead of passing them to `npm`.
+
+Or install globally:
 
 ```bash
 npm install -g @tessere/tessere
@@ -130,19 +135,31 @@ Project
         }}
 ```
 
-Run it, and call it:
+Save it as `index.tess`, and start the service:
 
 ```bash
-tessere run --script examples/hello-workflow/index.tess
+tessere run --script index.tess
+```
+
+Call it:
+
+```bash
 curl -X POST localhost:8080/hello -H 'content-type: application/json' -d '{"name":"Ada"}'
-# {"message":"Hello, Ada!"}
+```
+
+It answers:
+
+```text
+{"message":"Hello, Ada!"}
 ```
 
 A request without a `name` gets a 400, because the workflow's `Params` require one. `tessere validate` checks a script without running it, and `tessere test` runs its tests, with mocks in place of the systems it calls.
 
-### In your editor
+### VS Code
 
-The VS Code extension highlights scripts. It isn't on the Marketplace yet: [its README](packages/vscode/README.md) says how to build and install it.
+> **Not on the VS Code Marketplace yet.**
+
+The VS Code extension provides syntax highlighting for `.tess` and `.test.tess` files, checks scripts as you type, offers code completion, and gives you a full debugger, so you can set breakpoints and step through your code. Its [README](packages/vscode/README.md) says how to build and install it.
 
 ## Documentation
 
@@ -165,4 +182,4 @@ Tessere is a set of npm packages under the `@tessere` scope. `@tessere/core` def
 
 ## License
 
-[GPL-3.0-only](LICENSE).
+[Apache-2.0](LICENSE)

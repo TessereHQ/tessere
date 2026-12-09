@@ -1,4 +1,4 @@
-Workflow(find-pets)
+Workflow(pet-find)
   description = "The pets, by id, of one of the tags if any are given"
 
   Params

@@ -1,6 +1,6 @@
-# Only the manifest, the bundles and the Standard Distribution's export in out/, the grammar, the
-# language configuration, the icon, README.md and LICENSE go into the .vsix. npm run vsix builds
-# out/.
+# Only the manifest, the bundles, the Standard Distribution's export and the licences of the
+# third-party packages the bundles hold in out/, the grammar, the language configuration, the icon,
+# README.md, LICENSE and NOTICE go into the .vsix. npm run vsix builds out/.
 src/**
 dist/**
 node_modules/**

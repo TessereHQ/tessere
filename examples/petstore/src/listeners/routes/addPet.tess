@@ -1,0 +1,12 @@
+Route(addPet)
+  Handlers
+    Handler
+      Workflow(@pet-create)
+        params
+          name = {{ request.body.name }}
+          tag = {{ request.body.tag }}
+
+      // The document gives 200 for a new pet, not 201.
+      Responders
+        Responder
+          body = {{ workflow.pet }}

@@ -7,7 +7,7 @@
  * This command accepts no arguments, and checks every package that isn't private, which is every
  * package but packages/qa. It checks that builds remove stale test output, plants another
  * stale file in every `dist/`, and verifies that clean packaging removes those files. It also checks required
- * files, including each component's manifest, and entry points, rejects test or unexpected files, installs the tarballs into a temporary
+ * files, including each component's manifest, and entry points, rejects test files, source maps, TypeScript sources and other unexpected files, installs the tarballs into a temporary
  * consumer (which needs network access for their npm dependencies), imports every package at runtime, and type-checks the same imports.
  *
  * Temporary tarballs, the consumer project, and captured command output are created under `.tmp/`
@@ -86,7 +86,7 @@ try {
     assert(manifest, `Missing tarball for ${pkg.name}`);
     const files = new Set(manifest.files.map(({ path }) => path));
     const metadata = JSON.parse(readFileSync(join(root, pkg.path, 'package.json')));
-    const requiredFiles = ['package.json', 'README.md', 'LICENSE'];
+    const requiredFiles = ['package.json', 'README.md', 'LICENSE', 'NOTICE'];
     if (metadata.tessere?.manifest) {
       requiredFiles.push(metadata.tessere.manifest.replace(/^\.\//, ''));
     }
@@ -99,8 +99,11 @@ try {
     assert(!files.has(`dist/${staleName}`), `${pkg.name} packed stale output`);
     for (const path of files) {
       assert(!/\.test\./.test(path), `${pkg.name} packed a test file: ${path}`);
+      // Only the JavaScript and its type declarations: no TypeScript sources, and no source maps,
+      // which would point to them.
+      assert(!/\.map$/.test(path), `${pkg.name} packed a source map: ${path}`);
       assert(
-        /^(dist\/|src\/|package\.json$|README\.md$|LICENSE$|manifest\.yaml$|services\.yaml$)/.test(path),
+        /^(dist\/|package\.json$|README\.md$|LICENSE$|NOTICE$|manifest\.yaml$|services\.yaml$)/.test(path),
         `${pkg.name} packed an unexpected file: ${path}`,
       );
     }

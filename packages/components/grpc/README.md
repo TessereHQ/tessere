@@ -8,6 +8,8 @@ Part of [Tessere](https://github.com/TessereHQ/tessere), a runtime for microserv
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/grpc
 ```
@@ -25,4 +27,4 @@ Requires Node.js 24 or later. gRPC's implementation, [grpc-js](https://github.co
 
 ## License
 
-GPL-3.0-only. See [LICENSE](LICENSE).
+[Apache-2.0](LICENSE)

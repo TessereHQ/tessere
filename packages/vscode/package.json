@@ -22,7 +22,7 @@
     "url": "git+https://github.com/TessereHQ/tessere.git",
     "directory": "packages/vscode"
   },
-  "license": "GPL-3.0-only",
+  "license": "Apache-2.0",
   "author": "Tessere Project",
   "publisher": "tessere",
   "icon": "images/icon.png",

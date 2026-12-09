@@ -39,6 +39,8 @@ How a script writes schemas is described in the [Reference](../../../docs/refere
 
 ## Installation
 
+> **Tessere is currently in BETA release. Any release may include breaking changes.**
+
 ```bash
 npm install @tessere/schema
 ```
@@ -47,4 +49,4 @@ Requires Node.js 24 or later.
 
 ## License
 
-[GPL-3.0-only](LICENSE)
+[Apache-2.0](LICENSE)
