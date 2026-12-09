@@ -199,7 +199,8 @@ async function settings(list, describe, npmArgs) {
   if (refused.length > 0) {
     fail(`npm refused it for ${refused.join(', ')}: see its errors above. The others are done.`);
   }
-  say(dryRun ? `${list.length} packages.` : `Done for ${list.length} packages.`);
+  const count = `${list.length} package${list.length === 1 ? '' : 's'}`;
+  say(dryRun ? `${count}.` : `Done for ${count}.`);
   process.exit(0);
 }
 
@@ -239,8 +240,9 @@ if (trustIndex !== -1) {
       ? names.map((name) => byName.get(name))
       : await unpublished(released.filter((pkg) => !pkg.private));
   if (list.length === 0) {
-    say('Every version is published, so no package needs a trusted publisher for its next release.');
-    process.exit(0);
+    fail(
+      "Every version here is published, so it can't tell which packages to trust. Run it on the branch of the Version Packages pull request, whose versions aren't published yet, or name the packages: npm run release -- --trust <package> ...",
+    );
   }
   await settings(
     list,
