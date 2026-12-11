@@ -2,6 +2,11 @@
 # component packages whose manifests define the types a script can use, and
 # the shared services injected into their components (CORE-022 to CORE-024).
 
+# The name the tessere command shows for the distribution: in its help, with
+# --version and in tessere components (DIST-011). Without it, the command
+# shows the package's name, @tessere/tessere.
+name: Tessere Standard Distribution
+
 # The type of a script's root block.
 root: Project
 

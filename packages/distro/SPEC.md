@@ -79,7 +79,7 @@ The script and `--root` are resolved when the command starts. `--watch` runs one
 
 The primary starts the distribution's telemetry provider for its own records, once it has validated the script, with `Runtime.startTelemetry`, as each worker starts its own with its service ([the draft proposal for OpenTelemetry](../../docs/proposals/opentelemetry.md)).
 
-Global options are `--quiet`, `--nocolor`, `--version`, which writes the distribution's name and version (DIST-004), and `--help`. The help's banner names the distribution and its version too. Before a command runs, a `.env` file in the working folder, if there is one, sets environment variables that are not already set, except for `components`, whose export describes the distribution alone, wherever it is made. Diagnostics that are errors go to stderr, and other diagnostics to the log stream (CLI-008). `test` prints its report to stdout, and exits with 1 when a test fails or a file can't run.
+Global options are `--quiet`, `--nocolor`, `--version`, which writes the distribution's name and version (DIST-004), and `--help`. The help's banner names the distribution and its version too, and so does the first line of `tessere components`. The name is the one the distribution's service definition gives it, and its package's when the definition gives none (DIST-011). Before a command runs, a `.env` file in the working folder, if there is one, sets environment variables that are not already set, except for `components`, whose export describes the distribution alone, wherever it is made. Diagnostics that are errors go to stderr, and other diagnostics to the log stream (CLI-008). `test` prints its report to stdout, and exits with 1 when a test fails or a file can't run.
 
 ## Status
 

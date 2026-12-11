@@ -1,5 +1,6 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
+import { parse } from 'yaml';
 
 /**
  * A distribution (DIST-001): the runtime wired with a chosen set of
@@ -10,6 +11,13 @@ import { join } from 'node:path';
 export type Distribution = {
   /** The name of the distribution's npm package, such as `@tessere/tessere`, which it reports at start-up (DIST-004). */
   name: string;
+  /**
+   * The name the `tessere` command shows for the distribution, such as
+   * `Tessere Standard Distribution`: in its help, with `--version` and in
+   * `tessere components` (DIST-011). Undefined for a distribution that gives
+   * none, which the command shows by its package's `name`.
+   */
+  title?: string;
   /** The version of the distribution's npm package, such as `0.1.0` (DIST-004). */
   version: string;
   /**
@@ -24,11 +32,27 @@ function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
 
+// The name a service definition gives its distribution (DIST-011), if it
+// gives one as text. A definition that can't be read gives none here: the
+// commands that load it say what is wrong with it, which the service locator
+// does for a name that isn't text too, while --help and --version still work.
+function titleOf(services: string): string | undefined {
+  let definition: unknown;
+  try {
+    definition = parse(readFileSync(services, 'utf8'));
+  } catch {
+    return undefined;
+  }
+  const { name } = (typeof definition === 'object' && definition !== null ? definition : {}) as { name?: unknown };
+  return typeof name === 'string' && name.trim() !== '' ? name.trim() : undefined;
+}
+
 /**
  * The distribution that an npm package in `directory` holds: its name and
  * version from its `package.json`, and its service definition, the
- * `services.yaml` beside it. A distribution's own code calls this with the
- * directory of its package.
+ * `services.yaml` beside it, with the name the definition gives the
+ * distribution, if any, as its `title` (DIST-011). A distribution's own code
+ * calls this with the directory of its package.
  *
  * @throws Error if the package.json can't be read, or gives no name or
  *   version.
@@ -48,5 +72,7 @@ export function readDistribution(directory: string): Distribution {
   if (typeof name !== 'string' || name === '' || typeof version !== 'string' || version === '') {
     throw new Error(`The distribution's package.json, ${file}, gives no name or version`);
   }
-  return { name, version, services: join(directory, 'services.yaml') };
+  const services = join(directory, 'services.yaml');
+  const title = titleOf(services);
+  return { name, ...(title === undefined ? {} : { title }), version, services };
 }

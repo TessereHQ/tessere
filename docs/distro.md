@@ -170,6 +170,7 @@ process: '@Process'
 
 | Key           | What it holds                                                                                                                                                                                                                                                                                                                                                                                                | Kept by `update`       |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ---------------------- |
+| `name`        | The name the `tessere` command shows for the distribution, such as `Acme Distribution`: in its help, with `--version` and in `tessere components`. Without it, the command shows the package's name. The system log, telemetry and the export name the package either way (DIST-011)                                                                                                                         | Yes                    |
 | `root`        | The type of a script's root block, `Project` (CORE-023)                                                                                                                                                                                                                                                                                                                                                      | Yes                    |
 | `testRoot`    | The type of a test file's root block, `TestSuite`, which `tessere test` checks as part of the script it tests                                                                                                                                                                                                                                                                                                | Yes                    |
 | `components`  | The component packages. The distribution's types are those of all their manifests, and two packages that provide the same type name are an error. An entry `{ package, exclude: [Type] }` leaves types out (CORE-022)                                                                                                                                                                                        | Yes                    |
@@ -299,7 +300,13 @@ import { main, readDistribution } from '@tessere/distro';
 process.exitCode = await main(readDistribution(fileURLToPath(new URL('..', import.meta.url))));
 ```
 
-`readDistribution` takes the name and version from `package.json`, and the `services.yaml` beside it. So `tessere --version` prints `@acme/tessere 1.0.0`, and the system log names it when a service starts. Every distribution's command is named `tessere`, so scripts, documentation and Dockerfiles work on any of them. Two distributions can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
+`readDistribution` takes the name and version from `package.json`, and the `services.yaml` beside it. So `tessere --version` prints `@acme/tessere 1.0.0`, and the system log names it when a service starts. To show people another name, give one in `services.yaml`:
+
+```yaml
+name: Acme Distribution
+```
+
+`tessere --version` then prints `Acme Distribution 1.0.0`, and the help and `tessere components` use that name too. The system log, telemetry and the distribution's export still name the package, `@acme/tessere`, which is what identifies the distribution (DIST-004, DIST-011). Every distribution's command is named `tessere`, so scripts, documentation and Dockerfiles work on any of them. Two distributions can't both be installed globally on one machine: install each in a project of its own, and run it with `npx tessere`, or use its image.
 
 Editor support comes with every distribution too. The VS Code extension checks a project's scripts against the distribution that the project uses, by running its `tessere components --json`, which prints the distribution's export: the manifests of its components and the rest of what checking a script needs. Your own components are then checked as the standard ones are, with nothing more to do. The extension looks for the project's own `tessere` first: a project that commits a copy of the Docker script with your image as its default, as `./tessere`, gets your distribution in the editor and in a terminal alike.
 
@@ -332,7 +339,7 @@ COPY ./service /app/script
 A distribution's tests cover what it adds to its components, not what the components do, which their own packages test. What it adds is its wiring:
 
 - **That its `services.yaml` is in step with its dependencies, and loads.** `npx tessere-distro check` does both; run it in CI.
-- **That it names itself.** `tessere --version` prints its name and version, which come from its `package.json` (DIST-004).
+- **That it names itself.** `tessere --version` prints its name and version, which come from its `package.json`, or its name from its `services.yaml` if that gives one (DIST-004, DIST-011).
 - **Any choice its wiring makes,** such as an environment variable passed to a service. `Runtime`, the runtime engine of `@tessere/runtime`, which a distribution's tests add as a devDependency, loads a distribution without its command, so a test can check that a value it doesn't accept is refused:
 
   ```ts

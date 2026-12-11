@@ -31,6 +31,33 @@ describe('readDistribution', () => {
     });
   });
 
+  it('gives the name its services.yaml gives the distribution as its title (DIST-011)', async () => {
+    const dir = await packageDir(JSON.stringify({ name: '@acme/tessere', version: '1.2.3' }));
+    await writeFile(join(dir, 'services.yaml'), '# Acme\nname: Acme Distribution\nroot: Project\n');
+    expect(readDistribution(dir)).toEqual({
+      name: '@acme/tessere',
+      title: 'Acme Distribution',
+      version: '1.2.3',
+      services: join(dir, 'services.yaml'),
+    });
+  });
+
+  it.each([
+    ['gives no name', 'root: Project\n'],
+    ['gives a name that is not text', 'name: 42\n'],
+    ['gives an empty name', "name: '  '\n"],
+    ['is not a mapping', '- Project\n'],
+    ["can't be parsed", 'name: [Acme\n'],
+  ])('gives no title for a services.yaml that %s', async (_, definition) => {
+    const dir = await packageDir(JSON.stringify({ name: '@acme/tessere', version: '1.2.3' }));
+    await writeFile(join(dir, 'services.yaml'), definition);
+    expect(readDistribution(dir)).toEqual({
+      name: '@acme/tessere',
+      version: '1.2.3',
+      services: join(dir, 'services.yaml'),
+    });
+  });
+
   it("refuses a package.json that can't be read, or that gives no name or version", async () => {
     expect(() => readDistribution(join(tmpdir(), 'tessere-no-such-package'))).toThrow(
       "The distribution's package.json can't be read",

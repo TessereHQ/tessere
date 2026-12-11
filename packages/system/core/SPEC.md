@@ -167,6 +167,8 @@ The service definition is the distribution's half of the service wiring (FW-011,
 
 ```yaml
 # services.yaml of a distribution
+# The name the tessere command shows for the distribution (DIST-011).
+name: Acme Distribution
 root: Project
 # The type of a test file's root block (CORE-023).
 testRoot: TestSuite
@@ -232,6 +234,8 @@ debugger: '@Debugger'
 - **CORE-041** (MUST) A service definition MAY name the shared services that subscribe to events, under `events.subscribers`. Each MUST implement `IEventSubscriber` (CORE-040). The runtime delivers every event to each of them (FW-012). A distribution adds a subscriber, such as one that keeps an audit trail, without changing any component.
 - **CORE-045** (MUST) A service definition MAY name, under `process`, the shared service that gives what a script's `Config` reads as `process` (DSL-130): facts about the process that runs the service, which the distribution chooses, such as its id or how many CPUs it may use. It MUST implement `IProcessValues`: `schema`, an object schema in the schema language (SCH-001) whose properties are the names on `process`, which the DSL checks scripts against without starting the service, and `getValues()`, which gives the values as plain JSON data, or a promise of them. The runtime MUST read the values once each time it builds a script, before it evaluates the `Config`, and MUST check them against the schema, failing the start, naming the problem, if they don't match. What expressions receive MUST be data, never an object of Node.js such as its `process`, so that an expression can reach nothing else through it (Appendix C). A service definition that names a service that does not exist, or one that doesn't implement `IProcessValues`, MUST be an error when it is loaded. Without `process`, a script's `process` has no values.
 - **CORE-050** (MUST) A service definition MAY name, under `debugger`, the shared service that is its debug session (DBG-012), which MUST implement `IDebuggerProvider` (CORE-049). In debug mode, the runtime gives each component its handle from it (FW-019), and starts it once the service is built, before its listeners. A service definition that names a service that does not exist, or one that doesn't implement `IDebuggerProvider`, MUST be an error when it is loaded. Without `debugger`, a distribution can't run in debug mode, and says so.
+
+A service definition may also give the distribution a name for people to read, `name`, which the `tessere` command shows in place of the package's name (DIST-011).
 
 The same structure MUST be constructible in TypeScript for library use (FW-009, FW-011).
 
