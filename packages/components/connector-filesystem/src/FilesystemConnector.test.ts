@@ -743,7 +743,14 @@ describe('telemetry (OBS-003)', () => {
     );
     expect(refused?.name).toBe('fs read');
     expect(refused?.failure?.type).toBe('FS_OUTSIDE_ROOT');
-    expect(JSON.stringify(telemetry.spans)).not.toContain('ada');
+    // Neither the path written nor its content is on a span. The spans' trace
+    // and span IDs are random hex, so each text looked for has a letter that
+    // hex hasn't, such as the i of inbox: 'ada' alone was in an ID now and
+    // then.
+    const recorded = JSON.stringify(telemetry.spans);
+    expect(recorded).not.toContain('inbox');
+    expect(recorded).not.toContain('ada.json');
+    expect(recorded).not.toContain('secret');
   });
 
   it('records no telemetry while it is off', async () => {
