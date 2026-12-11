@@ -1,5 +1,6 @@
 import { describe, expect, it } from '@jest/globals';
 import { ExpressionError } from '@tessere/core';
+import type { Util } from '@tessere/core';
 import { ExpressionEngine } from './ExpressionEngine';
 
 const engine = new ExpressionEngine();
@@ -119,4 +120,68 @@ describe('compile', () => {
 
 it('declares text scanning', () => {
   expect(engine.scan).toBe('text');
+});
+
+describe('util (CORE-051, EXMU-004)', () => {
+  // Helpers written for Mustache: lambdas.
+  const helpers: Util = {
+    upper: {
+      value: () => (text: string, render: (text: string) => string) => render(text).toUpperCase(),
+      varies: false,
+    },
+    today: { value: () => '2026-12-11', varies: false },
+    env: {
+      value: function (this: { config: { env: string } }) {
+        return this.config.env;
+      },
+      varies: false,
+    },
+    uuid: { value: () => 'a-random-id', varies: true },
+  };
+  const helped = engine.withUtil(helpers);
+
+  it('calls a helper as a lambda, with the text of its section', async () => {
+    const template = '{{#util.upper}}Hello {{params.users.0.name}}{{/util.upper}} on {{util.today}}';
+    await expect(helped.compile(template, scope).resolve(context)).resolves.toBe('HELLO ANN on 2026-12-11');
+  });
+
+  it("calls a helper with the template's view as this", async () => {
+    await expect(helped.compile('{{util.env}}', scope).resolve(context)).resolves.toBe('PROD');
+  });
+
+  it('reports a helper that is not mounted, at its place', () => {
+    expect(helped.check('Hi\n {{util.lower}}').errors).toEqual([
+      { message: "util has no 'lower'. It has: env, today, upper, uuid", line: 1, column: 1 },
+    ]);
+    expect(() => helped.compile('{{#util.lower}}a{{/util.lower}}', scope)).toThrow("util has no 'lower'");
+  });
+
+  it('does not report what it reads of util among the reads', () => {
+    expect(helped.check('{{util.today}} {{params.title}}').reads).toEqual(['params.title']);
+  });
+
+  it.each([
+    ['{{util.uuid}}', false],
+    ['{{#params.users}}{{util.uuid}}{{/params.users}}', false],
+    ['{{#util}}{{today}}{{/util}}', false],
+    ['{{util.today}}', true],
+    ['{{params.title}}', true],
+  ])('reports whether %s is deterministic', (source, deterministic) => {
+    expect(helped.check(source).deterministic).toBe(deterministic);
+  });
+
+  it('has no util without helpers', () => {
+    expect(engine.check('{{util.today}}').reads).toEqual(['util.today']);
+    expect(() => engine.compile('{{util.today}}', scope)).toThrow("'util' is not available here");
+    expect(() => engine.withUtil({}).compile('{{util.today}}', scope)).toThrow("'util' is not available here");
+  });
+
+  it('refuses a scope that uses util, when it has helpers', () => {
+    expect(() => helped.compile('a', ['util'])).toThrow("The name 'util' is reserved for the engine");
+  });
+
+  it('describes its helpers, and none without them', () => {
+    expect(engine.util).toEqual({});
+    expect(helped.util.uuid).toEqual({ kind: 'function', varies: true });
+  });
 });

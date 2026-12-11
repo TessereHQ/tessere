@@ -299,7 +299,7 @@ This section defines how expressions are delimited, where they may appear and ho
 
   `state` is the computed state of the workflow so far: it holds one entry for each step that has run, under the step's id. After a step `first_step`, the steps that follow read its output as `state.first_step`.
 
-  Other components declare their own names, such as `metadata` for a gRPC route. The names are written directly, as in `request.body.firstname`, without a wrapping object. Engines MAY offer helpers of their own that are available everywhere and are not part of the context, such as `util` in the `js` engine.
+  Other components declare their own names, such as `metadata` for a gRPC route. The names are written directly, as in `request.body.firstname`, without a wrapping object. Engines MAY offer helpers that are available everywhere and are not part of the context: those of their language, such as `Math` in the `js` engine, and on `util` those the distribution mounts on the engine (CORE-051).
 
 - **DSL-103** (MUST) The component that evaluates an expression MUST pass it a context holding `config` and every name in scope at that position, and nothing else. The runtime engine evaluates expressions at instantiation; other expressions are evaluated by the component that declares them (DSL-092).
 - **DSL-102** (MUST) An expression whose engine reports that its result can differ between runs (CORE-035) MUST be an error where the manifest asks for the same value on every run, with `x-tessere.deterministic` (CORE-018), as for a workflow's steps and result, which a durable workflow replays (DUR-005). Elsewhere, such as in a listener's `Session` or a responder, and wherever an expression is evaluated at instantiation, it is allowed.

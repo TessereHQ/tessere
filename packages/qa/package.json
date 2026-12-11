@@ -67,7 +67,8 @@
     "@tessere/sink-otel": "^0",
     "@tessere/telemetry-otel": "^0",
     "@tessere/test": "^0",
-    "@tessere/workflow": "^0"
+    "@tessere/workflow": "^0",
+    "lodash": "^4.18.1"
   },
   "devDependencies": {
     "@confluentinc/kafka-javascript": "^1.11.1",

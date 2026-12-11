@@ -66,13 +66,30 @@ services:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
 
-  # The expression engines scripts can use.
+  # The expression engines scripts can use. The JavaScript engine's
+  # expressions find helpers on util (CORE-051): the whole of lodash, as it
+  # is, with the functions that give a different value on every run marked,
+  # and a random UUID from Node.js, which a workflow's steps can't use.
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+    util:
+      lodash:
+        from: 'lodash#default'
+        varies: [random, shuffle, sample, sampleSize, now, uniqueId]
+      uuid:
+        from: 'node:crypto#randomUUID'
+        varies: true
+        description: A random UUID, different on every run.
+  # Mustache's templates find a helper of the distribution's own on util,
+  # which they call as a lambda: {{#util.shout}}hi{{/util.shout}}.
   MustacheExpressions:
     class: '@tessere/expression-mustache#ExpressionEngine'
+    util:
+      shout: './dist/Helpers.js#shout'
+  # CoffeeScript runs on the JavaScript engine, with its helpers.
   CoffeeScriptExpressions:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
+    args: ['@JavaScriptExpressions']
 
   # What a script's Config reads as process (RT-018): pid, arch, platform,
   # cpus, memory, hostname, worker and workers.

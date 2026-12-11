@@ -2,7 +2,9 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterAll, beforeAll, describe, expect, it, jest } from '@jest/globals';
+import { standInUtil } from '@tessere/core';
 import type { IExpressionEngine } from '@tessere/core';
+import type { ExportedEngine } from '@tessere/dsl';
 import { Dsl, dslOptionsOf, readExport } from '@tessere/dsl';
 import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
 import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
@@ -66,7 +68,7 @@ const SCRIPTS: Record<string, string> = {
     Steps
       DataStep(message)
         resolver = (pour){{
-            message: "#{config.greeting}, #{params.name}!"
+            message: "#{config.greeting}, #{util.lodash.capitalize params.name}!"
           }}
 `,
   'mistakes.tess': `Project
@@ -94,6 +96,15 @@ const SCRIPTS: Record<string, string> = {
                 statusCode = 200
                 body
                   message = {{ unknown.name }}
+                  id = {{ util.uid() }}
+
+  Workflow(stamp)
+    Result
+      id: string
+
+    Steps
+      DataStep(id)
+        resolver = {{ ({ id: util.uuid() }) }}
 `,
   'expression.tess': `Project
   title = "A project with an expression that doesn't parse"
@@ -103,10 +114,13 @@ const SCRIPTS: Record<string, string> = {
 `,
 };
 
-const ENGINES: Readonly<Record<string, () => IExpressionEngine>> = {
-  '@tessere/expression-javascript': () => new JavaScriptEngine(),
-  '@tessere/expression-coffeescript': () => new CoffeeScriptEngine(),
-  '@tessere/expression-mustache': () => new MustacheEngine(),
+// The standard engines, with stand-ins for the helpers the export describes,
+// as the extension builds them.
+const ENGINES: Readonly<Record<string, (engine: ExportedEngine) => IExpressionEngine>> = {
+  '@tessere/expression-javascript': ({ util }) => new JavaScriptEngine().withUtil(standInUtil(util ?? {})),
+  '@tessere/expression-coffeescript': ({ util }) =>
+    new CoffeeScriptEngine(new JavaScriptEngine().withUtil(standInUtil(util ?? {}))),
+  '@tessere/expression-mustache': ({ util }) => new MustacheEngine().withUtil(standInUtil(util ?? {})),
 };
 
 let dir: string;
@@ -127,7 +141,7 @@ beforeAll(async () => {
       if (create === undefined) {
         throw new Error(`The distribution's engine ${engine.package} is not a standard one`);
       }
-      return [selector, create()];
+      return [selector, create(engine)];
     }),
   );
   fromExport = new Dsl(dslOptionsOf(exported, engines, (path) => readFile(path, 'utf8')));

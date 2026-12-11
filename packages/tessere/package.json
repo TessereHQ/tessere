@@ -29,7 +29,11 @@
       "types": "./dist/index.d.ts",
       "default": "./dist/index.js"
     },
-    "./services.yaml": "./services.yaml"
+    "./services.yaml": "./services.yaml",
+    "./util": {
+      "types": "./dist/util.d.ts",
+      "default": "./dist/util.js"
+    }
   },
   "files": [
     "dist",
@@ -83,10 +87,14 @@
     "@tessere/sink-otel": "^0",
     "@tessere/telemetry-otel": "^0",
     "@tessere/test": "^0",
-    "@tessere/workflow": "^0"
+    "@tessere/workflow": "^0",
+    "dayjs": "^1.11.23",
+    "jsonpath-plus": "^11.3.0",
+    "lodash": "^4.18.1"
   },
   "devDependencies": {
-    "@tessere/runtime": "^0"
+    "@tessere/runtime": "^0",
+    "@types/lodash": "^4.17.28"
   },
   "bin": {
     "tessere": "dist/bin.js"

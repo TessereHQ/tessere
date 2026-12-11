@@ -1,4 +1,4 @@
-import { mkdir, mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, relative } from 'node:path';
 import { describe, expect, it, jest } from '@jest/globals';
@@ -859,6 +859,28 @@ describe('ServiceLocator.create', () => {
           '  }',
           '}',
         ].join('\n'),
+        // An engine that takes helpers (CORE-051), which keeps what it was
+        // given, and one built on another engine, as CoffeeScript is.
+        [
+          'export class HelperEngine {',
+          '  constructor(helpers) {',
+          '    this.helpers = helpers;',
+          '  }',
+          '  check() {}',
+          '  compile() {}',
+          '  withUtil(util) {',
+          '    return new HelperEngine(util);',
+          '  }',
+          '}',
+          'export class OnEngine {',
+          '  constructor(engine) {',
+          '    this.engine = engine;',
+          '  }',
+          '  check() {}',
+          '  compile() {}',
+          '}',
+        ].join('\n'),
+        'export const slugify = (text) => text.toLowerCase();',
         'export class Subscriber {\n  receive() {}\n}',
         'export class Holder {\n  constructor(context) {\n    this.context = context;\n  }\n}',
         'export class Traced {\n  constructor(telemetry) {\n    this.telemetry = telemetry;\n  }\n}',
@@ -1125,6 +1147,155 @@ describe('ServiceLocator.create', () => {
     } finally {
       await rm(folder, { recursive: true, force: true });
     }
+  });
+
+  describe('helpers on an expression engine (CORE-051)', () => {
+    // The helpers a distribution's own module gives.
+    async function withHelpers(extra: string[]): Promise<string> {
+      const folder = await distribution("['@Subscriber']", extra);
+      await mkdir(join(folder, 'lib'));
+      await writeFile(
+        join(folder, 'lib', 'util.js'),
+        [
+          'export const upper = (text) => text.toUpperCase();',
+          'export const random = { pick: (list) => list[0], seed: () => 1 };',
+          'export default { trim: (text) => text.trim() };',
+        ].join('\n'),
+      );
+      return folder;
+    }
+
+    it("mounts the exports of the distribution's own modules, of packages and of Node.js, in both forms", async () => {
+      const folder = await withHelpers([
+        '  Helpers:',
+        "    class: 'test-component#HelperEngine'",
+        '    util:',
+        "      upper: './lib/util.js#upper'",
+        "      text: './lib/util.js#default'",
+        "      slugify: 'test-component#slugify'",
+        '      random:',
+        "        from: './lib/util.js#random'",
+        '        description: Picks one.',
+        '        varies: [pick]',
+        '      seed:',
+        "        from: './lib/util.js#random'",
+        '        varies: true',
+        '      uuid:',
+        "        from: 'node:crypto#randomUUID'",
+        '        varies: true',
+      ]);
+      try {
+        const locator = await ServiceLocator.create(join(folder, 'services.yaml'), {});
+        const { helpers } = locator.getService('Helpers') as { helpers: Record<string, { value: unknown }> };
+        expect(Object.keys(helpers)).toEqual(['upper', 'text', 'slugify', 'random', 'seed', 'uuid']);
+        expect((helpers.upper?.value as (text: string) => string)('ada')).toBe('ADA');
+        expect(helpers.text?.value).toEqual({ trim: expect.any(Function) });
+        expect((helpers.slugify?.value as (text: string) => string)('ADA')).toBe('ada');
+        expect(helpers.random).toEqual({ value: expect.any(Object), description: 'Picks one.', varies: ['pick'] });
+        expect(helpers.seed).toEqual({ value: helpers.random?.value, description: undefined, varies: true });
+        expect(helpers.upper).toEqual({ value: expect.any(Function), description: undefined, varies: false });
+        // A module of Node.js itself.
+        expect((helpers.uuid?.value as () => string)()).toMatch(/^[0-9a-f-]{36}$/);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    });
+
+    it('gives the engine with its helpers to the services that name it, and to scripts', async () => {
+      const folder = await withHelpers([
+        '  Helpers:',
+        "    class: 'test-component#HelperEngine'",
+        "    util: { upper: './lib/util.js#upper' }",
+        "  Coffee: { class: 'test-component#OnEngine', args: ['@Helpers'] }",
+      ]);
+      try {
+        const file = join(folder, 'services.yaml');
+        const locator = await ServiceLocator.create(file, {});
+        const helpers = locator.getService('Helpers');
+        expect((locator.getService('Coffee') as { engine: unknown }).engine).toBe(helpers);
+        expect(Object.keys((helpers as { helpers: object }).helpers)).toEqual(['upper']);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    });
+
+    it('mounts the helpers of the engines that tools load, and of the engines they are built on', async () => {
+      const folder = await withHelpers([
+        '  Helpers:',
+        "    class: 'test-component#HelperEngine'",
+        "    util: { upper: './lib/util.js#upper' }",
+        "  Coffee: { class: 'test-component#OnEngine', args: ['@Helpers'] }",
+      ]);
+      try {
+        // Scripts write only the engine that is built on the one with helpers.
+        const file = join(folder, 'services.yaml');
+        const source = await readFile(file, 'utf8');
+        await writeFile(
+          file,
+          source.replace("engines: { js: '@Engine' }", "engines: { js: '@Engine', pour: '@Coffee' }"),
+        );
+        const { wiring } = await loadWiring(file, {});
+        const coffee = wiring.engines.engines.pour as unknown as { engine: { helpers: object } };
+        expect(Object.keys(coffee.engine.helpers)).toEqual(['upper']);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    });
+
+    it.each([
+      [
+        ["  Shaped: { class: 'test-component#Holder', util: { upper: './lib/util.js#upper' } }"],
+        'Shaped',
+        'it takes no util',
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: [upper] }"],
+        'Helpers',
+        'util must give each helper by the name',
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: { upper: './lib/util.js' } }"],
+        'Helpers',
+        'util.upper must be written <module>#<export>',
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: { upper: { description: Up } } }"],
+        'Helpers',
+        'util.upper must be written',
+      ],
+      [
+        [
+          "  Helpers: { class: 'test-component#HelperEngine', util: { upper: { from: './lib/util.js#upper', description: 1 } } }",
+        ],
+        'Helpers',
+        "util.upper's description must be text",
+      ],
+      [
+        [
+          "  Helpers: { class: 'test-component#HelperEngine', util: { upper: { from: './lib/util.js#upper', varies: yes } } }",
+        ],
+        'Helpers',
+        "util.upper's varies must be true",
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: { upper: './lib/none.js#upper' } }"],
+        'Helpers',
+        'util.upper: ',
+      ],
+      [
+        ["  Helpers: { class: 'test-component#HelperEngine', util: { lower: './lib/util.js#lower' } }"],
+        'Helpers',
+        "util.lower: './lib/util.js' does not export 'lower'",
+      ],
+    ])('refuses %j', async (extra, service, message) => {
+      const folder = await withHelpers(extra);
+      try {
+        const loading = ServiceLocator.create(join(folder, 'services.yaml'), {});
+        await expect(loading).rejects.toThrow(`Cannot create the shared service '${service}': ${message}`);
+      } finally {
+        await rm(folder, { recursive: true, force: true });
+      }
+    });
   });
 
   it.each([

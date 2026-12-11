@@ -561,7 +561,7 @@ Each name holds this:
 
 ### What a JavaScript expression can use
 
-Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, and `Object` and `Array` with a few data helpers each, such as `Object.keys` and `Array.isArray`. That is all: there is no `Date`, `RegExp`, `Error`, `Map` or `encodeURIComponent`, and the [Reference](reference.md#javascript) lists exactly what each name has. It also has `util`:
+Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `String`, `Boolean`, `parseInt`, `parseFloat`, and `Object` and `Array` with a few data helpers each, such as `Object.keys` and `Array.isArray`. That is all: there is no `Date`, `RegExp`, `Error`, `Map` or `encodeURIComponent`, and the [Reference](reference.md#javascript) lists exactly what each name has. It also has `util`, the helpers your distribution mounts. The Standard Distribution's are these; a distribution of your organization's may have others of its own:
 
 | Helper                                      | What it does                                                      |
 | ------------------------------------------- | ----------------------------------------------------------------- |
@@ -571,11 +571,13 @@ Besides the names in scope, an expression can use `Math`, `JSON`, `Number`, `Str
 | `util.base64.encode(text)`, `.decode(text)` | Base64 for strings                                                |
 | `util.uuid()`                               | A random UUID. It is an error in a workflow's `Steps` or `Result` |
 
+Calling a helper the distribution doesn't have is an error when you validate, which lists those it has.
+
 An expression can't use `function`, `class`, `new`, `this`, `async`, `import` or `delete`, loops other than `for...of` and `for...in`, or names that aren't in scope, such as `process`. It can only assign to its own local variables. Nothing limits how long an expression runs.
 
 Two things work differently from the JavaScript you may be used to. **Values in scope can't be changed**, also not by a method: `state.lines.sort()` fails when the step runs. Sort a copy, `[...state.lines].sort()` or `state.lines.toSorted()`, and build a new object with spread, `{ ...params, total }`. **There is no clock**: no `Date`, and `util.date` needs a value to start from, such as a parameter or a field of a response, so that a workflow gives the same result when it is replayed. A date arrives as text; `util.date(params.orderedAt).add(30, "day").format("YYYY-MM-DD")` computes with it.
 
-The expressions of a workflow must give the same result for the same input, so that durable workflows, which are planned, can replay them. That is why `util.uuid()` is an error in a workflow's `Steps` and `Result`, and allowed everywhere else. A workflow that needs an id gets it as a parameter, generated in the handler's `params`. The [Reference](reference.md#javascript) has the details.
+The expressions of a workflow must give the same result for the same input, so that durable workflows, which are planned, can replay them. That is why `util.uuid()`, and any helper the distribution marks as varying, is an error in a workflow's `Steps` and `Result`, and allowed everywhere else. A workflow that needs an id gets it as a parameter, generated in the handler's `params`. The [Reference](reference.md#javascript) has the details.
 
 ### Templates
 
@@ -601,7 +603,7 @@ body = (mus){{
 }}
 ```
 
-`{{name}}` escapes HTML, and `{{{name}}}` doesn't. A template can't compute: it has no `util`. Compute in JavaScript first, in a step or in `Config`, and render the result. The [Reference](reference.md#mustache) lists the tags.
+`{{name}}` escapes HTML, and `{{{name}}}` doesn't. A template can't compute: in the Standard Distribution, it has no `util`. Compute in JavaScript first, in a step or in `Config`, and render the result. A distribution may mount helpers on Mustache, which a template calls as lambdas, as `{{#util.upper}}…{{/util.upper}}`. The [Reference](reference.md#mustache) lists the tags.
 
 ### CoffeeScript
 

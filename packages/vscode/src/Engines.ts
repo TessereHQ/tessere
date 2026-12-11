@@ -1,17 +1,35 @@
-import type { ExpressionCheck, ExpressionScan, IExpressionEngine, IResolver } from '@tessere/core';
-import type { DistributionExport } from '@tessere/dsl';
+import { standInUtil } from '@tessere/core';
+import type { ExpressionCheck, ExpressionScan, IExpressionEngine, IResolver, UtilDescription } from '@tessere/core';
+import type { DistributionExport, ExportedEngine } from '@tessere/dsl';
 import { ExpressionEngine as CoffeeScriptEngine } from '@tessere/expression-coffeescript';
 import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
 import { ExpressionEngine as MustacheEngine } from '@tessere/expression-mustache';
 
 // The expression engines the language server checks a distribution's
-// expressions with: the extension's own copies of the standard engines, and
-// stand-ins for the others, whose code it doesn't have.
+// expressions with: the extension's own copies of the standard engines, with
+// stand-ins for the helpers the export says the distribution mounts on them,
+// and stand-ins for the other engines, whose code it doesn't have.
 
-const STANDARD: Readonly<Record<string, () => IExpressionEngine>> = {
-  '@tessere/expression-javascript': () => new JavaScriptEngine(),
-  '@tessere/expression-coffeescript': () => new CoffeeScriptEngine(),
-  '@tessere/expression-mustache': () => new MustacheEngine(),
+// What the JavaScript and CoffeeScript engines' expressions found on util
+// before a distribution mounted its helpers, which the export of such a
+// distribution doesn't describe. The members of lodash aren't checked.
+const BUILT_IN_UTIL: UtilDescription = {
+  lodash: { kind: 'object' },
+  jsonpath: { kind: 'function' },
+  date: { kind: 'function' },
+  base64: { kind: 'object', members: { encode: { kind: 'function' }, decode: { kind: 'function' } } },
+  uuid: { kind: 'function', varies: true },
+};
+
+// The JavaScript engine, with stand-ins for its helpers.
+function javaScript({ util }: ExportedEngine): JavaScriptEngine {
+  return new JavaScriptEngine().withUtil(standInUtil(util ?? BUILT_IN_UTIL));
+}
+
+const STANDARD: Readonly<Record<string, (engine: ExportedEngine) => IExpressionEngine>> = {
+  '@tessere/expression-javascript': javaScript,
+  '@tessere/expression-coffeescript': (engine) => new CoffeeScriptEngine(javaScript(engine)),
+  '@tessere/expression-mustache': ({ util }) => new MustacheEngine().withUtil(standInUtil(util ?? {})),
 };
 
 /**
@@ -81,8 +99,8 @@ export type Engines = {
 
 /**
  * The engines to check an exported distribution's scripts with: the
- * extension's own for the standard engines, and an `UncheckedEngine` for
- * each other one.
+ * extension's own for the standard engines, with stand-ins for the helpers
+ * the export describes, and an `UncheckedEngine` for each other one.
  */
 export function enginesFor(exported: DistributionExport): Engines {
   const engines: Record<string, IExpressionEngine> = {};
@@ -93,7 +111,7 @@ export function enginesFor(exported: DistributionExport): Engines {
       engines[selector] = new UncheckedEngine(engine.scan);
       unchecked.push(selector);
     } else {
-      engines[selector] = new CachingEngine(standard());
+      engines[selector] = new CachingEngine(standard(engine));
     }
   }
   return { engines, unchecked };

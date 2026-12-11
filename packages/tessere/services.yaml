@@ -67,13 +67,27 @@ services:
     class: '@tessere/logger#Logger'
     args: ['%env(LOG_LEVEL)%', $context, ['@SystemConsole']]
 
-  # The expression engines scripts can use.
+  # The expression engines scripts can use. The JavaScript engine's
+  # expressions find this distribution's own helpers on util (CORE-051), from
+  # src/util.ts, which its package.json exports as @tessere/tessere/util: uuid
+  # gives a different value on every run, which a workflow's steps can't use.
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+    util:
+      lodash: '@tessere/tessere/util#lodash'
+      jsonpath: '@tessere/tessere/util#jsonpath'
+      date: '@tessere/tessere/util#date'
+      base64: '@tessere/tessere/util#base64'
+      uuid:
+        from: '@tessere/tessere/util#uuid'
+        varies: true
+        description: A random UUID, different on every run.
   MustacheExpressions:
     class: '@tessere/expression-mustache#ExpressionEngine'
+  # CoffeeScript runs on the JavaScript engine, with its helpers.
   CoffeeScriptExpressions:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
+    args: ['@JavaScriptExpressions']
 
   # What a script's Config reads as process (RT-018): pid, arch, platform,
   # cpus, memory, hostname, worker and workers.

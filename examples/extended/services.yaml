@@ -162,12 +162,29 @@ services:
               data: '{{ log.event.data }}'
 
   # The expression engines scripts can use. The layouts above use them too.
+  # The JavaScript engine's expressions find helpers on util (CORE-051), each
+  # an export of Node.js, of a package or of a file of the distribution's own.
+  # A helper that gives a different value on every run is marked varies, and a
+  # workflow's steps can't call it, since a durable workflow replays them.
   JavaScriptExpressions:
     class: '@tessere/expression-javascript#ExpressionEngine'
+    util:
+      # The whole of lodash, as it is, template and all: list the functions
+      # that vary. To leave functions out, mount an object of your own.
+      lodash:
+        from: 'lodash#default'
+        varies: [random, shuffle, sample, sampleSize, now, uniqueId]
+      date: './lib/util.mjs#date'
+      uuid:
+        from: 'node:crypto#randomUUID'
+        varies: true
+        description: A random UUID, different on every run.
   MustacheExpressions:
     class: '@tessere/expression-mustache#ExpressionEngine'
+  # CoffeeScript runs on the JavaScript engine, with its helpers.
   CoffeeScriptExpressions:
     class: '@tessere/expression-coffeescript#ExpressionEngine'
+    args: ['@JavaScriptExpressions']
 
   # What a script's Config reads as process (CORE-045): facts about the
   # process that runs the service. This distribution gives four of those that

@@ -1,5 +1,5 @@
 import { readFile } from 'node:fs/promises';
-import { createRequire } from 'node:module';
+import { createRequire, isBuiltin } from 'node:module';
 import { resolve as resolvePath } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type {
@@ -12,6 +12,8 @@ import type {
   ITelemetry,
   ITelemetryProvider,
   SchemaFormats,
+  Util,
+  UtilEntry,
 } from '@tessere/core';
 import { isDebuggerProvider, isTelemetryProvider, NOOP_DEBUGGER, NOOP_TELEMETRY } from '@tessere/core';
 import { argumentNames, linkManifest, readManifest, readPackage, selectorsOf, ValuesChecker } from '@tessere/manifest';
@@ -21,6 +23,13 @@ import { parse } from 'yaml';
 import { declarationsOf, EventEmitter, eventProblems, isSubscriber } from './Events';
 import type { Environment, Implementation, InstanceValues, IServiceLocator, ServiceWiring } from './IServiceLocator';
 import { ExecutionContextStore } from './ExecutionContextStore';
+
+/**
+ * A helper on an expression engine's `util` (CORE-051): `<module>#<export>`,
+ * found as a service's `class` is, or that as `from`, with a description for
+ * people and what of it gives a different value on each run.
+ */
+export type UtilDefinition = string | { from: string; description?: string; varies?: boolean | string[] };
 
 /**
  * A distribution's service definition, `services.yaml` (CORE-022 to CORE-024,
@@ -45,10 +54,14 @@ export type ServiceDefinition = {
   components: (string | { package: string; exclude?: string[] })[];
   /**
    * Shared services by name, such as `Logger`: `class` is `<package>#<export>`,
-   * and `scope` the names, besides `config`, that the expressions in its
-   * arguments read (CORE-024).
+   * `scope` the names, besides `config`, that the expressions in its
+   * arguments read (CORE-024), and `util`, for an expression engine, the
+   * helpers its expressions find on `util`, by their names (CORE-051).
    */
-  services?: Record<string, { class: string; args?: unknown[]; scope?: string[] }>;
+  services?: Record<
+    string,
+    { class: string; args?: unknown[]; scope?: string[]; util?: Record<string, UtilDefinition> }
+  >;
   /** The expression engines, by the indicator that selects them in a script. */
   expressions: { default: string; engines: Record<string, string> };
   /** The shared services that receive every event, as `@Name` (CORE-041). */
@@ -166,6 +179,68 @@ function isProcessValues(value: unknown): value is IProcessValues {
 
 function messageOf(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
+}
+
+// A helper's definition, as `services.yaml` gives it: its module and export,
+// its description and what of it varies.
+function utilDefinitionOf(
+  name: string,
+  definition: unknown,
+): { from: string; description?: unknown; varies?: unknown } {
+  const { from, description, varies } =
+    typeof definition === 'string' ? { from: definition } : isPlainObject(definition) ? definition : {};
+  if (typeof from !== 'string' || !/^[^#\s]+#[^#\s]+$/.test(from)) {
+    throw new Error(
+      `util.${name} must be written <module>#<export>, as './lib/util.js#${name}', or as from: with description and varies`,
+    );
+  }
+  return { from, description, varies };
+}
+
+// The helpers that a service definition mounts on an expression engine
+// (CORE-051), each the export of a module, which `load` finds as it finds a
+// service's class.
+async function utilOf(definitions: unknown, load: (specifier: string) => Promise<Module>): Promise<Util> {
+  if (!isPlainObject(definitions)) {
+    throw new Error(
+      "util must give each helper by the name expressions write after util., as slugify: './lib/util.js#slugify'",
+    );
+  }
+  const util: Record<string, UtilEntry> = {};
+  for (const [name, definition] of Object.entries(definitions)) {
+    const { from, description, varies = false } = utilDefinitionOf(name, definition);
+    if (description !== undefined && typeof description !== 'string') {
+      throw new Error(`util.${name}'s description must be text`);
+    }
+    if (typeof varies !== 'boolean' && !(Array.isArray(varies) && varies.every((path) => typeof path === 'string'))) {
+      throw new Error(
+        `util.${name}'s varies must be true, if the helper gives a different value on each run, or the paths of its members that do, as [random]`,
+      );
+    }
+    const [specifier = '', exportName = ''] = from.split('#');
+    let module: Module;
+    try {
+      module = await load(specifier);
+    } catch (error) {
+      throw new Error(`util.${name}: ${messageOf(error)}`, { cause: error });
+    }
+    if (!Object.hasOwn(module, exportName)) {
+      throw new Error(`util.${name}: '${specifier}' does not export '${exportName}'`);
+    }
+    util[name] = { value: module[exportName], description, varies };
+  }
+  return util;
+}
+
+// The engine with the helpers mounted on it, which is what the shared service
+// is then (CORE-051).
+function withUtil(service: unknown, util: Util): unknown {
+  if (!isEngine(service) || typeof service.withUtil !== 'function') {
+    throw new Error(
+      'it takes no util: only an expression engine that takes helpers does, such as the JavaScript engine',
+    );
+  }
+  return service.withUtil(util);
 }
 
 // Reads a service definition, which must give the distribution a name as
@@ -295,7 +370,9 @@ function processValuesOf(
 // whole value `{{ ... }}` an expression, compiled with the distribution's
 // engine for it and the service's scope, and anything else is passed as it
 // is. An environment variable that is not set is passed as undefined, so
-// that a service can default it, as the logger does for LOG_LEVEL. With
+// that a service can default it, as the logger does for LOG_LEVEL. An
+// expression engine with `util` is given its helpers, and is the shared
+// service with them (CORE-051), so that `@Name` gives that one. With
 // `names`, only those services are created, with the services they name.
 async function createServices(
   definitions: NonNullable<ServiceDefinition['services']>,
@@ -381,7 +458,8 @@ async function createServices(
       for (const arg of definition.args ?? []) {
         args.push(await argument(arg, definition.scope ?? []));
       }
-      const instance: unknown = new (implementation as Implementation)(...args);
+      const created: unknown = new (implementation as Implementation)(...args);
+      const instance = definition.util === undefined ? created : withUtil(created, await utilOf(definition.util, load));
       services.set(name, instance);
       return instance;
     } catch (error) {
@@ -417,6 +495,13 @@ export type LoadedWiring = {
   readonly engines: Readonly<Record<string, WiringPackage>>;
 };
 
+// Loads a module as a service definition's folder finds it: a package or a
+// file of the distribution's own, from where the definition is, or a module
+// of Node.js itself, such as node:crypto.
+function moduleLoader(require: NodeJS.Require): (specifier: string) => Promise<Module> {
+  return async (specifier) =>
+    (await import(isBuiltin(specifier) ? specifier : pathToFileURL(require.resolve(specifier)).href)) as Module;
+}
 /**
  * Loads only the service wiring of a service definition (FW-004), as the
  * tools that check scripts need it: the manifests of its component
@@ -450,7 +535,7 @@ export async function loadWiring(servicesFile: string, env: Environment = proces
   const services = await createServices(
     definitions,
     definition.expressions,
-    async (specifier) => (await import(pathToFileURL(require.resolve(specifier)).href)) as Module,
+    moduleLoader(require),
     env,
     new ExecutionContextStore(),
     names,
@@ -643,7 +728,7 @@ export class ServiceLocator implements IServiceLocator {
     const services = await createServices(
       definition.services ?? {},
       definition.expressions,
-      async (specifier) => (await import(pathToFileURL(require.resolve(specifier)).href)) as Module,
+      moduleLoader(require),
       env,
       context,
     );

@@ -1,8 +1,17 @@
 import { describe, expect, it } from '@jest/globals';
 import { ExpressionError } from '@tessere/core';
+import type { Util } from '@tessere/core';
+import { ExpressionEngine as JavaScriptEngine } from '@tessere/expression-javascript';
 import { ExpressionEngine } from './ExpressionEngine';
 
-const engine = new ExpressionEngine();
+// Helpers that a distribution could mount on its JavaScript engine (CORE-051).
+const helpers: Util = {
+  text: { value: { upper: (value: string) => value.toUpperCase() }, varies: false },
+  count: { value: (list: unknown[]) => list.length, varies: false },
+  uuid: { value: () => 'a-random-id', varies: true },
+};
+
+const engine = new ExpressionEngine(new JavaScriptEngine().withUtil(helpers));
 
 function createContext(): Record<string, unknown> {
   return {
@@ -42,7 +51,7 @@ describe('values', () => {
     ['[first, rest...] = params.list\nrest', [2, 3]],
     ['{name, age} = params.users[0]\n"#{name} is #{age}"', 'Ann is 30'],
     ['x = 1\nx += 1', 2],
-    ['util.date("2026-11-21").format("dddd")', 'Saturday'],
+    ['util.text.upper "ada"', 'ADA'],
     ['Math.max params.list...', 3],
   ])('pours %j', async (source, expected) => {
     await expect(pour(source)).resolves.toEqual(expected);
@@ -53,7 +62,7 @@ describe('values', () => {
     ['(x * x for x in [1..5] by 2)', [1, 9, 25]],
     ['(k for own k, v of config)', ['env']],
     ['(user.name for user, i in params.users when i > 0)', ['Bob', 'Cy']],
-    ['adults = (u for u in params.users when u.age >= 18)\nutil.lodash.groupBy(adults, "country").NL.length', 1],
+    ['adults = (u for u in params.users when u.age >= 18)\nutil.count adults', 2],
   ])('comprehends %j', async (source, expected) => {
     await expect(pour(source)).resolves.toEqual(expected);
   });
@@ -170,6 +179,13 @@ describe('check', () => {
 
   it('reports a varying helper', () => {
     expect(engine.check('util.uuid()', scope).deterministic).toBe(false);
+    expect(engine.check('util.text.upper "a"', scope).deterministic).toBe(true);
+  });
+
+  it("reports a helper that the JavaScript engine doesn't have", () => {
+    expect(engine.check('util.text.lower "A"', scope).errors[0]?.message).toBe(
+      "util.text has no 'lower'. It has: upper",
+    );
   });
 
   it.each([
@@ -199,6 +215,7 @@ describe('compile', () => {
 
   it('refuses a scope that hides a helper', () => {
     expect(() => engine.compile('1', ['util'])).toThrow("The name 'util' is reserved for the engine");
+    expect(() => engine.compile('1', ['Math'])).toThrow("The name 'Math' is reserved for the engine");
   });
 
   it('reports a context without a name in scope', async () => {
@@ -214,4 +231,23 @@ describe('compile', () => {
 
 it('declares text scanning', () => {
   expect(engine.scan).toBe('text');
+});
+
+describe('the JavaScript engine it runs on (EXCS-001)', () => {
+  it("uses the JavaScript engine's helpers, and describes them as its own", () => {
+    expect(engine.util).toEqual(new JavaScriptEngine().withUtil(helpers).util);
+    expect(new ExpressionEngine(new JavaScriptEngine()).util).toEqual({});
+  });
+
+  it('has no util when the JavaScript engine has no helpers', () => {
+    const plain = new ExpressionEngine(new JavaScriptEngine());
+    expect(plain.check('util.uuid()', scope).reads).toEqual(['util.uuid']);
+    expect(() => plain.compile('util.uuid()', scope)).toThrow("'util' is not available here");
+  });
+
+  it.each([undefined, {}, new ExpressionEngine(new JavaScriptEngine())])('refuses to run without it: %p', (given) => {
+    expect(() => new ExpressionEngine(given as unknown as JavaScriptEngine)).toThrow(
+      "The CoffeeScript engine runs on the JavaScript engine of @tessere/expression-javascript: give it as its argument, as args: ['@JavaScriptExpressions']",
+    );
+  });
 });

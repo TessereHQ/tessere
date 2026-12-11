@@ -42,6 +42,20 @@ describe('the Standard Distribution', () => {
     expect(await logsOf({ TESSERE_TELEMETRY: 'true' })).toBe('waiting');
   });
 
+  it('mounts its own helpers on the JavaScript engine, which CoffeeScript shares, and none on Mustache (RT-020)', async () => {
+    const { expressions } = await Runtime.export(distribution, { env: { LOG_LEVEL: 'fatal' } });
+    const { js, pour, mus } = expressions.engines;
+    expect(Object.keys(js?.util ?? {})).toEqual(['lodash', 'jsonpath', 'date', 'base64', 'uuid']);
+    expect(js?.util?.uuid).toEqual({
+      kind: 'function',
+      description: 'A random UUID, different on every run.',
+      varies: true,
+    });
+    expect(Object.entries(js?.util ?? {}).filter(([, member]) => member.varies === true)).toHaveLength(1);
+    expect(pour?.util).toEqual(js?.util);
+    expect(mus?.util).toEqual({});
+  });
+
   it('debugs scripts with the debug session of @tessere/debugger-dap, once asked to (DBG-008, DBG-012)', async () => {
     const locator = await ServiceLocator.create(distribution.services, { LOG_LEVEL: 'fatal' });
     expect(locator.debugger).toBeInstanceOf(DebugAdapter);

@@ -1,5 +1,6 @@
 import { DomainError } from './Error';
 import type { IResolver } from './Resolver';
+import type { Util, UtilDescription } from './Util';
 
 /**
  * How the DSL finds the closing `}}` of an expression for this engine:
@@ -48,6 +49,22 @@ export interface IExpressionEngine {
    * @throws ExpressionError if the expression is invalid.
    */
   compile(source: string, scope: readonly string[]): IResolver;
+
+  /**
+   * This engine, with the helpers that a distribution mounts on it, which
+   * its expressions find on `util` (CORE-051). An engine without it takes
+   * none. `mountUtil` gives what to offer them.
+   *
+   * @throws Error if the helpers can't be mounted, such as an async function.
+   */
+  withUtil?(util: Util): IExpressionEngine;
+
+  /**
+   * What its expressions find on `util`, for a tool that checks them without
+   * the helpers, such as an editor: empty for an engine that takes helpers
+   * and has none. Undefined for an engine that takes none.
+   */
+  readonly util?: UtilDescription | undefined;
 }
 
 /** The engines of a distribution, by the indicator that selects them. */

@@ -10,7 +10,8 @@ The engine scans `text` (DSL-090). A template always produces a string.
 
 - **EXMU-001** (MUST) Partials MUST NOT be supported.
 - **EXMU-002** (MUST) Tags that name `constructor`, `prototype` or `__proto__` MUST be refused, because Mustache calls any function it finds.
-- **EXMU-003** (MUST) A template MUST only see the names in its scope. A top-level tag that names anything else MUST be an error. A tag inside a section may read the section's value, so it cannot be checked.
+- **EXMU-003** (MUST) A template MUST only see the names in its scope, and `util` when the engine has helpers (EXMU-004). A top-level tag that names anything else MUST be an error. A tag inside a section may read the section's value, so it cannot be checked.
+- **EXMU-004** (MUST) The engine MUST take helpers (CORE-051): `withUtil` MUST give an engine whose templates find them on `util`, and `util` describe them. A template calls a helper as Mustache calls a function, a lambda: a tag with the function's value, called with the template's view as `this`, and a section with what the function gives, when that is a function, called with the section's text, unrendered, and a function that renders text. A top-level tag that reads a member of `util` that isn't mounted MUST be an error, which lists those that are. What a tag reads of `util` MUST NOT be reported among the template's reads, and a template whose tag, at any depth, can reach a helper the distribution marks as varying MUST be reported as not deterministic (DSL-102). A scope that holds `util` MUST be refused while the engine has helpers. An engine without helpers MUST give its templates no `util`.
 
 ## 2. Debugging
 

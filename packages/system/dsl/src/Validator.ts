@@ -1798,7 +1798,7 @@ class Validation {
     if (!place.unresolved && !deterministic && place.deterministic && place.timing !== 'instantiation') {
       this.report(
         'DSL_NOT_ALLOWED',
-        'This expression can give a different value on every run, as util.uuid() does, which a workflow cannot: a durable workflow replays it',
+        'This expression can give a different value on every run, as a helper that varies does, such as util.uuid(), which a workflow cannot: a durable workflow replays it',
         location,
       );
     }

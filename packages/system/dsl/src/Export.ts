@@ -1,4 +1,4 @@
-import type { ExpressionScan, IExpressionEngine, Schema } from '@tessere/core';
+import type { ExpressionScan, IExpressionEngine, Schema, UtilDescription } from '@tessere/core';
 import type { Manifest } from '@tessere/manifest';
 import type { DslOptions } from './Dsl';
 import type { SourceReader } from './ParserLoader';
@@ -27,6 +27,13 @@ export type ExportedComponent = ExportedPackage & {
 /** An expression engine: its package, and how its expressions are scanned for their end. */
 export type ExportedEngine = ExportedPackage & {
   readonly scan: ExpressionScan;
+  /**
+   * What its expressions find on `util`: the helpers that the distribution
+   * mounts on it, without their code (CORE-051). Empty for an engine that
+   * takes helpers and has none; undefined for one that takes none, and in
+   * the export of a distribution of before helpers were mounted.
+   */
+  readonly util?: UtilDescription | undefined;
 };
 
 /**
@@ -118,7 +125,15 @@ function engineOf(selector: string, value: unknown): ExportedEngine {
   if (typeof scan !== 'string' || scan === '') {
     throw new ExportError(`The export's ${where}.scan must be a string that isn't empty, such as code or text`);
   }
-  return { ...packageOf(engine, where), scan: SCANS.includes(scan) ? (scan as ExpressionScan) : 'code' };
+  const { util } = engine;
+  if (util !== undefined && !isRecord(util)) {
+    throw new ExportError(`The export's ${where}.util must be an object, of the helpers by their names`);
+  }
+  return {
+    ...packageOf(engine, where),
+    scan: SCANS.includes(scan) ? (scan as ExpressionScan) : 'code',
+    ...(util === undefined ? {} : { util: util as UtilDescription }),
+  };
 }
 
 /**

@@ -72,6 +72,17 @@ describe('readExport', () => {
     expect(exported.expressions.engines.js).toEqual({ package: '@acme/expression', version: undefined, scan: 'text' });
   });
 
+  it("reads the helpers an engine's expressions find on util (CORE-051)", () => {
+    const util = { uuid: { kind: 'function', varies: true }, text: { kind: 'object', members: {} } };
+    const exported = readExport(
+      exportOf({
+        expressions: { default: 'js', engines: { js: { package: '@acme/expression', scan: 'code', util } } },
+      }),
+    );
+    expect(exported.expressions.engines.js?.util).toEqual(util);
+    expect(readExport(exportOf()).expressions.engines.js).not.toHaveProperty('util');
+  });
+
   it('refuses an export of a newer format, asking for the reader to be updated', () => {
     expect(() => readExport(exportOf({ format: 2 }))).toThrow(
       new ExportError(
@@ -96,6 +107,11 @@ describe('readExport', () => {
     expect(() =>
       readExport(exportOf({ expressions: { default: 'mus', engines: { js: { package: '@acme/x', scan: 'code' } } } })),
     ).toThrow("The export's default engine, 'mus', is not one of its engines");
+    expect(() =>
+      readExport(
+        exportOf({ expressions: { default: 'js', engines: { js: { package: '@acme/x', scan: 'code', util: [] } } } }),
+      ),
+    ).toThrow("The export's expressions.engines.js.util must be an object, of the helpers by their names");
     expect(() => readExport(exportOf({ process: { type: 'string' } }))).toThrow(
       "The export's process must be an object schema",
     );
